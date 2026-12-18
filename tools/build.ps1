@@ -124,6 +124,23 @@ $wvItem.Attributes = $wvItem.Attributes -bor [System.IO.FileAttributes]::Hidden
 robocopy (Join-Path $DesktopRoot "web") (Join-Path $OutDir "web") /E /XF *.bak* /NFL /NDL /NJH /NJS /NP | Out-Null
 if ($LASTEXITCODE -ge 8) { throw "robocopy 复制 web 失败（exit=$LASTEXITCODE）" }
 
+# 开源许可：发布包根目录放 LICENSE / THIRD_PARTY_NOTICES.md / LICENSES/（便携 zip 直接可见）；
+# 同时放进 web\licenses\ —— 安装包只带 web/ 与 vendor/ 资源，web 内一份让安装版也带上。
+$licDir = Join-Path $OutDir "web\licenses"
+New-Item -ItemType Directory -Force -Path $licDir | Out-Null
+foreach ($lf in @("LICENSE", "THIRD_PARTY_NOTICES.md")) {
+    $srcL = Join-Path $Root $lf
+    if (Test-Path $srcL) {
+        Copy-Item $srcL (Join-Path $OutDir $lf) -Force
+        Copy-Item $srcL (Join-Path $licDir $lf) -Force
+    }
+}
+$rootLic = Join-Path $Root "LICENSES"
+if (Test-Path $rootLic) {
+    New-Item -ItemType Directory -Force -Path (Join-Path $licDir "LICENSES") | Out-Null
+    Copy-Item (Join-Path $rootLic "*") (Join-Path $licDir "LICENSES") -Recurse -Force
+}
+
 # 发布包 web 优化：展平 style.css 的 @import 为单文件，减少冷启 CSS 串联请求
 $distStyle = Join-Path $OutDir "web\style.css"
 if (Test-Path $distStyle) {

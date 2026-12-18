@@ -170,6 +170,18 @@ function Get-RelFiles([string]$stage) {
     return $out
 }
 
+# 许可与第三方声明：每个插帧包都带（含 GPL-2.0 的 mvtools / LGPL 的 VapourSynth / Apache 的 OpenVINO 等）。
+function Copy-Notices([string]$stage) {
+    $dst = Join-Path $stage "LICENSES"
+    New-Item -ItemType Directory -Path $dst -Force | Out-Null
+    $srcLic = Join-Path $Root "LICENSES"
+    if (Test-Path $srcLic) { Copy-Item (Join-Path $srcLic "*") $dst -Force }
+    foreach ($nf in @("LICENSE", "THIRD_PARTY_NOTICES.md")) {
+        $srcN = Join-Path $Root $nf
+        if (Test-Path $srcN) { Copy-Item $srcN (Join-Path $stage $nf) -Force }
+    }
+}
+
 function New-Zip([string]$stage, [string]$zipPath) {
     if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
     Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -233,18 +245,21 @@ if ($Backend -eq "all" -or $Backend -eq "ncnn") {
     Copy-Dlls $stageNcnn $NCNN_DLLS
     Copy-NcnnModels $stageNcnn
     Copy-MvtPack $stageNcnn
+    Copy-Notices $stageNcnn
     Write-Host ("  ncnn：" + $stageNcnn)
 }
 if ($Backend -eq "all" -or $Backend -eq "ov") {
     $stageOv = New-Stage "ov"
     Copy-Dlls $stageOv $OV_DLLS
     Copy-OvModels $stageOv
+    Copy-Notices $stageOv
     Write-Host ("  ov：" + $stageOv)
 }
 if ($Backend -eq "all" -or $Backend -eq "rs") {
     $stageRs = New-Stage "rs"
     Copy-Dlls $stageRs $RS_DLLS
     Copy-RsModels $stageRs
+    Copy-Notices $stageRs
     Write-Host ("  rs：" + $stageRs)
 }
 

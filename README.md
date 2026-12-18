@@ -175,6 +175,8 @@ python tools\rs_panic_audit.py        # 非测试 unwrap 只允许启动期那�
 
 [MIT](LICENSE) © 2026 MangaNest
 
+第三方组件、许可证与源码说明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+
 ## 免责声明
 
 本软件是本地媒体库管理与播放工具，**不提供、不搜索、不分发任何内容**。

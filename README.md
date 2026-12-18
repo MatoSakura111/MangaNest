@@ -1,40 +1,69 @@
 # MangaNest
 
-Windows 本地漫画 / 动画库与播放器。Rust + WebView2，单个 exe，本地优先。
+**Windows 本地漫画 / 动画库与播放器** · Rust + WebView2 · 单个 exe · 本地优先
+
+[![Release](https://img.shields.io/github/v/release/MatoSakura111/MangaNest?style=flat-square&label=release&color=2563eb)](https://github.com/MatoSakura111/MangaNest/releases/latest)
+[![Platform](https://img.shields.io/badge/Windows%2010%20%2F%2011%20x64-0f172a?style=flat-square&logo=windows11&logoColor=white)](#平台)
+[![License](https://img.shields.io/badge/license-MIT-16a34a?style=flat-square)](LICENSE)
+[![Web](https://img.shields.io/badge/web-manganest--web.pages.dev-2563eb?style=flat-square&logo=cloudflare&logoColor=white)](https://manganest-web.pages.dev)
+
+[下载安装](#下载与运行) · [在线网页版](https://manganest-web.pages.dev) · [界面与使用教程](#界面与使用教程) · [从源码构建](#从源码构建)
 
 网页版：<https://manganest-web.pages.dev>。纯静态、Local-First，数据只存在浏览器里，和桌面端共用同一份前端源码。
 
 ---
 
-## 使用教程
+## 界面与使用教程
 
-> 截图取自不含个人信息的干净界面；红色标注说明各入口用途，界面里已有说明或一眼能懂的选项不再重复标注。
+> 截图取自不含个人信息的演示数据；默认外观为「深色毛玻璃 + 自定义壁纸」。
 
 ### 漫画库
 
-![漫画库界面](assets/screenshots/tutorial-library.png)
+把漫画目录、ZIP / CBZ / PDF 放进主目录并扫描，书架就以封面网格显示。左上角「全部藏书」切换只看哪个库，右上角切「缩略图网格 / 详细列表」。
+
+![漫画库](assets/screenshots/library.jpg)
 
 ### 选库面板
 
-点左上角「全部藏书」打开：
+点左上角「全部藏书」打开：全部藏书、Telegram、图床、在线源、云端，选哪个就只显示哪个库里的书；点「全部藏书」恢复显示全部。
 
-![选库面板](assets/screenshots/tutorial-store-picker.png)
+![选库面板](assets/screenshots/store-picker.jpg)
 
-### 动画
+### 动画库
 
-| 动画库 | 发现页 |
-| :---: | :---: |
-| ![动画库](assets/screenshots/anime-library.jpg) | ![动画发现页](assets/screenshots/anime-discover.jpg) |
-| **详情与播放** | **全屏播放** |
-| ![动画详情与播放](assets/screenshots/anime-detail-player.jpg) | ![动画全屏播放](assets/screenshots/anime-fullscreen.jpg) |
+切到「动画」：左侧是番剧目录与继续观看，右侧是封面网格，季度、集数、观看进度都在卡片上；封面缺失会自动匹配。
 
-### 设置
+![动画库](assets/screenshots/anime-library.jpg)
 
-![设置界面](assets/screenshots/tutorial-settings.png)
+### 发现页
+
+动画页右上角放大镜进入发现页：当季新番、推荐番、经典老番、Bangumi 评分排行；可以切「在线看」或「资源下载」。
+
+![发现页](assets/screenshots/anime-discover.jpg)
+
+### 详情与播放
+
+点开番剧：左侧是封面、评分、标签、简介和选集，右侧内嵌播放器直接播放；字幕、音轨、倍速都在播放器里设置。
+
+![详情与播放](assets/screenshots/anime-detail-player.jpg)
+
+### 全屏播放
+
+播放器支持全屏，按 Esc 或点击画面退出。
+
+![全屏播放](assets/screenshots/anime-fullscreen.jpg)
 
 ### 外观
 
-![外观界面](assets/screenshots/tutorial-appearance.png)
+「外观」里整套切换：8 套玻璃预设（底色 / 浓度 / 圆角 / 字色），壁纸可上传自己的图或只用纯色，并单独调缩放、取景、遮罩暗度与模糊、圆角和玻璃浓度；阅读器、播放器也能各自设底色。
+
+![外观](assets/screenshots/appearance.jpg)
+
+### 设置
+
+「设置」分 常规 / 动画与播放 / 远程库 / 云端与上传 / 备份与迁移 / 维护 六组：漫画主目录、动画主目录、附加目录、缓存位置、启动默认页都在这里，改完点右上角「保存设置」。
+
+![设置](assets/screenshots/settings.jpg)
 
 ---
 

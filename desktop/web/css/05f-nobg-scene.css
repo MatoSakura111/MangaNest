@@ -1,0 +1,131 @@
+/* ============================================================================
+   无壁纸时的「内置氛围底」（nobg scene）
+   —— 整套界面原本按「有自定义壁纸」设计；没壁纸时 05c-controls.css 把
+      #bgTint / #glassLayer 透明度归零、去掉阴影并压成纯色，页面只剩纸片感。
+      这里给无壁纸状态补一套主题感知的底：随 --accent / --bg / --wash 实时变化
+      的多层柔和渐变 + 淡网格 + 细颗粒；同时把被 05c 摘掉的层级（柔和阴影、
+      表面高光、描边）还回来。有壁纸（body.has-bg）时本文件全部不生效。
+   ============================================================================ */
+
+/* ---- 1. 画布：多层渐变 + 淡网格（强调色 / 底色 / 水洗色全部来自当前外观）----
+   画在 #bgLayer::before 上：行内 backgroundImage:none 仍归 JS 管（旧约定），
+   伪元素固定铺满视口，不参与行内样式。 */
+body:not(.has-bg) #bgLayer::before{
+  content: "";
+  position: fixed;
+  inset: 0;
+  background-color: var(--bg);
+  background-image:
+    radial-gradient(circle, rgba(15,23,42,.10) .8px, transparent .95px),
+    radial-gradient(1100px 720px at 10% -12%, color-mix(in srgb, var(--accent) 19%, transparent) 0%, transparent 60%),
+    radial-gradient(920px 700px at 104% 4%, color-mix(in srgb, rgb(var(--wash-rgb, 255,255,255)) 46%, transparent) 0%, transparent 62%),
+    radial-gradient(1000px 760px at 76% 112%, color-mix(in srgb, var(--accent) 12%, transparent) 0%, transparent 64%),
+    linear-gradient(164deg, color-mix(in srgb, var(--bg) 88%, #ffffff) 0%, var(--bg) 46%, color-mix(in srgb, var(--bg) 84%, #7c8ba6) 100%);
+  background-size: 22px 22px, auto, auto, auto, auto;
+  background-position: 0 0;
+  background-repeat: repeat, no-repeat, no-repeat, no-repeat, no-repeat;
+  pointer-events: none;
+}
+body:not(.has-bg).dark #bgLayer::before{
+  background-color: var(--bg);
+  background-image:
+    radial-gradient(circle, rgba(255,255,255,.075) .8px, transparent .95px),
+    radial-gradient(1050px 720px at 8% -14%, color-mix(in srgb, var(--accent) 24%, transparent) 0%, transparent 58%),
+    radial-gradient(980px 760px at 104% 2%, color-mix(in srgb, rgb(var(--wash-rgb, 27,58,107)) 62%, transparent) 0%, transparent 62%),
+    radial-gradient(900px 700px at 70% 116%, color-mix(in srgb, var(--accent) 13%, transparent) 0%, transparent 64%),
+    linear-gradient(160deg, color-mix(in srgb, var(--bg) 86%, #3b6ea8) 0%, var(--bg) 46%, color-mix(in srgb, var(--bg) 82%, #000000) 100%);
+  background-size: 24px 24px, auto, auto, auto, auto;
+  background-position: 0 0;
+  background-repeat: repeat, no-repeat, no-repeat, no-repeat, no-repeat;
+}
+
+/* ---- 2. 细颗粒（SVG fractalNoise，随主题调混合模式）---- */
+body:not(.has-bg) #bgLayer::after{
+  content: "";
+  position: fixed;
+  inset: 0;
+  background-image: url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20width%3D%27180%27%20height%3D%27180%27%3E%3Cfilter%20id%3D%27n%27%3E%3CfeTurbulence%20type%3D%27fractalNoise%27%20baseFrequency%3D%270.9%27%20numOctaves%3D%272%27%20stitchTiles%3D%27stitch%27%2F%3E%3CfeColorMatrix%20type%3D%27saturate%27%20values%3D%270%27%2F%3E%3C%2Ffilter%3E%3Crect%20width%3D%27180%27%20height%3D%27180%27%20filter%3D%27url%28%23n%29%27%20opacity%3D%27.55%27%2F%3E%3C%2Fsvg%3E");
+  background-size: 180px 180px;
+  opacity: .05;
+  mix-blend-mode: soft-light;
+  pointer-events: none;
+}
+body:not(.has-bg).dark #bgLayer::after{
+  opacity: .085;
+  mix-blend-mode: overlay;
+}
+
+/* ---- 4. 表面层级：恢复柔和阴影 / 半透明边框 / 顶缘高光 ---- */
+body:not(.has-bg):not(.dark){
+  --chrome-bg: color-mix(in srgb, rgb(var(--glass-tint)) 78%, transparent);
+  --surface-1: color-mix(in srgb, rgb(var(--glass-tint)) 86%, var(--bg) 14%);
+  --surface-2: color-mix(in srgb, rgb(var(--glass-tint)) 94%, var(--bg) 6%);
+  --surface-3: rgb(var(--glass-tint));
+  --line: rgba(15,23,42,.10);
+  --line-strong: rgba(15,23,42,.17);
+  --hair: rgba(15,23,42,.085);
+  --shadow-sm: 0 1px 2px rgba(15,23,42,.05), 0 3px 10px -4px rgba(15,23,42,.07);
+  --shadow-card: 0 1px 2px rgba(15,23,42,.04), 0 10px 26px -14px color-mix(in srgb, var(--accent) 34%, rgba(15,23,42,.34));
+  --shadow-card-hover: 0 2px 4px rgba(15,23,42,.05), 0 18px 38px -16px color-mix(in srgb, var(--accent) 36%, rgba(15,23,42,.40));
+  --shadow-float: 0 22px 48px -14px rgba(15,23,42,.24), 0 6px 16px -6px rgba(15,23,42,.10);
+  --nav-active-bg: rgb(var(--glass-tint));
+  --nav-active-edge: rgba(15,23,42,.12);
+  --nav-active-shadow: 0 1px 2px rgba(15,23,42,.08), 0 4px 12px -6px rgba(15,23,42,.12);
+  --glass-rim: inset 0 1px 0 rgba(255,255,255,.85);
+}
+body:not(.has-bg).dark{
+  --chrome-bg: color-mix(in srgb, rgb(var(--glass-tint)) 62%, transparent);
+  --surface-1: color-mix(in srgb, rgb(var(--glass-tint)) 84%, var(--bg) 16%);
+  --surface-2: color-mix(in srgb, rgb(var(--glass-tint)) 92%, var(--bg) 8%);
+  --surface-3: color-mix(in srgb, rgb(var(--glass-tint)) 94%, #ffffff 6%);
+  --line: rgba(255,255,255,.085);
+  --line-strong: rgba(255,255,255,.16);
+  --hair: rgba(255,255,255,.07);
+  --shadow-sm: 0 1px 2px rgba(0,0,0,.26), 0 3px 10px -4px rgba(0,0,0,.32);
+  --shadow-card: 0 1px 2px rgba(0,0,0,.24), 0 12px 30px -16px color-mix(in srgb, var(--accent) 28%, rgba(0,0,0,.60));
+  --shadow-card-hover: 0 2px 6px rgba(0,0,0,.30), 0 20px 42px -16px color-mix(in srgb, var(--accent) 32%, rgba(0,0,0,.68));
+  --shadow-float: 0 22px 52px -12px rgba(0,0,0,.62), 0 6px 16px -6px rgba(0,0,0,.40);
+  --nav-active-bg: rgba(255,255,255,.10);
+  --nav-active-edge: rgba(255,255,255,.12);
+  --nav-active-shadow: 0 1px 2px rgba(0,0,0,.30), 0 6px 16px -8px rgba(0,0,0,.42);
+  --glass-rim: inset 0 1px 0 rgba(255,255,255,.09);
+}
+
+/* 卡片 / 面板：顶缘一道高光 + 柔和投影（有壁纸时这些本来就靠毛玻璃层次）*/
+body:not(.has-bg) :where(.book, .thumbcell, .lookcard, .panel, .setcard, .ws-group){
+  background-image: linear-gradient(180deg, rgba(255,255,255,.58) 0%, rgba(255,255,255,0) 44%);
+  border-color: var(--line);
+  box-shadow: var(--shadow-card);
+}
+body:not(.has-bg).dark :where(.book, .thumbcell, .lookcard, .panel, .setcard, .ws-group){
+  background-image: linear-gradient(180deg, rgba(255,255,255,.065) 0%, rgba(255,255,255,0) 42%);
+  border-color: var(--line);
+}
+body:not(.has-bg) :where(.book, .thumbcell){
+  transition: transform var(--t-fast) ease, box-shadow var(--t-mid) ease, border-color var(--t-fast) ease, background-color var(--t-fast) ease;
+}
+body:not(.has-bg) :where(.book, .thumbcell):hover{
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-card-hover);
+  border-color: var(--line-strong);
+}
+body:not(.has-bg) :where(.book, .thumbcell).sel{
+  box-shadow: inset 0 0 0 1px var(--accent), var(--shadow-card);
+}
+
+/* 侧栏 / 顶栏：让氛围底透一点出来，加右侧细分隔线 */
+body:not(.has-bg) .rail{
+  box-shadow: inset -1px 0 0 var(--hair);
+}
+body:not(.has-bg) :where(.modalbox, .qdrawer-in, #ctxMenu, #aniCtx, .catpanel, .csel-pop){
+  border-color: var(--line-strong);
+  box-shadow: var(--shadow-float);
+}
+
+/* 输入框 / 按钮：无壁纸时也有轻微内阴影立体感 */
+body:not(.has-bg) :where(input[type=text], input[type=search], input[type=number], input[type=password], select, textarea){
+  box-shadow: inset 0 1px 2px rgba(15,23,42,.06);
+}
+body:not(.has-bg).dark :where(input[type=text], input[type=search], input[type=number], input[type=password], select, textarea){
+  box-shadow: inset 0 1px 2px rgba(0,0,0,.35);
+}

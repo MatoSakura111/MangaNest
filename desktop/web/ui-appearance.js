@@ -471,16 +471,24 @@ function applyLook() {
     const zoomScale = _z > 100 ? Math.min(2, _z / 100) : 1;
     const blurBleed = blurY > 0 ? (1 + Math.min(0.14, blurY * 0.004)) : 1;
     const totalScale = zoomScale * blurBleed;
-    layer.style.backgroundSize = 'cover';
-    layer.style.backgroundPosition = posX + '% ' + posY + '%';
-    layer.style.transformOrigin = posX + '% ' + posY + '%';
-    layer.style.transform = totalScale > 1.0001 ? ('scale(' + totalScale.toFixed(4) + ')') : 'none';
     if (bgImage) {
+      /* 用户壁纸：cover + 取景焦点 + 缩放（保持原逻辑不变）。 */
+      layer.style.backgroundSize = 'cover';
+      layer.style.backgroundPosition = posX + '% ' + posY + '%';
+      layer.style.transformOrigin = posX + '% ' + posY + '%';
+      layer.style.transform = totalScale > 1.0001 ? ('scale(' + totalScale.toFixed(4) + ')') : 'none';
       layer.style.backgroundImage = 'url("' + bgImage + '")';
       layer.style.backgroundColor = 'transparent';
     } else {
+      /* 无壁纸：行内只保留 backgroundImage:none（与旧测试/约定一致），清空尺寸与
+         位移；真正的「内置氛围底」由 css/05f-nobg-scene.css 画在 #bgLayer 的
+         伪元素上（主题感知的渐变 + 细颗粒 + 淡网格，随强调色 / 底色实时变化）。 */
       layer.style.backgroundImage = 'none';
       layer.style.backgroundColor = '';
+      layer.style.backgroundSize = '';
+      layer.style.backgroundPosition = '';
+      layer.style.transformOrigin = '';
+      layer.style.transform = '';
     }
   }
 

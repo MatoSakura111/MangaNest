@@ -3152,7 +3152,7 @@ checksum = "4050469837a6ff301cd14c1f8f24f88549e6d548f24f64e2148eb0f72cebc51f"
 
 [[package]]
 name = "manganest"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "image",
  "libloading 0.8.9",
@@ -3243,7 +3243,7 @@ dependencies = [
 
 [[package]]
 name = "mh-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64 0.22.1",
  "blake2",
@@ -3265,7 +3265,7 @@ dependencies = [
 
 [[package]]
 name = "mh-mpv"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "libloading 0.8.9",
  "serde_json",
@@ -3274,7 +3274,7 @@ dependencies = [
 
 [[package]]
 name = "mh-server"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "axum",
  "base64 0.22.1",

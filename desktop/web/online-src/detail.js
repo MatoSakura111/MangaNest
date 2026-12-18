@@ -226,57 +226,113 @@ window.MHONLINE_DETAIL = function (O) {
   }
 
 
-  // ---------------- 添加源 ----------------
+  // ---------------- 添加源（弹层） ----------------
+  /* 以前把 #onBody 整页换成了一个 onaddbox 表单，脱离全站弹层体系。
+     现在统一走 .modal（与选源面板 / 账号设置同一套外壳）：输入地址、仓库挑源
+     都在同一个弹层里完成，关掉就回到在线源首页，不再有第二套"页面"。 */
   function showAdd() {
-    var b = O.bodyEl();
-    b.innerHTML = '<div class="onaddbox">'
-      + '<b>添加源</b>'
-      + '<p>粘源仓库的 <code>index.json</code> 地址，会列出里面所有源让你挑；'
-      + '粘单个 <code>.js</code> 地址就直接装一个。</p>'
-      + '<input id="onUrl" type="url" placeholder="https://…/index.json">'
-      + '<div class="onaddacts">'
-      + '<button class="primary small" type="button" id="onDo">导入</button>'
-      + '<button class="ghost small" type="button" id="onCancel">取消</button>'
-      + '</div></div>';
-    document.getElementById('onCancel').onclick = function () { O.renderHome(); };
-    document.getElementById('onDo').onclick = function () {
-      var u = document.getElementById('onUrl').value.trim();
-      if (!u) return O.setErr('先粘一个地址');
-      installFrom(u);
-    };
-  }
+    var wrap = document.createElement('div');
+    wrap.className = 'modal';
+    var repo = null;
+    var err = '';
+    var busy = false;
+    var escPop = null;
+    document.body.appendChild(wrap);
 
-  function installFrom(url) {
-    O.S.busy = true; O.setErr('');
-    post('/api/online/install', { url: url }).then(function (r) {
-      O.S.busy = false;
-      if (!r || r.ok === false) { O.setErr((r && r.error) || '导入失败'); return; }
-      if (r.repo) { O.S.repo = r; renderRepo(); return; }
-      refresh().then(function () { pickSource(r.item.key); });
-    }).catch(function (e) { O.S.busy = false; O.setErr(e.message); });
-  }
+    function close() {
+      if (escPop) { escPop(); escPop = null; }
+      if (wrap.parentNode) wrap.parentNode.removeChild(wrap);
+    }
+    escPop = window.MHESC ? window.MHESC.push(close, { modal: true }) : null;
 
-  function renderRepo() {
-    var b = O.bodyEl();
-    var items = (O.S.repo && O.S.repo.items) || [];
-    b.innerHTML = '<div class="onrepobox"><b>仓库里有 ' + items.length + ' 个源</b>'
-      + '<p class="on-tip">点哪个装哪个。不装的不会下载。</p>'
-      + '<div class="onrepolist">' + items.map(function (it) {
-        return '<button type="button" class="onrepo" data-u="' + O.esc0(it.url) + '">'
-          + '<b>' + O.esc0(it.name) + '</b>'
-          + '<span>' + O.esc0(it.key) + (it.version ? ' · ' + O.esc0(it.version) : '') + '</span>'
-          + (it.description ? '<em>' + O.esc0(it.description) + '</em>' : '')
-          + '</button>';
-      }).join('') + '</div>'
-      + '<button class="ghost small" type="button" id="onBack">返回</button></div>';
-    document.getElementById('onBack').onclick = O.renderHome;
-    b.querySelectorAll('.onrepo').forEach(function (el) {
-      el.onclick = function () {
-        el.disabled = true;
-        el.classList.add('on');
-        installFrom(el.getAttribute('data-u'));
+    function paint() {
+      var items = (repo && repo.items) || [];
+      var inRepo = items.length > 0;
+      wrap.innerHTML = '<div class="modalbox" style="width:min(560px,92vw)">'
+        + '<div class="mhead"><b>' + (inRepo ? '仓库里有 ' + items.length + ' 个源' : '添加源') + '</b>'
+        + '<button class="ghost small" type="button" data-v="no">' + (inRepo ? '关闭' : '取消') + '</button></div>'
+        + '<div class="mbody">'
+        + (inRepo
+          ? '<p class="on-tip">点哪个装哪个。不装的不会下载。</p>'
+            + '<div class="onrepolist">' + items.map(function (it) {
+              return '<button type="button" class="onrepo" data-u="' + O.esc0(it.url) + '">'
+                + '<b>' + O.esc0(it.name) + '</b>'
+                + '<span>' + O.esc0(it.key) + (it.version ? ' · ' + O.esc0(it.version) : '') + '</span>'
+                + (it.description ? '<em>' + O.esc0(it.description) + '</em>' : '')
+                + '</button>';
+            }).join('') + '</div>'
+            + '<p class="on-tip onadd-err" id="onAddErr"' + (err ? '' : ' hidden') + '>' + O.esc0(err) + '</p>'
+            + '<div class="onaddacts onaddfoot">'
+            + '<button class="ghost small" type="button" data-v="back">返回</button>'
+            + '</div>'
+          : '<p class="on-tip">粘源仓库的 <code>index.json</code> 地址，会列出里面所有源让你挑；'
+            + '粘单个 <code>.js</code> 地址就直接装一个。</p>'
+            + '<input id="onUrl" class="onadd-url" type="text" inputmode="url" placeholder="https://…/index.json"'
+            + ' autocomplete="off" spellcheck="false">'
+            + '<p class="on-tip onadd-err" id="onAddErr"' + (err ? '' : ' hidden') + '>' + O.esc0(err) + '</p>'
+            + '<div class="onaddacts onaddfoot">'
+            + '<button class="primary small" type="button" id="onDo"' + (busy ? ' disabled' : '') + '>'
+            + (busy ? '导入中…' : '导入') + '</button>'
+            + '<button class="ghost small" type="button" data-v="no">取消</button>'
+            + '</div>')
+        + '</div></div>';
+      var no = wrap.querySelector('[data-v="no"]');
+      if (no) no.onclick = close;
+      var back = wrap.querySelector('[data-v="back"]');
+      if (back) back.onclick = function () { repo = null; err = ''; paint(); };
+      var doBtn = wrap.querySelector('#onDo');
+      if (doBtn) doBtn.onclick = function () {
+        var inp = wrap.querySelector('#onUrl');
+        var u = ((inp && inp.value) || '').trim();
+        if (!u) { err = '先粘一个地址'; paint(); return; }
+        install(u);
       };
-    });
+      var inp = wrap.querySelector('#onUrl');
+      if (inp) {
+        inp.onkeydown = function (e) {
+          if (e.key !== 'Enter' || e.isComposing) return;
+          e.preventDefault();
+          var u = inp.value.trim();
+          if (!u) { err = '先粘一个地址'; paint(); return; }
+          install(u);
+        };
+        setTimeout(function () { if (wrap.parentNode) inp.focus(); }, 30);
+      }
+      wrap.querySelectorAll('.onrepo').forEach(function (el) {
+        el.onclick = function () {
+          if (busy) return;
+          el.classList.add('on');
+          install(el.getAttribute('data-u'));
+        };
+      });
+    }
+
+    function install(url) {
+      if (busy) return;
+      busy = true; err = '';
+      var doBtn = wrap.querySelector('#onDo');
+      if (doBtn) { doBtn.disabled = true; doBtn.textContent = '导入中…'; }
+      post('/api/online/install', { url: url }).then(function (r) {
+        busy = false;
+        if (!wrap.parentNode) return;
+        if (!r || r.ok === false) {
+          err = (r && r.error) || '导入失败';
+          paint();
+          return;
+        }
+        if (r.repo) { repo = r; paint(); return; }
+        close();
+        refresh().then(function () { pickSource(r.item.key); });
+      }).catch(function (e) {
+        busy = false;
+        if (!wrap.parentNode) return;
+        err = '导入失败：' + ((e && e.message) || e);
+        paint();
+      });
+    }
+
+    paint();
+    wrap.onclick = function (ev) { if (ev.target === wrap) close(); };
   }
 
   // ---------------- 状态转移 ----------------
@@ -446,5 +502,5 @@ window.MHONLINE_DETAIL = function (O) {
     O.renderHome();
   }, true);
 
-  return { enter: enter, imageCfg: imageCfg, installFrom: installFrom, leave: leave, loadInst: loadInst, paintDetailCover: paintDetailCover, pickSource: pickSource, readChapter: readChapter, refresh: refresh, renderDetail: renderDetail, renderRepo: renderRepo, showAdd: showAdd };
+  return { enter: enter, imageCfg: imageCfg, leave: leave, loadInst: loadInst, paintDetailCover: paintDetailCover, pickSource: pickSource, readChapter: readChapter, refresh: refresh, renderDetail: renderDetail, showAdd: showAdd };
 };

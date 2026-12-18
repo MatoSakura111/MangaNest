@@ -394,11 +394,9 @@ body.dark .onerr{color:var(--danger);background:var(--danger-soft);border-color:
 .onchip.on{background:var(--nav-active-bg);border-color:var(--nav-active-edge);color:var(--ink);box-shadow:var(--nav-active-shadow)}
 .onchip:hover{border-color:var(--line-strong);color:var(--text)}
 
-.onaddbox,.onrepobox{padding:16px;border:1px solid var(--line);border-radius:var(--radius);
-  display:flex;flex-direction:column;gap:10px;background:var(--btn)}
-.onaddbox b,.onrepobox b{font-size:13.5px}
-.onaddbox p,.onrepobox p{color:var(--sub);font-size:12.5px;line-height:1.7}
-.onaddbox input{max-width:560px}
+.onadd-url{width:100%}
+.onadd-err{color:var(--danger);margin:0}
+.onaddfoot{margin-top:12px}
 .onaddacts{display:flex;gap:var(--sp-2);align-items:center;flex-wrap:wrap}
 .onrepolist{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:var(--sp-2);
   max-height:52vh;overflow:auto}

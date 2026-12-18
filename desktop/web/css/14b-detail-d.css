@@ -85,11 +85,17 @@ body:not(.has-bg) .modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-cardoff
 }
 .modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-cardoff):not(.pd-full) .pd-peek-handle::before{
   content:'';width:3px;height:44px;border-radius:99px;pointer-events:none;
-  background:rgba(255,255,255,.38);
+  background:rgba(15,23,42,.38);
   transition:background .18s ease,height .18s ease;
 }
 .modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-cardoff):not(.pd-full) .pd-peek-handle:hover::before{
-  height:58px;background:rgba(255,255,255,.88);
+  height:58px;background:rgba(15,23,42,.82);
+}
+body.dark .modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-cardoff):not(.pd-full) .pd-peek-handle::before{
+  background:rgba(255,255,255,.38);
+}
+body.dark .modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-cardoff):not(.pd-full) .pd-peek-handle:hover::before{
+  background:rgba(255,255,255,.88);
 }
 .modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-cardoff):not(.pd-full) .modalbox.pd-dragging{
   transition:none;user-select:none;-webkit-user-select:none;

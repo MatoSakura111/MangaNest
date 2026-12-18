@@ -1,0 +1,448 @@
+/* 动画详情页与标签聚合页 —— Apple TV+ / Infuse 风格视觉与双栏/停靠布局。 */
+.modal.anidetail.dl-c .modalbox{
+  width:min(1080px,94vw);
+  height:86vh;max-height:86vh;
+  transition:width .26s cubic-bezier(.2,.7,.3,1);
+}
+.modal.anidetail.dl-c .mhead{
+  border-bottom:0;
+  box-shadow:none;
+}
+.modal.anidetail.dl-c .mhead [data-a="close"]{
+  margin-left:auto;
+}
+.modal.anidetail.dl-c .mbody{
+  flex:1 1 auto;min-height:0;
+  display:grid;grid-template-columns:256px minmax(0,1fr);grid-template-rows:minmax(0,1fr);
+  gap:32px;overflow:hidden;padding:16px 24px;
+}
+.modal.anidetail.dl-c .dlleft{
+  min-width:0;min-height:0;overflow-y:auto;overflow-x:hidden;
+  overscroll-behavior:contain;padding-right:6px;
+  scrollbar-gutter:stable;
+}
+.modal.anidetail.dl-c .dlleft .andet{display:block}
+.modal.anidetail.dl-c .dlleft .andetcov{
+  position:relative;width:100%;aspect-ratio:3/4;
+  border-radius:var(--radius);border:0;
+  box-shadow:var(--poster-shadow);
+  overflow:hidden;
+}
+.modal.anidetail.dl-c .dlleft .andetcov::before{
+  content:'';position:absolute;inset:0;z-index:2;
+  border-radius:inherit;pointer-events:none;
+  box-shadow:var(--poster-rim);
+}
+.modal.anidetail.dl-c .dlleft .infolist{
+  margin-top:16px;padding-top:14px;
+  border-top:1px solid var(--hair);
+}
+.modal.anidetail.dl-c .dlright{min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+
+.modal.anidetail.dl-c .dlrightnav{
+  flex:none;display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;
+  padding:12px 0 8px;
+  border-top:1px solid var(--hair);
+}
+.modal.anidetail.dl-c .dlrnav-l{
+  flex:1 1 auto;min-width:0;
+  display:flex;align-items:center;flex-wrap:wrap;gap:8px 10px;
+}
+.modal.anidetail.dl-c .dlrnav-count{
+  flex:none;font-size:13.5px;font-weight:600;letter-spacing:-.01em;
+  color:var(--ink);white-space:nowrap;font-variant-numeric:tabular-nums;
+}
+.modal.anidetail.dl-c .dlrnav-l .anilack{
+  flex:none;font-size:11.5px;font-weight:600;
+  padding:2px 9px;border-radius:var(--radius-xs);
+  background:var(--danger-soft);color:var(--danger);
+}
+
+.modal.anidetail.dl-c .dlrnav-l .ghost.small,
+.modal.anidetail.dl-c .dlrnav-l .danger.small{
+  height:26px;line-height:24px;padding:0 12px;font-size:11.5px;
+  border-radius:var(--radius-xs);box-shadow:none;
+}
+.modal.anidetail.dl-c .dlrnav-l .ghost.small{
+  border-color:transparent;background:var(--pill-bg);color:var(--ink);
+}
+.modal.anidetail.dl-c .dlrnav-l .ghost.small:hover:not(:disabled){
+  background:var(--pill-hover);border-color:transparent;color:var(--ink);
+}
+
+.modal.anidetail.dl-c .dlrnav-l [data-a="del"]{margin-left:0}
+.modal.anidetail.dl-c .dlrnav-l [hidden]{display:none}
+.modal.anidetail.dl-c .dlrnav-r{
+  margin-left:auto;display:flex;align-items:center;gap:6px;flex:none;
+}
+.modal.anidetail.dl-c .dlrnav-r [hidden]{display:none}
+
+.modal.anidetail.dl-c .cardmain .andetseg{
+  --seg-r:min(var(--radius-sm),17px);
+  flex:none;display:flex;align-items:center;gap:2px;margin-left:auto;
+}
+/* 本地已有本身带 margin-left:auto；两者相邻时取消分段滑块的 auto，防止把本地已有顶到正中间 */
+.modal.anidetail.dl-c .cardmain .oskeep:not([hidden]) + .andetseg{margin-left:0}
+.modal.anidetail.dl-c .cardmain .andetseg button{
+  height:28px;line-height:28px;padding:0 14px;font-size:12.5px;
+}
+
+.modal.anidetail.dl-c.osing .dlrnav-l [data-a="fill"],
+.modal.anidetail.dl-c.osing .dlrnav-l .anilack,
+.modal.anidetail.dl-c.osing .dlrnav-l [data-a="del"],
+.modal.anidetail.dl-c.osing .dlrnav-r{display:none}
+
+.modal.anidetail.dl-c .cardside{min-width:0}
+
+.modal.anidetail.dl-c .cardosrc:empty{display:none}
+.modal.anidetail.dl-c .cardosrc{margin-top:10px}
+.modal.anidetail.dl-c .cardosrc .ossrc{
+  display:inline-block;font-style:normal;font-size:11px;line-height:22px;padding:0 10px;
+  border-radius:var(--radius-xs);background:var(--pill-bg);color:var(--ink-2);
+  font-weight:600;white-space:nowrap;
+}
+
+/* 放送状态徽章：跟源徽标同一套 pill 体系，圆角走 --radius-xs。
+   连载中用强调色，完结 / 未开播中性；「缺 X 集」可点，等于「补齐缺集」。 */
+.modal.anidetail.dl-c .andair,
+.anosrcp.osslim .andair{margin-top:10px;display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.modal.anidetail.dl-c .andair[hidden],
+.anosrcp.osslim .andair[hidden]{display:none}
+.modal.anidetail.dl-c .andair-main,
+.modal.anidetail.dl-c .andair-sub,
+.anosrcp.osslim .andair-main,
+.anosrcp.osslim .andair-sub{
+  display:inline-block;font-style:normal;font-size:11px;line-height:22px;padding:0 10px;
+  border-radius:var(--radius-xs);background:var(--pill-bg);color:var(--ink-2);
+  font-weight:600;white-space:nowrap;
+}
+.modal.anidetail.dl-c .andair.accent .andair-main,
+.anosrcp.osslim .andair.accent .andair-main{background:var(--accent-soft);color:var(--accent)}
+.modal.anidetail.dl-c .andair-sub.lack{cursor:pointer;color:var(--accent)}
+.modal.anidetail.dl-c .andair-sub.lack:hover{background:var(--accent-soft)}
+.modal.anidetail.dl-c .andair-sub.lack:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+.modal.anidetail.dl-c.osing .dlleft .infolist{display:none}
+.modal.anidetail.dl-c .cardosfacts{
+  margin-top:16px;padding-top:14px;border-top:1px solid var(--hair);
+}
+.modal.anidetail.dl-c .cardosfacts:empty{display:none}
+
+.modal.anidetail.dl-c .cardosfacts .osfacts{
+  display:flex;flex-direction:column;flex-wrap:nowrap;align-items:stretch;
+  gap:8px;margin-top:0;
+}
+.modal.anidetail.dl-c .cardosfacts .osfacts>div{
+  display:flex;align-items:baseline;gap:12px;min-width:0;
+}
+.modal.anidetail.dl-c .cardosfacts .osfacts dt{
+  flex:none;width:44px;color:var(--ink-2);opacity:.95;font-size:12px;font-weight:500;
+}
+.modal.anidetail.dl-c .cardosfacts .osfacts dd{
+  margin:0;min-width:0;color:var(--ink);font-size:12px;font-weight:500;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+
+.modal.anidetail.dl-c .cardostags{
+  margin-top:14px;padding-top:14px;border-top:1px solid var(--hair);
+  display:flex;flex-direction:column;gap:8px;min-width:0;
+}
+.modal.anidetail.dl-c .cardostags[hidden]{display:none}
+.modal.anidetail.dl-c .cardostags-h,
+.anosrcp .ostags .cardostags-h{
+  font-size:11px;color:var(--ink-2);opacity:.95;font-weight:600;letter-spacing:.06em;
+}
+.modal.anidetail.dl-c .cardostags-list,
+.anosrcp .ostags .cardostags-list{display:flex;flex-wrap:wrap;gap:6px}
+.modal.anidetail.dl-c .ostag{
+  height:auto;font-family:inherit;font-size:11.5px;font-weight:500;line-height:1.45;
+  padding:4px 10px;border:0;border-radius:var(--radius-xs);
+  background:var(--pill-bg);color:var(--ink-2);box-shadow:none;
+  cursor:pointer;white-space:nowrap;
+  transition:background var(--t-fast) ease,color var(--t-fast) ease;
+}
+.modal.anidetail.dl-c .ostag:hover{
+  background:var(--pill-hover);border-color:transparent;color:var(--ink);box-shadow:none;
+}
+.modal.anidetail.dl-c .cardostags-more{
+  align-self:flex-start;height:24px;font-size:11.5px;font-weight:500;
+  padding:0 8px;border:0;border-radius:var(--radius-xs);
+  background:transparent;color:var(--ink-2);box-shadow:none;
+}
+.modal.anidetail.dl-c .cardostags-more:hover:not(:disabled){
+  background:var(--pill-bg);border-color:transparent;color:var(--ink);box-shadow:none;
+}
+.modal.anidetail.dl-c .cardostags-more[hidden]{display:none}
+
+.modal.anidetail.dl-c .cardmain{
+  flex:none;min-width:0;padding:0 0 14px;
+  border-bottom:0;box-shadow:none;
+}
+.modal.anidetail.dl-c .cardmain .osnamerow{
+  display:flex;align-items:center;gap:14px;min-width:0;
+}
+.modal.anidetail.dl-c .cardmain .osname{
+  flex:0 1 auto;min-width:0;
+  font-size:24px;font-weight:700;letter-spacing:-.025em;line-height:1.26;
+  color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  text-wrap:balance;
+}
+.modal.anidetail.dl-c .cardosname{display:flex;align-items:center;gap:14px;min-width:0;flex:1 1 auto}
+.modal.anidetail.dl-c .cardosname:empty{display:none}
+.modal.anidetail.dl-c .osnamerow [data-card-keep][hidden]{display:none}
+
+.modal.anidetail.dl-c.osing [data-card-name]{display:none}
+
+.modal.anidetail.dl-c .carddesc{margin:10px 0 2px;min-width:0}
+.modal.anidetail.dl-c .carddesc:empty,
+.modal.anidetail.dl-c .carddesc:has(.osdesc[hidden]){display:none}
+.modal.anidetail.dl-c .carddesc .osdesc{
+  font-size:13px;line-height:1.72;color:var(--ink-2);text-wrap:pretty;
+  display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;
+}
+.modal.anidetail.dl-c .carddesc .osdesc.open,
+.modal.anidetail.dl-c .carddesc .osdesc.measuring{
+  display:block;-webkit-line-clamp:unset;overflow:visible;
+}
+.modal.anidetail.dl-c.pd-split .carddesc .osdesc.open{
+  max-height:8.5em;overflow:auto;
+}
+
+.modal.anidetail.dl-c .dlrnav-season{display:flex;align-items:center;flex:none}
+.modal.anidetail.dl-c .dlrnav-season:empty{display:none}
+
+.modal.anidetail.dl-c .dlrnav-season .csel{
+  display:inline-grid;width:auto;min-width:104px;max-width:200px;
+}
+.modal.anidetail.dl-c .dlrnav-season .csel>select.csel-native{
+  position:absolute;left:0;top:0;width:100%;height:100%;margin:0;
+  height:28px;font-size:12.5px;
+}
+.modal.anidetail.dl-c .dlrnav-season .csel>.csel-face{
+  min-height:28px;height:28px;padding:0 10px 0 12px;gap:7px;
+  border:1px solid var(--glass-sheet-edge);border-radius:var(--radius-sm);
+  background:var(--pill-bg);
+  font-size:12px;color:var(--ink-2);
+}
+.modal.anidetail.dl-c .dlrnav-season .csel>.csel-face:hover{
+  background:var(--pill-hover);border-color:var(--glass-sheet-edge);
+}
+.modal.anidetail.dl-c .dlrnav-season .csel>.csel-face .lab{
+  flex:1 1 auto;max-width:100%;font-weight:600;color:var(--ink);
+}
+.modal.anidetail.dl-c .dlrnav-season .csel>.csel-face .cv{width:9px;height:5.5px}
+.modal.anidetail.dl-c .dlrnav-season .csel.open>.csel-face{
+  border-color:color-mix(in srgb,var(--accent) 48%,var(--line-strong));box-shadow:0 0 0 2px var(--accent-soft);
+}
+.modal.anidetail.dl-c .dlrightbody{
+  flex:1 1 auto;min-height:0;overflow:auto;padding-right:4px;
+  scroll-padding-block:24px;
+}
+
+.modal.anidetail.dl-c .anosrchost{margin-top:0}
+.modal.anidetail .anosrchost .osepssec{margin-top:0}
+
+.modal.anidetail .anosrchost,
+.modal.anidetail .anosrchost .anosrcp,
+.modal.anidetail .anosrchost .osepssec,
+.modal.anidetail .anosrchost .oslist,
+.modal.anidetail .dlrightbody > .eplist{
+  margin-left:0;margin-right:0;padding-left:0;padding-right:0;
+}
+
+.modal.anidetail.dl-c .dlrightbody,
+.modal.anidetail.dl-c .anosrchost{scrollbar-gutter:stable}
+.modal.anidetail.dl-c .anosrchost .oshead{min-height:0}
+/* 详情页内嵌的在线看（.oscompact）：外层 .dlrightbody 是唯一滚动容器，
+   内层 .oslist 必须取消 overflow-y:auto 与 overscroll-behavior:contain，
+   否则会吞掉滚轮事件导致指针落在剧集行上时右栏划不动。 */
+.modal.anidetail.dl-c .anosrcp.oscompact .oslist{
+  overflow:visible;
+  overscroll-behavior:auto;
+  mask:none;
+  animation:none;
+}
+
+.modal.anidetail.dl-c .mfoot{
+  border-top:0;
+  box-shadow:inset 0 1px 0 var(--hair);
+}
+.modal.anidetail.dl-c .andfootlinks button{
+  height:30px;padding:0 12px;border:0;border-radius:var(--radius-xs);
+  background:var(--pill-bg);color:var(--ink-2);
+  font-size:12px;font-weight:500;box-shadow:none;
+}
+.modal.anidetail.dl-c .andfootlinks button:hover:not(:disabled){
+  background:var(--pill-hover);border-color:transparent;color:var(--ink);box-shadow:none;
+}
+.modal.anidetail.dl-c .andfootacts [data-a="dir"],
+.modal.anidetail.dl-c .andfootacts .andfinbtn{
+  height:34px;padding:0 13px;border-radius:var(--radius-sm);
+  border:1px solid var(--glass-sheet-edge);
+  background:var(--pill-bg);color:var(--ink);font-weight:500;box-shadow:none;
+  display:inline-flex;align-items:center;gap:6px;
+}
+.modal.anidetail.dl-c .andfootacts [data-a="dir"]:hover:not(:disabled),
+.modal.anidetail.dl-c .andfootacts .andfinbtn:hover:not(:disabled){
+  background:var(--pill-hover);border-color:var(--line-strong);color:var(--ink);box-shadow:none;
+}
+.modal.anidetail.dl-c .andfootacts .andfinbtn svg{
+  width:14px;height:14px;flex:none;opacity:.72;transition:opacity var(--t-fast) ease,transform var(--t-fast) ease;
+}
+.modal.anidetail.dl-c .andfootacts .andfinbtn.on{
+  background:var(--nav-active-bg);
+  border-color:var(--nav-active-edge);
+  color:var(--ink);font-weight:600;box-shadow:var(--nav-active-shadow);
+}
+.modal.anidetail.dl-c .andfootacts .andfinbtn.on svg{opacity:1}
+.modal.anidetail.dl-c .andfootacts .andfinbtn.on:hover:not(:disabled){
+  background:color-mix(in srgb,var(--accent) 20%,transparent);
+  border-color:color-mix(in srgb,var(--accent) 46%,transparent);
+  color:var(--accent);
+}
+.modal.anidetail.dl-c .andfootacts [data-a="play"]{
+  height:36px;padding:0 20px;border-radius:var(--radius-sm);
+  font-size:13px;font-weight:600;letter-spacing:.01em;
+}
+
+@media (max-width:1080px){
+  .modal.anidetail.dl-c .modalbox{width:94vw}
+  .modal.anidetail.dl-c .mbody{grid-template-columns:224px minmax(0,1fr);gap:24px}
+  .modal.anidetail.dl-c .dlleft .andetcov{width:100%}
+}
+@media (max-height:840px){
+  .modal.anidetail.dl-c .dlleft .andetcov{width:min(244px,100%);margin-left:auto;margin-right:auto}
+}
+
+@media (max-height:760px){
+  .modal.anidetail.dl-c .dlleft .andetcov{width:min(200px,100%)}
+  .modal.anidetail.dl-c .dlleft .infolist{font-size:12px;gap:5px 12px}
+}
+@media (max-height:680px){
+  .modal.anidetail.dl-c .dlleft .andetcov{width:min(170px,100%)}
+}
+
+.modal.anidetail.dl-c .dlleft .infolist{
+  grid-template-columns:56px minmax(0,1fr);gap:7px 12px;font-size:12px;
+}
+.modal.anidetail.dl-c .dlleft .infolist dt{
+  font-size:12px;line-height:1.55;color:var(--ink-2);opacity:.95;font-weight:500;white-space:nowrap;
+}
+.modal.anidetail.dl-c .dlleft .infolist dd{
+  font-size:12px;line-height:1.55;color:var(--ink);font-weight:500;
+}
+
+.modal.anidetail.dl-c:not(.pd-split):not(.pd-full){
+  padding:0;background:transparent;overscroll-behavior:contain;
+  backdrop-filter:none;-webkit-backdrop-filter:none;
+  align-items:stretch;justify-content:stretch;
+}
+
+body.shelled .modal.anidetail.dl-c:not(.pd-split):not(.pd-full){top:var(--shell-h,40px)}
+.modal.anidetail.dl-c:not(.pd-split):not(.pd-full) > .modalbox{
+  position:relative;
+  width:100%;height:100%;max-height:none;min-height:0;
+  border:0;border-radius:0;box-shadow:none;background:transparent;
+}
+.modal.anidetail.dl-c:not(.pd-split) > .modalbox > .mhead{
+  padding:10px 32px 6px;width:100%;max-width:1280px;
+  margin-left:auto;margin-right:auto;border-bottom:0;
+}
+.modal.anidetail.dl-c:not(.pd-split) > .modalbox > .mbody{
+  width:100%;max-width:1280px;margin-left:auto;margin-right:auto;
+  padding:12px 32px 18px;grid-template-columns:252px minmax(0,1fr);gap:36px;
+}
+/* 独立打开详情页（无返回键）：回收顶部整条空白 .mhead，将关闭键与右栏标题行对齐收口 */
+.modal.anidetail.dl-c:not(.pd-split):not(:has([data-a="detback"])) > .modalbox > .mhead{
+  position:absolute;top:20px;left:0;right:0;
+  padding:0 32px;pointer-events:none;z-index:5;
+}
+.modal.anidetail.dl-c:not(.pd-split):not(:has([data-a="detback"])) > .modalbox > .mhead [data-a="close"]{
+  pointer-events:auto;
+}
+.modal.anidetail.dl-c:not(.pd-split):not(:has([data-a="detback"])) > .modalbox > .mbody{
+  padding-top:20px;
+}
+.modal.anidetail.dl-c:not(.pd-split):not(:has([data-a="detback"])) .cardmain .osnamerow{
+  padding-right:44px;
+}
+.modal.anidetail.dl-c:not(.pd-split) > .modalbox > .mfoot{
+  width:100%;max-width:1280px;margin-left:auto;margin-right:auto;
+  padding:12px 32px 18px;
+}
+
+.modal.anidetail.dl-c.pd-split .modalbox{
+  width:clamp(380px,36vw,560px);
+}
+.modal.anidetail.dl-c.pd-split .mhead{
+  padding:10px 16px;
+  box-shadow:inset 0 -1px 0 var(--hair);
+}
+.pd-hero-title,.pd-facts-tog{display:none}
+.modal.anidetail.dl-c.pd-split:not(:has([data-a="detback"])) > .modalbox > .mhead{
+  height:0;min-height:0;padding:0;border-bottom:0;box-shadow:none;overflow:visible;
+}
+.modal.anidetail.dl-c.pd-split:not(:has([data-a="detback"])) > .modalbox > .mhead [data-a="close"]{
+  position:absolute;top:12px;right:28px;z-index:5;
+}
+.modal.anidetail.dl-c.pd-split .mbody{
+  display:flex;flex-direction:column;gap:10px;
+  overflow:auto;padding:14px 10px 16px 16px;scrollbar-gutter:stable;
+}
+.modal.anidetail.dl-c.pd-split .dlleft{
+  order:1;flex:none;display:block;overflow:visible;padding:0 0 10px;
+  border-bottom:1px solid var(--hair);
+}
+.modal.anidetail.dl-c.pd-split .dlright{
+  order:2;flex:none;height:auto;overflow:visible;margin-top:0;
+}
+.modal.anidetail.dl-c.pd-split .dlleft .andet{
+  display:flex;gap:12px;align-items:flex-start;
+}
+
+.modal.anidetail.dl-c.pd-split .cardside{
+  flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:6px;
+}
+.modal.anidetail.dl-c.pd-split .pd-hero-title{
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
+  padding-right:36px;
+  font-size:16px;font-weight:700;line-height:1.32;letter-spacing:-.015em;
+  color:var(--ink);overflow-wrap:anywhere;
+}
+.modal.anidetail.dl-c.pd-split .pd-facts-tog{
+  display:inline-flex;align-items:center;gap:5px;align-self:flex-start;max-width:100%;
+  padding:2px 0;border:0;background:transparent;color:var(--ink-2);
+  font-size:11.5px;line-height:1.4;cursor:pointer;text-align:left;
+  transition:color var(--t-fast);
+}
+.modal.anidetail.dl-c.pd-split .pd-facts-tog:hover{color:var(--ink)}
+.modal.anidetail.dl-c.pd-split .pd-facts-tog>span{
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;
+}
+.modal.anidetail.dl-c.pd-split .pd-facts-tog>i{
+  font-style:normal;font-size:10px;opacity:.7;flex:none;
+}
+.modal.anidetail.dl-c.pd-split .dlleft:not(.pd-facts-open) .infolist,
+.modal.anidetail.dl-c.pd-split .dlleft:not(.pd-facts-open) .cardosfacts{
+  display:none;
+}
+.modal.anidetail.dl-c.pd-split .cardostags{
+  margin-top:2px;padding-top:0;border-top:0;
+}
+.modal.anidetail.dl-c.pd-split .cardostags-h{display:none}
+.modal.anidetail.dl-c.pd-split .cardostags-list{
+  gap:5px;max-height:54px;overflow:hidden;
+}
+.modal.anidetail.dl-c.pd-split .cardostags.is-open .cardostags-list,
+.modal.anidetail.dl-c.pd-split .dlleft.pd-facts-open .cardostags-list{
+  max-height:none;
+}
+.modal.anidetail.dl-c.pd-split .cardosrc,
+.modal.anidetail.dl-c.pd-split .cardosfacts,
+.modal.anidetail.dl-c.pd-split .andair{
+  margin-top:0;padding-top:0;border-top:0;
+}
+
+.modal.anidetail.dl-c.pd-split .dlleft .andetcov{
+  width:96px;flex:none;margin:0;border-radius:var(--radius-sm);
+}

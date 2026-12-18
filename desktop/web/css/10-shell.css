@@ -1,0 +1,120 @@
+#shell{
+  position:fixed;top:0;left:0;width:100vw;max-width:100vw;box-sizing:border-box;
+  height:40px;z-index:10060;
+  display:flex;align-items:center;gap:9px;
+  padding:0 0 0 14px;
+  background:var(--chrome-bg);
+  transition:background-color 160ms ease;
+  border-bottom:1px solid transparent;
+  box-shadow:inset 0 -1px 0 var(--hair);
+  -webkit-backdrop-filter:blur(var(--glass-blur,0px));
+  backdrop-filter:blur(var(--glass-blur,0px));
+  color:var(--ink);font-size:12.5px;
+  user-select:none;-webkit-user-select:none;
+  cursor:default;
+}
+#shell[hidden]{display:none}
+
+#shTopEdge{
+  position:absolute;top:0;left:0;right:138px;height:6px;z-index:2;
+}
+
+/* 默认光标保持低权重；拉伸期间由根节点状态统一接管。 */
+:where(#shEdgeL,#shEdgeR){cursor:ew-resize}
+:where(#shEdgeB){cursor:ns-resize}
+html.mh-cur-x *{cursor:ew-resize}
+html.mh-cur-y *{cursor:ns-resize}
+html.mh-cur-nwse *{cursor:nwse-resize}
+html.mh-cur-nesw *{cursor:nesw-resize}
+body.dark #shell{background:var(--chrome-bg);box-shadow:inset 0 -1px 0 var(--hair)}
+body:not(.has-bg) #shell{-webkit-backdrop-filter:none;backdrop-filter:none}
+body.has-page #shell{background:transparent}
+
+body.has-bg #shell{border-bottom-color:transparent;box-shadow:inset 0 1px 0 rgba(255,255,255,.05),inset 0 -1px 0 rgba(255,255,255,.10)}
+body.has-bg:not(.dark) #shell{border-bottom-color:transparent;box-shadow:inset 0 1px 0 rgba(255,255,255,.05),inset 0 -1px 0 rgba(15,17,21,.07)}
+
+body.shell-full #shell{transform:translateY(-100%);opacity:0;pointer-events:none;transition:transform var(--t-mid) ease,opacity var(--t-mid) ease}
+
+.sh-ico{width:18px;height:18px;border-radius:5px;flex:0 0 auto;display:block}
+.sh-name{font-weight:700;font-size:13px;letter-spacing:-.01em;color:var(--ink);flex:0 0 auto}
+.sh-sep{width:1px;height:12px;background:var(--line-strong);margin:0 2px;flex:0 0 auto}
+.sh-page{color:var(--ink-2);font-size:12.5px;font-weight:500;letter-spacing:.01em;flex:0 0 auto}
+.sh-ver{color:var(--ink-2);opacity:.95;font-size:10.5px;letter-spacing:.02em;
+  font-variant-numeric:tabular-nums;flex:0 0 auto}
+
+.sh-store{
+  display:none;
+  flex:0 0 auto;align-items:center;gap:6px;
+  height:24px;padding:0 10px;max-width:min(360px,42vw);
+  border:1px solid var(--line);border-radius:999px;background:var(--surface-1);
+  color:var(--ink);font:inherit;font-size:11.5px;font-weight:600;
+  cursor:pointer;overflow:hidden;white-space:nowrap;
+  transition:border-color var(--t-fast) ease,background var(--t-fast) ease,box-shadow var(--t-fast) ease;
+}
+body[data-tab="lib"] .sh-store{display:inline-flex}
+body[data-tab="lib"] .sh-store[hidden]{display:none}
+.sh-store:hover{border-color:var(--line-strong);background:var(--hover)}
+.sh-store .rs-dot{width:6px;height:6px;border-radius:50%;background:var(--accent);
+  flex:0 0 auto}
+.sh-store b{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.sh-store em{
+  min-width:0;font-style:normal;font-weight:400;color:var(--sub);
+  overflow:hidden;text-overflow:ellipsis;
+}
+
+.sh-sp{flex:1 1 auto;min-width:8px}
+
+.sh-acts{display:flex;align-items:stretch;align-self:stretch;flex:0 0 auto}
+.sh-btn{
+  
+  width:46px;height:100%;padding:0;border:0;border-radius:0;
+  background:transparent;color:var(--text);box-shadow:none;
+  display:grid;place-items:center;cursor:default;
+  transition:background var(--t-fast) ease,color var(--t-fast) ease;
+}
+.sh-btn svg{width:10px;height:10px;fill:none;stroke:currentColor;
+  stroke-width:1.1;stroke-linecap:round;stroke-linejoin:round;display:block}
+.sh-btn:hover{background:var(--hover)}
+.sh-btn:active{background:rgba(15,17,21,.10)}
+body.dark .sh-btn:active{background:rgba(255,255,255,.14)}
+.sh-btn.close:hover{background:#c42b1c;color:#fff}
+.sh-btn.close:active{background:#a52316;color:#fff}
+
+.sh-btn .i-max,.sh-btn .i-restore{grid-area:1/1;transition:opacity var(--t-fast) ease}
+.sh-btn .i-restore{opacity:0}
+.sh-btn.maxed .i-max{opacity:0}
+.sh-btn.maxed .i-restore{opacity:1}
+
+body.shelled .wrap{
+  height:calc(100vh - var(--shell-h,40px));
+  margin-top:var(--shell-h,40px);
+}
+
+body.shelled .stage{height:calc(100vh - var(--shell-h,40px))}
+body.shelled .rail{height:auto}
+
+body.shelled #bootVeil{padding-top:var(--shell-h,40px)}
+
+body.shelled .railbrand{display:none}
+
+#shellHint{max-width:52ch}
+body.shell-degraded #shell{border-bottom-color:rgba(230,150,40,.55)}
+
+body.shelled .qdrawer{
+  top:calc(var(--shell-h,40px) + 10px);
+}
+
+body.shelled .qdrawer .qdrawer-in{height:100%}
+
+body.shelled .qdrawer-in{margin-top:0}
+
+body.shelled #bootVeil{top:0}
+body.booting #shell,
+body.boot-out #shell{z-index:10150}
+
+body.shelled #readerLayer{z-index:10070}
+body.shelled #readerBoot{z-index:10080}
+
+body.shelled .spdrawer{top:calc(var(--shell-h,40px) + 10px)}
+
+body.shelled[data-tab="lib"] #libContent{padding-bottom:24px}

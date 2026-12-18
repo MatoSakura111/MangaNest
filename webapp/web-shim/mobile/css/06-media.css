@@ -1,0 +1,325 @@
+/* ============================================================================
+   11. Built-In Manga Reader (`#readerLayer`)
+   ============================================================================ */
+body.mh-web.mh-mobile #readerLayer .rwrap-top {
+  height: calc(56px + var(--m-safe-t));
+}
+
+body.mh-web.mh-mobile #readerLayer .rwrap-bottom {
+  height: calc(66px + var(--m-safe-b));
+}
+
+body.mh-web.mh-mobile #readerLayer #readerTop {
+  height: calc(56px + var(--m-safe-t));
+  padding: var(--m-safe-t) var(--m-pad-x) 0;
+}
+
+body.mh-web.mh-mobile #readerLayer #readerBottom {
+  height: calc(66px + var(--m-safe-b));
+  padding: 0 var(--m-pad-x) var(--m-safe-b);
+  gap: 12px;
+}
+
+body.mh-web.mh-mobile #readerLayer .rwrap:hover .rchrome {
+  opacity: 0;
+  pointer-events: none;
+}
+
+body.mh-web.mh-mobile #readerLayer.mh-chrome-on .rchrome {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+body.mh-web.mh-mobile #readerLayer .ricon {
+  width: 42px;
+  height: 42px;
+  min-width: 42px;
+  min-height: 42px;
+  border-radius: 999px;
+}
+
+body.mh-web.mh-mobile #readerLayer #readerTitle {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+body.mh-web.mh-mobile #readerLayer .rslider {
+  height: 38px;
+}
+
+body.mh-web.mh-mobile #readerLayer .rslider-track {
+  height: 4px;
+}
+
+body.mh-web.mh-mobile #readerLayer .rslider-thumb {
+  width: 22px;
+  height: 22px;
+}
+
+body.mh-web.mh-mobile.mh-phone #readerLayer .rbgroup.rbzoom,
+body.mh-web.mh-mobile.mh-phone #readerLayer .rnav {
+  display: none;
+}
+
+body.mh-web.mh-mobile #readerMenu,
+body.mh-web.mh-mobile #readerVolPop {
+  top: auto;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  width: 100%;
+  max-width: 560px;
+  margin: 0 auto;
+  max-height: 76dvh;
+  border-radius: 26px 26px 0 0;
+  padding: 0 16px max(16px, var(--m-safe-b));
+}
+
+body.mh-web.mh-mobile #readerMenu.dragging,
+body.mh-web.mh-mobile #readerVolPop.dragging {
+  transition: none;
+}
+
+body.mh-web.mh-mobile #readerMenu .rmode,
+body.mh-web.mh-mobile #readerMenu .rmenu-btn {
+  height: 44px;
+  min-height: 44px;
+  font-size: 14.5px;
+  border-radius: 12px;
+}
+
+body.mh-web.mh-mobile #readerVolPop .rvp-row {
+  min-height: 48px;
+  padding: 10px 14px;
+  font-size: 14.5px;
+  border-radius: 12px;
+}
+
+/* ============================================================================
+   12. Built-In Video Player (`.pdock`)
+   ============================================================================ */
+body.mh-web.mh-mobile:not(.mh-landscape) .modal.anidetail.pd-split:not(.pd-full),
+body.mh-web.mh-mobile:not(.mh-landscape) .modal.anifinder.pd-split:not(.pd-full),
+body.mh-web.mh-mobile:not(.mh-landscape) .modal.tagpick.pd-split:not(.pd-full) {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  padding: var(--m-safe-t) 0 0;
+  gap: 0;
+}
+
+body.mh-web.mh-mobile:not(.mh-landscape) .modal.pd-split:not(.pd-full) .pdock {
+  order: 1;
+  width: 100%;
+  max-width: 100%;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  flex: none;
+}
+
+body.mh-web.mh-mobile:not(.mh-landscape) .modal.pd-split:not(.pd-full):not(.pd-cardoff) .modalbox {
+  order: 2;
+  display: flex;
+  flex: 1 1 auto;
+  width: 100%;
+  height: auto;
+  max-height: none;
+  min-height: 0;
+  border: 0;
+  border-top: 1px solid var(--m-border);
+  border-radius: 0;
+  background: var(--m-drawer-bg);
+  padding-bottom: max(12px, var(--m-safe-b));
+}
+
+body.mh-web.mh-mobile.mh-landscape .modal.pd-split:not(.pd-full) .modalbox {
+  display: none;
+}
+
+body.mh-web.mh-mobile.mh-landscape .modal.pd-split:not(.pd-full) .pdock,
+body.mh-web.mh-mobile .modal.pd-full .pdock,
+body.mh-web.mh-mobile .modal.pdstandalone.pd-full .pdock {
+  width: 100%;
+  height: 100%;
+  max-height: 100%;
+  border: 0;
+  border-radius: 0;
+}
+
+body.mh-web.mh-mobile .pdock.bars-off.mh-pd-bars .pdtop,
+body.mh-web.mh-mobile .pdock.bars-off.mh-pd-bars .pdbottom {
+  transform: none;
+  opacity: 1;
+  pointer-events: auto;
+}
+
+body.mh-web.mh-mobile .pdock:not(.mh-pd-bars):not(.menu-on) .pdtop {
+  transform: translateY(-8px);
+  opacity: 0;
+  pointer-events: none;
+}
+
+body.mh-web.mh-mobile .pdock:not(.mh-pd-bars):not(.menu-on) .pdbottom {
+  transform: translateY(8px);
+  opacity: 0;
+  pointer-events: none;
+}
+
+body.mh-web.mh-mobile .pdock .pdbtn {
+  width: 42px;
+  height: 42px;
+  min-width: 42px;
+  min-height: 42px;
+  border-radius: 999px;
+}
+
+body.mh-web.mh-mobile .pdock #pdPlay {
+  width: 46px;
+  height: 46px;
+}
+
+body.mh-web.mh-mobile .pdock .pdchip {
+  height: 36px;
+  min-height: 36px;
+  padding: 0 13px;
+  font-size: 13.5px;
+  border-radius: 999px;
+}
+
+body.mh-web.mh-mobile .pdock .pdprog {
+  height: 34px;
+}
+
+body.mh-web.mh-mobile .pdock .pdrange {
+  height: 5px;
+}
+
+body.mh-web.mh-mobile .pdock .pdrange::-webkit-slider-thumb {
+  width: 20px;
+  height: 20px;
+}
+
+body.mh-web.mh-mobile.mh-phone .pdock .pdvolbox {
+  display: none;
+}
+
+body.mh-web.mh-mobile:not(.mh-landscape) .pdock .pdmenu {
+  position: fixed;
+  top: auto;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  width: 100%;
+  max-width: 560px;
+  margin: 0 auto;
+  height: 0;
+  max-height: 68dvh;
+  z-index: 98;
+  border-radius: 26px 26px 0 0;
+  border: 0;
+  border-top: 1px solid var(--m-border-strong);
+  background: var(--m-drawer-bg);
+  backdrop-filter: var(--m-blur-overlay);
+  -webkit-backdrop-filter: var(--m-blur-overlay);
+  box-shadow: var(--m-shadow-drawer);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(100%);
+  transition: opacity 160ms ease, transform 240ms var(--m-ease);
+}
+
+body.mh-web.mh-mobile:not(.mh-landscape) .pdock.menu-on .pdmenu {
+  width: 100%;
+  height: auto;
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(0);
+}
+
+body.mh-web.mh-mobile:not(.mh-landscape) .pdock .pdmwrap {
+  width: 100%;
+  max-height: 68dvh;
+  transform: none;
+  padding-bottom: max(14px, var(--m-safe-b));
+}
+
+body.mh-web.mh-mobile .pdock .pdopt {
+  min-height: 48px;
+  padding: 10px 14px;
+  font-size: 14.5px;
+  border-radius: 12px;
+}
+
+body.mh-web.mh-mobile.mh-phone .pdock .pdtop-in {
+  padding: 0 8px 0 12px;
+  gap: 8px;
+}
+
+body.mh-web.mh-mobile.mh-phone .pdock button.pdskip {
+  right: 12px;
+  bottom: calc(var(--pd-bar) + 10px);
+  min-height: 36px;
+  height: 36px;
+  padding: 0 14px;
+  font-size: 12.5px;
+}
+
+body.mh-web.mh-mobile.mh-phone .pdock .pdnext {
+  left: 12px;
+  right: 12px;
+  width: auto;
+  max-width: 340px;
+  margin-left: auto;
+  bottom: calc(var(--pd-bar) + 10px);
+}
+
+body.mh-web.mh-mobile .mh-pd-osd {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  z-index: 25;
+  padding: 9px 18px;
+  border-radius: 999px;
+  background: rgba(14, 18, 26, .84);
+  color: #fff;
+  font-size: 14.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transform: translate(-50%, -50%) scale(.94);
+  transition: opacity 140ms ease, transform 160ms var(--m-ease);
+}
+
+body.mh-web.mh-mobile .mh-pd-osd.on {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+}
+
+body.mh-web.mh-mobile .mh-pd-osd.top-pill {
+  top: 20%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body.mh-web.mh-mobile .mh-topbar,
+  body.mh-web.mh-mobile .mh-thumbbar,
+  body.mh-web.mh-mobile .rail,
+  body.mh-web.mh-mobile .rail nav button,
+  .mh-strip-dot,
+  .mh-adjust-scrim,
+  .mh-adjust-panel,
+  .mh-csheet-scrim,
+  .mh-csheet-panel,
+  .mh-sheet-scrim,
+  body.mh-web.mh-mobile #rtFly,
+  body.mh-web.mh-mobile #spdrawer .qdrawer-in,
+  body.mh-web.mh-mobile .mh-pd-osd,
+  body.mh-web.mh-mobile #toast,
+  body.mh-web.mh-mobile .undo-item,
+  body.mh-web.mh-mobile #mhSwUpdateBar,
+  body.mh-web.mh-mobile #osSwitchAsk {
+    transition: none;
+  }
+}

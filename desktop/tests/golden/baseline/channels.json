@@ -1,0 +1,40 @@
+{
+ "content_type": "application/json; charset=utf-8",
+ "id": "channels",
+ "json": {
+  "apiBase": "https://api.telegram.org",
+  "channelRules": {},
+  "channels": [
+   {
+    "botToken": "***",
+    "chatId": "-1000000000000",
+    "key": "main",
+    "kind": "pages",
+    "label": "Telegram",
+    "provider": "telegram",
+    "workersBase": "https://example.invalid/i/"
+   },
+   {
+    "accessKey": "***",
+    "bucket": "manga",
+    "cfAccount": "0123456789abcdef0123456789abcdef",
+    "cfToken": "***",
+    "endpoint": "https://r2.example.invalid",
+    "key": "cloud",
+    "kind": "pages",
+    "label": "Sample Book 01",
+    "prefix": "mh",
+    "provider": "s3",
+    "publicBase": "https://cdn.example.invalid/",
+    "quotaGB": 10.0,
+    "region": "us-west-004",
+    "secretKey": "***"
+   }
+  ],
+  "defaultKey": "main",
+  "ok": true
+ },
+ "method": "GET",
+ "path": "/api/channels",
+ "status": 200
+}

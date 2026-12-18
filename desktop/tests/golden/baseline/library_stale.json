@@ -1,0 +1,13 @@
+{
+ "content_type": "application/json; charset=utf-8",
+ "id": "library_stale",
+ "json": {
+  "entries": [],
+  "leftovers": [],
+  "protected": [],
+  "records": []
+ },
+ "method": "GET",
+ "path": "/api/library/stale",
+ "status": 200
+}

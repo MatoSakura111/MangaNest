@@ -1,0 +1,566 @@
+/* MangaNest Web — Mobile & Tablet Adaptive UI
+ *
+ * Scoped under `body.mh-web.mh-mobile` (and `html.mh-mobile-root`).
+ * Respects both `body.has-bg` (transparent glass following live tokens) and
+ * `body:not(.has-bg)` (clean matte solid surfaces without wallpaper mud).
+ */
+
+html.mh-mobile-root {
+  overflow: hidden;
+  width: 100%;
+  height: 100%;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  touch-action: manipulation;
+  overscroll-behavior: none;
+  overscroll-behavior-x: none;
+}
+
+body.mh-web.mh-mobile {
+  --m-top-h: 52px;
+  --m-nav-h: 56px;
+  --m-safe-t: env(safe-area-inset-top, 0px);
+  --m-safe-b: env(safe-area-inset-bottom, 0px);
+  --m-safe-l: env(safe-area-inset-left, 0px);
+  --m-safe-r: env(safe-area-inset-right, 0px);
+  --m-pad-x: max(16px, var(--m-safe-l), var(--m-safe-r));
+  --m-ease: cubic-bezier(.22, .61, .36, 1);
+
+  /* Wallpaper mode tokens: follow --glass-blur (default 0px) and scale linearly to 0% alpha */
+  --m-blur-surface: blur(var(--glass-blur, 0px));
+  --m-blur-overlay: blur(max(12px, var(--glass-blur, 0px)));
+  --m-chrome-bg: rgba(var(--glass-tint, 248, 250, 253), calc(var(--glass-alpha, .14) * .36));
+  --m-chrome-scrolled: rgba(var(--glass-tint, 244, 247, 252), calc(var(--glass-alpha, .14) * .56));
+  --m-card-bg: rgba(var(--glass-tint, 255, 255, 255), calc(var(--glass-alpha, .14) * .55));
+  --m-card-bg-2: rgba(var(--glass-tint, 255, 255, 255), calc(var(--glass-alpha, .14) * .85));
+  --m-drawer-bg: rgba(var(--glass-tint, 250, 252, 255), min(.96, calc(var(--glass-alpha, .14) * .42 + .86)));
+  --m-pill-bg: rgba(var(--accent-rgb, 47, 111, 237), .14);
+  --m-pill-border: rgba(var(--accent-rgb, 47, 111, 237), .34);
+  --m-border: var(--line);
+  --m-border-strong: var(--line-strong);
+  --m-scrim: rgba(6, 10, 18, .42);
+  --m-shadow-drawer: 0 12px 36px rgba(15, 23, 42, .18);
+  --m-snack-bg: rgba(24, 30, 40, .92);
+  --m-snack-fg: #f3f6fb;
+
+  overflow: hidden;
+  width: 100%;
+  height: 100%;
+  font-size: 15px;
+  line-height: 1.5;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  overscroll-behavior: none;
+  overscroll-behavior-x: none;
+}
+
+body.dark.mh-web.mh-mobile {
+  --m-chrome-bg: rgba(var(--glass-tint, 19, 35, 60), calc(var(--glass-alpha, .14) * .36));
+  --m-chrome-scrolled: rgba(var(--glass-tint, 19, 35, 60), calc(var(--glass-alpha, .14) * .56));
+  --m-card-bg: rgba(var(--glass-tint, 19, 35, 60), calc(var(--glass-alpha, .14) * .55));
+  --m-card-bg-2: rgba(var(--glass-tint, 19, 35, 60), calc(var(--glass-alpha, .14) * .85));
+  --m-drawer-bg: rgba(var(--glass-tint, 15, 18, 24), min(.97, calc(var(--glass-alpha, .14) * .35 + .90)));
+  --m-pill-bg: rgba(var(--accent-rgb, 79, 195, 247), .18);
+  --m-pill-border: rgba(var(--accent-rgb, 79, 195, 247), .38);
+  --m-border: var(--line);
+  --m-border-strong: var(--line-strong);
+  --m-scrim: rgba(0, 0, 0, .54);
+  --m-shadow-drawer: 0 14px 40px rgba(0, 0, 0, .46);
+  --m-snack-bg: rgba(235, 241, 250, .95);
+  --m-snack-fg: #121824;
+}
+
+/* Solid no-wallpaper mobile mode: crisp Linear/Raycast matte surfaces */
+body:not(.has-bg).mh-web.mh-mobile {
+  --m-blur-surface: none;
+  --m-blur-overlay: none;
+  --m-chrome-bg: var(--chrome-bg);
+  --m-chrome-scrolled: var(--chrome-bg);
+  --m-card-bg: var(--surface-1);
+  --m-card-bg-2: var(--surface-2);
+  --m-drawer-bg: var(--surface-3);
+  --m-border: var(--line);
+  --m-border-strong: var(--line-strong);
+}
+
+/* Form controls >= 16px prevent iOS focus zoom */
+body.mh-web.mh-mobile input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]),
+body.mh-web.mh-mobile select,
+body.mh-web.mh-mobile textarea {
+  font-size: 16px;
+}
+
+body.mh-web.mh-mobile input[type=text],
+body.mh-web.mh-mobile input[type=search],
+body.mh-web.mh-mobile input[type=password],
+body.mh-web.mh-mobile input[type=number],
+body.mh-web.mh-mobile select {
+  min-height: 44px;
+  height: 44px;
+  border-radius: 12px;
+  padding-left: 14px;
+  padding-right: 14px;
+  background: var(--m-card-bg-2);
+  border-color: var(--m-border-strong);
+}
+
+/* Native iOS-style switch for mobile settings checkboxes */
+body.mh-web.mh-mobile label.check {
+  min-height: 44px;
+  font-size: 14.5px;
+  gap: 12px;
+  align-items: center;
+}
+
+body.mh-web.mh-mobile #tab-set label.check input[type=checkbox],
+body.mh-web.mh-mobile #tab-look label.check input[type=checkbox] {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  width: 46px;
+  height: 28px;
+  flex: none;
+  border-radius: 999px;
+  border: 1px solid var(--m-border-strong);
+  background: var(--m-card-bg-2);
+  cursor: pointer;
+  transition: background-color 180ms ease, border-color 180ms ease;
+}
+
+body.mh-web.mh-mobile #tab-set label.check input[type=checkbox]::after,
+body.mh-web.mh-mobile #tab-look label.check input[type=checkbox]::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .25);
+  transition: transform 180ms var(--m-ease);
+}
+
+body.mh-web.mh-mobile #tab-set label.check input[type=checkbox]:checked,
+body.mh-web.mh-mobile #tab-look label.check input[type=checkbox]:checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+body.mh-web.mh-mobile #tab-set label.check input[type=checkbox]:checked::after,
+body.mh-web.mh-mobile #tab-look label.check input[type=checkbox]:checked::after {
+  transform: translateX(18px);
+}
+
+/* Hide desktop-only popups and desktop statusbar */
+body.mh-web.mh-mobile #railTip,
+body.mh-web.mh-mobile .mhtip,
+body.mh-web.mh-mobile #hoverPeek,
+body.mh-web.mh-mobile .statusbar {
+  display: none;
+}
+
+/* ============================================================================
+   1. Intuitive Top App Bar (`#mhTopbar`), Canvas & 4-Tab Bottom Nav Bar
+   ============================================================================ */
+body.mh-web.mh-mobile .wrap {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 100%;
+  height: 100%;
+  padding: 0;
+  overflow: hidden;
+}
+
+body.mh-web.mh-mobile .stage {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  width: 100%;
+  max-width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* Top App Bar */
+.mh-topbar {
+  display: none;
+}
+
+body.mh-web.mh-mobile .mh-topbar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 68;
+  height: calc(var(--m-top-h) + var(--m-safe-t));
+  padding: var(--m-safe-t) max(10px, var(--m-safe-r)) 0 max(12px, var(--m-safe-l));
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: transparent;
+  border-bottom: 1px solid transparent;
+  transition: background-color 160ms ease, border-color 160ms ease, transform 200ms var(--m-ease), opacity 160ms ease;
+}
+
+body.mh-web.mh-mobile .mh-topbar.is-scrolled,
+body.mh-web.mh-mobile .mh-topbar.search-mode,
+body.mh-web.mh-mobile.mh-subpage .mh-topbar {
+  background: var(--m-chrome-scrolled);
+  border-bottom-color: var(--hair);
+  backdrop-filter: var(--m-blur-surface);
+  -webkit-backdrop-filter: var(--m-blur-surface);
+}
+
+body.mh-web.mh-mobile.has-page .mh-topbar,
+body.mh-web.mh-mobile.mh-reader-open .mh-topbar,
+body.mh-web.mh-mobile.pd-open .mh-topbar,
+body.mh-web.mh-mobile.pd-full .mh-topbar,
+body.mh-web.mh-mobile.wiz-on .mh-topbar {
+  transform: translateY(-110%);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.mh-top-l {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.mh-top-r {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+
+.mh-top-title {
+  margin: 0;
+  padding-left: 4px;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -.02em;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mh-top-count {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ink-2);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.mh-top-switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  min-height: 36px;
+  max-width: min(210px, 56vw);
+  padding: 0 11px 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--m-border);
+  background: var(--m-card-bg);
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -.01em;
+  box-shadow: none;
+}
+
+.mh-top-switcher.compact {
+  height: 32px;
+  min-height: 32px;
+  font-size: 13.5px;
+  font-weight: 600;
+  padding: 0 10px;
+}
+
+.mh-top-switcher span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mh-top-switcher svg {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.mh-top-switcher:active {
+  background: var(--m-pill-bg);
+  transform: none;
+}
+
+.mh-top-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 38px;
+  min-height: 38px;
+  padding: 0 10px 0 4px;
+  margin-left: -4px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--accent);
+  font-size: 15px;
+  font-weight: 600;
+  box-shadow: none;
+  flex: none;
+}
+
+.mh-top-back svg {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.1;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.mh-top-back:active {
+  background: var(--m-pill-bg);
+  transform: none;
+}
+
+.mh-top-sub-title {
+  margin: 0;
+  font-size: 16.5px;
+  font-weight: 700;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mh-top-btn {
+  position: relative;
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
+  min-height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: none;
+}
+
+.mh-top-btn svg {
+  width: 21px;
+  height: 21px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  display: block;
+}
+
+.mh-top-btn:active {
+  background: var(--m-pill-bg);
+  transform: none;
+}
+
+.mh-top-btn.has-dot::after {
+  content: '';
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.mh-top-txt {
+  height: 36px;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--accent);
+  font-size: 14.5px;
+  font-weight: 600;
+  box-shadow: none;
+  white-space: nowrap;
+}
+
+.mh-top-txt:active {
+  background: var(--m-pill-bg);
+  transform: none;
+}
+
+/* Inline Top Bar Search */
+.mh-top-sbox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 38px;
+  padding: 0 10px 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--m-border-strong);
+  background: var(--m-card-bg-2);
+}
+
+.mh-top-sbox > svg {
+  width: 17px;
+  height: 17px;
+  flex: none;
+  color: var(--ink-2);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+body.mh-web.mh-mobile .mh-top-sbox .mh-top-sin {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 36px;
+  min-height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 15.5px;
+  box-shadow: none;
+}
+
+body.mh-web.mh-mobile .mh-top-sbox .mh-top-sin:focus {
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+}
+
+.mh-top-sclr {
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: var(--m-border);
+  color: var(--ink-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+/* On-Demand Contextual Floating Capsule (HIDDEN BY DEFAULT!) */
+.mh-thumbbar {
+  display: none;
+}
+
+body.mh-web.mh-mobile .mh-thumbbar {
+  position: fixed;
+  left: var(--m-pad-x);
+  right: var(--m-pad-x);
+  bottom: calc(var(--m-nav-h) + var(--m-safe-b) + 12px);
+  z-index: 80;
+  max-width: 440px;
+  margin: 0 auto;
+  min-height: 48px;
+  padding: 6px 8px 6px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  border-radius: 999px;
+  border: 1px solid var(--m-border-strong);
+  background: var(--m-drawer-bg);
+  backdrop-filter: var(--m-blur-overlay);
+  -webkit-backdrop-filter: var(--m-blur-overlay);
+  box-shadow: var(--m-shadow-drawer);
+  transition: transform 200ms var(--m-ease), opacity 160ms ease;
+}
+
+body.mh-web.mh-mobile.mh-subpage .mh-thumbbar {
+  bottom: max(16px, calc(var(--m-safe-b) + 12px));
+}
+
+body.mh-web.mh-mobile .mh-thumbbar[hidden],
+body.mh-web.mh-mobile.has-page .mh-thumbbar,
+body.mh-web.mh-mobile.mh-reader-open .mh-thumbbar,
+body.mh-web.mh-mobile.pd-open .mh-thumbbar,
+body.mh-web.mh-mobile.pd-full .mh-thumbbar,
+body.mh-web.mh-mobile.wiz-on .mh-thumbbar,
+body.mh-web.mh-mobile.mh-kb-open .mh-thumbbar,
+body.mh-web.mh-mobile.has-selbar .mh-thumbbar,
+body.mh-web.mh-mobile.has-anisel .mh-thumbbar {
+  transform: translateY(140%);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.mh-cap-txt {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mh-cap-acts {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.mh-cap-btn {
+  height: 36px;
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid var(--m-border-strong);
+  background: var(--m-card-bg-2);
+  color: var(--ink);
+  font-size: 13.5px;
+  font-weight: 600;
+  box-shadow: none;
+  white-space: nowrap;
+}
+
+.mh-cap-btn.pri {
+  border-color: var(--pri-edge, var(--accent));
+  background: var(--pri-bg, var(--accent));
+  color: var(--pri-ink, #fff);
+  box-shadow: var(--pri-shadow, none);
+}
+
+.mh-cap-btn.danger {
+  border-color: var(--danger-line);
+  background: var(--danger-soft);
+  color: var(--danger);
+}

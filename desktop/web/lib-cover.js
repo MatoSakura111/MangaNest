@@ -1,0 +1,81 @@
+/* ============================================================================
+   漫画封面地址 —— 全项目唯一实现。
+   从 lib-actions.js 抽出（原文件已超过 2000 行）；加载顺序必须在
+   lib-actions.js 之前，动作表和卡片都靠它。
+   ============================================================================ */
+'use strict';
+
+/** 一本书的封面地址 —— **全项目唯一实现**。
+ *
+ *  谁在用：漫画库网格卡、合集卡封面轮播、悬停浮层、上传页合集卡、阅读器「下一卷」。
+ *  以前合集卡自己另写了一份（archiveFile ? thumbfile : thumbdir），云库的书因此
+ *  恒 404：它们的 path 是虚拟路径 `cloud:/<库>/<书id>`，本机根本没有这个目录
+ *  
+ *
+ *  ⚠ 分支顺序是语义，不是随手排的：
+ *     local → 后端本地缩略图；cloud → 桶里的公开首图地址；
+ *     pack  → 让后端从整包里现取首图（取一次就进 thumbs 缓存）；
+ * 归档书 → /api/thumbfile 按路径现渲（.6：只要文件还在就不等预热标记）；
+ * 目录书 → /api/thumbdir 按目录现取首图（.23：后端对没上传过的书
+ *             thumbSource 给的就是 'none'，不接受 'none' 这类书永远等不到封面）。
+ *
+ *  @param {object} b  /api/library 的**原始**条目（不是 libMeta 的结果）
+ *  @param {boolean} [containerBook] libMeta 已经算过的「整库/容器」结论，省一次全表比
+ *  @returns {string} 空串 = 这本书确实没有封面（调用方给占位，别去猜地址）
+ */
+function libCoverUrl(b, containerBook) {
+  b = b || {};
+  var thumbNone = b.thumbSource === 'none';
+  var isArchBook = !!(b.archiveFile || b.archiveExt || b.rawArchive || b.archiveKind || b.archiveCount);
+  var fileGone = (b.localExists === false);
+  /* 三条闸门缺一不可（走 thumbdir 那条时）：
+       · 排在 cover 分支**之后** —— 有远端封面的书继续用远端封面，不许被本地图顶掉；
+       · !container（整库/容器条目）—— 它的 path 是分类目录本身，跟它要首图只会 404，
+         而 lib-thumbs.js 重试三遍后会把 <img> 换成「封面加载不出来」，比占位还难看；
+       · !b.cloudOnly —— 云书的 path 本地根本不存在。 */
+  var container = (containerBook === undefined)
+    ? (!isArchBook && (typeof LIBPURE !== 'undefined')
+      && LIBPURE.isContainerBook(b, (typeof LIB !== 'undefined' && LIB.books) || []))
+    : !!containerBook;
+
+  if (b.thumbSource === 'local') return '/api/thumb/' + b.id;
+  if (b.thumbSource === 'cloud' && b.thumb) return b.thumb;
+  if (b.thumbSource === 'pack' && b.id) {
+    return '/api/cloud/thumb?store=' + encodeURIComponent(b.store || '')
+      + '&id=' + encodeURIComponent(b.id);
+  }
+  if (isArchBook && b.path && !fileGone) return '/api/thumbfile?path=' + encodeURIComponent(b.path);
+  if (b.thumbSource === 'arch' && b.path) return '/api/thumbfile?path=' + encodeURIComponent(b.path);
+  if (!thumbNone && b.cover) return b.cover;
+  if (!isArchBook && !container && !b.cloudOnly
+      && b.path && !fileGone
+      && (!b.thumbSource || b.thumbSource === 'none')) {
+    return '/api/thumbdir?path=' + encodeURIComponent(b.path);
+  }
+  return '';
+}
+
+/** 动画封面地址 —— 全项目唯一实现（桌面端）。
+ *  封面 URL 有三种形态：远程 http(s) URL、本地预烤 `/prebaked/covers/...`、已拼好的代理地址。
+ *  本地预烤路径直接同源返回；远程才走 `/api/anime/pic` 代理并带宽度。
+ *  本地预烤封面按宽度选档（阈值与后端 `prebaked_by_name` 一致：s≤200 / m≤450 / 主档 800），
+ *  小缩略图不再下 800px 大图；web-shim 的 prebakedTierPath 对已带档位目录的路径原样放行。
+ *  ⚠ 禁止再手拼 `/api/anime/pic?u=`：把本地路径塞进 u 会被后端白名单 400。 */
+function mhAnimeCoverSrc(u, w) {
+  u = String(u == null ? '' : u).trim();
+  if (!u) return '';
+  if (u.charAt(0) === '/') {
+    if (u.indexOf('/prebaked/covers/') === 0
+        && u.indexOf('/prebaked/covers/m/') !== 0 && u.indexOf('/prebaked/covers/s/') !== 0) {
+      var name = u.slice('/prebaked/covers/'.length);
+      var lw = Number(w) || 0;
+      if (name && name.indexOf('/') < 0 && lw > 0) {
+        if (lw <= 200) return '/prebaked/covers/s/' + name;
+        if (lw <= 450) return '/prebaked/covers/m/' + name;
+      }
+    }
+    return u;
+  }
+  var ww = Number(w) || 0;
+  return '/api/anime/pic?u=' + encodeURIComponent(u) + (ww > 0 ? ('&w=' + ww) : '');
+}

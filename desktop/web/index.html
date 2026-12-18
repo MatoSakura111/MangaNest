@@ -1,0 +1,1809 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MangaNest</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body class="has-bg booting">
+<script src="/veil.js"></script>
+<div id="bootVeil" aria-hidden="true">
+  <div class="boot-in">
+    <div class="boot-dots"><i></i><i></i><i></i></div>
+    <div class="boot-tip">正在加载</div>
+  </div>
+</div>
+<script>
+/* 启动遮罩必须同步读取 MH_LOOK，在首帧应用底色、强调色与明暗；纯静态预览才读 localStorage。 */
+(function () {
+  var veil = document.getElementById('bootVeil');
+  if (!veil) return;
+  var hex = function (v, d) {
+    return /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(String(v || '').trim()) ? String(v).trim() : d;
+  };
+  var rgb = function (h) {
+    h = h.replace('#', '');
+    if (h.length === 3) h = h.split('').map(function (ch) { return ch + ch; }).join('');
+    return [parseInt(h.slice(0, 2), 16) || 0, parseInt(h.slice(2, 4), 16) || 0,
+            parseInt(h.slice(4, 6), 16) || 0];
+  };
+  var lumOf = function (a) { return (0.299 * a[0] + 0.587 * a[1] + 0.114 * a[2]) / 255; };
+  var look = {};
+  try {
+    if (window.MH_LOOK && typeof window.MH_LOOK === 'object') look = window.MH_LOOK;
+    /* 后端没给（纯静态预览）才退回本地那份 */
+    if (!look.bg) look = JSON.parse(localStorage.getItem('look') || '{}') || {};
+  } catch (e) { look = {}; }
+/* 没有外观配置时使用白玉，避免首帧与默认主题不一致。 */
+  var hasLook = !!(look && look.bg);
+  var bg = hex(look.bg, '#eef2f8');                 /* 出厂 = 白玉 */
+  var accent = hex(look.accent, '#1f6feb');
+  var c = rgb(bg);
+  var lum = lumOf(c);
+  var dark = hasLook
+    ? (look.tone === 'dark' ? true : (look.tone === 'light' ? false : lum < 0.5))
+    : false;
+  /* 同一个基色往白 / 往黑推，得到三档纸面（上亮下暗，和原来那套深色渐变同一走向）。
+     浅色主题**别一路往白里提**：提到 .55 就跟纯白没差别，暖砂会看成冷白 ——
+     这正是用户报的那个问题。浅色只提 .25，然后靠下半段压深一点立住纸感。 */
+  var mix = function (to, k) {
+    var t = rgb(to);
+    return '#' + [0, 1, 2].map(function (i) {
+      return Math.round(c[i] + (t[i] - c[i]) * k).toString(16).padStart(2, '0');
+    }).join('');
+  };
+  var c1 = dark ? mix('#ffffff', 0.10) : mix('#ffffff', 0.25);
+  var c2 = dark ? mix('#000000', 0.16) : mix('#000000', 0.03);
+  var c3 = dark ? mix('#000000', 0.34) : mix('#000000', 0.10);
+  var a = rgb(accent);
+  /* 三点用强调色，但得先保证它压得住底色 —— 薄雾那套的 #7fd4ff 直接画在
+     #cfd8e3 上几乎看不见，所以与底色太近时先往白（深色主题）/ 黑（浅色主题）推。 */
+  if (Math.abs(lumOf(a) - lum) < 0.30) {
+    var to = dark ? [255, 255, 255] : [0, 0, 0];
+    a = a.map(function (v, i) { return Math.round(v + (to[i] - v) * 0.42); });
+  }
+  veil.style.background = 'radial-gradient(760px 500px at 50% 44%,rgba(' + a.join(',') + ','
+    + (dark ? 0.20 : 0.14) + '),transparent 70%),linear-gradient(166deg,'
+    + c1 + ' 0%,' + c2 + ' 58%,' + c3 + ' 100%)';
+  veil.style.boxShadow = 'inset -70px 0 110px -60px rgba('
+    + (dark ? '0,0,0,.55' : '24,18,10,.22') + ')';
+  var dots = veil.querySelectorAll('.boot-dots i');
+  for (var i = 0; i < dots.length; i++) dots[i].style.background = 'rgb(' + a.join(',') + ')';
+  var tip = veil.querySelector('.boot-tip');
+  if (tip) {
+    tip.style.color = dark ? 'rgba(226,236,248,.56)' : 'rgba(44,34,22,.55)';
+  }
+  /* 契约：不在 <body> 硬编码 dark，由本段按同一份 look 同步设置 body.dark 与 html.--bg，
+     避免遮罩滑出前首帧先按固定暗色绘制再被 applyLook() 覆盖导致闪烁。 */
+  try {
+    document.body.classList.toggle('dark', !!dark);
+    document.documentElement.style.setProperty('--bg', bg);
+  } catch (e2) { /* 静默: classList / style 不可用就交给 applyLook 收尾 */ }
+})();
+</script>
+<div id="shell" hidden>
+  <img class="sh-ico" src="/icon.ico" alt="">
+  <b class="sh-name">MangaNest</b>
+  <span class="sh-sep"></span>
+  <span class="sh-page" id="shPage">漫画</span>
+  <span class="sh-ver" id="shVer"></span>
+  <span class="sh-sp"></span>
+  <div class="sh-acts" id="shActs">
+    <button class="sh-btn" id="shMin" type="button" title="最小化" aria-label="最小化">
+      <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M2 5h6"/></svg>
+    </button>
+    <button class="sh-btn" id="shMax" type="button" title="最大化" aria-label="最大化">
+      <svg class="i-max" viewBox="0 0 10 10" aria-hidden="true"><rect x="2.1" y="2.1" width="5.8" height="5.8" rx="1"/></svg>
+      <svg class="i-restore" viewBox="0 0 10 10" aria-hidden="true"><rect x="2.1" y="3.2" width="4.8" height="4.8" rx="1"/><path d="M3.6 3.2V2.6a.5.5 0 0 1 .5-.5h3.3a.5.5 0 0 1 .5.5v3.3a.5.5 0 0 1-.5.5h-.7"/></svg>
+    </button>
+    <button class="sh-btn close" id="shClose" type="button" title="关闭" aria-label="关闭">
+      <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M2.6 2.6l4.8 4.8M7.4 2.6l-4.8 4.8"/></svg>
+    </button>
+  </div>
+</div>
+
+<div id="bgLayer"></div>
+<div id="bgTint"></div>
+<div id="glassLayer"></div>
+
+<div id="wizard" class="wizard" hidden>
+  <div class="wz-wrap">
+    <div class="wz-top">
+      <div class="wz-brand"><b>首次使用</b><span class="wz-count" id="wzCount">1 / 5</span></div>
+      <div class="wz-dots" id="wzSteps"></div>
+      <button class="iconbtn wz-x" id="wzClose" type="button" data-icon="close"
+              title="关闭" aria-label="关闭"></button>
+    </div>
+
+    <div class="wz-card setcard">
+      <div class="wz-pane on" data-step="pick">
+        <h3 class="section-title">你想先看什么？</h3>
+        <p class="hint" style="margin-top:0">选一种方式直接开始，之后随时可以在左侧「设置」或「库」里调整。</p>
+        <div class="wzpick">
+          <button type="button" id="wzPickOnline">
+            <i class="wp-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.4 2.3 3.6 5.2 3.6 8.5S14.4 18.2 12 20.5c-2.4-2.3-3.6-5.2-3.6-8.5S9.6 5.8 12 3.5z"/></svg></i>
+            <b>直接在线看</b>
+            <span>当季新番与在线漫画，零配置立刻能看。</span>
+            <em>免配置</em>
+          </button>
+          <button type="button" id="wzPickLocal">
+            <i class="wp-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 17V7.5A1.5 1.5 0 0 1 5.5 6H10l2 2h6.5A1.5 1.5 0 0 1 20 9.5V17a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></svg></i>
+            <b>打开本地漫画文件夹</b>
+            <span>一步选定漫画目录并开始扫描（支持图片、ZIP/CBZ、PDF）。</span>
+            <em>本地漫画</em>
+          </button>
+          <button type="button" id="wzPickAnime">
+            <i class="wp-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2.5"/><path d="M10 9.6l4.6 2.4-4.6 2.4z"/></svg></i>
+            <b>打开本地动画文件夹</b>
+            <span>一步选定番剧目录并切到动画库，自动匹配封面与剧集。</span>
+            <em>本地番剧</em>
+          </button>
+          <button type="button" id="wzPickWebdav">
+            <i class="wp-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6.5 19a4 4 0 0 1-.6-8A5.5 5.5 0 0 1 16.6 10a3.6 3.6 0 0 1 3.9 3.6 3.4 3.4 0 0 1-3.4 3.4z"/><path d="M12 13.4v5.2M9.6 16l2.4 2.6 2.4-2.6"/></svg></i>
+            <b>挂载 NAS / WebDAV</b>
+            <span>连接 Alist、群晖或标准 WebDAV，远程看漫画与视频。</span>
+            <em>远程库</em>
+          </button>
+        </div>
+        <details class="exp group" id="wzCloudAdv">
+          <summary>进阶：配置云图床 / Telegram 同步（仅桌面端）</summary>
+          <div class="wzpick">
+            <button type="button" id="wzPickTg">
+              <i class="wp-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M21 4.5 2.8 11.3l5.4 1.8 2 6.1 3-3.9 4.6 3.2z"/><path d="M8.2 13.1 21 4.5l-9.8 10.8"/></svg></i>
+              <b>Telegram 频道</b>
+              <span>免费、不限量，图会被压到 1280。要开一个机器人 + 一个频道。</span>
+              <em>已经配过就用这条</em>
+            </button>
+            <button type="button" id="wzPickS3">
+              <i class="wp-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6.5 19a4 4 0 0 1-.6-8A5.5 5.5 0 0 1 16.6 10a3.6 3.6 0 0 1 3.9 3.6 3.4 3.4 0 0 1-3.4 3.4z"/><path d="M12 13.4v5.2M9.6 16l2.4 2.6 2.4-2.6"/></svg></i>
+              <b>云存储（R2 / B2）</b>
+              <span>图不压缩、直链出图。两家都有 10 GB 免费额度，超出才要钱。</span>
+              <em>R2 粘个令牌就建好</em>
+            </button>
+          </div>
+        </details>
+        <div class="wz-note" id="wzPickNote" hidden></div>
+        <div class="wz-foot">
+          <button class="ghost" type="button" id="wzSkipBtn">跳过</button>
+          <span class="sp"></span>
+          <span class="hint" style="margin:0">点上面任意一张卡继续</span>
+        </div>
+      </div>
+
+      <div class="wz-pane" data-step="root">
+        <h3 class="section-title">漫画目录</h3>
+        <div class="field">
+          <div class="input-row">
+            <input type="text" id="wzRoot" placeholder="D:/漫画" spellcheck="false" autocomplete="off">
+            <button class="ghost" id="wzRootPick" type="button">选择</button>
+          </div>
+          <p class="hint">按「根目录\分类\书名」识别与分类。图片支持 jpg/png/webp/gif/bmp/avif，
+            整本支持 zip / rar / 7z / tar（含 tar.gz）/ cbz 与 pdf。</p>
+          <p class="hint wz-localonly">只想本地看？<button class="wz-go" id="wzLocalOnly" type="button">点「完成」就行</button>，上传随时可以在设置里再开。</p>
+        </div>
+        <div class="wz-note" id="wzRootNote" hidden></div>
+        <div class="wz-foot">
+          <button class="ghost" type="button" data-go="back">上一步</button>
+          <span class="sp"></span>
+          <button class="ghost" id="wzRootScan" type="button">扫一下</button>
+          <button class="primary" type="button" data-next="root">下一步</button>
+          <button class="primary" type="button" data-finish hidden>完成</button>
+        </div>
+      </div>
+
+      <div class="wz-pane" data-step="bot">
+        <h3 class="section-title">机器人 Token<span class="setreq">必填</span></h3>
+        <div class="field">
+          <input type="text" id="wzBotToken" placeholder="123456789:AAH…" spellcheck="false" autocomplete="off">
+          <p class="hint">在 Telegram 里对 <b>@BotFather</b> 发 <code>/newbot</code>，它回的那串就是。
+            <a class="wz-link" id="wzTgBot" href="https://t.me/BotFather" target="_blank" rel="noopener">打开 @BotFather ↗</a>
+            <button class="wz-copy" type="button" data-copy="@BotFather" title="复制用户名">复制</button></p>
+        </div>
+        <div class="wz-note" id="wzBotNote" hidden></div>
+        <div class="wz-foot">
+          <button class="ghost" type="button" data-go="back">上一步</button>
+          <button class="ghost" id="wzBotPaste" type="button">粘贴</button>
+          <span class="sp"></span>
+          <button class="primary" id="wzBotGo" type="button">测试</button>
+        </div>
+      </div>
+
+      <div class="wz-pane" data-step="chan">
+        <h3 class="section-title">频道<span class="setreq">必填</span></h3>
+        <div class="field">
+          <input type="text" id="wzChannel" placeholder="@我的漫画仓库" spellcheck="false" autocomplete="off">
+          <p class="hint">建个<b>公开频道</b>，把上面那个机器人设成管理员，这里填 <code>@频道名</code>。
+            只填名字也行，会自动补 <code>@</code>。</p>
+        </div>
+        <div class="wz-note" id="wzChanNote" hidden></div>
+        <details class="exp">
+          <summary>私有频道 / 找不到 @名字</summary>
+          <p class="hint">私有频道没有 @名字，只能填 <code>-100</code> 开头的数字：
+            网页版看地址栏 <code>#-100xxx</code>；或把频道里一条消息转发给
+            <code>@userinfobot</code> 看 <b>Chat ID</b>。</p>
+        </details>
+        <div class="wz-foot">
+          <button class="ghost" type="button" data-go="back">上一步</button>
+          <span class="sp"></span>
+          <button class="primary" id="wzChanGo" type="button">测试</button>
+        </div>
+      </div>
+
+      <div class="wz-pane" data-step="worker">
+        <h3 class="section-title">图片转发<span class="setreq">必填</span></h3>
+        <div class="field">
+          <input type="text" id="wzCfToken" placeholder="粘贴 Cloudflare API Token" spellcheck="false" autocomplete="off">
+          <p class="hint">权限和名字已经填好了；这把只用来发一次 Workers，<b>过期时间选哪天都行</b>。</p>
+          <p class="hint">
+            <a class="wz-link" id="wzTkLink"
+               href="https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22workers_scripts%22%2C%22type%22%3A%22edit%22%7D%5D&accountId=*&zoneId=all&name=MangaNest"
+               target="_blank" rel="noopener">打开「创建令牌」（权限已填好）↗</a>
+          </p>
+          <p class="hint">下滑到右下角点击 <b>Continue to summary</b> → <b>Create Token</b>，
+            再把 <b>API 令牌</b>粘回上面。</p>
+        </div>
+        <div class="wz-prog" id="wzProg" hidden>
+          <span class="wz-ring" aria-hidden="true"><svg viewBox="0 0 32 32"><circle class="rk" cx="16" cy="16" r="13"></circle><circle class="ra" cx="16" cy="16" r="13"></circle></svg></span>
+          <div class="wz-progtxt"><b id="wzProgTitle">正在部署…</b><span id="wzProgStep">连接 Cloudflare</span></div>
+        </div>
+        <div class="wz-line" id="wzWorkerLine" data-k="wait"><b>Worker</b><span>还没有转发地址</span></div>
+        <div class="wz-note" id="wzWorkerNote" hidden></div>
+        <div class="wz-foot">
+          <button class="ghost" type="button" data-go="back">上一步</button>
+          <span class="sp"></span>
+          <button class="ghost" id="wzWorkerAgain" type="button">测试取图</button>
+          <button class="primary" id="wzDeploy" type="button">开始部署</button>
+          <button class="primary" type="button" data-finish hidden>完成</button>
+        </div>
+      </div>
+
+      <div class="wz-pane" data-step="s3">
+        <h3 class="section-title">连一个云存储</h3>
+        <div class="wzs3vend">
+          <button type="button" class="on" data-v="r2">Cloudflare R2<b>看图不收流量费</b>
+            <i class="wzs3info" data-doc="r2" title="点开看完整说明">详情</i></button>
+          <button type="button" data-v="b2">Backblaze B2<b>建桶就有公开地址</b>
+            <i class="wzs3info" data-doc="b2" title="点开看完整说明">详情</i></button>
+        </div>
+        <div class="wz-r2auto" id="wzS3AutoBox">
+          <div class="input-row">
+            <input type="password" id="wzS3Token" placeholder="粘贴 Cloudflare API Token" autocomplete="off">
+            <button class="ghost" id="wzS3Auto" type="button">一键准备</button>
+          </div>
+          <p class="hint">名字和权限都填好了（权限栏要是空的，手选 <b>Workers R2 Storage · 编辑</b>）；
+            过期时间<b>留空 = 永不过期</b>，只有这一档才能「粘一次、以后不用管」。</p>
+          <p class="hint">
+            <a class="wz-link" id="wzS3TkLink"
+               href="https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22workers_r2%22%2C%22type%22%3A%22edit%22%7D%5D&amp;accountId=*&amp;zoneId=all&amp;name=MangaNest-R2"
+               target="_blank" rel="noopener">打开「创建令牌」↗</a>
+            → 下滑点 <b>Continue to summary</b> → <b>Create Token</b> → 把令牌粘回上面点「一键准备」。</p>
+          <div class="wz-note" id="wzS3AutoNote" hidden></div>
+        </div>
+        <div class="field"><label>桶名</label>
+          <input type="text" id="wzS3Bucket" placeholder="manga" spellcheck="false" autocomplete="off"></div>
+        <div class="wz-line" id="wzS3Line" data-k="wait"><b>R2</b><span>还没连上</span></div>
+        <details class="exp group" id="wzS3More">
+          <summary>手动填写：账户 ID · 两把密钥 · 公开地址</summary>
+          <p class="hint" id="wzS3Where"></p>
+          <div class="grid3">
+            <div class="field" id="wzS3AcctBox"><label>账户 ID</label>
+              <input type="text" id="wzS3Acct" placeholder="R2 概览页右上角那串" spellcheck="false" autocomplete="off"></div>
+            <div class="field"><label>公开地址</label>
+              <input type="text" id="wzS3Public" placeholder="https://pub-xxxx.r2.dev/" spellcheck="false" autocomplete="off"></div>
+            <div class="field"><label id="wzS3AkLabel">Access Key ID</label>
+              <input type="text" id="wzS3Ak" placeholder="32 位（不是上面那个 Token）" spellcheck="false" autocomplete="off"></div>
+            <div class="field"><label id="wzS3SkLabel">Secret Access Key</label>
+              <input type="password" id="wzS3Sk" placeholder="64 位，只显示一次" autocomplete="off"></div>
+            <div class="field" id="wzS3RegionBox" style="display:none"><label>区域</label>
+              <input type="text" id="wzS3Region" value="us-west-004" spellcheck="false" autocomplete="off"></div>
+          </div>
+        </details>
+        <div class="wz-note" id="wzS3Note" hidden></div>
+        <div class="wz-foot">
+          <button class="ghost" type="button" data-go="back">上一步</button>
+          <span class="sp"></span>
+          <button class="ghost" id="wzS3Test" type="button">测试</button>
+          <button class="primary" id="wzS3Save" type="button">保存并完成</button>
+        </div>
+      </div>
+
+    </div>
+
+    <p class="wz-tip" id="wzTip">已经配好的项会自动打勾，随时可以点上面改。</p>
+  </div>
+</div>
+
+<div class="wrap">
+  <div class="stage">
+    <aside class="rail">
+      <button class="railfold" id="railFold" type="button"
+              aria-controls="railTags" aria-expanded="true"
+              title="收起侧栏（Ctrl+B）" aria-label="收起侧栏">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 7.5L9.5 12l5 4.5"/><path d="M19 5.5v13"/></svg>
+      </button>
+
+      <div class="railbrand">
+        <span class="railbrand-mark">
+          <img src="/icon.ico" alt="">
+        </span>
+        <span class="railbrand-txt">
+          <b>MangaNest</b>
+          <i id="railVer">本地版</i>
+        </span>
+      </div>
+
+      <div class="railgroup">工作台</div>
+      <nav>
+        <button class="active" data-tab="lib"><svg class="nico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.2 6c2.6-1.4 5.3-1.4 7.8.6 2.5-2 5.2-2 7.8-.6v12.2c-2.6-1.2-5.3-1.2-7.8.7-2.5-1.9-5.2-1.9-7.8-.7z" fill="currentColor" stroke="none" opacity=".18"/><path d="M4.2 6c2.6-1.4 5.3-1.4 7.8.6 2.5-2 5.2-2 7.8-.6v12.2c-2.6-1.2-5.3-1.2-7.8.7-2.5-1.9-5.2-1.9-7.8-.7z"/><path d="M12 6.6v12.3"/></svg><span class="rl"><b>漫画</b><i>本机漫画 · 云端清单</i></span></button>
+        <button data-tab="anime"><svg class="nico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2.5"/><path d="M10 9.6l4.6 2.4-4.6 2.4z" fill="currentColor" stroke="none" opacity=".26"/><path d="M10 9.6l4.6 2.4-4.6 2.4z"/></svg><span class="rl"><b>动画</b><i>番剧库 · 在线追番</i></span></button>
+      </nav>
+
+      <div class="railgroup">偏好</div>
+      <nav>
+        <button data-tab="look"><svg class="nico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor" stroke="none" opacity=".28"/></svg><span class="rl"><b>外观</b><i>配色 · 壁纸 · 质感</i></span></button>
+        <button data-tab="set"><svg class="nico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8.2h8.4M16.6 8.2H20M4 15.8h3.4M11.6 15.8H20"/><circle cx="14.5" cy="8.2" r="2.1"/><circle cx="9.5" cy="15.8" r="2.1"/></svg><span class="rl"><b>设置</b><i>频道 · 多仓库 · 目录</i></span></button>
+      </nav>
+
+
+      <div class="railresume" id="railResume" hidden></div>
+
+      <div class="railtags" id="railTags">
+        <div class="rtsearch">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M16 16l4 4"/></svg>
+          <input type="text" id="rtSearch" placeholder="搜书名 / 分类" autocomplete="off">
+          <button class="rtclear" id="rtSearchClear" type="button" title="清空搜索" aria-label="清空搜索" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg>
+          </button>
+        </div>
+        <div class="rtsort seg" id="rtSort"><span class="seg-thumb" aria-hidden="true"></span>
+          <button type="button" class="rtsortbtn" data-sort="time">最新</button>
+          <button type="button" class="rtsortbtn" data-sort="timeAsc">最早</button>
+          <button type="button" class="rtsortbtn" data-sort="name">书名</button>
+          <button type="button" class="rtsortbtn" data-sort="pages">页数</button>
+          <button type="button" class="rtsortbtn" data-sort="size">大小</button>
+        </div>
+        <div class="rtonly" id="rtOnly">
+          <button type="button" class="rtonlybtn" data-only="set"
+                  data-tip="合集" data-tipsub="只显示合集卡（一套多卷只占一格的那种）">合集</button>
+          <button type="button" class="rtonlybtn" data-only="offline"
+                  data-tip="离线" data-tipsub="只显示本地文件还在的">离线</button>
+        </div>
+        <div class="rth">
+          <b>分类</b>
+          <span class="rtcount" id="rtCount">0 个</span>
+          <span class="rtcur" id="rtCur" hidden>全部</span>
+          <span class="sp"></span>
+          <button class="rticon rtnew" id="rtNew" type="button"
+                  title="新建分类（在漫画目录下建一个空分类）" aria-label="新建分类">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h6l2 2h10v10H3z"/><path d="M12 11.5v4M10 13.5h4"/></svg>
+          </button>
+          <button class="rticon rtfold" id="rtFold" type="button"
+                  title="收起 / 展开分类列表" aria-label="收起分类列表" aria-expanded="true">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9.5l6 6 6-6"/></svg>
+          </button>
+          <button class="rticon" id="rtOpen" title="在资源管理器里打开漫画目录" aria-label="打开本地位置">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h6l2 2h10v10H3z"/></svg>
+          </button>
+        </div>
+        <div class="rtlist" id="rtList"></div>
+        <div class="rtempty" id="rtEmpty">还没有分类<br><i>点右上角新建文件夹图标可新建一个</i></div>
+      </div>
+
+      <nav class="railend">
+        <button data-tab="recycle" title="回收站：已移除的书，挑着放回">
+          <svg class="nico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 7h15"/><path d="M9.5 7V5.4h5V7"/><path d="M6.6 7l.9 11.2h9l.9-11.2"/><path d="M10.2 10.4v4.8M13.8 10.4v4.8"/></svg>
+          <span class="rl"><b>回收站</b><i hidden>已移除 <b id="railRecycleN">0</b> 本</i></span>
+        </button>
+      </nav>
+    </aside>
+
+  <main>
+    <section id="tab-lib">
+      <div class="libhead">
+        <button id="libStoreBtn" class="ghost small storetab" type="button" hidden
+                title="全部藏书：点这里切换书库筛选">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.4 5.4 8 2.5l5.6 2.9L8 8.3 2.4 5.4Z"/><path d="M2.4 8.3 8 11.2l5.6-2.9"/><path d="M2.4 11.2 8 14.1l5.6-2.9"/></svg>
+          <span id="libStoreName">库</span>
+        </button>
+        <button id="libCloudTab" class="ghost small cloudtab" type="button" hidden
+                title="看云端库里实际有什么（能取回本机）">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.7 12.3h6.7a2.8 2.8 0 0 0 .3-5.6 3.9 3.9 0 0 0-7.5-.6 2.55 2.55 0 0 0 .5 6.2Z"/></svg>
+          <span>云端</span>
+        </button>
+        <button id="libCatBtn" class="ghost iconbtn" type="button" title="分类：筛选 / 新建 / 拖拽"
+                aria-haspopup="dialog" aria-expanded="false" aria-controls="rtFly">
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M2 4.2h4l1.2 1.3H14v6.5H2z"/><path d="M5.4 8.4h5.2M5.4 10.6h3.4"/>
+          </svg>
+        </button>
+        <span id="libCount" class="libstat">0 部</span>
+        <div class="libbar" id="libBar">
+          <div class="viewsw seg" id="viewSw"><span class="seg-thumb" aria-hidden="true"></span>
+            <button data-view="thumb" class="on" type="button">缩略图网格</button>
+            <button data-view="card" type="button">详细列表</button>
+          </div>
+          <button id="libGenMissing" class="primary small" hidden
+                  title="只给「图已传完但还没阅读页」的图集建页，不重传">生成缺失链接</button>
+          <span class="libicons">
+            <button id="libSelfCheck" class="ghost iconbtn" type="button"
+                    title="连接自检：机器人 / 频道 / 网络 / 取图 / 链接，五项一次跑完">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.2 1.6 3.6 9.1h3.9L6.9 14.4 12.4 6.9H8.5l.7-5.3Z"/></svg>
+            </button>
+            <button id="reloadLib" class="ghost iconbtn" type="button" title="刷新">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M12.6 8A4.6 4.6 0 1 1 11 4.5"/><path d="M12.9 1.7v3.2h-3.2"/></svg>
+            </button>
+            <button id="alignLib" class="ghost iconbtn" type="button" hidden
+                    title="对齐目录：目录搬动/改名后，把上传记录对齐到新位置">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 2.6v10.8"/><path d="M3 11.4 5 13.4l2-2"/><path d="M11 13.4V2.6"/><path d="M13 4.6 11 2.6l-2 2"/></svg>
+            </button>
+            <button id="libMoreBtn" class="ghost iconbtn" type="button"
+                    title="更多：认领上传记录 / 加入队列 / 更改分类 / 对齐目录">
+              <svg viewBox="0 0 16 16" aria-hidden="true" class="dots"><circle cx="3.3" cy="8" r="1.15"/><circle cx="8" cy="8" r="1.15"/><circle cx="12.7" cy="8" r="1.15"/></svg>
+            </button>
+          </span>
+        </div>
+      </div>
+      <div id="libStale" class="libstale" hidden></div>
+      <div id="recatGuide" class="recatguide" hidden></div>
+      <div id="libContent"></div>
+      <div id="onlinePane" hidden>
+        <div class="onerr" id="onErr" hidden></div>
+        <div class="onbody" id="onBody"></div>
+      </div>
+    </section>
+
+<section id="tab-anime">
+      <div class="anihead">
+        <div class="anil">
+          <button class="iconbtn anifind" id="aniFind" type="button"
+                  title="搜索资源（Mikan 中文名 / nyaa 英文名，一键交给内置下载引擎）"
+                  aria-label="搜索">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="10.5" cy="10.5" r="6.3"></circle>
+              <path d="M15.2 15.2 20 20"></path>
+            </svg>
+          </button>
+          <span class="anisum" id="aniSum">读取中…</span>
+        </div>
+        <div class="anir" id="aniTools">
+          <div class="seg" id="aniViewSw" role="group" aria-label="视图">
+            <span class="seg-thumb" aria-hidden="true"></span>
+            <button data-aview="thumb" class="on" type="button">缩略图网格</button>
+            <button data-aview="card" type="button">详细列表</button>
+          </div>
+          <div class="anifwrap">
+            <div class="seg" id="aniSortSw" role="group" aria-label="排序">
+              <span class="seg-thumb" aria-hidden="true"></span>
+              <button data-asort="recent" class="on" type="button">最近</button>
+              <button data-asort="name" type="button">名称</button>
+              <button data-asort="count" type="button">集数</button>
+            </div>
+            <div class="anifpop" id="aniFilterPop">
+              <button type="button" data-afil="todo">未看完</button>
+              <button type="button" data-afil="done">已看完</button>
+            </div>
+          </div>
+          <button class="iconbtn" id="aniMore" type="button"
+                  title="更多（追更 / 重新扫描）" aria-label="更多"
+                  data-icon="more" data-icon-size="16"></button>
+        </div>
+      </div>
+      <div class="anibody" id="aniBody"></div>
+      </section>
+
+<section id="tab-recycle">
+      <div class="rchead">
+        <span class="rctitle">回收站</span>
+        <span class="muted" id="rcCount"></span>
+        <span class="sp"></span>
+        <button class="ghost small" id="rcSelAll" type="button">全选 / 全不选</button>
+        <button class="ghost small" id="rcAll" type="button">全部放回</button>
+        <button class="primary small" id="rcRestore" type="button" disabled>放回勾选的</button>
+        <button class="danger small" id="rcPurge" type="button" disabled>彻底删除</button>
+      </div>
+      <p class="hint" id="rcTip">这里只放「从库里移除、但文件还在」的条目：漫画书和动画番目录都在。勾上点「放回勾选的」就回库；要真删文件用「彻底删除」（进系统回收站，还能还原）。</p>
+      <div class="rcList" id="rcList"></div>
+      <p class="hint" id="rcEmpty" hidden>回收站是空的 —— 漫画「只移出」、动画「从库里移除」的条目会出现在这里。</p>
+    </section>
+
+    <section id="tab-look">
+      <div class="presettray">
+        <div class="pt-h">
+          <b>玻璃预设</b>
+          <span>整套换：底色 / 浓度 / 圆角 / 字色</span>
+        </div>
+        <div class="glass-presets" id="glassPresets"></div>
+      </div>
+      <div class="lookgrid">
+
+        <div class="presets" id="presetGrid" hidden></div>
+        <div class="lookcard">
+          <h3 class="section-title">壁纸</h3>
+          <div class="actions">
+            <label class="filebtn" for="bgFile">上传背景图</label>
+            <button id="pickBgColor" class="ghost small">用纯色</button>
+            <button id="removeBg" class="danger small">移除</button>
+            <input type="file" id="bgFile" accept="image/*">
+          </div>
+          <div id="bgEffects">
+            <div class="slider-row">
+              <label>缩放</label>
+              <input type="range" id="sldBgZoom" min="100" max="200" step="5" value="100">
+              <span class="val" id="valBgZoom">铺满</span>
+            </div>
+            <div class="slider-row">
+              <label>左右取景</label>
+              <input type="range" id="sldBgPosX" min="0" max="100" step="1" value="50">
+              <span class="val" id="valBgPosX">50%</span>
+            </div>
+            <div class="slider-row">
+              <label>上下取景</label>
+              <input type="range" id="sldBgPosY" min="0" max="100" step="1" value="50">
+              <span class="val" id="valBgPosY">50%</span>
+            </div>
+            <div class="slider-row">
+              <label>饱和度</label>
+              <input type="range" id="sldSat" min="0" max="200" step="5" value="100">
+              <span class="val" id="valSat">100%</span>
+            </div>
+            <div class="slider-row">
+              <label>亮度</label>
+              <input type="range" id="sldBri" min="40" max="160" step="5" value="100">
+              <span class="val" id="valBri">100%</span>
+            </div>
+            <div class="slider-row">
+              <label>对比度</label>
+              <input type="range" id="sldCont" min="40" max="200" step="5" value="100">
+              <span class="val" id="valCont">100%</span>
+            </div>
+            <div class="slider-row">
+              <label>遮罩暗度</label>
+              <input type="range" id="sldMask" min="0" max="100" step="1" value="40"
+                     title="20% = 壁纸原样；往左提亮、往右压暗">
+              <span class="val" id="valMask">40%</span>
+            </div>
+            <div class="slider-row">
+              <label>遮罩模糊</label>
+              <input type="range" id="sldScrimBlur" min="0" max="40" step="1" value="0">
+              <span class="val" id="valScrimBlur">0px</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="lookcard">
+          <h3 class="section-title">质感</h3>
+          <div class="actions">
+            <button type="button" id="pickGlassColor" class="ghost small pickdot"
+                    title="选玻璃底色"><i class="dot" id="glassSwatch"></i>玻璃底色</button>
+            <button type="button" id="pickAccent" class="ghost small pickdot"
+                    title="选强调色"><i class="dot" id="accentSwatch"></i>强调色</button>
+            <button id="resetLook" class="ghost small push">恢复默认</button>
+          </div>
+          
+          <div class="slider-row">
+            <label>圆角</label>
+            <input type="range" id="sldRadius" min="0" max="28" step="1" value="16">
+            <span class="val" id="valRadius">16px</span>
+          </div>
+          <div class="slider-row">
+            <label>玻璃浓度</label>
+            <input type="range" id="sldCardAlpha" min="0" max="90" step="1" value="55">
+            <span class="val" id="valCardAlpha">55%</span>
+          </div>
+
+          <label class="check"><input type="checkbox" id="autoAccent" checked><span>强调色跟着背景自动挑</span></label>
+          <div class="inkrow">
+            <span class="inkrow-l">字色</span>
+            <div class="seg" id="inkMode" role="group" aria-label="字色">
+              <span class="seg-thumb" aria-hidden="true"></span>
+              <button type="button" data-tone="auto">自动</button>
+              <button type="button" data-tone="dark">深底浅字</button>
+              <button type="button" data-tone="light">浅底深字</button>
+            </div>
+          </div>
+          
+        </div>
+
+      <div class="lookcard">
+        <h3 class="section-title">阅读器</h3>
+        <div class="rbgpicker" id="readerBgPick" style="margin-top:10px">
+          <button class="rbgdot" type="button" data-rbgpick="ink" title="玄黑"><i style="background:#000000"></i><span>玄黑</span></button>
+          <button class="rbgdot" type="button" data-rbgpick="pine" title="松墨（深绿）"><i style="background:#123a2c"></i><span>松墨</span></button>
+          <button class="rbgdot" type="button" data-rbgpick="navy" title="深澜（深蓝）"><i style="background:#12315c"></i><span>深澜</span></button>
+          <button class="rbgdot" type="button" data-rbgpick="clay" title="暖砂（暖棕，浅底深字）"><i style="background:#cdb79a"></i><span>暖砂</span></button>
+          <button class="rbgdot" type="button" data-rbgpick="xuan" title="宣纸（微暖白，浅底深字）"><i style="background:#f4f0e6"></i><span>宣纸</span></button>
+          <button class="rbgdot" type="button" data-rbgpick="snow" title="雪白（纯白，浅底深字）"><i style="background:#fbfbf9"></i><span>雪白</span></button>
+        </div>
+        <p class="hint">阅读器里按 <b>M</b> 也能改，两边同步。</p>
+      </div>
+
+      <div class="lookcard">
+        <h3 class="section-title">播放器</h3>
+        <div class="slider-row">
+          <label for="pdBarAlpha">栏不透明度</label>
+          <input type="range" id="pdBarAlpha" min="0" max="100" step="1" value="0">
+          <span class="val" id="valPdBarAlpha">0%</span>
+        </div>
+        <div class="inkrow">
+          <span class="inkrow-l">栏底色</span>
+          <div class="seg" id="pdBarTone" role="group" aria-label="栏底色">
+            <span class="seg-thumb" aria-hidden="true"></span>
+            <button type="button" data-tone="auto">跟随主题</button>
+            <button type="button" data-tone="dark">深色</button>
+            <button type="button" data-tone="light">浅色</button>
+          </div>
+        </div>
+        <p class="hint">指播放器的上下两条栏。最透明也留了可读性下限，字不会跟着变淡；
+          画面亮选深色、画面暗选浅色。播放器「增强」侧边栏底部也能改，两边同步。</p>
+        <label class="check"><input type="checkbox" id="pdNextCard" checked><span>片尾连播卡</span></label>
+        <p class="hint">片尾最后约 15 秒在画面右下角浮出「下一集」小卡片，不打断看 ED；
+          关掉后保持现有「播完自动下一集」。</p>
+      </div>
+
+      </div>
+      
+    </section>
+    <section id="tab-set" data-ws-redesigned="1">
+      <div class="setstack">
+        <div class="ws-shell">
+          <div class="ws-topbar">
+            <div class="ws-nav seg" role="tablist">
+              <span class="seg-thumb" aria-hidden="true"></span>
+              <button class="ws-tab on" type="button" role="tab" data-ws-tab="general" aria-selected="true">常规</button>
+              <button class="ws-tab" type="button" role="tab" data-ws-tab="anime" aria-selected="false">动画与播放</button>
+              <button class="ws-tab" type="button" role="tab" data-ws-tab="remote" aria-selected="false">远程库</button>
+              <button class="ws-tab" type="button" role="tab" data-ws-tab="cloud" aria-selected="false">云端与上传</button>
+              <button class="ws-tab" type="button" role="tab" data-ws-tab="backup" aria-selected="false">备份与迁移</button>
+              <button class="ws-tab" type="button" role="tab" data-ws-tab="maint" aria-selected="false">维护</button>
+            </div>
+            <div class="ws-topacts">
+              <div class="savenote" id="saveNote" style="display:none"></div>
+              <button class="wizbtn small" id="rerunWizard2" type="button">向导</button>
+              <button class="primary" id="saveCfg">保存设置</button>
+            </div>
+          </div>
+
+          <!-- ==================== Tab 1: 常规 ==================== -->
+          <div class="ws-pane on" role="tabpanel" data-ws-pane="general">
+            <div class="ws-sec">
+              <div class="ws-ghead"><span class="ws-gtitle">本地书库</span></div>
+              <div class="ws-group">
+                <div class="ws-row">
+                  <div class="ws-row-info">
+                    <div class="ws-row-t">漫画主目录</div>
+                    <div class="ws-row-d">按「主目录 / 分类 / 书名」识别分类，支持直接拖入窗口</div>
+                  </div>
+                  <div class="ws-row-ctl ws-ctl-wide">
+                    <div class="ws-pathbox">
+                      <input type="text" id="mangaRoot" placeholder="例如 D:\漫画" spellcheck="false" autocomplete="off">
+                      <button class="ghost" id="mangaRootPick" type="button">选择</button>
+                    </div>
+                  </div>
+                </div>
+                <div class="ws-row">
+                  <div class="ws-row-info">
+                    <div class="ws-row-t">动画主目录</div>
+                    <div class="ws-row-d">选择包含番名子目录的文件夹，自动识别剧集与字幕包</div>
+                  </div>
+                  <div class="ws-row-ctl ws-ctl-wide">
+                    <div class="ws-pathbox">
+                      <input type="text" id="animeRoot" spellcheck="false" autocomplete="off" placeholder="留空 = 安装目录\download">
+                      <button class="ghost" id="animeRootPick" type="button">选择</button>
+                    </div>
+                  </div>
+                </div>
+                <details class="ws-fold">
+                  <summary class="ws-fold-sum">
+                    <div class="ws-row-info">
+                      <div class="ws-row-t">附加目录（漫画 / 动画）</div>
+                      <div class="ws-row-d">有分散在其它磁盘或文件夹的资源？展开可原地挂载，不复制、不改源文件</div>
+                    </div>
+                    <span class="ws-chev" aria-hidden="true"></span>
+                  </summary>
+                  <div class="ws-fold-body">
+                    <div class="ws-row">
+                      <div class="ws-row-info">
+                        <div class="ws-row-t">漫画附加目录</div>
+                        <div class="ws-row-d">原地引用其它位置的文件夹或压缩包，不复制文件</div>
+                      </div>
+                      <div class="ws-row-ctl">
+                        <span class="ws-meta" id="mangaSrcNote" style="align-self:center">还没有附加目录</span>
+                        <button class="ghost" id="mangaSrcBtn" type="button">管理附加目录…</button>
+                      </div>
+                    </div>
+                    <div class="ws-row">
+                      <div class="ws-row-info">
+                        <div class="ws-row-t">动画附加目录</div>
+                        <div class="ws-row-d">只读挂载额外番剧目录，不修改源文件</div>
+                      </div>
+                      <div class="ws-row-ctl">
+                        <span class="ws-meta" id="animeSrcNote" style="align-self:center">还没有附加目录</span>
+                        <button class="ghost" id="animeSrcBtn" type="button">管理附加目录…</button>
+                        <button class="ghost small" id="wsAniScanNow" type="button">立即重扫</button>
+                      </div>
+                    </div>
+                  </div>
+                </details>
+                <div class="ws-row mh-desktop-only">
+                  <div class="ws-row-info">
+                    <div class="ws-row-t">缓存位置</div>
+                    <div class="ws-row-d">缩略图、阅读页与 BT 缓存存放目录，更换时自动搬迁</div>
+                  </div>
+                  <div class="ws-row-ctl ws-ctl-wide">
+                    <div class="ws-pathbox">
+                      <input type="text" id="cacheRoot" spellcheck="false" autocomplete="off" placeholder="默认：安装目录\cache">
+                      <button class="ghost" id="cacheRootPick" type="button">选择</button>
+                    </div>
+                  </div>
+                </div>
+                <div class="ws-row mh-web-only">
+                  <div class="ws-row-info">
+                    <div class="ws-row-t">目录访问授权</div>
+                    <div class="ws-row-d">重启浏览器后若提示无法读取本地目录，点此一键恢复</div>
+                  </div>
+                  <div class="ws-row-ctl">
+                    <button class="ghost small" id="mhReauthBtn" type="button">恢复本地授权</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="ws-sec">
+              <div class="ws-ghead"><span class="ws-gtitle">启动与阅读</span></div>
+              <div class="ws-group">
+                <div class="ws-row">
+                  <div class="ws-row-info">
+                    <div class="ws-row-t">启动默认页</div>
+                    <div class="ws-row-d">打开软件后首先进入的功能页面</div>
+                  </div>
+                  <div class="ws-row-ctl">
+                    <select id="startTab">
+                      <option value="lib">漫画</option>
+                      <option value="anime">动画</option>
+                      <option value="look">外观</option>
+                      <option value="set">设置</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="ws-row">
+                  <div class="ws-row-info">
+                    <div class="ws-row-t">阅读器优先来源</div>
+                    <div class="ws-row-d">同时存在本地与云端时，优先读取哪一边</div>
+                  </div>
+                  <div class="ws-row-ctl">
+                    <select id="readingPref">
+                      <option value="local">本地优先（读盘上的图，最快）</option>
+                      <option value="cloud">云端优先（用频道直链，本地没图也能翻）</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="ws-row">
+                  <div class="ws-row-info">
+                    <div class="ws-row-t">阅读记录上限</div>
+                    <div class="ws-row-d">侧栏「继续阅读」最多保留的近期书目数</div>
+                  </div>
+                  <div class="ws-row-ctl">
+                    <div class="ws-slbox">
+                      <input type="range" id="sldProgressKeep" min="1" max="99" step="1" value="10">
+                      <span class="val" id="valProgressKeep">10 本</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="ws-sec mh-desktop-only">
+              <div class="ws-ghead"><span class="ws-gtitle">桌面端窗口与画质增强</span></div>
+              <div class="ws-group">
+                <div class="ws-row">
+                  <div class="ws-row-info">
+                    <div class="ws-row-t">自绘标题栏（无边框窗口）</div>
+                    <div class="ws-row-d">下次启动生效；支持拖动、八向缩放与贴边吸附</div>
+                  </div>
+                  <div class="ws-row-ctl">
+                    <label class="check"><input type="checkbox" id="shellChk"><span>开启</span></label>
+                  </div>
+                </div>
+                <div class="ws-row">
+                  <div class="ws-row-info">
+                    <div class="ws-row-t">默认 RIFE 插帧</div>
+                    <div class="ws-row-d">播放番剧时自动启用实时补帧（主要吃显卡）</div>
+                  </div>
+                  <div class="ws-row-ctl">
+                    <label class="check"><input type="checkbox" id="advFrame"><span>开启</span></label>
+                  </div>
+                </div>
+                <div class="ws-row">
+                  <div class="ws-row-info">
+                    <div class="ws-row-t">默认 Anime4K 超分</div>
+                    <div class="ws-row-d">播放番剧时自动开启二次元画质超分辨率增强</div>
+                  </div>
+                  <div class="ws-row-ctl">
+                    <label class="check"><input type="checkbox" id="advSuper"><span>开启</span></label>
+                  </div>
+                </div>
+                <div class="ws-row">
+                  <div class="ws-row-info">
+                    <div class="ws-row-t">插帧后端</div>
+                    <div class="ws-row-d">自动按显卡选择或使用通用后端，改完对当前集立即生效</div>
+                  </div>
+                  <div class="ws-row-ctl">
+                    <select id="advRifeBackend">
+                      <option value="auto">自动（按显卡选择）</option>
+                      <option value="ncnn">通用（Vulkan / CPU）</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="ws-sec">
+              <div class="ws-ghead"><span class="ws-gtitle">交互定制</span></div>
+              <div class="ws-group">
+                <details class="ws-fold">
+                  <summary class="ws-fold-sum">
+                    <div class="ws-row-info">
+                      <div class="ws-row-t">右键菜单选项</div>
+                      <div class="ws-row-d">按需精简漫画与动画卡片的右键菜单，点击即时生效</div>
+                    </div>
+                    <span class="ws-chev" aria-hidden="true"></span>
+                  </summary>
+                  <div class="ws-fold-body">
+                    <div class="ws-ctxwrap">
+                      <div class="ws-ctxsec">
+                        <div class="ws-ctxhead">
+                          <b>漫画卡片右键</b>
+                          <span class="hint" id="ctxPickNote" style="margin:0"></span>
+                          <button class="ghost small" id="ctxPickAll" type="button">全部显示（恢复默认）</button>
+                        </div>
+                        <div id="ctxPick" class="ctxpick"></div>
+                      </div>
+                      <div class="ws-ctxsec">
+                        <div class="ws-ctxhead">
+                          <b>动画卡片右键</b>
+                          <span class="hint" id="aniCtxPickNote" style="margin:0"></span>
+                          <button class="ghost small" id="aniCtxPickAll" type="button">全部显示（恢复默认）</button>
+                        </div>
+                        <div id="aniCtxPick" class="ctxpick"></div>
+                      </div>
+                    </div>
+                  </div>
+                </details>
+              </div>
+            </div>
+          </div>
+
+          <!-- ==================== Tab 1.5: 动画与播放 ==================== -->
+          <div class="ws-pane" role="tabpanel" data-ws-pane="anime" hidden>
+            <div class="ws-sec">
+              <div class="ws-ghead">
+                <span class="ws-gtitle">在线动画源</span>
+                <span class="ws-meta" id="wsAnimeDirty" hidden>有未保存改动</span>
+              </div>
+              <div class="ws-group">
+                <div class="ws-row">
+                  <div class="ws-row-info">
+                    <div class="ws-row-t">启用在线看</div>
+                    <div class="ws-row-d">关闭后在线看只走下载，不影响本地番剧播放</div>
+                  </div>
+                  <div class="ws-row-ctl">
+                    <label class="check"><input type="checkbox" id="wsOsEnabled"><span>启用</span></label>
+                  </div>
+                </div>
+                <div class="ws-row ws-row-block">
+                  <div class="ws-row-info">
+                    <div class="ws-row-t">已挂载源</div>
+                    <div class="ws-row-d">按实测画质自动排序，可按需启用或停用单个源</div>
+                  </div>
+                  <div class="oslist" id="wsOsList"><span class="hint">正在读取源…</span></div>
+                </div>
+                <div class="ws-row">
+                  <div class="ws-row-info">
+                    <div class="ws-row-t">订阅地址</div>
+                    <div class="ws-row-d" id="wsOsSubState">留空使用内置快照；填了会在后台静默更新</div>
+                  </div>
+                  <div class="ws-row-ctl ws-ctl-wide">
+                    <input type="text" id="wsOsSubUrl" spellcheck="false" autocomplete="off" placeholder="留空使用内置快照">
+                  </div>
+                </div>
+                <div class="ws-row">
+                  <div class="ws-row-info">
+                    <div class="ws-row-t">恢复默认与保存</div>
+                    <div class="ws-row-d">开关更改会自动保存，文本框失焦也会自动保存</div>
+                  </div>
+                  <div class="ws-row-ctl">
+                    <button class="ghost small" type="button" id="wsOsReset">恢复内置</button>
+                    <button class="primary small" type="button" id="wsAnimeSave">立即保存</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="ws-sec mh-desktop-only">
+              <div class="ws-ghead"><span class="ws-gtitle">画质增强（超分 / 插帧）</span></div>
+              <div class="ws-group">
+                <div class="ws-row">
+                  <div class="ws-row-info">
+                    <div class="ws-row-t">插帧 RIFE（原生 vf_rife）</div>
+                    <div class="ws-row-d" id="wsEnhState">检测中…</div>
+                  </div>
+                  <div class="ws-row-ctl">
+                    <label class="check"><input type="checkbox" id="wsBtFrameGen"><span>启用</span></label>
+                    <button class="ghost small" type="button" id="wsEnhInstall">下载插帧包</button>
+                    <button class="ghost small" type="button" id="wsRsInstall" hidden>下载 Rust 轻量包</button>
+                    <button class="ghost small" type="button" id="wsEnhRemove">卸载</button>
+                  </div>
+                </div>
+                <div class="ws-row">
+                  <div class="ws-row-info">
+                    <div class="ws-row-t">补帧分辨率</div>
+                    <div class="ws-row-d">原画 = min(片源高, 屏幕高)；想稳 2× 可选 720p</div>
+                  </div>
+                  <div class="ws-row-ctl">
+                    <select id="wsBtFrameH">
+                      <option value="0">原画（不缩放）</option>
+                      <option value="1080">1080p</option>
+                      <option value="720">720p · 最省 GPU</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="ws-row">
+                  <div class="ws-row-info">
+                    <div class="ws-row-t">插帧包下载源</div>
+                    <div class="ws-row-d">留空使用默认源，也可填本地离线包目录</div>
+                  </div>
+                  <div class="ws-row-ctl ws-ctl-wide">
+                    <input type="text" id="wsBtEnhBase" spellcheck="false" autocomplete="off" placeholder="https://github.com/.../releases/download/enhance-1.0.0">
+                  </div>
+                </div>
+                <div class="ws-row">
+                  <div class="ws-row-info">
+                    <div class="ws-row-t">Anime4K 超分</div>
+                    <div class="ws-row-d" id="wsSrState">检测中…</div>
+                  </div>
+                  <div class="ws-row-ctl">
+                    <label class="check"><input type="checkbox" id="wsBtSuperRes"><span>启用</span></label>
+                    <select id="wsBtTier">
+                      <option value="s">S · 最省 GPU</option>
+                      <option value="m">M · 默认</option>
+                      <option value="l">L · 更清晰</option>
+                      <option value="vl">VL · 很吃 GPU</option>
+                      <option value="ul">UL · 最吃 GPU</option>
+                    </select>
+                    <button class="ghost small" type="button" id="wsSrInstall">安装</button>
+                    <button class="ghost small" type="button" id="wsSrRemove">卸载</button>
+                  </div>
+                </div>
+                <div class="ws-row">
+                  <div class="ws-row-info">
+                    <div class="ws-row-t">档位说明</div>
+                    <div class="ws-row-d" id="wsBtTierNote">档位越高越吃 GPU；改完点「安装」只装该档三件套</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- ==================== Tab 2: 远程库 ==================== -->
+          <div class="ws-pane" role="tabpanel" data-ws-pane="remote" hidden>
+            <div class="ws-sec">
+              <div class="ws-ghead"><span class="ws-gtitle">添加 WebDAV / Alist</span></div>
+              <div class="ws-group">
+                <div class="ws-row">
+                  <div class="ws-row-info">
+                    <div class="ws-row-t">库名称</div>
+                    <div class="ws-row-d">显示在书架或动画库中的来源名称</div>
+                  </div>
+                  <div class="ws-row-ctl ws-ctl-wide">
+                    <input id="dtWdName" type="text" placeholder="例如 家里的 NAS">
+                  </div>
+                </div>
+                <div class="ws-row">
+                  <div class="ws-row-info">
+                    <div class="ws-row-t">WebDAV 地址</div>
+                    <div class="ws-row-d">支持 Alist、NAS 或标准 WebDAV 服务地址</div>
+                  </div>
+                  <div class="ws-row-ctl ws-ctl-wide">
+                    <input id="dtWdUrl" type="text" placeholder="https://alist.example.com/dav/manga">
+                  </div>
+                </div>
+                <div class="ws-row">
+                  <div class="ws-row-info">
+                    <div class="ws-row-t">内容类型</div>
+                    <div class="ws-row-d">指定挂载进漫画库还是动画库</div>
+                  </div>
+                  <div class="ws-row-ctl">
+                    <select id="dtWdKind" aria-label="远程库类型"><option value="manga">漫画库</option><option value="anime">动画库</option></select>
+                  </div>
+                </div>
+                <div class="ws-row">
+                  <div class="ws-row-info">
+                    <div class="ws-row-t">账号与密码（可选）</div>
+                    <div class="ws-row-d">公开匿名访问可留空</div>
+                  </div>
+                  <div class="ws-row-ctl ws-ctl-wide">
+                    <div class="ws-pair">
+                      <input id="dtWdUser" type="text" placeholder="留空表示匿名">
+                      <input id="dtWdPass" type="password" placeholder="密码">
+                    </div>
+                  </div>
+                </div>
+                <div class="ws-row">
+                  <div class="ws-row-info">
+                    <div class="ws-row-t">连接测试并挂载</div>
+                    <div class="ws-row-d">验证通过后立即同步目录并刷新书架</div>
+                  </div>
+                  <div class="ws-row-ctl">
+                    <button class="primary small" id="dtWdAddBtn" type="button">测试并挂载</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="ws-sec">
+              <div class="ws-ghead"><span class="ws-gtitle">已挂载远程库</span></div>
+              <div class="ws-group">
+                <div class="ws-row ws-row-block">
+                  <div id="dtWdList" class="cacherows" aria-live="polite"></div>
+                </div>
+                <div class="ws-row">
+                  <div class="ws-row-info">
+                    <div class="ws-row-t">跨端观看 / 阅读进度双向同步</div>
+                    <div class="ws-row-d" id="dtCloudSyncNote">复用已挂载的 WebDAV 或 S3/R2 仓库双向合并进度（桌面端与网页版互通，只进不退）</div>
+                  </div>
+                  <div class="ws-row-ctl">
+                    <button class="primary small" id="dtCloudSyncBtn" type="button">立即同步进度</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- ==================== Tab 3: 云端与上传 ==================== -->
+          <div class="ws-pane" role="tabpanel" data-ws-pane="cloud" hidden>
+            <div class="ws-sec">
+              <div class="ws-ghead">
+                <span class="ws-gtitle">多仓库（Telegram / R2 / B2 / S3）</span>
+                <span class="chan-badge" id="chanCount">0</span>
+              </div>
+              <div class="ws-group">
+                <div class="ws-row ws-row-block">
+                  <div id="chanList" class="chanlist"></div>
+                  <div class="ws-actbar">
+                    <button id="chanAdd" class="ghost small" type="button">+ 新增库</button>
+                    <button id="chanAddR2" class="ghost small" type="button">+ Cloudflare R2</button>
+                    <button id="chanAddB2" class="ghost small" type="button">+ Backblaze B2</button>
+                    <button id="chanSave" class="primary small" type="button">保存库设置</button>
+                    <button id="chanUsage" class="ghost small" type="button">刷新容量</button>
+                    <button id="chanAudit" class="ghost small" type="button">云端体检</button>
+                    <button id="chanImport" class="ghost small" type="button" title="粘 telegra.ph 链接，把图集导回书库（只登记 file_id，不下载图片）">从链接导入</button>
+                    <span class="hint chan-note" id="chanNote" style="margin:0"></span>
+                  </div>
+                  <div id="chanAuditBox" class="chanaudit" hidden></div>
+                </div>
+                <details class="ws-fold">
+                  <summary class="ws-fold-sum">
+                    <div class="ws-row-info">
+                      <div class="ws-row-t">分类分流规则（可选）</div>
+                      <div class="ws-row-d">按一级文件夹分类将不同漫画上传至指定仓库</div>
+                    </div>
+                    <span class="ws-chev" aria-hidden="true"></span>
+                  </summary>
+                  <div class="ws-fold-body">
+                    <div id="chanRules" class="chanrules"></div>
+                    <div class="ws-actbar">
+                      <button id="chanRuleAdd" class="ghost small" type="button">+ 新增分类规则</button>
+                    </div>
+                    <datalist id="chanCatList"></datalist>
+                  </div>
+                </details>
+                <div class="ws-row ws-row-block">
+                  <details class="exp" id="s3Guide">
+                    <summary>S3 怎么填？R2 / B2 分步（第一次配看这里）</summary>
+                    <div class="s3guide">
+                      <p class="hint"><b>先想清楚要哪个：</b>R2 看图不收流量费、读多少都不另花钱，
+                        但要绑支付方式（免费额度内不扣）；B2 不用买域名，建完桶就有公开地址，
+                        但每月只有 30 GB 免费下载（约 680 本）。两个都是 10 GB 免费存储。</p>
+
+                      <h4>Cloudflare R2</h4>
+                      <ol>
+                        <li>打开 <a href="https://dash.cloudflare.com/?to=/:account/r2" target="_blank" rel="noopener">Cloudflare 控制台 → R2</a>，
+                          第一次会让你开通（要绑卡，10 GB 以内不扣钱）。</li>
+                        <li>右上角能看到 <b>账户 ID</b>（一串 32 位字符）—— 记下来，等下拼 endpoint 用。</li>
+                        <li><b>Create bucket</b>，名字随便（例如 <code>manga</code>），建完记下这个名字。</li>
+                        <li>进桶 → <b>Settings → Public access</b>：要么开 <code>r2.dev</code> 子域（会给你一个
+                          <code>pub-xxxx.r2.dev</code>，官方说只建议测试用），要么绑自己的域名。
+                          这个地址就是「公开访问地址」，<b>末尾要带 /</b>。</li>
+                        <li>回 R2 概览 → <b>Manage API Tokens → Create API token</b>，权限选
+                          <b>Object Read &amp; Write</b>，桶选刚才那个。建完只会显示一次：
+                          记下 <b>Access Key ID</b> 和 <b>Secret Access Key</b>。</li>
+                        <li>回本页：点「+ Cloudflare R2」，endpoint 填
+                          <code>https://&lt;账户ID&gt;.r2.cloudflarestorage.com</code>，区域 <code>auto</code>，
+                          桶名、两把密钥、公开地址照着填 → 点「测试」→ 绿了再「保存库设置」。</li>
+                      </ol>
+
+                      <h4>Backblaze B2</h4>
+                      <ol>
+                        <li>注册 <a href="https://www.backblaze.com/sign-up/cloud-storage" target="_blank" rel="noopener">Backblaze B2</a>
+                          （10 GB 存储免费，不用绑域名）。</li>
+                        <li><b>Buckets → Create a Bucket</b>：名字例如 <code>manga</code>，
+                          类型选 <b>Public</b>，记下<b>桶所在的 Region</b>（例如 <code>us-west-004</code>）。</li>
+                        <li><b>Application Keys → Add a New Application Key</b>：只给这个桶读写权限。
+                          建完记下 <b>keyID</b> 和 <b>applicationKey</b>（后者只显示一次）。</li>
+                        <li>回本页：点「+ Backblaze B2」，endpoint 是
+                          <code>https://s3.&lt;Region&gt;.backblazeb2.com</code>，区域填同一个 Region；
+                          公开地址填 <code>https://f004.backblazeb2.com/file/&lt;桶名&gt;/</code>
+                          （桶详情页的 Friendly URL 就是它，末尾带 /）。</li>
+                      </ol>
+
+                      <p class="hint">其它 S3 兼容服务（MinIO / 腾讯云 COS / 阿里云 OSS / IDrive e2）
+                        照着同一套填：endpoint 是服务商给的 S3 地址，区域填它要求的那个，
+                        公开地址是桶的公开域名。<b>「测试」只读不写</b> —— 不会在你桶里留垃圾。</p>
+                    </div>
+                  </details>
+                </div>
+              </div>
+            </div>
+
+            <div class="ws-sec">
+              <div class="ws-ghead"><span class="ws-gtitle">Telegram · 代理 · Telegraph</span></div>
+              <div class="ws-group">
+                <div class="ws-row">
+                  <div class="ws-row-info">
+                    <div class="ws-row-t">Telegram Bot Token</div>
+                    <div class="ws-row-d">留空表示保持已保存密钥不变</div>
+                  </div>
+                  <div class="ws-row-ctl ws-ctl-wide">
+                    <div class="ws-colctl">
+                      <input type="text" id="tgBotToken" placeholder="留空则不改动已保存的值">
+                      <span class="hint" id="tgBotTokenState"></span>
+                    </div>
+                  </div>
+                </div>
+                <div class="ws-row">
+                  <div class="ws-row-info">
+                    <div class="ws-row-t">频道 ID</div>
+                    <div class="ws-row-d">形如 -100xxxxxxxxxx 或 @频道名</div>
+                  </div>
+                  <div class="ws-row-ctl ws-ctl-wide">
+                    <input type="text" id="tgChannelId">
+                  </div>
+                </div>
+                <div class="ws-row">
+                  <div class="ws-row-info">
+                    <div class="ws-row-t">Worker 图片转发地址</div>
+                    <div class="ws-row-d">须以 /i/ 结尾，用于直链取图</div>
+                  </div>
+                  <div class="ws-row-ctl ws-ctl-wide">
+                    <input type="text" id="workersBase" placeholder="https://xxxx.xxxx.workers.dev/i/">
+                  </div>
+                </div>
+                <div class="ws-row">
+                  <div class="ws-row-info">
+                    <div class="ws-row-t">代理与备用中转（可选）</div>
+                    <div class="ws-row-d">左：本地代理（主机:端口）；右：自建中转域名</div>
+                  </div>
+                  <div class="ws-row-ctl ws-ctl-wide">
+                    <div class="ws-pair">
+                      <input type="text" id="httpProxy" placeholder="例如 127.0.0.1:7890 或 socks5://127.0.0.1:1080">
+                      <input type="text" id="relayBase" placeholder="https://你的域名">
+                    </div>
+                  </div>
+                </div>
+                <div class="ws-row">
+                  <div class="ws-row-info">
+                    <div class="ws-row-t">Telegraph Token</div>
+                    <div class="ws-row-d">发布阅读页使用，留空自动创建并回填</div>
+                  </div>
+                  <div class="ws-row-ctl ws-ctl-wide">
+                    <div class="ws-colctl">
+                      <input type="text" id="telegraphToken" placeholder="留空 = 自动创建并回填">
+                      <span class="hint" id="telegraphTokenState"></span>
+                    </div>
+                  </div>
+                </div>
+                <div class="ws-row">
+                  <div class="ws-row-info">
+                    <div class="ws-row-t">图片转发 Worker 脚本</div>
+                    <div class="ws-row-d">一键复制脚本代码用于部署 Cloudflare Workers</div>
+                  </div>
+                  <div class="ws-row-ctl">
+                    <button class="ghost small" id="workerCodeBtn" type="button">复制 Worker 代码</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="ws-sec">
+              <div class="ws-ghead"><span class="ws-gtitle">上传与分页策略</span></div>
+              <div class="ws-group">
+                <div class="ws-row">
+                  <div class="ws-row-info">
+                    <div class="ws-row-t">云端取回目录</div>
+                    <div class="ws-row-d">将云端漫画取回本地时的默认保存位置</div>
+                  </div>
+                  <div class="ws-row-ctl ws-ctl-wide">
+                    <div class="ws-pathbox">
+                      <input type="text" id="downloadRoot" placeholder="留空 = 每次问" spellcheck="false" autocomplete="off">
+                      <button class="ghost" id="downloadRootPick" type="button">选择</button>
+                    </div>
+                  </div>
+                </div>
+                <div class="ws-row">
+                  <div class="ws-row-info">
+                    <div class="ws-row-t">压缩包入库方式</div>
+                    <div class="ws-row-d">决定 zip / rar 等归档包按图集拆解还是整包直存</div>
+                  </div>
+                  <div class="ws-row-ctl">
+                    <select id="archiveMode">
+                      <option value="split">解压后当普通图集上传（split）</option>
+                      <option value="raw">整包原样入库、不建阅读页（raw）</option>
+                    </select>
+                  </div>
+                </div>
+                <details class="ws-fold">
+                  <summary class="ws-fold-sum">
+                    <div class="ws-row-info">
+                      <div class="ws-row-t">分页与限速参数</div>
+                      <div class="ws-row-d">调整单页图片上限、上传并发与防限流间隔</div>
+                    </div>
+                    <span class="ws-chev" aria-hidden="true"></span>
+                  </summary>
+                  <div class="ws-fold-body">
+                    <div class="ws-paramgrid">
+                      <div class="ws-ifield"><label class="ws-ilbl">每页最多图数</label><input type="text" id="maxImagesPerPage"></div>
+                      <div class="ws-ifield"><label class="ws-ilbl">每页字节预算</label><input type="text" id="pageBudgetBytes"></div>
+                      <div class="ws-ifield"><label class="ws-ilbl">同时上传数</label><input type="text" id="uploadConcurrency"></div>
+                      <div class="ws-ifield"><label class="ws-ilbl">发帖间隔（秒）</label><input type="text" id="minSendIntervalSec"></div>
+                      <div class="ws-ifield"><label class="ws-ilbl">校验并发数</label><input type="text" id="verifyConcurrency"></div>
+                      <div class="ws-ifield"><label class="ws-ilbl">每本间隔（秒）</label><input type="text" id="batchGapSec"></div>
+                    </div>
+                  </div>
+                </details>
+                <div class="ws-row">
+                  <div class="ws-row-info">
+                    <div class="ws-row-t">上传后校验图片可访问</div>
+                    <div class="ws-row-d">推荐开启，避免出现失效图链</div>
+                  </div>
+                  <div class="ws-row-ctl">
+                    <label class="check"><input type="checkbox" id="verifyUploads"><span>开启</span></label>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- ==================== Tab 4: 备份与迁移 ==================== -->
+          <div class="ws-pane" role="tabpanel" data-ws-pane="backup" hidden>
+            <div class="ws-sec">
+              <div class="ws-ghead"><span class="ws-gtitle">配置备份与跨设备迁移</span></div>
+              <div class="ws-group">
+                <div class="ws-row">
+                  <div class="ws-row-info">
+                    <div class="ws-row-t">导出配置备份 (.json)</div>
+                    <div class="ws-row-d">打包外观、阅读与追番进度、在线源与远程库配置，用于换机或双端迁移</div>
+                  </div>
+                  <div class="ws-row-ctl">
+                    <button class="primary small" id="snapExportBtn" type="button">导出配置备份 (.json)</button>
+                  </div>
+                </div>
+                <div class="ws-row">
+                  <div class="ws-row-info">
+                    <div class="ws-row-t">导入配置备份 (.json)</div>
+                    <div class="ws-row-d">导入桌面端或网页版的 .json 备份，恢复外观、进度、在线源与远程库配置</div>
+                  </div>
+                  <div class="ws-row-ctl">
+                    <button class="ghost small" id="snapImportBtn" type="button">导入配置备份 (.json)</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="ws-sec">
+              <div class="ws-ghead">
+                <span class="ws-gtitle">数据安全与诊断</span>
+                <span class="tagpill" id="dataHealthBadge">未检查</span>
+              </div>
+              <div class="ws-group">
+                <div class="ws-row">
+                  <div class="ws-row-info">
+                    <div class="ws-row-t">数据完整性体检</div>
+                    <div class="ws-row-d">检查配置、账本与进度状态，可生成备份或复制诊断信息</div>
+                  </div>
+                  <div class="ws-row-ctl">
+                    <button class="ghost small" id="dataHealthRefresh" type="button">重新体检</button>
+                    <button class="ghost small" id="dataBackupNow" type="button">立即备份</button>
+                    <button class="ghost small" id="dataDiagCopy" type="button">复制诊断</button>
+                  </div>
+                </div>
+                <div class="ws-row ws-row-block">
+                  <div id="dataFiles" class="cacherows" aria-live="polite">
+                    <p class="hint">展开后检查配置、书库账本、阅读进度与元数据。</p>
+                  </div>
+                  <p class="hint" id="dataMsg" role="status"></p>
+                </div>
+              </div>
+            </div>
+
+            <div class="ws-sec">
+              <div class="ws-ghead">
+                <span class="ws-gtitle">本地备份记录</span>
+                <span class="tagpill" id="dataBackupCount">0 份</span>
+              </div>
+              <div class="ws-group">
+                <div class="ws-row">
+                  <div class="ws-row-info">
+                    <div class="ws-row-t">备份列表</div>
+                    <div class="ws-row-d">恢复前会自动保留当前状态快照</div>
+                  </div>
+                  <div class="ws-row-ctl">
+                    <button class="ghost small" id="dataBackupRefresh" type="button">刷新备份</button>
+                  </div>
+                </div>
+                <div class="ws-row ws-row-block">
+                  <div id="dataBackups" class="cacherows" aria-live="polite"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- ==================== Tab 5: 维护 ==================== -->
+          <div class="ws-pane" role="tabpanel" data-ws-pane="maint" hidden>
+            <div class="ws-sec">
+              <div class="ws-ghead">
+                <span class="ws-gtitle">缓存清理</span>
+                <span class="tagpill" id="cacheTotal">统计中…</span>
+              </div>
+              <div class="ws-group">
+                <div class="ws-row">
+                  <div class="ws-row-info">
+                    <div class="ws-row-t">可再生缓存</div>
+                    <div class="ws-row-d">仅清理缩略图与临时缓存，不影响书库、配置与进度</div>
+                  </div>
+                  <div class="ws-row-ctl">
+                    <label class="check cacheall"><input type="checkbox" id="cacheAll"><span>全选</span></label>
+                    <button class="ghost small" id="cacheRefresh" type="button">重新统计</button>
+                    <button class="ghost small" id="cachePurge" type="button">清理选中…</button>
+                  </div>
+                </div>
+                <div class="ws-row ws-row-block">
+                  <div id="cacheList" class="cacherows" aria-live="polite"></div>
+                  <p class="hint" id="cacheMsg" role="status"></p>
+                </div>
+              </div>
+            </div>
+
+            <div class="ws-sec">
+              <div class="ws-ghead"><span class="ws-gtitle">重置</span></div>
+              <div class="ws-group ws-group-danger">
+                <div class="ws-row">
+                  <div class="ws-row-info">
+                    <div class="ws-row-t" id="wsResetTitle">初始化</div>
+                    <div class="ws-row-d" id="wsResetDesc">清空本机前端缓存与界面状态并重新加载</div>
+                  </div>
+                  <div class="ws-row-ctl">
+                    <button class="danger small" id="webResetBtn" type="button">初始化网页数据</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="ws-sec">
+              <div class="ws-ghead"><span class="ws-gtitle">关于</span></div>
+              <div class="ws-group">
+                <div class="ws-row">
+                  <div class="ws-row-info">
+                    <div class="ws-row-t">当前版本</div>
+                    <div class="ws-row-d">MangaNest 运行时版本</div>
+                  </div>
+                  <div class="ws-row-ctl">
+                    <dd id="setVer">读取中…</dd>
+                  </div>
+                </div>
+                <div class="ws-row">
+                  <div class="ws-row-info">
+                    <div class="ws-row-t">数据存储</div>
+                    <div class="ws-row-d">配置、账本与缓存存放位置</div>
+                  </div>
+                  <div class="ws-row-ctl">
+                    <dd id="setDataDir" title="">读取中…</dd>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="ws-stash" hidden>
+            <p class="ws-note-hidden" id="mangaRootNote"></p>
+            <p class="ws-note-hidden" id="cacheRootNote"></p>
+            <p class="hint" id="shellHint"></p>
+            <p class="hint" id="advNote"></p>
+          </div>
+        </div>
+
+        <div id="saveBar">
+          <span class="sbtext">有 <b id="dirtyCount">0</b> 处改动还没保存，离开这一页就会丢失</span>
+          <button class="primary" id="saveCfg2">现在保存</button>
+          <button class="dismiss" id="dismissBar">先不管</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+    <div class="statusbar" id="statusBar">
+      <div class="statusbar-in">
+        <div class="sbpath">
+          <span class="sbwrap">
+            <svg class="sbico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h6l2 2h10v10H3z"/></svg>
+            <input type="text" id="folder" placeholder="漫画文件夹，例如 F:\manga\某本书">
+          </span>
+          <button id="browseBtn" class="ghost mini" type="button">选择</button>
+          <button id="scanBtn" class="ghost mini" type="button">扫描</button>
+          <span id="dockExtra" class="sbx" hidden></span>
+        </div>
+        <div class="statusbar-main">
+          <div class="bar"><div id="barFill"></div></div>
+          <div class="rowline">
+            <span class="sbnotice" id="aniNotice" hidden></span>
+            <span class="status" id="status"></span>
+            <span id="curBook" class="muted"></span>
+            <span id="stageInfo" class="muted"></span>
+            <span class="sp"></span>
+            <span id="rateInfo" class="muted"></span>
+            <span class="timer" id="timer"></span>
+          </div>
+        </div>
+        <div class="progress" id="progressBox" hidden><div class="progress-sticky"></div></div>
+        <div class="statusbar-act">
+          <button id="pauseBtn" class="ghost small" style="display:none">暂停</button>
+          <button id="cancelBtn" class="danger small" style="display:none">取消</button>
+        </div>
+        <button id="updBtn" class="ghost mini" type="button" hidden>检查更新</button>
+        <span class="sbfoot" id="footInfo">正在加载…</span>
+      </div>
+    </div>
+  </div>
+
+    <div id="aniBatchActs" class="dock anidock" hidden>
+      <button class="ghost small" data-aniop="all"
+              title="选中当前显示的全部；已全选时再点=全不选（Ctrl+A）">全选 / 全不选</button>
+      <span class="dockn">已选 <b id="aniSelCount">0</b> 部</span>
+      <span class="sp"></span>
+      <button class="ghost small" data-aniop="play">播放第一集</button>
+      <button class="ghost small" data-aniop="dir">打开所在目录</button>
+      <button class="ghost small" data-aniop="finish">已看完</button>
+      <button class="ghost small" data-aniop="unfinish">未看完</button>
+      <button class="ghost small" data-aniop="clear">取消选择</button>
+      <button class="danger small" data-aniop="block"
+              title="从动画库移除这一部（盘上的文件不动；以后不再扫这个目录）">删除</button>
+    </div>
+  <div id="libBatchActs" class="dock libdock" hidden>
+    <button id="libSelAll" class="ghost small"
+            title="选中当前显示的全部；已全选时再点=全不选（Ctrl+A）">全选 / 全不选</button>
+    <span class="dockn">已选 <b id="libSelCount">0</b> 本</span>
+    <span class="sp"></span>
+    <button class="ghost small" data-libop="batchSet"
+            title="把勾选的几本收成一套合集（每卷仍然各自上传、各自一个阅读页）">组成合集</button>
+    <button class="ghost small" data-libop="batchSetOut"
+            title="把勾选的这几本从它们所在的合集里移出（书本身不动）">移出合集</button>
+    <button id="libBatchMeta" class="ghost small"
+            title="给勾选的这几本统一改作者 / 标签 / 简介，或从文件名批量提取作者">元数据</button>
+    <button class="ghost small" data-libop="batchCopy">复制链接</button>
+    <button class="ghost small" data-libop="batchDownload"
+            title="选择下载成什么：图集目录 / zip / PDF">下载 ▾</button>
+    <button class="danger small" data-libop="batchDel"
+            title="删上传记录（本机文件不动）">删除</button>
+    <button class="primary small" data-libop="batchQueue"
+            title="把勾选的这几本加入上传队列并开始">上传</button>
+    <button class="ghost small" id="libClearSel" title="取消选择">✕</button>
+</div>
+
+<button class="qball" id="qball" type="button" aria-label="批量队列">
+    <svg class="qball-ring" viewBox="0 0 44 44" aria-hidden="true">
+      <circle class="qr-track" cx="22" cy="22" r="19.5"></circle>
+      <circle class="qr-arc" id="qrArc" cx="22" cy="22" r="19.5"></circle>
+    </svg>
+    <span class="qball-in">
+      <b id="qballNum">0</b>
+      <i>队列</i>
+    </span>
+  </button>
+
+  <div class="qdrawer" id="qdrawer">
+   <div class="qdrawer-in">
+    <div class="qd-head">
+      <b>批量队列</b>
+      <span class="muted" id="qdCount"></span>
+      <span class="sp"></span>
+      <button class="ghost small iconbtn" id="qClose" type="button" data-icon="close" title="收起" aria-label="收起"></button>
+    </div>
+    <div id="queueBox" class="panel" style="display:none"></div>
+    <div id="dlBox" class="dlbox" style="display:none"></div>
+    <div class="qd-empty" id="qdEmpty">
+      <span class="qd-empty-ico" data-icon="download" data-icon-size="34"></span>
+      <b>队列是空的</b>
+    </div>
+   </div>
+  </div>
+</div>
+
+<template id="tplMore">
+  <div class="spgroup">
+    <div class="spgt">添加到队列</div>
+    <button class="spitem" id="pickAny" data-tipsub type="button">
+      <b>批量添加…</b>
+      <span>文件夹 · 压缩包（zip / rar / tar）· PDF</span>
+    </button>
+    <button class="spitem" id="retryMissing" data-tipsub type="button">
+      <b>重新传送失败文件</b>
+      <span>上次没传完、或传失败的重新传一遍；已经传全的自动跳过</span>
+    </button>
+  </div>
+</template>
+
+<div id="toast"></div>
+<div id="ctxMenu" class="ctxmenu"></div>
+
+<div class="modal" id="shortcutModal" hidden>
+  <div class="modalbox" style="width:min(760px,96vw)">
+    <div class="mhead">
+      <b>快捷键速查</b>
+      <button class="iconbtn" id="shortcutClose" type="button" data-icon="close" title="关闭（Esc）" aria-label="关闭"></button>
+    </div>
+    <div class="mbody sc-grid" id="shortcutGrid">
+      <div class="sc-col" data-sc-scope="lib">
+        <div class="sc-title">书架</div>
+        <div class="sc-row"><span>快速搜索</span><kbd>Ctrl+K / /</kbd></div>
+        <div class="sc-row"><span>收起 / 展开侧栏</span><kbd>Ctrl+B</kbd></div>
+        <div class="sc-row"><span>全选可见条目</span><kbd>Ctrl+A</kbd></div>
+        <div class="sc-row"><span>打开快捷键表</span><kbd>?</kbd></div>
+      </div>
+      <div class="sc-col" data-sc-scope="reader">
+        <div class="sc-title">阅读器</div>
+        <div class="sc-row"><span>上一页 / 下一页</span><kbd>← / → / Space</kbd></div>
+        <div class="sc-row"><span>打开阅读菜单</span><kbd>M</kbd></div>
+        <div class="sc-row"><span>切换全屏</span><kbd>F</kbd></div>
+        <div class="sc-row"><span>放大 / 缩小 / 重置</span><kbd>+ / - / 0</kbd></div>
+        <div class="sc-row"><span>退出阅读</span><kbd>Esc</kbd></div>
+      </div>
+      <div class="sc-col" data-sc-scope="player">
+        <div class="sc-title">播放器</div>
+        <div class="sc-row"><span>播放 / 暂停</span><kbd>Space</kbd></div>
+        <div class="sc-row"><span>快退 / 快进 / 长按倍速</span><kbd>← / →</kbd></div>
+        <div class="sc-row"><span>跳过片头 / 片尾</span><kbd>S</kbd></div>
+        <div class="sc-row"><span>开关弹幕</span><kbd>D</kbd></div>
+        <div class="sc-row"><span>切换全屏</span><kbd>F</kbd></div>
+        <div class="sc-row"><span>退出当前浮层 / 关闭</span><kbd>Esc</kbd></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="confirmBox" hidden>
+    <div class="modalbox" style="width:min(520px,96vw)">
+      <div class="mhead"><b>请确认</b></div>
+      <div class="mbody" id="confirmMsg"></div>
+      <div class="mfoot">
+        <button class="ghost" id="confirmNo">取消</button>
+        <button class="primary" id="confirmYes">确定</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal" id="colorBox" hidden>
+    <div class="modalbox" style="width:min(520px,96vw)">
+      <div class="mhead"><b>选择颜色</b><span class="muted" id="colorHex">#FFFFFF</span></div>
+      <div class="mbody">
+        <div class="slider-row"><label>色相</label>
+          <input type="range" id="hue" min="0" max="360" step="1" value="0">
+          <span class="val" id="hueVal">0°</span></div>
+        <div class="slider-row"><label>饱和度</label>
+          <input type="range" id="sat" min="0" max="100" step="1" value="0">
+          <span class="val" id="satVal">0%</span></div>
+        <div class="slider-row"><label>明度</label>
+          <input type="range" id="lig" min="0" max="100" step="1" value="100">
+          <span class="val" id="ligVal">100%</span></div>
+        <div class="actions">
+          <div class="swatch" id="colorPrev"></div>
+          
+        </div>
+      </div>
+      <div class="mfoot">
+        <button class="ghost" id="colorNo">取消</button>
+        <button class="primary" id="colorYes">确定</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="dirPicker" class="modal page" hidden>
+  <div class="modalbox">
+    <div class="mhead">
+      <b>选一个文件夹</b>
+      <button id="dirPickClose" class="ghost small" type="button">取消</button>
+    </div>
+    <div class="dpbar">
+      <div id="dirPickCrumbs" class="crumbs"></div>
+      <button id="dirPickView" class="ghost small dptool" type="button"
+              aria-expanded="false" title="切换显示方式">
+        <span id="dirPickViewIco" class="dpvi"></span><span>视图</span><span class="dpcar">▾</span>
+      </button>
+      <button id="dirPickNew" class="ghost small dptool" type="button"
+              title="在当前这一层建一个空文件夹">
+        <span id="dirPickNewIco" class="dpvi"></span>新建文件夹
+      </button>
+    </div>
+    <div id="dirPickDrawer" class="dpdrawer seg" hidden></div>
+    <div class="pickerbar">
+      <div class="pcbar">
+        <span class="pclab">🖥️ 此电脑</span>
+        <div id="dirPickDrives" class="drivebox"></div>
+      </div>
+      <div id="dirPickShort" class="shortcuts"></div>
+    </div>
+    <div id="dirPickList" class="dirlist"></div>
+    <div class="mfoot">
+      <button id="dirPickUp" class="ghost small" type="button">上一级</button>
+      <button id="dirPickUse" class="primary small" type="button">用这个文件夹</button>
+    </div>
+  </div>
+</div>
+<div id="importBox" class="modal page" hidden>
+  <div class="modalbox">
+    <div class="mhead">
+      <b>从 Telegraph 链接导入</b>
+      <button id="importClose" class="ghost small iconbtn" type="button"
+              data-icon="close" title="关闭" aria-label="关闭"></button>
+    </div>
+    <div id="importTip" class="crumbs">一行一个链接，例如 https://telegra.ph/Some-Title-01-01</div>
+    <textarea id="importLinks" class="importlinks" spellcheck="false"
+              placeholder="https://telegra.ph/xxx-01-01&#10;https://telegra.ph/yyy-02-02"></textarea>
+    <label class="importopt"><input type="checkbox" id="importCopy">
+      下载图片搬进我的库</label>
+    <div id="importList" class="dirlist"></div>
+    <div class="mfoot">
+      <span id="importSum" class="muted"></span>
+      <span>
+        <button id="importReload" class="ghost small" type="button">预览</button>
+        <button id="importApply" class="primary small" type="button">导入书库</button>
+      </span>
+    </div>
+  </div>
+</div>
+<script src="/Sortable.min.js"></script>
+<script src="/core.js"></script>
+<script src="/core/base.js"></script>
+<script src="/core/nav.js"></script>
+<script src="/core/dialog.js"></script>
+<script src="/core/layout.js"></script>
+<script src="/icons.js"></script>
+<script src="/pinyin.js"></script>
+<script src="/boot.js"></script>
+<script src="/lib-dom.js"></script>
+<script src="/ui-tip.js"></script>
+<script src="/lib-state.js"></script>
+<script src="/lib-merge.js"></script>
+<script src="/lib-set.js"></script>
+<script src="/lib-prefs.js"></script>
+<script src="/anim.js"></script>
+<script src="/anim/tabfade.js"></script>
+<script src="/reader.js"></script>
+<script src="/reader/source.js"></script>
+<script src="/reader/load-ui.js"></script>
+<script src="/reader/session.js"></script>
+<script src="/reader/render.js"></script>
+<script src="/reader/track.js"></script>
+<script src="/reader/nav.js"></script>
+<script src="/reader/input.js"></script>
+<script src="/reader/chrome.js"></script>
+<script src="/reader/volumes.js"></script>
+<script src="/lib-cover.js"></script>
+<script src="/lib-actions.js"></script>
+<script src="/lib-actions/menu.js"></script>
+<script src="/lib-actions/manage.js"></script>
+<script src="/lib-actions/batch.js"></script>
+<script src="/lib-meta.js"></script>
+<script src="/lib-batchmeta.js"></script>
+<script src="/lib-view.js"></script>
+<script src="/lib-view/render.js"></script>
+<script src="/lib-view/cloud-list.js"></script>
+<script src="/lib-thumbs.js"></script>
+<script src="/lib-controller.js"></script>
+<script src="/lib-controller/library.js"></script>
+<script src="/lib-controller/bind.js"></script>
+<script src="/lib-download.js"></script>
+<script src="/cloud-restore.js"></script>
+<script src="/look-core.js"></script>
+<script src="/ui-appearance.js"></script>
+<script src="/appearance/look-ui.js"></script>
+<script src="/ui-settings.js"></script>
+<script src="/settings/channels.js"></script>
+<script src="/settings/cache-data.js"></script>
+<script src="/settings/bt-cache.js"></script>
+<script src="/settings/anime-settings.js"></script>
+<script src="/settings/remote.js"></script>
+<script src="/settings-redesign.js"></script>
+<script src="/gen-guard.js"></script>
+<script src="/ui-panel.js"></script>
+<script src="/setview/drawer.js"></script>
+<script src="/lib-set-view.js"></script>
+<script src="/run-store.js"></script>
+<script src="/online-engine.js"></script>
+<script src="/online-utils.js"></script>
+<script src="/online-fav.js"></script>
+<script src="/online-src/ui.js"></script>
+<script src="/online-src/picker.js"></script>
+<script src="/online-src/flow.js"></script>
+<script src="/online-src/detail.js"></script>
+<script src="/online-src.js"></script>
+<script src="/ui-generate.js"></script>
+<script src="/ui-generate/books.js"></script>
+<script src="/ui-generate/list.js"></script>
+<script src="/ui-generate/run.js"></script>
+<script src="/ui-queue.js"></script>
+<script src="/queue-ui/mirror.js"></script>
+<script src="/queue-ui.js"></script>
+<script src="/rail-tags/cats.js"></script>
+<script src="/rail-tags.js"></script>
+<script src="/rail-resume.js"></script>
+<script src="/player-settings.js"></script>
+<script src="/player/input.js"></script>
+<script src="/player/extras.js"></script>
+<script src="/player/danmaku-net.js"></script>
+<script src="/player/danmaku-track.js"></script>
+<script src="/player/danmaku.js"></script>
+<script src="/player/stage.js"></script>
+<script src="/player/menu-ui.js"></script>
+<script src="/player/paint.js"></script>
+<script src="/player/enhance-prompt.js"></script>
+<script src="/player/menu-enh.js"></script>
+<script src="/player/chapters-next.js"></script>
+<script src="/player/danmaku-ui.js"></script>
+<script src="/player/look.js"></script>
+<script src="/player/keys.js"></script>
+<script src="/player/context-menu.js"></script>
+<script src="/player/dom-bind.js"></script>
+<script src="/player-dock-onsrc.js"></script>
+<script src="/player-dock.js"></script>
+<script src="/anime-onsrc-switch.js"></script>
+<script src="/anime-peek.js"></script>
+<script src="/anime-eplist.js"></script>
+<script src="/onsrc/dom.js"></script>
+<script src="/onsrc/probe.js"></script>
+<script src="/onsrc/play.js"></script>
+<script src="/onsrc/keep.js"></script>
+<script src="/onsrc/run.js"></script>
+<script src="/anime-onsrc.js"></script>
+<script src="/detail/card.js"></script>
+<script src="/detail/select.js"></script>
+<script src="/detail/fill.js"></script>
+<script src="/detail/tagpick.js"></script>
+<script src="/anime-detail.js"></script>
+<script src="/finder/home.js"></script>
+<script src="/finder/topic.js"></script>
+<script src="/finder/results.js"></script>
+<script src="/finder/search.js"></script>
+<script src="/finder/suggest.js"></script>
+<script src="/anime-finder.js"></script>
+<script src="/anime/watch.js"></script>
+<script src="/anime/dl-updates.js"></script>
+<script src="/anime/ctx-purge.js"></script>
+<script src="/anime/cards.js"></script>
+<script src="/anime/events.js"></script>
+<script src="/anime.js"></script>
+<script src="/rail-compact.js"></script>
+<script src="/ui-select.js"></script>
+<script src="/wizard/steps.js"></script>
+<script src="/wizard/cloud.js"></script>
+<script src="/wizard.js"></script>
+<script src="/marquee.js"></script>
+<script src="/overlay.js"></script>
+<script src="/shell.js"></script>
+<script src="/update.js"></script>
+<script src="/selfcheck.js"></script>
+<script src="/ui-polish.js"></script>
+<script src="/init.js"></script>
+<script src="/init/drop.js"></script>
+<script src="/init/boot.js"></script>
+</body>
+</html>

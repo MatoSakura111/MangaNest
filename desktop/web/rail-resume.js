@@ -1,0 +1,503 @@
+/* 左栏「继续阅读 / 继续观看」：最近在读的至多 10 本 / 最近看过的至多 10 集。
+ ★ 分类面板抽成抽屉之后左栏空出一大片，
+     这块补的是"离开阅读器就找不回刚才那本"。
+ ★ （同一晚，用户五条意见）：
+     ① 收起→展开时整块是"瞬移"出现的 → 改成交错淡入（关键帧在 07-flows.css）；
+     ② 读完两本这里不刷新 → reader.js 关阅读器时喊 MHRESUME.reload()；
+     ③ 只显示两本太少 + 标题字体自创 → 最多 10 本、可滚动；标题**直接用
+        `.railgroup`**（「工作台」「偏好」那套），不再自己定字号。
+ ★ 「动画的继续阅读左侧栏仍旧是漫画，我要求做好
+     动画的继续阅读并且完全不在此处留下漫画的痕迹」。所以这块**跟着页签换数据源**：
+     动画页 = `/api/anime/resume`（继续观看，点一下交给播放器）；
+     其它页 = `/api/reading/resume`（继续阅读，点一下回阅读器）。
+     两边各自渲染、互不串味 —— 动画页里一本漫画都不会出现。
+
+   ⚠ 书名/番名是磁盘里的目录名，必须转义再拼 HTML —— 用 core.js 那份全局 esc。 */
+(function () {
+  var box = document.getElementById('railResume');
+  if (!box) return;
+
+  var MAX = 10;                 // 与后端两个 resume 端点的 cap 对齐
+  var SEQ = 0;
+  var ANI_ITEMS = [];           // 最近一次渲染的继续观看列表（供在线续播与右键操作回查）
+
+ /* ★ （「漫画的继续阅读会出现在偏好内容的左侧栏，
+     这不应该也严厉禁止」）：这块只属于「打开去看内容」的两页（漫画 / 动画）。
+     外观、设置、回收站这些页的左栏只有导航 —— **不摆内容卡、也不发请求**。 */
+  var TABS = { lib: 1, anime: 1 };
+
+  function currentTab() {
+    return (document.body && document.body.getAttribute('data-tab')) || '';
+  }
+  function isAnime() { return currentTab() === 'anime'; }
+  function shows() { return !!TABS[currentTab()]; }
+
+  /* ---------------- 漫画：继续阅读 ---------------- */
+  function cardOf(it, i) {
+    var pct = it.total > 0 ? Math.round(it.page / it.total * 100) : 0;
+    if (pct < 1) pct = 1;
+    return '<button class="rrcard" type="button" data-id="' + esc(it.id) + '"'
+      + ' style="--rr-i:' + i + '"'
+      + ' title="' + esc(it.title) + '">'
+      + '<img class="rrcov skel" src="/api/thumb/' + encodeURIComponent(it.id) + '?w=108" alt="" loading="lazy">'
+      + '<span class="rrbody">'
+      + '<b>' + esc(it.title) + '</b>'
+      + '<i>' + (it.page || 0) + ' / ' + (it.total || 0) + ' 页</i>'
+      + '<span class="rrbar"><span style="width:' + pct + '%"></span></span>'
+      + '</span></button>';
+  }
+
+  function fmtClock(sec) {
+    sec = Math.max(0, Math.floor(Number(sec) || 0));
+    var h = Math.floor(sec / 3600);
+    var m = Math.floor((sec % 3600) / 60);
+    var s = sec % 60;
+    var mm = (h && m < 10 ? '0' : '') + m;
+    var ss = (s < 10 ? '0' : '') + s;
+    return h ? (h + ':' + mm + ':' + ss) : (mm + ':' + ss);
+  }
+
+  /* ---------------- 动画：继续观看 ---------------- */
+  function aniCardOf(it, i) {
+    var cnt = Number(it.count) || 0;
+    var epNo = Number(it.ep) || 0;
+    var pct = cnt > 0 && epNo > 0
+      ? Math.round((epNo / cnt) * 100)
+      : (Number(it.duration) > 0 && Number(it.pos) > 0
+        ? Math.round((Number(it.pos) / Number(it.duration)) * 100)
+        : 0);
+    if (it.done && cnt > 0 && epNo >= cnt) pct = 100;
+    if (pct > 100) pct = 100;
+    if (pct < 1) pct = 1;
+    var subText = (it.nextUp || it.done)
+      ? (it.label || '')
+      : (it.pos > 5 ? ((it.label || '') + ' · ' + fmtClock(it.pos)) : (it.label || ''));
+    var tipText = it.done
+      ? ((it.name || '') + ' · 已看完 ' + (it.label || ''))
+      : ((it.name || '') + ' · ' + subText);
+    var startSec = (it.nextUp || it.done) ? 0 : Math.floor(Number(it.pos) || 0);
+    var src = it.online
+      ? (it.cover
+        ? mhAnimeCoverSrc(it.cover, 108)
+        : (it.dir ? ('/api/anime/cover?dir=' + encodeURIComponent(it.dir) + '&w=108') : ''))
+      : ('/api/anime/cover?dir=' + encodeURIComponent(it.dir || '')
+        + '&path=' + encodeURIComponent(it.path || '') + '&w=108');
+    var covHtml = src
+      ? '<img class="rrcov skel" src="' + src + '" alt="" loading="lazy">'
+      : '<span class="rrcov"></span>';
+    var totHtml = cnt > 0 ? ('<span class="rr-tot">共 ' + cnt + ' 集</span>') : '';
+    var pinHtml = it.pinned ? '<span class="rr-pin" aria-label="已置顶"></span>' : '';
+    return '<button class="rrcard anircard' + (it.pinned ? ' is-pinned' : '') + '" type="button" data-ridx="' + i + '"'
+      + ' data-path="' + escAttr(it.path || '') + '"'
+      + ' data-start="' + startSec + '"'
+      + ' style="--rr-i:' + i + '" title="' + escAttr(tipText) + '">'
+      + covHtml
+      + '<span class="rrbody">'
+      + '<b>' + pinHtml + esc(it.name) + '</b>'
+      + '<i><span class="rr-ep">' + esc(subText) + '</span>' + totHtml + '</i>'
+      + '<span class="rrbar"><span style="width:' + pct + '%"></span></span>'
+      + '</span></button>';
+  }
+
+  function paint(title, cards) {
+    if (!cards.length) { box.hidden = true; box.innerHTML = ''; return; }
+    box.innerHTML = '<div class="railgroup rrtitle">' + title + '</div>'
+      + '<div class="rrscroll">' + cards.join('') + '</div>';
+    box.hidden = false;
+  }
+
+  function playResumeItem(item, startOverride) {
+    if (!item) return;
+    var path = item.path || '';
+    var start = (typeof startOverride === 'number')
+      ? Math.max(0, Math.floor(startOverride))
+      : ((item.nextUp || item.done) ? 0 : Math.floor(Number(item.pos) || 0));
+    if (item.online || !path) {
+      if (window.MHANIME && typeof MHANIME.resumeOnline === 'function') {
+        MHANIME.resumeOnline(item, { start: start });
+      }
+      return;
+    }
+    var hasEmbedded = !!(window.MHPLAYER && window.manganest && window.manganest.api);
+    if (window.MH_WEB && !hasEmbedded) {
+      post('/api/anime/open', { path: path, start: start }).then(function (r) {
+        if (!r || !r.ok || !r.url) return;
+        window.open(r.url, '_blank');
+        reload();
+      }).catch(function () { });
+      return;
+    }
+    var dock = window.MHPLAYER;
+    (dock ? dock.ensure() : Promise.resolve())
+      .then(function () { return post('/api/anime/open', { path: path, start: start }); })
+      .then(function (r) {
+        if (!r || !r.ok) return;
+        reload();
+      }).catch(function () { });
+  }
+
+  function manageProgress(item, payload, okMsg) {
+    var body = Object.assign({
+      name: item.name || '',
+      dir: item.dir || '',
+      count: Number(item.count) || 0,
+      cover: item.cover || '',
+      sid: item.sid || '',
+      source: item.source || '',
+      year: item.year || '',
+      subject: item.subject || '',
+      kind: item.kind || '',
+      status: item.status || '',
+      desc: item.desc || ''
+    }, payload || {});
+    return post('/api/anime/progress/manage', body).then(function (r) {
+      if (!r || r.ok === false) {
+        if (window.toast) toast('操作失败：' + ((r && r.error) || '未知原因'), 3600);
+        return r;
+      }
+      if (body.action === 'hide' && window.MHUNDO) {
+        MHUNDO.push({
+          label: '已从继续观看移出《' + (item.name || '') + '》',
+          group: 'resume-hide',
+          mergeLabel: function (c) { return '已从继续观看移出 ' + c + ' 部'; },
+          undo: function () { return manage(item, { action: 'unhide' }, '已恢复到继续观看'); }
+        });
+      } else if (body.action === 'pin' && window.MHUNDO) {
+        MHUNDO.push({
+          label: r.pinned ? ('已置顶《' + (item.name || '') + '》') : ('已取消置顶《' + (item.name || '') + '》'),
+          undo: function () { return manage(item, { action: 'pin' }, ''); }
+        });
+      } else if (okMsg && window.toast) {
+        toast(okMsg, 2600);
+      }
+      reload();
+      try { window.dispatchEvent(new CustomEvent('mh:anime-progress', { detail: Object.assign({}, body, r) })); } catch (e) { }
+      if (window.MHANIME && typeof MHANIME.reload === 'function') MHANIME.reload();
+      return r;
+    }).catch(function (e) {
+      if (window.toast) toast('操作失败：' + ((e && e.message) || e), 3600);
+    });
+  }
+
+  function copyTitle(text) {
+    if (!text) return;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(function () {
+          if (window.toast) toast('已复制番名：' + text, 2200);
+        }, function () {
+          if (window.toast) toast('复制失败', 2200);
+        });
+        return;
+      }
+    } catch (e) { }
+    if (window.toast) toast('复制失败', 2200);
+  }
+
+  /* ---------------- 自定义已看到第几集弹层 ---------------- */
+  function openSetEpModal(item) {
+    if (!item) return;
+    var old = document.getElementById('rrEpModal');
+    if (old && old.parentNode) old.parentNode.removeChild(old);
+
+    var localSer = (window.MHANIME && typeof MHANIME.findSeries === 'function')
+      ? MHANIME.findSeries(item) : null;
+    var epsArr = (localSer && Array.isArray(localSer.eps) && localSer.eps.length)
+      ? localSer.eps : null;
+    var total = Math.max(
+      Number(item.count) || 0,
+      epsArr ? epsArr.length : 0,
+      Number(item.ep) || 0
+    );
+    var curEp = Number(item.ep) || 1;
+    var defEp = item.nextUp ? Math.max(1, curEp - 1) : curEp;
+    var defDone = !!(item.nextUp || item.done);
+
+    var wrap = document.createElement('div');
+    wrap.className = 'modal rrepmodal';
+    wrap.id = 'rrEpModal';
+
+    var chipCount = total > 0 ? Math.min(total, 120) : 0;
+    var chipsHtml = '';
+    if (chipCount > 0) {
+      var list = [];
+      for (var n = 1; n <= chipCount; n += 1) {
+        var lbl = (epsArr && epsArr[n - 1] && epsArr[n - 1].e)
+          ? Number(epsArr[n - 1].e) : n;
+        list.push('<button class="rrep-chip' + (lbl === defEp ? ' on' : '') + '" type="button" data-epv="' + lbl + '">' + lbl + '</button>');
+      }
+      chipsHtml = '<div class="rrep-grid">' + list.join('') + '</div>';
+    }
+
+    wrap.innerHTML = '<div class="modalbox rrepbox">'
+      + '<div class="mhead"><b>自定义观看进度 · ' + esc(item.name || '') + '</b>'
+      + (window.ICON ? ICON.btn('close', '关闭（Esc）', 'data-rrep="close"') : '<button type="button" data-rrep="close">×</button>')
+      + '</div><div class="mbody">'
+      + '<div class="rrep-row">'
+      + '<label for="rrEpInput">已看到第</label>'
+      + '<input id="rrEpInput" class="rrep-in" type="number" min="0" max="9999" value="' + defEp + '">'
+      + '<span>集' + (total > 0 ? (' / 共 ' + total + ' 集') : '') + '（填 0 重置）</span>'
+      + '</div>'
+      + '<label class="rrep-chk"><input type="checkbox" id="rrEpDone"' + (defDone ? ' checked' : '') + '>'
+      + '<span>该集已看完（继续观看自动推进到下一集）</span></label>'
+      + chipsHtml
+      + '<div class="rrep-acts">'
+      + (total > 0 ? '<button class="ghost small" type="button" data-rrep="all">全部已看</button>' : '')
+      + '<span class="rrep-sp"></span>'
+      + '<button class="ghost small" type="button" data-rrep="close">取消</button>'
+      + '<button class="primary small" type="button" data-rrep="save">保存进度</button>'
+      + '</div></div></div>';
+    document.body.appendChild(wrap);
+
+    var inp = wrap.querySelector('#rrEpInput');
+    var chk = wrap.querySelector('#rrEpDone');
+    var escPop = (typeof escPush === 'function') ? escPush(close, { modal: true }) : null;
+    function close() {
+      if (escPop) { escPop(); escPop = null; }
+      if (wrap.parentNode) wrap.parentNode.removeChild(wrap);
+    }
+    wrap.addEventListener('click', function (ev) {
+      if (ev.target === wrap) { close(); return; }
+      var chip = ev.target.closest && ev.target.closest('[data-epv]');
+      if (chip) {
+        var v = Number(chip.getAttribute('data-epv')) || 1;
+        if (inp) inp.value = String(v);
+        Array.prototype.forEach.call(wrap.querySelectorAll('.rrep-chip'), function (c) {
+          c.classList.toggle('on', c === chip);
+        });
+        return;
+      }
+      var act = ev.target.closest && ev.target.closest('[data-rrep]');
+      if (!act) return;
+      var k = act.getAttribute('data-rrep');
+      if (k === 'close') { close(); return; }
+      if (k === 'all') {
+        close();
+        manageProgress(item, { action: 'mark_all' }, '已将「' + item.name + '」标为全部已看');
+        return;
+      }
+      if (k === 'save') {
+        var epVal = Math.max(0, Math.floor(Number(inp && inp.value) || 0));
+        var isDone = !!(chk && chk.checked);
+        close();
+        if (epVal === 0) {
+          manageProgress(item, { action: 'reset' }, '已重置「' + item.name + '」的观看进度');
+        } else {
+          manageProgress(item, { action: 'set_ep', ep: epVal, done: isDone },
+            '已更新进度：' + item.name + ' · 第 ' + epVal + ' 集' + (isDone ? '（已看完）' : ''));
+        }
+      }
+    });
+    if (inp) {
+      inp.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Enter') {
+          ev.preventDefault();
+          var saveB = wrap.querySelector('[data-rrep="save"]');
+          if (saveB) saveB.click();
+        }
+      });
+      setTimeout(function () { try { inp.focus(); inp.select(); } catch (e) { } }, 20);
+    }
+  }
+
+  /* ---------------- 继续观看右键菜单（复用主界面 .ctxmenu 规范） ---------------- */
+  var rrCtx = null;
+  var rrCtxItem = null;
+  var rrCtxEscPop = null;
+
+  function hideRrCtx() {
+    if (rrCtxEscPop) { rrCtxEscPop(); rrCtxEscPop = null; }
+    if (rrCtx) {
+      if (window.MHMOTION) MHMOTION.hideMenu(rrCtx);
+      else rrCtx.classList.remove('show');
+    }
+    rrCtxItem = null;
+  }
+
+  function ensureRrCtx() {
+    if (rrCtx) return rrCtx;
+    rrCtx = document.createElement('div');
+    rrCtx.className = 'ctxmenu';
+    rrCtx.id = 'rrAniCtx';
+    document.body.appendChild(rrCtx);
+    rrCtx.addEventListener('click', function (ev) {
+      var b = ev.target && ev.target.closest ? ev.target.closest('button[data-rract]') : null;
+      if (!b || b.disabled) return;
+      var act = b.getAttribute('data-rract');
+      var it = rrCtxItem;
+      hideRrCtx();
+      if (!it) return;
+
+      if (act === 'play') {
+        playResumeItem(it);
+      } else if (act === 'restart_ep') {
+        playResumeItem(it, 0);
+      } else if (act === 'detail') {
+        if (window.MHANIME && typeof MHANIME.openSeries === 'function') MHANIME.openSeries(it);
+      } else if (act === 'mark_done') {
+        var epNo = Number(it.ep) || 1;
+        manageProgress(it, { action: 'set_ep', ep: epNo, done: true },
+          '已标记「' + (it.label || ('第 ' + epNo + ' 集')) + '」看完');
+      } else if (act === 'set_ep') {
+        openSetEpModal(it);
+      } else if (act === 'mark_all') {
+        manageProgress(it, { action: 'mark_all' }, '已将「' + it.name + '」标为全部已看');
+      } else if (act === 'pin') {
+        manageProgress(it, { action: 'pin' }, it.pinned ? '已取消置顶' : '已置顶到继续观看最前');
+      } else if (act === 'fill') {
+        if (window.MHANIME && typeof MHANIME.checkAndFill === 'function') MHANIME.checkAndFill(it);
+      } else if (act === 'reveal') {
+        if (window.MHANIME && typeof MHANIME.revealDir === 'function') MHANIME.revealDir(it.dir, it.online);
+        else post('/api/reveal', { path: it.dir, ensure: !!it.online }).catch(function () { });
+      } else if (act === 'bgm') {
+        if (window.MHANIME && typeof MHANIME.openBangumi === 'function') MHANIME.openBangumi(it);
+      } else if (act === 'copy') {
+        copyTitle(it.name || '');
+      } else if (act === 'hide') {
+        manageProgress(it, { action: 'hide' }, '已从继续观看移出（再次播放时自动恢复）');
+      } else if (act === 'reset') {
+        var doReset = function () {
+          manageProgress(it, { action: 'reset' }, '已重置「' + it.name + '」的全部观看进度');
+        };
+        /* appConfirm 内部会 htmlEsc（fmtMsg），这里传原文，避免番名里的 & / < 被二次转义。 */
+        if (typeof appConfirm === 'function') {
+          appConfirm('确定重置「' + (it.name || '') + '」的全部观看进度？').then(function (ok) {
+            if (ok) doReset();
+          });
+        } else {
+          doReset();
+        }
+      }
+    });
+    return rrCtx;
+  }
+
+  function showRrCtx(x, y, item) {
+    if (!item) return;
+    var m = ensureRrCtx();
+    rrCtxItem = item;
+    var ico = function (n) { return window.ICON ? ICON.svg(n, 15) : ''; };
+    var hasLocalDir = !!(item.dir && !item.online);
+    var rows = [
+      { id: 'play', icon: 'play', label: item.nextUp ? ('播放 ' + (item.label || '下一集')) : '继续播放' }
+    ];
+    if (!item.nextUp && !item.done && Number(item.pos) > 5) {
+      rows.push({ id: 'restart_ep', icon: 'refresh', label: '从本集开头播放' });
+    }
+    rows.push({ id: 'detail', icon: 'eye', label: '打开详情页' });
+    rows.push({ sep: true });
+    if (!item.done) {
+      rows.push({ id: 'mark_done', icon: 'check', label: '标记当前集已看完' });
+    }
+    rows.push({ id: 'set_ep', icon: 'edit', label: '自定义已看到第几集…' });
+    if (Number(item.count) > 0 && !(item.done && Number(item.ep) >= Number(item.count))) {
+      rows.push({ id: 'mark_all', icon: 'check', label: '标为全部已看完' });
+    }
+    rows.push({ sep: true });
+    rows.push({ id: 'pin', icon: 'pin', label: item.pinned ? '取消置顶' : '置顶此番' });
+    if (hasLocalDir && !window.MHWEB) {
+      rows.push({ id: 'fill', icon: 'download', label: '检查并补缺集' });
+      rows.push({ id: 'reveal', icon: 'folder', label: '打开所在文件夹' });
+    }
+    rows.push({ id: 'bgm', icon: 'link', label: '去 Bangumi 查看' });
+    rows.push({ id: 'copy', icon: 'copy', label: '复制番剧名' });
+    rows.push({ sep: true });
+    rows.push({ id: 'hide', icon: 'close', label: '移出继续观看' });
+    rows.push({ id: 'reset', icon: 'trash', label: '重置全部进度', danger: true });
+
+    m.innerHTML = rows.map(function (r) {
+      if (r.sep) return '<div class="sep"></div>';
+      return '<button data-rract="' + r.id + '" type="button"'
+        + (r.danger ? ' class="danger"' : '') + '>'
+        + ico(r.icon) + '<span>' + esc(r.label) + '</span></button>';
+    }).join('');
+
+    m.style.left = '0px';
+    m.style.top = '0px';
+    if (window.MHMOTION) MHMOTION.showMenu(m);
+    else m.classList.add('show');
+    var w = m.offsetWidth || 210, h = m.offsetHeight || 320;
+    var left = Math.min(x, window.innerWidth - w - 8);
+    var top = Math.min(y, window.innerHeight - h - 8);
+    m.style.left = Math.max(6, left) + 'px';
+    m.style.top = Math.max(6, top) + 'px';
+    if (rrCtxEscPop) { rrCtxEscPop(); rrCtxEscPop = null; }
+    if (typeof escPush === 'function') rrCtxEscPop = escPush(hideRrCtx, { modal: true });
+  }
+
+  window.addEventListener('click', function (ev) {
+    if (!rrCtx || !rrCtx.classList.contains('show')) return;
+    if (rrCtx.contains(ev.target)) return;
+    hideRrCtx();
+    ev.stopPropagation();
+    ev.preventDefault();
+  }, true);
+
+  box.addEventListener('contextmenu', function (ev) {
+    var b = ev.target && ev.target.closest ? ev.target.closest('.anircard') : null;
+    if (!b) return;
+    var ridx = Number(b.getAttribute('data-ridx'));
+    var item = (ridx >= 0 && ridx < ANI_ITEMS.length) ? ANI_ITEMS[ridx] : null;
+    if (!item) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    showRrCtx(ev.clientX, ev.clientY, item);
+  });
+
+  box.addEventListener('click', function (ev) {
+    var b = ev.target && ev.target.closest ? ev.target.closest('.rrcard') : null;
+    if (!b) return;
+    if (b.classList.contains('anircard')) {
+      var ridx = Number(b.getAttribute('data-ridx'));
+      var item = (ridx >= 0 && ridx < ANI_ITEMS.length) ? ANI_ITEMS[ridx] : null;
+      if (item) playResumeItem(item);
+      return;
+    }
+    var id = b.getAttribute('data-id');
+    if (id && typeof readerOpen === 'function') readerOpen(id);
+  });
+
+  var busy = false;
+  function load() {
+    if (!shows()) { SEQ++; busy = false; paint('', []); return; }
+    if (busy) return;
+    busy = true;
+    var seq = ++SEQ;
+    var anime = isAnime();
+    var p;
+    try { p = api(anime ? '/api/anime/resume' : '/api/reading/resume'); }
+    catch (e) { busy = false; return; }
+    p.then(function (d) {
+      if (seq !== SEQ) return;
+      var items = (d && d.items) || [];
+      if (anime) {
+        ANI_ITEMS = items.slice(0, MAX);
+        paint('继续观看', ANI_ITEMS.map(aniCardOf));
+      } else {
+        ANI_ITEMS = [];
+        paint('继续阅读', items.slice(0, MAX).map(cardOf));
+      }
+    })
+      .catch(function () { if (seq === SEQ) { box.hidden = true; box.innerHTML = ''; } })
+      .then(function () { busy = false; });
+  }
+
+  function reload() { SEQ++; busy = false; load(); }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', load);
+  } else { load(); }
+
+  if (document.body) {
+    var last = currentTab();
+    window.addEventListener('mh:tabchange', function () {
+      var t = currentTab();
+      if (t !== last) { last = t; reload(); }
+    });
+    window.addEventListener('mh:anime-progress', function () {
+      if (isAnime()) reload();
+    });
+  }
+
+  window.MHRESUME = { reload: reload };
+})();

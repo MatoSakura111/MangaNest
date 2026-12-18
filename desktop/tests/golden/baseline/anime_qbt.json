@@ -1,0 +1,17 @@
+{
+ "content_type": "application/json; charset=utf-8",
+ "id": "anime_qbt",
+ "json": {
+  "error": "",
+  "exe": "X:\\sample\\tools\\qbittorrent.exe",
+  "installed": true,
+  "needLogin": false,
+  "ok": false,
+  "port": 8080,
+  "running": false,
+  "version": ""
+ },
+ "method": "GET",
+ "path": "/api/anime/qbt",
+ "status": 200
+}

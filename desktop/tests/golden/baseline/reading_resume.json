@@ -1,0 +1,74 @@
+{
+ "content_type": "application/json; charset=utf-8",
+ "id": "reading_resume",
+ "json": {
+  "items": [
+   {
+    "at": "2026-11-22T08:03:43.308Z",
+    "id": "129859772245942",
+    "page": 4,
+    "title": "Sample Book 135",
+    "total": 199
+   },
+   {
+    "at": "2026-11-21T09:26:02.155Z",
+    "id": "171503445020428",
+    "page": 4,
+    "title": "Sample Book 81",
+    "total": 175
+   },
+   {
+    "at": "2026-11-21T00:23:58.985Z",
+    "id": "193134782601505",
+    "page": 2,
+    "title": "Sample Book 162",
+    "total": 64
+   },
+   {
+    "at": "2026-11-18T14:42:11.102Z",
+    "id": "164461619450924",
+    "page": 3,
+    "title": "Sample Book 144",
+    "total": 39
+   },
+   {
+    "at": "2026-11-18T14:41:45.199Z",
+    "id": "87871752512267",
+    "page": 0,
+    "title": "Sample Book 98",
+    "total": 50
+   },
+   {
+    "at": "2026-11-18T14:41:40.340Z",
+    "id": "134715044976607",
+    "page": 0,
+    "title": "Sample Book 96",
+    "total": 36
+   },
+   {
+    "at": "2026-11-18T14:41:24.246Z",
+    "id": "70970637391523",
+    "page": 2,
+    "title": "Sample Book 46",
+    "total": 30
+   },
+   {
+    "at": "2026-11-18T14:41:12.287Z",
+    "id": "68394737254952",
+    "page": 10,
+    "title": "Sample Book 94",
+    "total": 24
+   },
+   {
+    "at": "2026-11-18T14:40:04.707Z",
+    "id": "54949172636039",
+    "page": 0,
+    "title": "sample-book 07",
+    "total": 5
+   }
+  ]
+ },
+ "method": "GET",
+ "path": "/api/reading/resume",
+ "status": 200
+}

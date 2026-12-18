@@ -1,0 +1,26 @@
+[package]
+name = "mh-rife-rs"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "mh_rife_rs"
+crate-type = ["cdylib"]
+
+[dependencies]
+# ORT 1.22 的 Rust 绑定；运行期用 load-dynamic 加载包里的 onnxruntime.dll。
+ort = { version = "=2.0.0-rc.10", default-features = false, features = ["std", "ndarray", "load-dynamic", "directml", "half"] }
+ndarray = "0.16"
+# IEEE 754 半精度浮点：用于向模型传 FP16 输入，避免 DML EP 的运行时 Cast。
+half = { version = "2", features = ["num-traits"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "unwind"
+strip = true
+
+# 独立 workspace：不把 ONNX Runtime / DirectML 依赖带进主工程。
+[workspace]

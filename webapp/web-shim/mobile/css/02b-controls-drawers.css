@@ -1,0 +1,279 @@
+/* ============================================================================
+   4. Full-Height Side Drawers (`#rtFly` Left, `#spdrawer` Right)
+   ============================================================================ */
+.mh-sheet-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: var(--m-scrim);
+  opacity: 0;
+  transition: opacity 180ms ease;
+}
+
+.mh-sheet-scrim[hidden] {
+  display: none;
+}
+
+.mh-sheet-scrim.on {
+  opacity: 1;
+}
+
+body.mh-web.mh-mobile #rtFly {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  right: auto;
+  z-index: 93;
+  width: min(84vw, 340px);
+  max-width: 340px;
+  height: 100%;
+  max-height: none;
+  margin: 0;
+  border: 0;
+  border-right: 1px solid var(--m-border-strong);
+  border-radius: 0 24px 24px 0;
+  background: var(--m-drawer-bg);
+  backdrop-filter: var(--m-blur-overlay);
+  -webkit-backdrop-filter: var(--m-blur-overlay);
+  box-shadow: var(--m-shadow-drawer);
+  padding: var(--m-safe-t) 0 max(16px, var(--m-safe-b)) var(--m-safe-l);
+  display: flex;
+  flex-direction: column;
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(-104%);
+  transition: transform 240ms var(--m-ease), opacity 160ms ease, visibility 0s linear 240ms;
+}
+
+body.dark.mh-web.mh-mobile #rtFly {
+  background: var(--m-drawer-bg);
+  box-shadow: var(--m-shadow-drawer);
+}
+
+body.mh-web.mh-mobile #rtFly.open {
+  visibility: visible;
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateX(0);
+  transition: transform 240ms var(--m-ease), opacity 160ms ease, visibility 0s linear 0s;
+}
+
+body.mh-web.mh-mobile #rtFly.dragging {
+  transition: none;
+}
+
+body.mh-web.mh-mobile #rtFly .mh-rt-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 14px 16px 12px;
+  border-bottom: 1px solid var(--m-border);
+  flex: none;
+}
+
+body.mh-web.mh-mobile #rtFly .mh-rt-head b {
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+body.mh-web.mh-mobile #rtFly .mh-rt-close {
+  width: 38px;
+  height: 38px;
+  min-width: 38px;
+  min-height: 38px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--m-card-bg);
+  color: var(--ink);
+}
+
+body.mh-web.mh-mobile #rtFly .mh-rt-close svg,
+.mh-csheet-x svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  display: block;
+}
+
+body.mh-web.mh-mobile #rtFly .railtags {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 14px 16px 16px;
+  gap: 12px;
+  overflow: hidden;
+}
+
+body.mh-web.mh-mobile #rtFly .rtlist {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+  padding-bottom: 12px;
+}
+
+body.mh-web.mh-mobile #rtFly .rtsearch {
+  height: 44px;
+  border-radius: 999px;
+  flex: none;
+}
+
+body.mh-web.mh-mobile #rtFly .rtsearch input {
+  height: 44px;
+  padding-left: 40px;
+  padding-right: 40px;
+  font-size: 16px;
+  border-radius: 999px;
+}
+
+body.mh-web.mh-mobile #rtFly .rtsort.seg {
+  padding: 3px;
+  flex: none;
+}
+
+body.mh-web.mh-mobile #rtFly .rtsortbtn {
+  min-height: 36px;
+  height: 36px;
+  line-height: 36px;
+  font-size: 13px;
+}
+
+body.mh-web.mh-mobile #rtFly .rtonly {
+  gap: 8px;
+  flex: none;
+}
+
+body.mh-web.mh-mobile #rtFly .rtonlybtn {
+  min-height: 40px;
+  height: 40px;
+  line-height: 38px;
+  font-size: 14px;
+  border-radius: 12px;
+}
+
+body.mh-web.mh-mobile #rtFly .rtchip {
+  height: 48px;
+  min-height: 48px;
+  padding: 0 12px;
+  border-radius: 12px;
+  font-size: 14.5px;
+}
+
+body.mh-web.mh-mobile #rtFly .rtchip .rtpin {
+  width: 36px;
+  height: 36px;
+  opacity: .55;
+}
+
+body.mh-web.mh-mobile #rtFly .rtchip.pin .rtpin {
+  opacity: 1;
+}
+
+/* Right Side Drawer (`#spdrawer`) */
+body.mh-web.mh-mobile #spdrawer {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  left: auto;
+  width: min(84vw, 340px);
+  max-width: 340px;
+  height: 100%;
+  max-height: none;
+  z-index: 93;
+  overflow: visible;
+  pointer-events: none;
+  transition: none;
+}
+
+body.mh-web.mh-mobile #spdrawer.open {
+  width: min(84vw, 340px);
+  pointer-events: auto;
+}
+
+body.mh-web.mh-mobile #spdrawer .qdrawer-in {
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  display: flex;
+  flex-direction: column;
+  border-radius: 24px 0 0 24px;
+  border: 0;
+  border-left: 1px solid var(--m-border-strong);
+  background: var(--m-drawer-bg);
+  background-image: none;
+  backdrop-filter: var(--m-blur-overlay);
+  -webkit-backdrop-filter: var(--m-blur-overlay);
+  box-shadow: var(--m-shadow-drawer);
+  padding: var(--m-safe-t) max(16px, var(--m-safe-r)) max(18px, var(--m-safe-b)) 16px;
+  transform: translateX(104%);
+  transition: transform 240ms var(--m-ease), opacity 160ms ease;
+}
+
+body.mh-web.mh-mobile #spdrawer.open .qdrawer-in {
+  visibility: visible;
+  opacity: 1;
+  transform: translateX(0);
+}
+
+body.mh-web.mh-mobile #spdrawer .qdrawer-in.dragging {
+  transition: none;
+}
+
+body.mh-web.mh-mobile #spdrawer .qd-head {
+  padding: 14px 0 12px;
+  border-bottom: 1px solid var(--m-border);
+  flex: none;
+}
+
+body.mh-web.mh-mobile #spdrawer .qd-head b {
+  font-size: 17px;
+  font-weight: 700;
+}
+
+body.mh-web.mh-mobile #spdrawer #spClose {
+  width: 38px;
+  height: 38px;
+  min-width: 38px;
+  min-height: 38px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--m-card-bg);
+}
+
+body.mh-web.mh-mobile #spdrawer .spbody {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 0 8px;
+  gap: 10px;
+  scrollbar-gutter: auto;
+  scrollbar-width: none;
+}
+
+body.mh-web.mh-mobile #spdrawer .spitem {
+  min-height: 54px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--m-border);
+  background: var(--m-card-bg);
+  gap: 3px;
+}
+
+body.mh-web.mh-mobile #spdrawer .spitem b {
+  font-size: 15px;
+}
+
+body.mh-web.mh-mobile #spdrawer .spitem[data-tipsub] > span,
+body.mh-web.mh-mobile #spdrawer .spitem span {
+  display: block;
+  font-size: 12.5px;
+  line-height: 1.45;
+}

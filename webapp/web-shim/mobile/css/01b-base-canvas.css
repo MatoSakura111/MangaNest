@@ -1,0 +1,258 @@
+/* Main Scroll Canvas */
+body.mh-web.mh-mobile main {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  max-width: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-gutter: auto;
+  scrollbar-width: none;
+  padding: calc(var(--m-top-h) + var(--m-safe-t) + 8px) var(--m-pad-x) calc(var(--m-nav-h) + var(--m-safe-b) + 24px) var(--m-pad-x);
+}
+
+body.mh-web.mh-mobile.mh-sheet-open main {
+  overflow: hidden;
+  touch-action: none;
+}
+
+body.mh-web.mh-mobile.mh-subpage main {
+  padding-bottom: max(28px, calc(var(--m-safe-b) + 24px));
+}
+
+body.mh-web.mh-mobile.mh-has-capsule main {
+  padding-bottom: calc(var(--m-nav-h) + var(--m-safe-b) + 80px);
+}
+
+body.mh-web.mh-mobile.mh-subpage.mh-has-capsule main {
+  padding-bottom: calc(var(--m-safe-b) + 84px);
+}
+
+body.mh-web.mh-mobile main::-webkit-scrollbar,
+body.mh-web.mh-mobile .modalbox .mbody::-webkit-scrollbar,
+body.mh-web.mh-mobile .modal.anifinder .aflist::-webkit-scrollbar,
+body.mh-web.mh-mobile #rtFly .rtlist::-webkit-scrollbar,
+body.mh-web.mh-mobile #spdrawer .spbody::-webkit-scrollbar {
+  display: none;
+}
+
+body.mh-web.mh-mobile .modalbox .mbody,
+body.mh-web.mh-mobile .modal.anifinder .aflist {
+  scrollbar-width: none;
+  scrollbar-gutter: auto;
+}
+
+body.mh-web.mh-mobile.mh-tablet main {
+  padding-left: max(24px, var(--m-pad-x));
+  padding-right: max(24px, var(--m-pad-x));
+}
+
+body.mh-web.mh-mobile main > section {
+  max-width: 960px;
+  margin: 0 auto;
+}
+
+/* Clean 4-Tab Bottom Navigation Bar (Recycle Bin Removed to Settings!) */
+body.mh-web.mh-mobile .rail {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  top: auto;
+  width: 100%;
+  max-width: none;
+  min-width: 0;
+  height: auto;
+  min-height: calc(var(--m-nav-h) + var(--m-safe-b));
+  max-height: none;
+  z-index: 70;
+  margin: 0;
+  padding: 4px max(8px, var(--m-safe-r)) max(6px, var(--m-safe-b)) max(8px, var(--m-safe-l));
+  display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  justify-content: space-between;
+  gap: 0;
+  overflow: visible;
+  border: 0;
+  border-top: 1px solid var(--hair);
+  border-radius: 0;
+  background: var(--m-chrome-bg);
+  background-image: none;
+  backdrop-filter: var(--m-blur-surface);
+  -webkit-backdrop-filter: var(--m-blur-surface);
+  box-shadow: none;
+  transition: transform 200ms var(--m-ease), opacity 160ms ease;
+}
+
+body:not(.dark).mh-web.mh-mobile .rail,
+body.dark.mh-web.mh-mobile .rail {
+  background: var(--m-chrome-bg);
+  background-image: none;
+  border-top: 1px solid var(--hair);
+  box-shadow: none;
+}
+
+body.mh-web.mh-mobile .rail .railfold,
+body.mh-web.mh-mobile .rail .railbrand,
+body.mh-web.mh-mobile .rail .railgroup,
+body.mh-web.mh-mobile .rail .railscroll,
+body.mh-web.mh-mobile .rail .railresume,
+body.mh-web.mh-mobile .rail .railtags,
+body.mh-web.mh-mobile .rail button[data-tab="recycle"],
+body.mh-web.mh-mobile .rail > nav.railend {
+  display: none;
+}
+
+body.mh-web.mh-mobile .rail > nav:not(.railend) {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  justify-content: space-evenly;
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+
+body.mh-web.mh-mobile .rail nav button {
+  position: relative;
+  flex: 1 1 0;
+  width: 0;
+  min-width: 0;
+  max-width: none;
+  height: 46px;
+  min-height: 46px;
+  padding: 2px 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink-2);
+  box-shadow: none;
+  transform: none;
+  animation: none;
+  transition: color 140ms ease;
+}
+
+body.mh-web.mh-mobile .rail nav button:active,
+body.mh-web.mh-mobile .rail nav button:hover:not(.active),
+body.mh-web.mh-mobile .rail nav button.active:hover {
+  background: transparent;
+  border-color: transparent;
+  transform: none;
+}
+
+body.mh-web.mh-mobile .rail nav button::before,
+body.mh-web.mh-mobile .rail nav button.active::before {
+  display: none;
+  content: none;
+  animation: none;
+}
+
+body.mh-web.mh-mobile .rail nav button.active {
+  background: transparent;
+  border-color: transparent;
+  color: var(--accent);
+}
+
+body.mh-web.mh-mobile .rail nav button .nico {
+  display: block;
+  width: 21px;
+  height: 21px;
+  flex: none;
+  position: relative;
+  z-index: 1;
+}
+
+body.mh-web.mh-mobile .rail nav button .rl {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1.15;
+  position: relative;
+  z-index: 1;
+}
+
+body.mh-web.mh-mobile .rail nav button .rl b {
+  font-size: 11px;
+  font-weight: 500;
+  color: inherit;
+  animation: none;
+  transform: none;
+}
+
+body.mh-web.mh-mobile .rail nav button.active .rl b {
+  color: var(--accent);
+  font-weight: 600;
+  animation: none;
+  transform: none;
+}
+
+body.mh-web.mh-mobile .rail nav button .rl i {
+  display: none;
+}
+
+body.mh-web.mh-mobile.mh-subpage .rail,
+body.mh-web.mh-mobile.has-page .rail,
+body.mh-web.mh-mobile.mh-reader-open .rail,
+body.mh-web.mh-mobile.pd-open .rail,
+body.mh-web.mh-mobile.pd-full .rail,
+body.mh-web.mh-mobile.wiz-on .rail,
+body.mh-web.mh-mobile.mh-kb-open .rail {
+  transform: translateY(115%);
+  opacity: 0;
+  pointer-events: none;
+}
+
+body.mh-web.mh-mobile.mh-phone.mh-landscape {
+  --m-top-h: 46px;
+  --m-nav-h: 46px;
+}
+
+body.mh-web.mh-mobile.mh-phone.mh-landscape .rail {
+  padding: 3px max(16px, var(--m-safe-r)) max(3px, var(--m-safe-b)) max(16px, var(--m-safe-l));
+}
+
+body.mh-web.mh-mobile.mh-phone.mh-landscape .rail nav button {
+  height: 38px;
+  min-height: 38px;
+  flex-direction: row;
+  gap: 6px;
+}
+
+/* Onboarding Wizard Mobile Glass Contrast */
+body.mh-web.mh-mobile #wizard .wz-card {
+  background: var(--m-drawer-bg);
+  backdrop-filter: var(--m-blur-overlay);
+  -webkit-backdrop-filter: var(--m-blur-overlay);
+  border: 1px solid var(--m-border-strong);
+  color: var(--ink);
+}
+
+body.mh-web.mh-mobile #wizard .wz-card .hint {
+  color: var(--ink-2);
+}
+
+body.mh-web.mh-mobile #wizard .wzpick button {
+  background: var(--m-card-bg);
+  border-color: var(--m-border);
+  color: var(--ink);
+}
+
+body.mh-web.mh-mobile #wizard .wzpick button span {
+  color: var(--ink-2);
+}

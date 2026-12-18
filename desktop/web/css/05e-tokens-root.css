@@ -1,0 +1,167 @@
+:root{
+  --bg: #eef1f6;
+  --glass-tint: 255,255,255;
+  --glass-alpha: .34;
+  --glass-blur: 0px;
+  --card-alpha: .72;
+  --mask-alpha: 0;
+
+  --accent: #2f6fed;
+  --accent-h: #2258c9;
+  --accent-rgb: 47,111,237;
+  --accent-soft: rgba(47,111,237,.12);
+
+  --qd-w: 348px;
+  --ok: #12a150;
+  --warn: #a15c00;
+  --warn-soft: rgba(241,180,60,.14);
+  --warn-line: rgba(241,180,60,.34);
+  --danger: #c0392b;
+  --danger-soft: rgba(192,57,43,.10);
+  --danger-line: rgba(192,57,43,.38);
+  --setsig: #8a5a00;
+  --setsig-line: rgba(184,124,10,.48);
+
+  --surface-1: rgba(var(--glass-tint), calc(var(--glass-alpha) * .55));
+  --surface-2: rgba(var(--glass-tint), calc(var(--glass-alpha) * .85));
+  --surface-3: rgba(var(--glass-tint), calc(var(--glass-alpha) * .72 + .58));
+  --chrome-bg: rgba(var(--glass-tint), calc(var(--glass-alpha) * .32));
+  --glass-hi: rgba(255,255,255,.52);
+  --text: #12161c;
+  --sub: #445063;
+  --ink: rgba(15,20,28,.94);
+  --ink-2: rgba(43,55,73,.92);
+
+  --line: rgba(15,23,42,.09);
+  --line-strong: rgba(15,23,42,.16);
+  --hair: rgba(15,23,42,.08);
+  --input: rgba(255,255,255,.72);
+  --btn: rgba(255,255,255,.78);
+  --hover: rgba(15,23,42,.08);
+  --row-hover: rgba(15,23,42,.075);
+  --row-hover-edge: rgba(15,23,42,.12);
+  --row-active: rgba(15,23,42,.11);
+  --pill-bg: rgba(15,23,42,.065);
+  --pill-hover: rgba(15,23,42,.12);
+  --glass-sheet: rgba(255,255,255,.68);
+  --glass-sheet-edge: rgba(15,23,42,.10);
+  --poster-rim: inset 0 0 0 1px rgba(15,23,42,.08);
+  --poster-shadow: 0 6px 20px -6px rgba(15,23,42,.16), 0 2px 6px -2px rgba(15,23,42,.08);
+  --poster-shadow-hover: 0 14px 32px -8px rgba(15,23,42,.24), 0 4px 10px -3px rgba(15,23,42,.10);
+  --in-oklab: ;
+
+  --shadow-sm: 0 1px 2px rgba(15,23,42,.04), 0 4px 12px -4px rgba(15,23,42,.06);
+  --shadow-card: 0 2px 8px -2px rgba(15,23,42,.07), 0 6px 18px -6px rgba(15,23,42,.06);
+  --shadow-card-hover: 0 10px 28px -6px rgba(15,23,42,.16), 0 4px 10px -4px rgba(15,23,42,.08);
+  --shadow-float: 0 18px 44px -10px rgba(15,23,42,.20), 0 4px 12px -4px rgba(15,23,42,.08);
+
+  --edge: 0 1px 2px rgba(15,23,42,.04);
+  --edge-strong: 0 16px 40px -12px rgba(15,23,42,.22), 0 2px 8px rgba(15,23,42,.06);
+
+  --sp-1:4px; --sp-2:8px; --sp-3:12px; --sp-4:16px; --sp-5:24px;
+
+  --radius: 14px;
+  --radius-md: 12px;
+  --radius-sm: 8px;
+  --radius-xs: 6px;
+  --t-fast: 120ms;
+  --t-mid: 180ms;
+  --t-slow: 280ms;
+  --t-page: 480ms;
+
+  --pri-bg: rgba(28,96,202,.90);
+  --pri-bg-h: rgba(42,106,205,.96);
+  --pri-edge: rgba(15,23,42,.12);
+  --pri-edge-h: rgba(15,23,42,.18);
+  --pri-ink: #ffffff;
+  --pri-shadow: inset 0 1px 0 rgba(255,255,255,.24), 0 1px 2px rgba(15,23,42,.14);
+  --pri-shadow-h: inset 0 1px 0 rgba(255,255,255,.28), 0 4px 12px -3px rgba(15,23,42,.20);
+  --ctl-bg: rgba(255,255,255,.58);
+  --ctl-hi: rgba(255,255,255,.72);
+  --ctl-lo: rgba(15,23,42,.04);
+  --ctl-edge: rgba(15,23,42,.10);
+  --ctl-drop: 0 1px 2px rgba(15,23,42,.04);
+  --seg-track: rgba(118,124,140,.16);
+  --seg-edge: rgba(15,23,42,.05);
+  --seg-thumb: #ffffff;
+  --seg-thumb-shadow: 0 1px 3px rgba(15,23,42,.14), 0 1px 1px rgba(15,23,42,.06);
+  --nav-active-bg: rgba(255,255,255,.82);
+  --nav-active-edge: rgba(15,23,42,.09);
+  --nav-active-shadow: inset 0 1px 0 rgba(255,255,255,.88), 0 1px 3px rgba(15,23,42,.10);
+  --sel-bg: color-mix(in srgb, var(--accent) 9%, var(--surface-2));
+  --sel-edge: color-mix(in srgb, var(--accent) 40%, rgba(15,23,42,.14));
+  --glass-rim: inset 0 1px 0 rgba(255,255,255,.72);
+  --veil-card: linear-gradient(180deg, rgba(8,10,16,.40) 0%, rgba(8,10,16,.56) 54%, rgba(8,10,16,.72) 100%);
+  --focus-ring: 0 0 0 2px color-mix(in srgb, var(--accent) 44%, transparent);
+}
+
+body.dark{
+  --bg: #0d1524;
+  --text: #eef1f6;
+  --sub: #b7c3d3;
+  --ink: rgba(244,247,251,.95);
+  --ink-2: rgba(208,219,233,.92);
+  --surface-1: rgba(var(--glass-tint), calc(var(--glass-alpha) * .55));
+  --surface-2: rgba(var(--glass-tint), calc(var(--glass-alpha) * .85));
+  --surface-3: rgba(var(--glass-tint), calc(var(--glass-alpha) * .72 + .64));
+  --chrome-bg: rgba(var(--glass-tint), calc(var(--glass-alpha) * .32));
+  --glass-hi: rgba(255,255,255,.12);
+  --line: rgba(255,255,255,.10);
+  --line-strong: rgba(255,255,255,.18);
+  --hair: rgba(255,255,255,.08);
+  --input: rgba(255,255,255,.065);
+  --btn: rgba(255,255,255,.08);
+  --hover: rgba(255,255,255,.12);
+  --row-hover: rgba(255,255,255,.115);
+  --row-hover-edge: rgba(255,255,255,.17);
+  --row-active: rgba(255,255,255,.15);
+  --pill-bg: rgba(255,255,255,.10);
+  --pill-hover: rgba(255,255,255,.17);
+  --glass-sheet: rgba(22,26,34,.52);
+  --glass-sheet-edge: rgba(255,255,255,.13);
+  --poster-rim: inset 0 0 0 1px rgba(255,255,255,.12), inset 0 1px 0 rgba(255,255,255,.16);
+  --poster-shadow: 0 10px 28px -8px rgba(0,0,0,.52), 0 2px 8px -2px rgba(0,0,0,.30);
+  --poster-shadow-hover: 0 18px 40px -8px rgba(0,0,0,.66), 0 6px 14px -4px rgba(0,0,0,.38);
+
+  --shadow-sm: 0 1px 3px rgba(0,0,0,.22), 0 4px 12px -4px rgba(0,0,0,.26);
+  --shadow-card: 0 3px 12px -2px rgba(0,0,0,.30), 0 8px 20px -8px rgba(0,0,0,.28);
+  --shadow-card-hover: 0 14px 32px -6px rgba(0,0,0,.48), 0 4px 12px -4px rgba(0,0,0,.32);
+  --shadow-float: 0 20px 48px -10px rgba(0,0,0,.58), 0 4px 14px -4px rgba(0,0,0,.36);
+  --edge: 0 1px 3px rgba(0,0,0,.24);
+  --edge-strong: 0 20px 48px -12px rgba(0,0,0,.62), 0 4px 12px rgba(0,0,0,.36);
+
+  --accent-soft: rgba(79,195,247,.18);
+  --ok: #3ddc84;
+  --warn: #f0b64b;
+  --warn-soft: rgba(241,180,60,.16);
+  --warn-line: rgba(241,180,60,.36);
+  --danger: #ff6b5e;
+  --danger-soft: rgba(255,107,94,.15);
+  --danger-line: rgba(255,107,94,.38);
+  --setsig: #e8b84b;
+  --setsig-line: rgba(214,158,46,.48);
+
+  --pri-bg: rgba(48,112,150,.84);
+  --pri-bg-h: rgba(69,126,160,.92);
+  --pri-edge: rgba(79,195,247,.32);
+  --pri-edge-h: rgba(79,195,247,.44);
+  --pri-ink: #ffffff;
+  --pri-shadow: inset 0 1px 0 rgba(255,255,255,.22), 0 1px 2px rgba(0,0,0,.26);
+  --pri-shadow-h: inset 0 1px 0 rgba(255,255,255,.28), 0 4px 12px -3px rgba(0,0,0,.36);
+  --ctl-bg: rgba(255,255,255,.065);
+  --ctl-hi: rgba(255,255,255,.09);
+  --ctl-lo: rgba(0,0,0,.22);
+  --ctl-edge: rgba(255,255,255,.11);
+  --ctl-drop: 0 1px 2px rgba(0,0,0,.24);
+  --seg-track: rgba(0,0,0,.28);
+  --seg-edge: rgba(255,255,255,.06);
+  --seg-thumb: rgba(255,255,255,.15);
+  --seg-thumb-shadow: 0 1px 3px rgba(0,0,0,.32), 0 1px 1px rgba(0,0,0,.18);
+  --nav-active-bg: rgba(255,255,255,.14);
+  --nav-active-edge: rgba(255,255,255,.12);
+  --nav-active-shadow: inset 0 1px 0 rgba(255,255,255,.14), 0 1px 3px rgba(0,0,0,.28);
+  --sel-bg: color-mix(in srgb, var(--accent) 13%, rgba(255,255,255,.06));
+  --sel-edge: color-mix(in srgb, var(--accent) 44%, rgba(255,255,255,.16));
+  --glass-rim: inset 0 1px 0 rgba(255,255,255,.11);
+  --accent-soft: rgba(79,195,247,.15);
+}

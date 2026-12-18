@@ -1,0 +1,494 @@
+/* anim.js — ANIM_215 全站交互动效（C 方案「深度叠化」，2026-10-23 .5）
+
+   为什么单独拆一个文件、为什么全部用 rAF 手写补间：
+   1) WebView2 里 CSS animation 驱动透明度并不可靠 —— 图片解码/排版忙碌的那几帧
+      （阅读器刚好就是这种场景）浏览器会把中间帧合并，实测出现「类挂上了但 opacity
+ 从 0 直接跳到 1」，界面看到的还是"啪一下"。.4 的 ENTERANIM_214D 就是
+ 因为这个改成 rAF 的，.5 把这套做法提成全站统一件。
+   2) 只动 transform / opacity：不触发布局，合成层就能做完，240ms 内不掉帧。
+   3) prefers-reduced-motion: reduce 时全部退化成瞬时（直接把终态写上），不做任何补间。
+   4) 所有入口都做了「拿不到元素就同步执行原逻辑」的保护：动效永远不许是单点故障。
+
+   五处挂点：
+     tab 切换   → ANIM.switchTab(nextSection)      （core.js 的 nav 点击里调）
+     列表进场   → ANIM.armList() + ANIM.listIn(box, sel)（renderLibrary 里调，只播一次）
+     阅读器打开 → ANIM.flipOpen(layer, body)        （reader.js 的 readerRender 里调）
+     翻页       → ANIM.turn(track, outSlot, inSlot, dir, ms, reverse, done)
+ 大幅跳页 → ANIM.jump(body, ms, swap) （.8：拖动底部进度条 / 跳页码）
+     弹层显隐   → ANIM.watchModals()（MutationObserver 盯 #[confirm/color/dirPicker/import]Box 的 hidden）
+*/
+(function () {
+  "use strict";
+  var ANIM = window.ANIM = window.ANIM || {};
+
+  var DUR = 240;                      /* 统一时长：240ms */
+  var ENTRY_MS = 432;                 /* 阅读器进场：240 × 1.8 */
+  var TAB_MS = 360;                   /* 侧栏切页：V5（拍板） */
+
+  var STAGGER = 20;                   /* 列表逐卡间隔 */
+  var CLOSE_MS = 230;                 /* 关闭/退出比进入快一点，避免拖沓 */
+
+  /* easeSmooth = p*p*(3-2p)：两端速度为 0，中段快。"深度"感来自这个曲线 + 极小的缩放差。 */
+  function ease(p) { return p * p * (3 - 2 * p); }
+
+  /* easeOutCubic：起手就有速度、尾巴长。
+     ⚠ 侧栏切页**必须用它，不能用 easeSmooth**：S 型在 p=0 处导数为 0，
+       前 1/4 时间画面几乎不动，变化全挤在中段 120ms —— 的原话是
+       「动画几乎是没有完成在人眼中就像是瞬移了」。见 ANIM.switchTab 的 V5 说明。 */
+  function easeOutCubic(p) { return 1 - Math.pow(1 - p, 3); }
+
+  function reduced() {
+    try { return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches); }
+    catch (e) { return false; }
+  }
+
+  /* 逐帧补间：step(e, p) 里 e 是缓动后的进度、p 是线性进度。
+     额外挂一个 ms+600 的 setTimeout 兜底：窗口在后台时 rAF 会被暂停，
+     没有兜底就会出现"关掉阅读器但层还在"的僵尸 DOM。 */
+  function tween(ms, step, done, easeFn) {
+    var ez = easeFn || ease;
+    var finished = false;
+    var finish = function () {
+      if (finished) return;
+      finished = true;
+      if (done) { try { done(); } catch (e) { } }
+    };
+    if (!(ms > 0) || reduced()) {
+      try { step(1, 1); } catch (e) { }
+      finish();
+      return;
+    }
+    var t0 = 0;
+    var tick = function (ts) {
+      if (finished) return;
+      if (!t0) t0 = ts;
+      var p = Math.min(1, (ts - t0) / ms);
+      try { step(ez(p), p); } catch (e) { finish(); return; }
+      if (p < 1) requestAnimationFrame(tick); else finish();
+    };
+    requestAnimationFrame(tick);
+    try { setTimeout(finish, ms + 600); } catch (e) { }
+  }
+  ANIM.tween = tween;
+  /* 关闭播放器时壳的收缩曲线：起手就有速度、尾巴减速（收缩不能"先愣一下"） */
+  ANIM.easeOutCubic = easeOutCubic;
+
+  /* ------------------------------------------------------------ 2. 漫画库列表进场
+     只在「切到漫画」「切列表/卡片视图」时播一次。搜索框每敲一个字都重绘一次，
+     每次都播会闪，所以用一次性的 arm 开关，播完自动关。 */
+  var armed = false;
+  ANIM.armList = function () { armed = true; };
+
+  ANIM.listIn = function (box, sel) {
+    if (!armed) return;
+    armed = false;
+    if (!box || reduced()) return;
+    /* r11：启动过场（#bootVeil）还在 = 这次是"开软件的第一屏"。
+       过场本身就是入场动画，再叠一层「逐卡淡入」等于同一件事做两遍
+       （r7 已经为「进漫画播两遍动画」返工过一次）；而且 60 张卡逐卡错开
+       20ms + 240ms ≈ 最多 1.4 秒，很可能在遮罩滑走之后还在动，
+       看起来就像「漫画还在自己抖」。所以启动时直接跳过，让卡片一出现就是稳定的。 */
+    if (document.getElementById('bootVeil')) return;
+    var nodes = box.querySelectorAll(sel || ".librow");
+    if (!nodes.length) return;
+    var n = Math.min(nodes.length, 60);       /* 上千本时别把首帧拖死 */
+    var els = [], i;
+    for (i = 0; i < n; i++) {
+      els.push(nodes[i]);
+      nodes[i].style.opacity = "0";
+      nodes[i].style.transform = "translateY(14px)";
+    }
+    var start = (window.performance && performance.now) ? performance.now() : Date.now();
+    var tick = function () {
+      var now = (window.performance && performance.now) ? performance.now() : Date.now();
+      var t = now - start;
+      var alive = 0;
+      for (var j = 0; j < els.length; j++) {
+        var el = els[j];
+        if (!el || !el.parentNode) continue;
+        var q = (t - j * STAGGER) / DUR;
+        if (q < 0) { alive++; continue; }
+        if (q > 1) q = 1;
+        var e = ease(q);
+        el.style.opacity = String(0.12 + 0.88 * e);
+        el.style.transform = "translateY(" + ((1 - e) * 14).toFixed(2) + "px)";
+        if (q >= 1) { el.style.opacity = ""; el.style.transform = ""; }
+        else alive++;
+      }
+      if (alive > 0) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+    /* 兜底：万一 rAF 没跑（后台），1.2s 后直接把终态写上，别让列表停在 opacity:0 */
+    setTimeout(function () {
+      for (var j = 0; j < els.length; j++) {
+        if (els[j] && els[j].parentNode) { els[j].style.opacity = ""; els[j].style.transform = ""; }
+      }
+    }, (n - 1) * STAGGER + DUR + 600);
+  };
+
+  /* --------------------------------------------------- 2b. 视图切换（网格 ↔ 列表）
+     「切到详细列表的动画怎么不统一也就是变了」。
+     原因：切视图只是 armList() + renderLibrary() 硬换 innerHTML —— 谁在同一帧里
+     又调了一次 renderLibrary（队列刷新、封面自愈、loadLibrary 的收尾），
+     那一帧的"逐项淡入"就整个被打掉，于是两个方向的观感一个有一个没有。
+     这里统一成一个过场：先整块淡出 + 极轻微收缩（120ms），换内容，再淡回（160ms），
+     内容的逐项淡入照旧交给 listIn（时长/位移量仍用同一套常量）。
+     两个方向走同一条路，慢动作看也长得一样。 */
+  ANIM.viewSwap = function (box, swap) {
+    if (!box || typeof swap !== 'function') { if (swap) { try { swap(); } catch (e) { } } return; }
+    if (reduced()) { try { swap(); } catch (e) { } return; }
+    box.style.willChange = 'opacity, transform';
+    tween(120, function (e) {
+      box.style.opacity = String(1 - 0.92 * e);
+      box.style.transform = 'scale(' + (1 - 0.008 * e).toFixed(4) + ')';
+    }, function () {
+      try { swap(); } catch (e) { }
+      tween(160, function (e) {
+        box.style.opacity = String(0.08 + 0.92 * e);
+        box.style.transform = 'scale(' + (0.992 + 0.008 * e).toFixed(4) + ')';
+      }, function () {
+        box.style.opacity = '';
+        box.style.transform = '';
+        box.style.willChange = '';
+      });
+    });
+  };
+
+
+  /* ------------------------------------------------------------ 3. 阅读器打开
+     2026-10-23 改：**点击即播，不再等首屏图**。
+     旧版要等第一张图 load（兜底 320ms），—— 手指点下去到看见动画之间
+     空了一段，观感像"点了没反应"。现在立刻开跑，432ms（240 × 1.8，约定放慢
+     1.8 倍）里从 0 淡到 1、body 从 1.012 收到 1；图片晚到也只是在黑底上补出来，
+     不会再有"先静默再播"的空窗。 */
+  ANIM.flipOpen = function (layer, body) {
+    if (!layer) return;
+    if (!layer.parentNode) return;
+    layer.style.opacity = "0";
+    if (body) body.style.transform = "scale(1.012)";
+    layer.style.willChange = "opacity";
+    tween(ENTRY_MS, function (e) {
+      layer.style.opacity = String(e);
+      if (body) body.style.transform = "scale(" + (1.012 - 0.012 * e).toFixed(4) + ")";
+    }, function () {
+      layer.style.opacity = "";
+      layer.style.willChange = "";
+      if (body) body.style.transform = "";
+      try { if (window.readerInvalidateFrame) window.readerInvalidateFrame(); } catch (e) { }
+    });
+  };
+
+  /* ------------------------------------------------------------ 4. 阅读器关闭
+     反向 230ms 淡出。调用方把 removeChild 放在 done 里 —— 直接删 = 硬切。
+     缓动必须走 easeOutCubic：tween 默认的 S 型在 p=0 处导数为 0，前 1/4 里
+     黑幕几乎不动、亮度全挤在中段一下子冲完 —— 退出过程看着像"中途闪一下白"。
+     easeOutCubic 起手就有速度、尾巴长，整屏从黑到书库是渐亮而不是爆亮。 */
+  ANIM.flipClose = function (layer, body, done) {
+    if (!layer || !layer.parentNode) { if (done) done(); return; }
+    tween(CLOSE_MS, function (e) {
+      layer.style.opacity = String(1 - e);
+    }, function () {
+      if (done) done();
+    }, easeOutCubic);
+  };
+
+  /* ------------------------------------------------------------ 5. 翻页（单页 / 双页）
+     2026-10-23 改：**只横移 + 淡化，绝不改画面尺寸**。
+     上一版给进/出屏乘了 1.012→1 的缩放，是"页面内容发生一定偏移再回归
+     原位，这个不行" —— 那是缩放让画面先涨大一点再缩回来，读图时非常出戏。
+     现在 --rturn 不再写入（CSS 里默认 1），只写 --ropacity 做交叉淡化：
+     出屏 1 → 0（前 74% 就化完）、进屏 0 → 1。轨道仍然是逐帧 translateX，
+     画面只会平移，没有任何缩放/形变。 */
+  var turnTok = 0;
+  var turnDone = null;
+
+  function clearVars(slot) {
+    if (!slot || !slot.style) return;
+    slot.style.removeProperty("--ropacity");
+    slot.style.removeProperty("--rturn");
+  }
+
+  ANIM.turn = function (track, outSlot, inSlot, dir, ms, reverse, done) {
+    /* 上一次翻页还在跑就被再翻一次：先把上次的收尾跑掉，避免轨道停在半路 */
+    if (turnDone) { var d0 = turnDone; turnDone = null; try { d0(); } catch (e) { } }
+    var tok = ++turnTok;
+    var d = dir > 0 ? 1 : (dir < 0 ? -1 : 0);
+    if (!track || !d) { if (done) done(); return; }
+    turnDone = done;
+    var from = -33.3333;
+    var to = from + d * (reverse ? 33.3333 : -33.3333);
+    var setOp = function (slot, op) {
+      if (!slot || !slot.style) return;
+      slot.style.setProperty("--ropacity", String(op));
+    };
+    if (reduced()) {
+      clearVars(outSlot); clearVars(inSlot);
+      turnDone = null;
+      if (done) done();
+      return;
+    }
+    track.style.transition = "none";     /* 逐帧推进，不要 CSS 过渡来抢 */
+    tween(ms > 0 ? ms : DUR, function (e) {
+      if (tok !== turnTok) return;
+      track.style.transform = "translateX(" + (from + (to - from) * e).toFixed(4) + "%)";
+      setOp(outSlot, Math.max(0, 1 - e * 1.35).toFixed(4));
+      setOp(inSlot, Math.min(1, e * 1.15).toFixed(4));
+    }, function () {
+      if (tok !== turnTok) return;
+      clearVars(outSlot); clearVars(inSlot);
+      track.style.transition = "none";
+      track.style.transform = "translateX(-33.3333%)";
+      turnDone = null;
+      if (done) done();
+    });
+  };
+
+ /* ------------------------------------------------------------ 5b. 大幅跳页（.8）
+     「以此换页，尤其是大幅度换页的过渡生硬有类似残影的样子，
+     滚动模式没有这个问题，但是单页或双页模式需要……动画最好要比连续条漫的
+     大幅度切页动画速度快两倍。」
+
+     病因不是"动画太短"，是**根本没有动画**：readerGoPage 对非相邻跳页直接
+     readerTrackSettle()，三个槽 innerHTML 全清重建、同步换完。旧画面那张合成
+     纹理还没被新帧覆盖，于是先看到 1~2 帧旧图 —— 就是的"残影"，然后硬切。
+
+     做法：把"换"这一步藏进一次极短的淡出淡入里。
+       p 0 → .45   画面淡到 0（约 85ms）
+       p = .45     在**完全不透明为 0 的那一帧**里同步 swap()（重建槽位，看不见）
+       p .45 → 1   从 0 淡回来（约 105ms）
+     ⚠ 只动 opacity，绝不碰 transform：阅读器的缩放/平移就写在同一层
+       （--rzoom / --rpanx / --rpany，以及进场时 body.style.transform），
+       碰 transform 会和缩放打架。opacity 是正交的一条，任何缩放下都安全。
+     ⚠ 用到的是 tween 的**线性**进度 p（不是缓动后的 e）：p 决定"什么时候换"，
+       必须可预测；缓动只留给人眼看到的明暗变化。 */
+  var JUMP_MS = 190;                  /* 条漫大跳走 smooth scroll 约 350~450ms，取一半 */
+  var jumpTok = 0;                    /* 连续拖两次进度条：后一次作废前一次的补间 */
+  ANIM.jump = function (el, ms, swap, done) {
+    var tok = ++jumpTok;
+ /* 这一处是**原有**的写法，不是这轮加的：jump 的 done 会切页，
+       出错不能把阅读器卡在半路，所以留着兜底。 */
+    var finish = function () { if (done) { try { done(); } catch (e) { } } };
+    var doSwap = function () {
+      if (!swap) return;
+      var s = swap; swap = null;
+      try { s(); } catch (e) { }
+    };
+    if (!el || !el.style) { doSwap(); finish(); return; }
+    if (reduced()) { doSwap(); finish(); return; }
+    el.style.willChange = "opacity";
+    tween(ms > 0 ? ms : JUMP_MS, function (e, p) {
+      if (tok !== jumpTok) return;
+      if (swap) {
+        /* 还没换：前 45% 淡出；到点了**先写 opacity=0 再换**，
+           这样换页发生在"已经完全不透明为 0"的那一帧（顺序不能倒）。 */
+        if (p < 0.45) { el.style.opacity = (1 - p / 0.45).toFixed(3); return; }
+        el.style.opacity = "0";
+        doSwap();
+        return;
+      }
+      el.style.opacity = Math.min(1, Math.max(0, (p - 0.45) / 0.55)).toFixed(3);
+    }, function () {
+      if (tok !== jumpTok) return;
+      doSwap();
+      el.style.opacity = "";
+      el.style.willChange = "";
+      finish();
+    });
+  };
+
+  /* 页面/卡片从下方浮出：只动 opacity + translateY，不碰宽度、不碰缩放。
+     关闭播放器回详情/回一级菜单、换页回港都用这一套（2026-11-30）。
+     用 rAF 而不是 CSS keyframes：WebView2 会合帧（见文件头）。 */
+  ANIM.floatIn = function (el, opts) {
+    if (!el) return;
+    var o = opts || {};
+    var lift = o.lift == null ? 28 : o.lift;
+    var ms = o.ms > 0 ? o.ms : 460;
+    var tok = (el.__floatTok = (el.__floatTok || 0) + 1);
+    el.style.transition = 'none';
+    el.style.opacity = '0';
+    el.style.transform = 'translateY(' + lift + 'px)';
+    el.style.willChange = 'opacity, transform';
+    tween(ms, function (e) {
+      if (tok !== el.__floatTok) return;
+      el.style.opacity = String(e);
+      el.style.transform = 'translateY(' + (lift * (1 - e)).toFixed(2) + 'px)';
+    }, function () {
+      if (tok !== el.__floatTok) return;
+      el.style.transition = '';
+      el.style.opacity = '';
+      el.style.transform = '';
+      el.style.willChange = '';
+    }, easeOutCubic);
+  };
+
+  /* ------------------------------------------------------------ 6. 弹层（桌面端 4 个 hidden 浮层）
+     桌面端没有底部动作层，确认框/取色/选目录/导入
+     都是 .modal + hidden 显隐。统一用 MutationObserver 盯 hidden：
+     显示的时候补一个 240ms 的叠化进场；关闭保持瞬间（关闭拖 240ms 会让按钮"粘手"）。 */
+  ANIM.modalIn = function (el) {
+    if (!el) return;
+    /* 停靠页/独立播放器页不是对话框：不能套 240ms 整页叠化。
+       它们的宿主是透明页，整页 opacity 从 0 起跳会把背板和卡片一起变成半透明，
+       只剩下层原生视频是亮的 —— 界面看到的就是「标签页一开就蒙一层暗遮罩」。
+       停靠页有自己的入场动画（anime-detail.js 的 pageIn），这里直接放行。 */
+    if (el.classList && (el.classList.contains('pd-split')
+        || el.classList.contains('pd-full')
+        || el.classList.contains('pdstandalone'))) return;
+    /* 作废正在跑的退场（打开比关闭优先） */
+    el.__mtok = (el.__mtok || 0) + 1;
+    if (reduced()) return;
+    var box = el.querySelector(".modalbox") || el.firstElementChild;
+    if (!box) return;
+    /* 必须**同步**先把初始态写上：MutationObserver 的回调在 microtask 里跑，
+       紧接着就是这一帧的渲染 —— 如果等 tween 的第一帧再写，会先闪一帧全不透明的弹窗。 */
+    var isPage = !!(el.classList && el.classList.contains("page"));
+    if (isPage) {
+      ANIM.floatIn(box, { ms: 340, lift: 22 });
+      return;
+    }
+    el.style.opacity = "0";
+    box.style.opacity = "0";
+    box.style.transform = "scale(1.012)";
+    box.style.transformOrigin = "center center";
+    box.style.willChange = "transform, opacity";
+    tween(DUR, function (e) {
+      el.style.opacity = String(e);
+      box.style.opacity = String(e);
+      box.style.transform = "scale(" + (1.012 - 0.012 * e).toFixed(4) + ")";
+    }, function () {
+      el.style.opacity = "";
+      box.style.opacity = "";
+      box.style.transform = "";
+      box.style.willChange = "";
+      box.style.transformOrigin = "";
+    }, easeOutCubic);
+  };
+
+  /* 退场：
+     - 整页（.modal.page，如详情页/搜索页）：与标签页回港、播放器收起统一——立即摘除顶层，
+       让底下的目标页（主库区 section.active 或 .wrap）立刻从下方丝滑上浮进入，无双闪无粘滞；
+     - 小对话框（非 .page）：180ms 微缩放收束。 */
+  var OUT_MS = 180;
+  ANIM.modalOut = function (el, done) {
+    var finish = function () { if (done) done(); };
+    if (!el) { finish(); return; }
+    if (reduced()) { finish(); return; }
+    var isPage = !!(el.classList && el.classList.contains("page"));
+    var box = el.querySelector(".modalbox") || el.firstElementChild;
+    /* 作废正在跑的浮入（floatIn / pageIn）：两边都是 rAF，同时写 opacity/transform
+       会互相覆盖，快速"开→关"时画面会抖一下。token 一加，浮入的 step 就停写。 */
+    el.__floatTok = (el.__floatTok || 0) + 1;
+    if (box) box.__floatTok = (box.__floatTok || 0) + 1;
+    if (isPage) {
+      var others = document.querySelectorAll(".modal.page:not([hidden])");
+      var backToMain = Array.prototype.every.call(others, function (n) { return n === el; });
+      finish();
+      if (backToMain) {
+        var target = document.querySelector("section.active") || document.querySelector(".wrap");
+        if (target) ANIM.floatIn(target, { ms: 400, lift: 24 });
+      }
+      return;
+    }
+    el.style.transition = "none";
+    var tok = (el.__mtok = (el.__mtok || 0) + 1);
+    el.style.pointerEvents = "none";
+    el.style.willChange = "opacity";
+    if (box) {
+      box.style.willChange = "transform, opacity";
+      box.style.transformOrigin = "center center";
+    }
+    tween(OUT_MS, function (e) {
+      if (tok !== el.__mtok) return;
+      el.style.opacity = String(1 - e);
+      if (box) {
+        box.style.opacity = String(1 - e);
+        box.style.transform = "scale(" + (1 - 0.02 * e).toFixed(4) + ")";
+      }
+    }, function () {
+      if (tok !== el.__mtok) { finish(); return; }   // 期间又被打开了
+      el.style.opacity = ""; el.style.pointerEvents = ""; el.style.willChange = "";
+      el.style.transition = "";
+      if (box) { box.style.opacity = ""; box.style.transform = ""; box.style.willChange = ""; }
+      finish();
+    }, easeOutCubic);
+  };
+
+  /* 右键菜单：小件，120ms 进 / 90ms 出，scale(.97) 起手。
+     同样是 rAF（CSS animation 在 WebView2 里会跳帧，见文件头）。 */
+  var MENU_MS = 120, MENU_OUT = 90;
+  ANIM.menuIn = function (el) {
+    if (!el) return;
+    el.__mtok = (el.__mtok || 0) + 1;
+    el.classList.add("show");
+    el.style.pointerEvents = "";
+    if (reduced()) return;
+    var tok = el.__mtok;
+    el.style.opacity = "0";
+    el.style.transform = "scale(.97)";
+    el.style.transformOrigin = "top left";
+    el.style.willChange = "transform, opacity";
+    tween(MENU_MS, function (e) {
+      if (tok !== el.__mtok) return;
+      el.style.opacity = String(e);
+      el.style.transform = "scale(" + (1 - 0.03 * (1 - e)).toFixed(4) + ")";
+    }, function () {
+      if (tok !== el.__mtok) return;
+      el.style.opacity = ""; el.style.transform = ""; el.style.willChange = "";
+    }, easeOutCubic);
+  };
+  ANIM.menuOut = function (el, done) {
+    var finish = function () { if (done) done(); };
+    if (!el) { finish(); return; }
+    if (reduced()) { el.classList.remove("show"); finish(); return; }
+    var tok = (el.__mtok = (el.__mtok || 0) + 1);
+    el.style.pointerEvents = "none";
+    el.style.willChange = "opacity";
+    tween(MENU_OUT, function (e) {
+      if (tok !== el.__mtok) return;
+      el.style.opacity = String(1 - e);
+    }, function () {
+      if (tok !== el.__mtok) { finish(); return; }
+      el.style.opacity = ""; el.style.pointerEvents = ""; el.style.willChange = "";
+      el.classList.remove("show");
+      finish();
+    }, easeOutCubic);
+  };
+
+  ANIM.watchModals = function () {
+    if (!window.MutationObserver) return;
+    var ids = ["confirmBox", "colorBox", "dirPicker", "importBox"];
+    var obs = new MutationObserver(function (recs) {
+      for (var i = 0; i < recs.length; i++) {
+        var el = recs[i].target;
+        if (el && el.nodeType === 1 && !el.hasAttribute("hidden")) ANIM.modalIn(el);
+      }
+    });
+    for (var i = 0; i < ids.length; i++) {
+      var el = document.getElementById(ids[i]);
+      if (el) obs.observe(el, { attributes: true, attributeFilter: ["hidden"] });
+    }
+ /*：动态弹层（rtMoreModal / rtCatDialog / mhCopyDialog…）是 createElement
+       之后 append 到 body 的，没有任何 hidden 变化可盯 —— 所以直接盯 body 的新增节点。
+       modalIn 在 MutationObserver 的回调（microtask）里同步写初始态，不会先闪一帧。 */
+    var bodyObs = new MutationObserver(function (recs) {
+      for (var i = 0; i < recs.length; i++) {
+        var added = recs[i].addedNodes || [];
+        for (var j = 0; j < added.length; j++) {
+          var n = added[j];
+          if (n && n.nodeType === 1 && n.classList && n.classList.contains("modal")) {
+            ANIM.modalIn(n);
+          }
+        }
+      }
+    });
+    bodyObs.observe(document.body, { childList: true });
+  };
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", function () { ANIM.watchModals(); });
+  } else {
+    ANIM.watchModals();
+  }
+})();
+

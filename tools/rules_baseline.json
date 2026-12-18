@@ -1,0 +1,6 @@
+{
+  "important_css": 0,
+  "user_dated_comments": 0,
+  "patch_layers": [],
+  "note": "当前规则均为零基线；新增 !important、口述注释或补丁层会直接失败。"
+}

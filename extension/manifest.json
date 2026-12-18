@@ -1,0 +1,35 @@
+{
+  "manifest_version": 3,
+  "name": "MangaNest Web 跨域助手",
+  "version": "1.0.0",
+  "description": "轻量跨域请求转发插件，让 MangaNest 纯网页版零服务器成本直连在线源（不开放任何本地端口或文件权限）。",
+  "permissions": [
+    "storage",
+    "declarativeNetRequestWithHostAccess",
+    "scripting"
+  ],
+  "host_permissions": [
+    "https://*/*",
+    "http://*/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://manganest-web.pages.dev/*",
+        "http://127.0.0.1/*",
+        "http://localhost/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_start"
+    }
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "MangaNest Web 跨域助手"
+  }
+}

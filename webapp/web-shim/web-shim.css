@@ -1,0 +1,133 @@
+/* Minimal styles for MangaNest Web Sync / WebDAV / Perm Banner (uses desktop tokens exclusively). */
+body.mh-web #qball,
+body.mh-web #qdrawer,
+body.mh-web .mh-desktop-only,
+body.mh-web .tchover [data-act="local"],
+body.mh-web .tchover [data-act="queue"],
+body.mh-web .andfootacts [data-a="dir"] {
+  display: none;
+}
+
+body.mh-web .mh-web-only {
+  display: block;
+}
+
+/* Hide browser broken-image icon/frame while virtual thumbnails are still decoding;
+   keeps only the existing .skel shimmer background until real pixels load. */
+body.mh-web img.skel:not(.skeldone),
+body.mh-web img.skel[data-mh-vloading="1"] {
+  content: url("data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7");
+}
+
+.mh-web-sep {
+  border: 0;
+  border-top: 1px solid var(--line, rgba(128, 128, 128, .18));
+  margin: 14px 0;
+}
+
+.mh-web-sub {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink, inherit);
+}
+
+.mh-web-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.mh-web-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.mh-web-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px;
+  border-radius: var(--radius-s, 8px);
+  background: var(--surface-2, rgba(128, 128, 128, .08));
+  font-size: 12px;
+  word-break: break-all;
+}
+
+.mh-web-ext-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.mh-perm-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 9px 14px;
+  margin: 0 0 12px;
+  border-radius: var(--radius-sm, 8px);
+  border: 1px solid var(--line-strong);
+  background: var(--surface-2);
+  font-size: 12.5px;
+  color: var(--ink);
+}
+
+.mh-perm-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.mh-perm-bar[hidden],
+#tab-lib.onlinemode .mh-perm-bar,
+body.mh-web.mh-mobile .mh-perm-bar {
+  display: none;
+}
+
+.mh-sw-update {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 10280;
+  padding: 8px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, .22);
+  background: var(--accent, #4fc3f7);
+  color: #fff;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .28);
+  transition: transform 200ms cubic-bezier(.22, .61, .36, 1), opacity 200ms ease;
+}
+
+.osmsgbar > .osmsgtxt.bad {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 6px 12px;
+  border-radius: var(--radius-sm, 8px);
+  background: var(--warn-soft, rgba(241, 180, 60, .12));
+  border: 1px solid rgba(241, 180, 60, .28);
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--warn, #e5a93c);
+}
+
+.osmsgbar > .osmsgtxt.bad button {
+  height: 26px;
+  min-height: 26px;
+  padding: 0 10px;
+  font-size: 12px;
+  font-weight: 500;
+}

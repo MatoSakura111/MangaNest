@@ -1,0 +1,64 @@
+name: Bug report / 问题反馈
+description: 安装、启动、播放、阅读、更新等行为不符合预期
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈。请尽量把「怎么复现」写清楚——有截图和日志能省很多来回。
+        **不要贴出 `data/config.json` 或任何密钥、Token、频道 ID。**
+  - type: dropdown
+    id: edition
+    attributes:
+      label: 版本形态
+      options:
+        - 安装版（Setup exe）
+        - 便携版（portable zip）
+        - 网页版（manganest-web.pages.dev）
+        - 从源码运行
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 版本号
+      description: 状态栏右下角或「设置 → 关于」里看到的那串 vX.Y.Z
+      placeholder: v0.1.0
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: 系统与 WebView2
+      placeholder: Windows 11 23H2 x64 / WebView2 1.0.xxxx
+  - type: textarea
+    id: what
+    attributes:
+      label: 发生了什么
+      description: 实际现象 + 你期望的结果
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 全新安装后首次启动
+        2. 跳过向导
+        3. 打开动画页
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 截图 / 日志
+      description: 日志在安装目录 `data/logs/`；截图可直接拖进来
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 自查
+      options:
+        - label: 已确认反馈内容里不含密钥 / Token / 个人目录等隐私信息
+          required: true
+        - label: 已在最新 Release 上复现（不是旧版本）
+          required: false

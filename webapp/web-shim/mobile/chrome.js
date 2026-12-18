@@ -1,0 +1,542 @@
+/**
+ * MangaNest Web Mobile — Top App Bar (`#mhTopbar`), Contextual Floating Capsule (`#mhThumbBar`),
+ * Library/Anime filter sheets, Resume carousel placement, Search polish, and Soft Keyboard docking.
+ */
+(function (root) {
+  'use strict';
+
+  var MHWEB = (root.MHWEB = root.MHWEB || {});
+  var M = (MHWEB._m = MHWEB._m || {});
+
+  function ensureTopBar() {
+    var state = M.state;
+    if (state.topbarEl) return state.topbarEl;
+    if (typeof document === 'undefined' || !document.body) return null;
+
+    var bar = document.createElement('header');
+    bar.id = 'mhTopbar';
+    bar.className = 'mh-topbar';
+
+    var left = document.createElement('div');
+    left.className = 'mh-top-l';
+
+    var right = document.createElement('div');
+    right.className = 'mh-top-r';
+
+    bar.appendChild(left);
+    bar.appendChild(right);
+    document.body.appendChild(bar);
+    state.topbarEl = bar;
+
+    var mainEl = document.querySelector('main');
+    if (mainEl && !mainEl.__mhTopScrollBound) {
+      mainEl.__mhTopScrollBound = true;
+      mainEl.addEventListener('scroll', function () {
+        if (!M.isMobileNow() || !state.topbarEl) return;
+        state.topbarEl.classList.toggle('is-scrolled', mainEl.scrollTop > 8);
+      }, { passive: true });
+    }
+    return bar;
+  }
+
+  function makeTopBtn(ariaLabel, iconNode, onClick, opts) {
+    opts = opts || {};
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'mh-top-btn' + (opts.active ? ' active' : '') + (opts.dot ? ' has-dot' : '');
+    btn.setAttribute('aria-label', ariaLabel);
+    btn.title = ariaLabel;
+    if (iconNode) btn.appendChild(iconNode);
+    btn.addEventListener('click', onClick);
+    return btn;
+  }
+
+  function makeTopTextBtn(label, onClick, opts) {
+    opts = opts || {};
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'mh-top-txt' + (opts.primary ? ' pri' : '');
+    btn.textContent = label;
+    if (opts.disabled) btn.disabled = true;
+    btn.addEventListener('click', onClick);
+    return btn;
+  }
+
+  function makeTopBack(backLabel, titleText, onBack) {
+    var frag = document.createDocumentFragment();
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'mh-top-back';
+    btn.setAttribute('aria-label', '返回' + (backLabel || ''));
+    btn.appendChild(M.icon('arrowBack'));
+    var sp = document.createElement('span');
+    sp.textContent = backLabel || '返回';
+    btn.appendChild(sp);
+    btn.addEventListener('click', onBack);
+    frag.appendChild(btn);
+
+    if (titleText) {
+      var h = document.createElement('h1');
+      h.className = 'mh-top-sub-title';
+      h.textContent = titleText;
+      frag.appendChild(h);
+    }
+    return frag;
+  }
+
+  /* 顶栏弹出菜单（书库/动画排序/存储切换） 已拆到 chrome-sheets.js，经共享上下文 C 挂回。 */
+  var C = { MHWEB: MHWEB, M: M, ensureTopBar: ensureTopBar, makeTopBtn: makeTopBtn, makeTopTextBtn: makeTopTextBtn,
+      makeTopBack: makeTopBack, setLocalLibSearchValue: setLocalLibSearchValue,
+      closeLibInlineSearch: closeLibInlineSearch, syncTopBar: syncTopBar, ensureCapsuleBar: ensureCapsuleBar,
+      makeCapBtn: makeCapBtn, syncCapsuleBar: syncCapsuleBar, syncResumePlacement: syncResumePlacement,
+      enhanceSearchInputs: enhanceSearchInputs, bindSoftKeyboardState: bindSoftKeyboardState, root: root };
+  Object.assign(C, window.MHCHROME_SHEETS(C));
+  var openStoreSwitch = C.openStoreSwitch, openLibMoreSheet = C.openLibMoreSheet,
+      openAnimeSortSheet = C.openAnimeSortSheet;
+
+  function setLocalLibSearchValue(val) {
+    var rtSearch = document.getElementById('rtSearch');
+    if (!rtSearch) return;
+    if (rtSearch.value !== val) {
+      rtSearch.value = val;
+      rtSearch.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+  }
+
+  function closeLibInlineSearch(clearText) {
+    var state = M.state;
+    if (!state.libSearchOpen) return;
+    state.libSearchOpen = false;
+    if (clearText) setLocalLibSearchValue('');
+    state.topbarKey = '';
+    syncTopBar();
+    syncCapsuleBar();
+    if (M.syncMobileHistoryStack) M.syncMobileHistoryStack();
+  }
+
+  function syncTopBar() {
+    var state = M.state;
+    if (!M.isMobileNow()) return;
+    var bar = ensureTopBar();
+    if (!bar) return;
+
+    var left = bar.querySelector('.mh-top-l');
+    var right = bar.querySelector('.mh-top-r');
+    var tab = (document.body.getAttribute('data-tab') || 'lib').trim();
+    var tabLib = document.getElementById('tab-lib');
+    var onlineMode = tab === 'lib' && !!(tabLib && tabLib.classList.contains('onlinemode'));
+    if (tab !== 'lib' || onlineMode) state.libSearchOpen = false;
+
+    document.body.classList.toggle('mh-subpage', M.isSubPageActive());
+    if (M.isSubPageActive() && M.syncMobileHistoryStack) M.syncMobileHistoryStack();
+
+    var storeBtn = document.getElementById('libStoreBtn');
+    var storeName = document.getElementById('libStoreName');
+    var storeLabel = (storeBtn && !storeBtn.hidden && storeName && storeName.textContent.trim())
+      ? storeName.textContent.trim()
+      : '漫画';
+    var libCatBtn = document.getElementById('libCatBtn');
+    var catActive = !!(libCatBtn && (libCatBtn.classList.contains('on') || libCatBtn.getAttribute('aria-expanded') === 'true'));
+    var rtSearch = document.getElementById('rtSearch');
+    var libSearchVal = rtSearch ? (rtSearch.value || '').trim() : '';
+
+    var onPickSrc = document.querySelector('#onPickSrc b');
+    var onSrcLabel = onPickSrc ? onPickSrc.textContent.trim() : '在线漫画';
+
+    var aniSumEl = document.getElementById('aniSum');
+    var aniSumText = aniSumEl ? aniSumEl.textContent.trim().split('·')[0].trim() : '';
+    var aniFiltered = !!document.querySelector('#aniFilterPop button.on');
+
+    var rcCountEl = document.getElementById('rcCount');
+    var rcCountText = rcCountEl ? rcCountEl.textContent.trim() : '';
+
+    var lookMeta = M.LOOK_SUB_META || {};
+    var lookSubTitle = lookMeta[state.lookSub] ? lookMeta[state.lookSub].title : '';
+
+    var key = [
+      tab, onlineMode ? 1 : 0, state.libSearchOpen ? 1 : 0,
+      storeLabel, catActive ? 1 : 0, libSearchVal ? 1 : 0,
+      onSrcLabel, aniSumText, aniFiltered ? 1 : 0,
+      state.lookSub, lookSubTitle, state.setSub, state.setSubLabel, rcCountText,
+    ].join('|');
+
+    if (state.topbarKey === key) return;
+    state.topbarKey = key;
+
+    left.textContent = '';
+    right.textContent = '';
+    bar.classList.toggle('search-mode', !!(tab === 'lib' && !onlineMode && state.libSearchOpen));
+
+    if (tab === 'lib' && !onlineMode && state.libSearchOpen) {
+      var wrap = document.createElement('div');
+      wrap.className = 'mh-top-sbox';
+      wrap.appendChild(M.icon('search'));
+
+      var inp = document.createElement('input');
+      inp.type = 'search';
+      inp.className = 'mh-top-sin';
+      inp.placeholder = '搜索书名、作者或标签…';
+      inp.value = rtSearch ? rtSearch.value : '';
+      inp.setAttribute('enterkeyhint', 'search');
+      inp.addEventListener('input', function () {
+        setLocalLibSearchValue(inp.value);
+        clearBtn.hidden = !inp.value;
+        if (M.scheduleSync) M.scheduleSync();
+      });
+      inp.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Enter' && !ev.isComposing) {
+          try { inp.blur(); } catch (e) { }
+        } else if (ev.key === 'Escape') {
+          closeLibInlineSearch(false);
+        }
+      });
+
+      var clearBtn = document.createElement('button');
+      clearBtn.type = 'button';
+      clearBtn.className = 'mh-top-sclr';
+      clearBtn.setAttribute('aria-label', '清空');
+      clearBtn.hidden = !inp.value;
+      clearBtn.appendChild(M.icon('close', 15));
+      clearBtn.addEventListener('click', function () {
+        inp.value = '';
+        clearBtn.hidden = true;
+        setLocalLibSearchValue('');
+        inp.focus();
+        if (M.scheduleSync) M.scheduleSync();
+      });
+
+      wrap.appendChild(inp);
+      wrap.appendChild(clearBtn);
+      left.appendChild(wrap);
+      right.appendChild(makeTopTextBtn('取消', function () { closeLibInlineSearch(true); }));
+
+      setTimeout(function () {
+        if (state.libSearchOpen) {
+          try { inp.focus(); } catch (e) { }
+        }
+      }, 30);
+      return;
+    }
+
+    if (tab === 'lib' && !onlineMode) {
+      var sw = document.createElement('button');
+      sw.type = 'button';
+      sw.className = 'mh-top-switcher';
+      sw.setAttribute('aria-label', '切换书库');
+      sw.appendChild(M.icon('layers'));
+      var swTxt = document.createElement('span');
+      swTxt.textContent = storeLabel;
+      sw.appendChild(swTxt);
+      sw.appendChild(M.icon('chevronDown'));
+      sw.addEventListener('click', openStoreSwitch);
+      left.appendChild(sw);
+
+      right.appendChild(makeTopBtn('筛选与更多', M.icon('filter'), openLibMoreSheet, { dot: catActive }));
+      right.appendChild(makeTopBtn('搜索书库', M.icon('search'), function () {
+        state.libSearchOpen = true;
+        state.topbarKey = '';
+        syncTopBar();
+        if (M.syncMobileHistoryStack) M.syncMobileHistoryStack();
+      }, { dot: !!libSearchVal }));
+      return;
+    }
+
+    if (tab === 'lib' && onlineMode) {
+      left.appendChild(makeTopBack('本地', '', function () {
+        if (root.ONLINE && typeof root.ONLINE.leave === 'function') {
+          root.ONLINE.leave();
+        } else {
+          var back = document.querySelector('#onlinePane .onbar .storetab');
+          if (back) back.click();
+        }
+        if (M.scheduleSync) M.scheduleSync();
+      }));
+      var srcBtn = document.createElement('button');
+      srcBtn.type = 'button';
+      srcBtn.className = 'mh-top-switcher compact';
+      var sSpan = document.createElement('span');
+      sSpan.textContent = onSrcLabel;
+      srcBtn.appendChild(sSpan);
+      srcBtn.appendChild(M.icon('chevronDown'));
+      srcBtn.addEventListener('click', function () { M.clickById('onPickSrc'); });
+      left.appendChild(srcBtn);
+
+      right.appendChild(makeTopBtn('刷新', M.icon('refresh'), function () { M.clickById('onReload'); }));
+      right.appendChild(makeTopBtn('搜索在线漫画', M.icon('search'), function () {
+        var q = document.getElementById('onQ');
+        if (q) {
+          try { q.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) { }
+          q.focus();
+        }
+      }));
+      return;
+    }
+
+    if (tab === 'anime') {
+      var hAni = document.createElement('h1');
+      hAni.className = 'mh-top-title';
+      hAni.textContent = '动画';
+      left.appendChild(hAni);
+      if (aniSumText && aniSumText !== '读取中…') {
+        var meta = document.createElement('span');
+        meta.className = 'mh-top-count';
+        meta.textContent = aniSumText;
+        left.appendChild(meta);
+      }
+      right.appendChild(makeTopBtn('排序与更多', M.icon('sort'), openAnimeSortSheet, { dot: aniFiltered }));
+      right.appendChild(makeTopBtn('搜索番剧与放送表', M.icon('search'), function () {
+        M.clickById('aniFind');
+      }));
+      return;
+    }
+
+    if (tab === 'look') {
+      if (state.lookSub) {
+        left.appendChild(makeTopBack('外观', lookSubTitle, function () {
+          state.lookSub = '';
+          if (M.syncLookDrilldown) M.syncLookDrilldown();
+          syncTopBar();
+          if (M.syncMobileHistoryStack) M.syncMobileHistoryStack();
+          M.scrollMainTop();
+        }));
+      } else {
+        var hLook = document.createElement('h1');
+        hLook.className = 'mh-top-title';
+        hLook.textContent = '外观';
+        left.appendChild(hLook);
+      }
+      return;
+    }
+
+    if (tab === 'set') {
+      if (state.setSub) {
+        left.appendChild(makeTopBack('设置', state.setSubLabel || '设置', function () {
+          state.setSub = '';
+          state.setSubLabel = '';
+          if (M.syncSettingsDrilldown) M.syncSettingsDrilldown();
+          syncTopBar();
+          syncCapsuleBar();
+          if (M.syncMobileHistoryStack) M.syncMobileHistoryStack();
+          M.scrollMainTop();
+        }));
+      } else {
+        var hSet = document.createElement('h1');
+        hSet.className = 'mh-top-title';
+        hSet.textContent = '设置';
+        left.appendChild(hSet);
+        right.appendChild(makeTopBtn('配置向导', M.icon('wizard'), function () {
+          M.clickById('rerunWizard2');
+        }));
+      }
+      return;
+    }
+
+    if (tab === 'recycle') {
+      left.appendChild(makeTopBack('设置', '回收站', function () {
+        state.setSub = '';
+        state.setSubLabel = '';
+        if (typeof root.gotoTab === 'function') root.gotoTab('set');
+        else {
+          var setBtn = document.querySelector('.rail button[data-tab="set"]');
+          if (setBtn) setBtn.click();
+        }
+        if (M.scheduleSync) M.scheduleSync();
+      }));
+      right.appendChild(makeTopTextBtn('全选', function () {
+        M.clickById('rcSelAll');
+        if (M.scheduleSync) M.scheduleSync();
+      }));
+      right.appendChild(makeTopTextBtn('全部放回', function () {
+        M.clickById('rcAll');
+        if (M.scheduleSync) M.scheduleSync();
+      }));
+    }
+  }
+
+  function ensureCapsuleBar() {
+    var state = M.state;
+    if (state.capsuleEl) return state.capsuleEl;
+    if (typeof document === 'undefined' || !document.body) return null;
+
+    var bar = document.createElement('div');
+    bar.id = 'mhThumbBar';
+    bar.className = 'mh-thumbbar';
+    bar.setAttribute('role', 'region');
+    bar.setAttribute('aria-label', '快捷操作');
+    bar.hidden = true;
+    document.body.appendChild(bar);
+    state.capsuleEl = bar;
+    return bar;
+  }
+
+  function makeCapBtn(label, cls, onClick) {
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'mh-cap-btn' + (cls ? (' ' + cls) : '');
+    btn.textContent = label;
+    btn.addEventListener('click', onClick);
+    return btn;
+  }
+
+  function syncCapsuleBar() {
+    var state = M.state;
+    if (!M.isMobileNow()) return;
+    var bar = ensureCapsuleBar();
+    if (!bar) return;
+
+    var tab = (document.body.getAttribute('data-tab') || 'lib').trim();
+    var mode = '';
+    var label = '';
+    var detail = '';
+
+    if (tab === 'recycle') {
+      var rcRestore = document.getElementById('rcRestore');
+      var rcPurge = document.getElementById('rcPurge');
+      var canRest = !!(rcRestore && !rcRestore.disabled);
+      var canPurge = !!(rcPurge && !rcPurge.disabled);
+      var checkedCnt = document.querySelectorAll('#rcList input[type=checkbox]:checked').length;
+      if (checkedCnt > 0 && (canRest || canPurge)) {
+        mode = 'recycle';
+        label = '已选 ' + checkedCnt + ' 项';
+        detail = (canRest ? '1' : '0') + (canPurge ? '1' : '0');
+      }
+    }
+
+    var key = mode + '|' + label + '|' + detail;
+    if (state.capsuleKey === key) return;
+    state.capsuleKey = key;
+
+    bar.textContent = '';
+    if (!mode) {
+      bar.hidden = true;
+      document.body.classList.remove('mh-has-capsule');
+      return;
+    }
+
+    var txt = document.createElement('span');
+    txt.className = 'mh-cap-txt';
+    txt.textContent = label;
+    bar.appendChild(txt);
+
+    var acts = document.createElement('div');
+    acts.className = 'mh-cap-acts';
+
+    if (mode === 'recycle') {
+      if (detail[0] === '1') {
+        acts.appendChild(makeCapBtn('放回所选', 'pri', function () {
+          M.clickById('rcRestore');
+          if (M.scheduleSync) M.scheduleSync();
+        }));
+      }
+      if (detail[1] === '1') {
+        acts.appendChild(makeCapBtn('彻底删除', 'danger', function () {
+          M.clickById('rcPurge');
+          if (M.scheduleSync) M.scheduleSync();
+        }));
+      }
+    }
+
+    bar.appendChild(acts);
+    bar.hidden = false;
+    document.body.classList.add('mh-has-capsule');
+  }
+
+  function syncResumePlacement() {
+    var state = M.state;
+    var resume = document.getElementById('railResume');
+    if (!resume) return;
+    if (!state.resumeHome) {
+      state.resumeHome = { parent: resume.parentNode, next: resume.nextSibling };
+    }
+    if (!M.isMobileNow()) {
+      if (state.resumeHome.parent && resume.parentNode !== state.resumeHome.parent) {
+        if (state.resumeHome.next && state.resumeHome.next.parentNode === state.resumeHome.parent) {
+          state.resumeHome.parent.insertBefore(resume, state.resumeHome.next);
+        } else {
+          state.resumeHome.parent.appendChild(resume);
+        }
+      }
+      return;
+    }
+    var tab = (document.body.getAttribute('data-tab') || '').trim();
+    if (tab === 'anime') {
+      var aniBody = document.getElementById('aniBody');
+      if (aniBody && aniBody.parentNode && resume.parentNode !== aniBody.parentNode) {
+        aniBody.parentNode.insertBefore(resume, aniBody);
+      }
+    } else if (tab === 'lib') {
+      var libContent = document.getElementById('libContent');
+      if (libContent && libContent.parentNode && resume.parentNode !== libContent.parentNode) {
+        libContent.parentNode.insertBefore(resume, libContent);
+      }
+    }
+  }
+
+  function enhanceSearchInputs() {
+    if (typeof document === 'undefined') return;
+    var sels = ['#rtSearch', '#onQ', '.afqin'];
+    for (var i = 0; i < sels.length; i += 1) {
+      var nodes = document.querySelectorAll(sels[i]);
+      for (var j = 0; j < nodes.length; j += 1) {
+        var inp = nodes[j];
+        if (!inp.getAttribute('enterkeyhint')) inp.setAttribute('enterkeyhint', 'search');
+        if (!inp.__mhSearchBlurBound) {
+          inp.__mhSearchBlurBound = true;
+          inp.addEventListener('keydown', function (ev) {
+            if (!M.isMobileNow()) return;
+            if (ev.key === 'Enter' && !ev.isComposing) {
+              var el = ev.target;
+              setTimeout(function () { try { el.blur(); } catch (e) { } }, 40);
+            }
+          });
+        }
+      }
+    }
+  }
+
+  function bindSoftKeyboardState() {
+    var state = M.state;
+    if (typeof window === 'undefined' || window.__mhKbBound) return;
+    window.__mhKbBound = true;
+
+    function isEditable(el) {
+      if (!el || !el.tagName) return false;
+      var tag = el.tagName.toUpperCase();
+      if (tag === 'TEXTAREA') return true;
+      if (tag === 'INPUT') {
+        var tp = (el.type || 'text').toLowerCase();
+        return tp !== 'checkbox' && tp !== 'radio' && tp !== 'range' && tp !== 'button' && tp !== 'submit' && tp !== 'file';
+      }
+      return !!el.isContentEditable;
+    }
+
+    function syncKb() {
+      if (!M.isMobileNow() || !document.body) {
+        if (document.body) document.body.classList.remove('mh-kb-open');
+        return;
+      }
+      var editableFocused = isEditable(document.activeElement);
+      var vv = window.visualViewport;
+      var shrunk = false;
+      if (vv) {
+        if (!editableFocused) state.kbBaseH = Math.max(state.kbBaseH, vv.height, window.innerHeight || 0);
+        var refH = Math.max(window.innerHeight || 0, state.kbBaseH || 0);
+        shrunk = (refH - vv.height) > 120;
+      }
+      document.body.classList.toggle('mh-kb-open', !!(editableFocused && shrunk));
+    }
+
+    if (window.visualViewport) window.visualViewport.addEventListener('resize', syncKb);
+    document.addEventListener('focusin', function () { setTimeout(syncKb, 80); }, true);
+    document.addEventListener('focusout', function () { setTimeout(syncKb, 120); }, true);
+  }
+
+  M.ensureTopBar = ensureTopBar;
+  M.syncTopBar = syncTopBar;
+  M.closeLibInlineSearch = closeLibInlineSearch;
+  M.ensureCapsuleBar = ensureCapsuleBar;
+  M.syncCapsuleBar = syncCapsuleBar;
+  M.syncResumePlacement = syncResumePlacement;
+  M.enhanceSearchInputs = enhanceSearchInputs;
+  M.bindSoftKeyboardState = bindSoftKeyboardState;
+})(typeof globalThis !== 'undefined' ? globalThis : window);

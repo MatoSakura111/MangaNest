@@ -1,0 +1,448 @@
+/* Guided Sections & Grouped Controls */
+.mh-look-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mh-look-sechead {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 4px;
+}
+
+.mh-look-sechead b {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.mh-look-sechead p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink-2);
+}
+
+.mh-look-group {
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius, 16px);
+  border: 1px solid var(--m-border);
+  background: var(--m-card-bg);
+  backdrop-filter: var(--m-blur-surface);
+  -webkit-backdrop-filter: var(--m-blur-surface);
+  overflow: hidden;
+}
+
+.mh-look-group > * + * {
+  border-top: 1px solid var(--m-border);
+}
+
+body.mh-web.mh-mobile .mh-look-group .mh-swatch-row {
+  width: 100%;
+  min-height: 52px;
+  height: auto;
+  padding: 12px 14px;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink);
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  font-size: 14.5px;
+  font-weight: 600;
+  box-shadow: none;
+}
+
+body.mh-web.mh-mobile .mh-look-group .mh-swatch-row::after {
+  content: '›';
+  margin-left: auto;
+  font-size: 17px;
+  line-height: 1;
+  color: var(--ink-2);
+  opacity: .7;
+}
+
+body.mh-web.mh-mobile .mh-look-group .mh-swatch-row .dot {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 1.5px solid var(--m-border-strong);
+  flex: none;
+}
+
+body.mh-web.mh-mobile .mh-look-group .mh-switch-row {
+  width: 100%;
+  min-height: 52px;
+  padding: 10px 14px;
+  margin: 0;
+  display: flex;
+  flex-direction: row-reverse;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 14.5px;
+  font-weight: 500;
+  color: var(--ink);
+}
+
+body.mh-web.mh-mobile .inkrow {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 14px;
+  margin: 0;
+  border-top: 0;
+}
+
+body.mh-web.mh-mobile .lookcard > .inkrow,
+body.mh-web.mh-mobile .lookcard > .slider-row.mh-sl-tap {
+  border-radius: var(--radius, 16px);
+  border: 1px solid var(--m-border);
+  background: var(--m-card-bg);
+  backdrop-filter: var(--m-blur-surface);
+  -webkit-backdrop-filter: var(--m-blur-surface);
+}
+
+body.mh-web.mh-mobile .inkrow-l {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--ink);
+  flex: none;
+}
+
+body.mh-web.mh-mobile #inkMode.seg,
+body.mh-web.mh-mobile #pdBarTone.seg {
+  display: inline-flex;
+  width: auto;
+  padding: 3px;
+  gap: 2px;
+}
+
+body.mh-web.mh-mobile #inkMode.seg button,
+body.mh-web.mh-mobile #pdBarTone.seg button {
+  min-height: 34px;
+  height: 34px;
+  padding: 0 11px;
+  font-size: 12.5px;
+}
+
+body.mh-web.mh-mobile #readerBgPick.rbgpicker {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 0;
+}
+
+body.mh-web.mh-mobile #readerBgPick .rbgdot {
+  min-height: 76px;
+  padding: 12px 8px;
+  gap: 8px;
+  border-radius: var(--radius, 14px);
+  border: 1px solid var(--m-border);
+  background: var(--m-card-bg);
+  backdrop-filter: var(--m-blur-surface);
+  -webkit-backdrop-filter: var(--m-blur-surface);
+}
+
+body.mh-web.mh-mobile #readerBgPick .rbgdot.on {
+  border-color: var(--accent);
+  background: var(--m-pill-bg);
+}
+
+body.mh-web.mh-mobile .rbgdot i {
+  width: 32px;
+  height: 32px;
+}
+
+body.mh-web.mh-mobile .rbgdot span {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+/* ============================================================================
+   10. Settings (`#tab-set`) — Level-1 Directory & Level-2 Focused Category Panes
+   ============================================================================ */
+body.mh-web.mh-mobile #tab-set .setstack {
+  max-width: 100%;
+}
+
+body.mh-web.mh-mobile #tab-set .ws-shell[data-mh-set-hidden="1"] {
+  display: none;
+}
+
+body.mh-web.mh-mobile .ws-shell {
+  gap: 14px;
+}
+
+body.mh-web.mh-mobile .ws-topbar {
+  display: none;
+}
+
+body.mh-web.mh-mobile .ws-gtitle {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-2);
+  padding-left: 6px;
+}
+
+body.mh-web.mh-mobile .ws-group {
+  border-radius: var(--radius, 16px);
+  border: 1px solid var(--m-border);
+  background: var(--m-card-bg);
+  backdrop-filter: var(--m-blur-surface);
+  -webkit-backdrop-filter: var(--m-blur-surface);
+  box-shadow: none;
+}
+
+body.mh-web.mh-mobile.mh-phone .ws-row {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  padding: 14px 16px;
+  min-height: 0;
+}
+
+body.mh-web.mh-mobile.mh-phone .ws-row-info {
+  flex: 0 0 auto;
+}
+
+body.mh-web.mh-mobile.mh-phone .ws-row.mh-set-coll {
+  gap: 0;
+  cursor: pointer;
+}
+
+body.mh-web.mh-mobile.mh-phone .ws-row.mh-set-coll.mh-open {
+  gap: 12px;
+}
+
+body.mh-web.mh-mobile.mh-phone .ws-row.mh-set-coll > .ws-row-info {
+  position: relative;
+  padding-right: 26px;
+}
+
+body.mh-web.mh-mobile.mh-phone .ws-row.mh-set-coll > .ws-row-info::after {
+  content: '';
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  width: 8px;
+  height: 8px;
+  border-right: 1.8px solid var(--ink-2);
+  border-bottom: 1.8px solid var(--ink-2);
+  transform: translateY(-50%) rotate(-45deg);
+  transition: transform 180ms var(--m-ease);
+  opacity: .72;
+}
+
+body.mh-web.mh-mobile.mh-phone .ws-row.mh-set-coll.mh-open > .ws-row-info::after {
+  transform: translateY(-65%) rotate(45deg);
+}
+
+body.mh-web.mh-mobile.mh-phone .ws-row.mh-set-coll:not(.mh-open) > .ws-row-ctl,
+body.mh-web.mh-mobile.mh-phone .ws-row.mh-set-coll:not(.mh-open) .ws-row-d {
+  display: none;
+}
+
+.mh-set-val {
+  display: none;
+}
+
+body.mh-web.mh-mobile.mh-phone .ws-row.mh-set-coll .mh-set-val {
+  display: block;
+  font-size: 12.5px;
+  color: var(--ink-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: 2px;
+}
+
+body.mh-web.mh-mobile.mh-phone .ws-row.mh-set-coll.mh-open .mh-set-val {
+  display: none;
+}
+
+/* Keep checkbox, single-button, and tap-slider rows clean horizontal */
+body.mh-web.mh-mobile.mh-phone .ws-row:has(> .ws-row-ctl > label.check:only-child),
+body.mh-web.mh-mobile.mh-phone .ws-row:has(> .ws-row-ctl > button:only-child),
+body.mh-web.mh-mobile.mh-phone .ws-row:has(> .ws-row-ctl > .ws-slbox:only-child) {
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+}
+
+body.mh-web.mh-mobile.mh-phone .ws-row:has(> .ws-row-ctl > label.check:only-child) > .ws-row-info,
+body.mh-web.mh-mobile.mh-phone .ws-row:has(> .ws-row-ctl > button:only-child) > .ws-row-info,
+body.mh-web.mh-mobile.mh-phone .ws-row:has(> .ws-row-ctl > .ws-slbox:only-child) > .ws-row-info {
+  flex: 1 1 auto;
+}
+
+body.mh-web.mh-mobile.mh-phone .ws-row:has(> .ws-row-ctl > label.check:only-child) > .ws-row-ctl,
+body.mh-web.mh-mobile.mh-phone .ws-row:has(> .ws-row-ctl > button:only-child) > .ws-row-ctl,
+body.mh-web.mh-mobile.mh-phone .ws-row:has(> .ws-row-ctl > .ws-slbox:only-child) > .ws-row-ctl {
+  width: auto;
+  flex: none;
+}
+
+body.mh-web.mh-mobile .ws-row-t {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+body.mh-web.mh-mobile .ws-row-d {
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+body.mh-web.mh-mobile.mh-phone .ws-row-ctl,
+body.mh-web.mh-mobile.mh-phone .ws-ctl-wide {
+  width: 100%;
+  flex: 0 0 auto;
+  justify-content: flex-start;
+  gap: 8px;
+}
+
+body.mh-web.mh-mobile .ws-actbar {
+  display: flex;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  gap: 8px;
+  padding-bottom: 2px;
+}
+
+body.mh-web.mh-mobile .ws-actbar::-webkit-scrollbar {
+  display: none;
+}
+
+body.mh-web.mh-mobile .ws-row-ctl button,
+body.mh-web.mh-mobile .ws-actbar button,
+body.mh-web.mh-mobile .ws-pathbox > button {
+  flex: 0 0 auto;
+  min-height: 40px;
+  height: 40px;
+  padding: 0 16px;
+  font-size: 13.5px;
+  border-radius: 999px;
+}
+
+body.mh-web.mh-mobile .ws-fold-sum {
+  min-height: 54px;
+  padding: 14px 16px;
+}
+
+body.mh-web.mh-mobile .ws-fold-body {
+  padding: 12px 16px 16px;
+}
+
+body.mh-web.mh-mobile.mh-phone .ws-paramgrid,
+body.mh-web.mh-mobile.mh-phone .ws-pair {
+  grid-template-columns: 1fr;
+  gap: 10px;
+}
+
+body.mh-web.mh-mobile .csel > .csel-face {
+  min-height: 44px;
+  height: 44px;
+  font-size: 14.5px;
+  border-radius: 12px;
+}
+
+/* Hide desktop duplicate saveBar on mobile — handled by on-demand floating capsule */
+body.mh-web.mh-mobile #saveBar {
+  display: none;
+}
+
+/* Recycle Bin (`#tab-recycle`, accessed via Settings -> Recycle Bin) */
+body.mh-web.mh-mobile #tab-recycle .rchead {
+  display: none;
+}
+
+body.mh-web.mh-mobile.mh-phone #tab-recycle .rcList {
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+
+body.mh-web.mh-mobile #tab-recycle .rcRow {
+  min-height: 62px;
+  padding: 11px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--m-border);
+  background: var(--m-card-bg);
+  backdrop-filter: var(--m-blur-surface);
+  -webkit-backdrop-filter: var(--m-blur-surface);
+}
+
+body.mh-web.mh-mobile #tab-recycle .rcRow > .ghost.small {
+  opacity: 1;
+  min-height: 36px;
+  height: 36px;
+  padding: 0 14px;
+  font-size: 13.5px;
+  border-radius: 999px;
+}
+
+/* General Dialogs & Select Popovers */
+body.mh-web.mh-mobile .modal:not(.page) {
+  padding: 20px 16px;
+}
+
+body.mh-web.mh-mobile .modal:not(.page) .modalbox {
+  max-height: min(86dvh, 640px);
+  border-radius: 24px;
+  border: 1px solid var(--m-border-strong);
+  background: var(--m-drawer-bg);
+  backdrop-filter: var(--m-blur-overlay);
+  -webkit-backdrop-filter: var(--m-blur-overlay);
+  box-shadow: var(--m-shadow-drawer);
+}
+
+body.mh-web.mh-mobile .modal:not(.page) .mhead {
+  padding: 18px 20px 10px;
+  font-size: 18px;
+  font-weight: 700;
+  border-bottom: 0;
+}
+
+body.mh-web.mh-mobile .modal:not(.page) .mbody {
+  padding: 8px 20px 16px;
+  font-size: 14.5px;
+  line-height: 1.55;
+}
+
+body.mh-web.mh-mobile .modal:not(.page) .mfoot {
+  padding: 8px 16px 16px;
+  border-top: 0;
+}
+
+body.mh-web.mh-mobile .modal:not(.page) .mfoot button {
+  min-height: 42px;
+  height: 42px;
+  padding: 0 20px;
+  font-size: 14.5px;
+  border-radius: 999px;
+}
+
+body.mh-web.mh-mobile .csel-pop {
+  border-radius: 16px;
+  padding: 6px;
+  background: var(--m-drawer-bg);
+  border-color: var(--m-border-strong);
+  backdrop-filter: var(--m-blur-overlay);
+  -webkit-backdrop-filter: var(--m-blur-overlay);
+  box-shadow: var(--m-shadow-drawer);
+  max-height: min(340px, 50dvh);
+}
+
+body.mh-web.mh-mobile .csel-opt {
+  min-height: 46px;
+  height: auto;
+  padding: 10px 14px;
+  font-size: 15px;
+  border-radius: 10px;
+}

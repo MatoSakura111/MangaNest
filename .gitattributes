@@ -1,0 +1,36 @@
+# 默认让 git 自己判断文本 / 二进制；显式标出来的下面几类不必再看。
+* text=auto
+
+# 二进制：不要做换行转换，diff 也只显示“Binary files differ”
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.dll binary
+*.exe binary
+*.zip binary
+*.7z binary
+*.torrent binary
+
+# 视频 / 音频夹具（如果以后进库）
+*.mp4 binary
+*.mkv binary
+*.mp3 binary
+
+# 这些是文本，但要保持原样给工具读
+*.glsl text
+*.wgsl text
+*.json text
+*.toml text
+*.lock text
+
+# GitHub 语言统计只算项目自己的代码：
+# 第三方库（pdf.js / hls.js / unrar / Sortable）与移植的在线源脚本不计入语言占比。
+webapp/web-shim/vendor/** linguist-vendored
+desktop/online_seed/** linguist-vendored
+desktop/web/Sortable.min.js linguist-vendored
+
+# 自动生成的拼音检索表，不算手写代码。
+desktop/web/pinyin.js linguist-generated

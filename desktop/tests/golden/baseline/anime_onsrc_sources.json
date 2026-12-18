@@ -1,0 +1,24 @@
+{
+ "content_type": "application/json; charset=utf-8",
+ "id": "anime_onsrc_sources",
+ "json": {
+  "current": "age",
+  "default": "age",
+  "ok": true,
+  "sources": [
+   {
+    "base": "https://anime7.top",
+    "id": "anime7",
+    "label": "Anime7"
+   },
+   {
+    "base": "https://www.agedm.io",
+    "id": "age",
+    "label": "AGE"
+   }
+  ]
+ },
+ "method": "GET",
+ "path": "/api/anime/onsrc/sources",
+ "status": 200
+}

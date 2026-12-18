@@ -1,0 +1,335 @@
+/** 详情子模块：card.js（从 anime-detail.js 拆分）：卡片 DOM 骨架、站外链接/标签、卡保留与删本地。 */
+window.MHANIME_DETAIL_CARD = function (D) {
+  'use strict';
+  var ctx = D.ctx, esc = D.esc, post = D.post, toast = D.toast,
+      scoreBadge = D.scoreBadge, dayStr = D.dayStr, SITES = D.SITES,
+      openSite = D.openSite, pendLine = D.pendLine, load = D.load,
+      removeLocalAnime = D.removeLocalAnime;
+  var onsrcSrcLabel = D.onsrcSrcLabel || function () { return '在线'; };
+
+  function onlineSrcName(s) {
+    var n = onsrcSrcLabel((s && s.source) || '');
+    return (n && n !== '在线') ? n : '在线源';
+  }
+
+  /** 详情卡片 DOM（K = { s, stacked, inLib }）；返回主文件还要用的值。 */
+  function build(K) {
+    var s = K.s, stacked = K.stacked, inLib = K.inLib;
+    var first = (s.eps && s.eps[0]) ? s.eps[0].path : '';
+ /*：只在线上看的那张卡没有本地视频可抽帧，封面用源站那张 */
+    var covSrc = first
+      ? ('/api/anime/cover?dir=' + encodeURIComponent(s.dir)
+         + '&path=' + encodeURIComponent(first) + '&w=480')
+      : (s.online && s.cover
+        ? mhAnimeCoverSrc(s.cover, 480) : '');
+    var cov = covSrc
+      ? '<img class="cvimg" src="' + covSrc + '" alt=""'
+        + ' onload="this.classList.add(\'ok\');this.parentElement&&this.parentElement.classList.add(\'ok\')"'
+        + ' onerror="aniCoverRetry(this)">'
+      : '';
+    var ph = '';   /* 没封面就露 .andetcov 的灰底，不摆番名首字 */
+    var covFoot = scoreBadge(s)
+      ? '<span class="anicovfoot">' + scoreBadge(s) + '</span>' : '';
+    var watchInfo = ctx.seriesWatchInfo ? ctx.seriesWatchInfo(s) : null;
+    var seenSummary = watchInfo
+      ? watchInfo.summary
+      : (s.online ? (s.seenLabel ? ('看到 ' + s.seenLabel) : '还没播过') : '还没播过');
+    var haveEps = (s.eps || []).map(function (x) { return x.e || 0; }).filter(Boolean);
+    var maxEp = Math.max.apply(null, haveEps.concat([0]));
+    var missing = [];
+    for (var _e = 1; _e <= maxEp; _e++) if (haveEps.indexOf(_e) < 0) missing.push(_e);
+    var rows = [
+
+      ['体积', s.online ? '还没下载' : fmtBytes(s.bytes), 'data-bytes-fact="1"'],
+      ['来源标记', s.online ? onlineSrcName(s)
+        : (s.tag || '（没认出来，按番名分组）')],
+      ['目录', s.dir],
+      ['最近更新', s.online ? '以源站为准' : dayStr(s.latest)],
+      ['看过', seenSummary, 'data-seen-fact="1"'],
+    ];
+    var dl = rows.map(function (r) {
+      return '<dt>' + esc(r[0]) + '</dt><dd' + (r[2] ? (' ' + r[2]) : '') + '>' + esc(r[1]) + '</dd>';
+    }).join('');
+
+    var siteBtns = SITES.map(function (x) {
+      return '<button class="ghost small" type="button" data-site="' + x.key + '">'
+        + x.label + '</button>';
+    }).join('');
+
+    var pend = s.pending || null;
+    var pendHtml = pend
+      ? '<div class="andepending" data-pendrow="1">'
+        + '<b>正在下载</b><span>' + esc(pendLine(pend)) + '</span>'
+        + '<span class="sp"></span>'
+        + '<button class="ghost small" type="button" data-a="research">换源</button>'
+        + '</div>'
+      : '';
+    var wrap = document.createElement('div');
+    /* 拍板试 C：详情页是「左栏封面 + 事实表 / 右栏页签 + 内容」的双栏。
+       播放器打开时左栏收起，右栏独占卡片（见 css/14-detail-c.css 的 pd-split 段）。
+       DOM 一次建好，播放器只切 class，不重排 —— 否则播放中重排会把 eplist 的
+       选中态、在线看 host 全部抖掉。 */
+    wrap.className = 'modal anidetail dl-c page';
+    wrap.innerHTML = '<div class="modalbox">'
+      + '<div class="mhead">'
+      + (stacked ? ('<button class="ghost small" type="button" data-a="detback">'
+        + (window.ICON ? ICON.svg('back', 14) : '') + '<span>返回</span></button>') : '')
+      + ICON.btn('close', '关闭（Esc）', 'data-a="close"')
+      + '</div>'
+      + '<div class="mbody">'
+      + '<div class="dlleft">'
+      + '<div class="andet">'
+      + '<div class="andetcov">' + ph + cov + covFoot + '</div>'
+      /* ★ 「把搜索这套 ui 前端完美搬到卡的页面中」——
+         左栏和搜索页一致：海报下面是源徽标 + 事实表。
+         剧集页签用本地的（体积 / 来源标记 / 目录 / 最近更新 / 看过），
+         在线看页签换成源站的（集数 / 线路 / 年份 / 类型 / 状态），
+         由 anime-onsrc.js 的 onsrcHoist 把节点搬进 data-slot-*。 */
+      + '<div class="cardside">'
+      + '<b class="pd-hero-title" title="' + esc(s.name) + '">' + esc(s.name) + '</b>'
+      + '<div class="cardosrc" data-slot-src></div>'
+      /* 放送状态徽章：数据来自列表里的 bgmEps / bgmAired / bgmFinished，
+         没有数据就不渲染（见 paintAirBadge）。 */
+      + '<div class="andair" data-air hidden></div>'
+      + '<button class="pd-facts-tog" type="button" data-pd-facts-tog>'
+      + '<span>' + esc([
+          s.online ? onlineSrcName(s) : fmtBytes(s.bytes),
+          s.online ? '' : (s.tag || ''),
+          seenSummary
+        ].filter(Boolean).join(' · ') || '详细信息') + '</span><i>▾</i></button>'
+      + '<dl class="infolist">' + dl + '</dl>'
+      + '<div class="cardosfacts" data-slot-facts></div>'
+      /* 标签（Bangumi，跟评分同一次请求）：超过 10 个先折叠。 */
+      + '<div class="cardostags" data-card-tags hidden>'
+      + '<b class="cardostags-h">标签</b>'
+      + '<div class="cardostags-list" data-card-taglist></div>'
+      + '<button class="ghost small cardostags-more" type="button" data-tagmore hidden></button>'
+      + '</div>'
+      + '</div>'
+      + '</div>'
+      + '</div>'
+      + '<div class="dlright">'
+      /* 右侧也和搜索页一致：标题（+ 页签）+ 简介，下面是选集。
+         标题 / 简介 / 事实表都是在线面板建好后搬进来的（onsrcHoist），
+         搬节点不复制。 */
+      + '<div class="cardmain">'
+      + '<div class="osnamerow">'
+      + '<b class="osname" data-card-name>' + esc(s.name) + '</b>'
+      + '<span class="cardosname" data-slot-name></span>'
+      + (!s.online && s.dir
+        ? '<button class="ghost small oskeep on" type="button" data-card-keep title="点击选择仅删本地文件夹或整个卡全删">本地已有</button>'
+        : (s.online
+          ? '<button class="ghost small oskeep' + (s._unkept ? '' : ' on') + '" type="button" data-card-keep title="'
+            + (s._unkept ? '在动画库留一张卡 —— 没有本地文件，点开还是这一页' : '再点一下从动画库移出（本地文件一个都不动）') + '">'
+            + (s._unkept ? '存进动画库' : '已存进动画库') + '</button>'
+          : ''))
+      + '<div class="andetseg seg" data-andetseg><span class="seg-thumb" aria-hidden="true"></span>'
+      /* 2026-11-26：和搜索页对齐 —— 在线看排第一，开卡默认就进在线看。 */
+      + '<button class="on" type="button" data-a="onsrc" data-osw="online"'
+      + ' title="查在线源：这里换成本番的线路 × 集数，点一集就播，不用等下载">在线看</button>'
+      + '<button type="button" data-osw="local">剧集</button>'
+      + '</div>'
+      + '</div>'
+      + '<div class="carddesc" data-slot-desc></div>'
+      + '</div>'
+      + '<div class="dlrightnav">'
+      + '<div class="dlrnav-l">'
+      /* data-local：切回剧集时还原本地集数（在线看那份由 onsrc 同步过来） */
+      + '<b class="dlrnav-count" data-dlrn-count data-local="共 ' + s.count + ' 集">'
+      + '共 ' + s.count + ' 集</b>'
+      + '<span class="epjump-slot" data-epjump-slot hidden></span>'
+      /* 补齐缺集放在「共 N 集」右边，再右边才是「缺 N 集」。
+         顺序钉死在结构里，**不许**用 margin/fixed width 摆 —— 「N 集」随时会变宽。 */
+      + '<button class="ghost small" type="button" data-a="fill"'
+      + (missing.length ? '' : ' hidden') + '>补齐缺集</button>'
+      + '<em class="anilack"' + (missing.length ? '' : ' hidden') + '>'
+      + (missing.length ? '缺 ' + missing.length + ' 集' : '') + '</em>'
+      + '<span class="dlrnav-r">'
+      + '<button class="ghost small" type="button" data-a="epmode"'
+      + ((s.eps && s.eps.length) ? '' : ' hidden') + '>选择</button>'
+      + '<button class="ghost small" type="button" data-a="epall" hidden>全选</button>'
+      + '<button class="danger small" type="button" data-a="del" hidden>删除选中</button>'
+      + '<button class="ghost small" type="button" data-a="epcancel" hidden>取消</button>'
+      + '</span>'
+      + '</div>'
+      + '</div>'
+      + '<div class="dlrightbody">'
+      + '<div class="fillbox" data-fillbox hidden></div>'
+      + pendHtml
+      + '<div class="eplist"></div>'
+      /* 0 本地文件时不摆提示卡 —— 副标题就是一行可点的
+         「去搜索」：纯文字 + accent 色加粗，不画框不摆路径。点击走「换源」
+         同一条 openFinder(番名)，搜索栏已预填。「补齐缺集」照旧按 Bangumi
+         已放送算，点了直接下进这个番目录。 */
+      + (inLib && !s.eps.length ?
+        '<div class="andgo">这部还没下载 —— '
+        + '<span class="andgolink" data-a="gosearch" role="button" tabindex="0">'
+        + '去搜索挑一个源</span></div>' : '')
+      + '</div>'
+      + '</div>'
+      + '</div>'
+      + '<div class="mfoot">'
+      /* 站外那三颗和操作按钮同住底栏一行 —— 既不单开一行（他嫌"多开一行"），
+         也不去挤信息表（挤在右上也难看）。 */
+      + '<span class="andfootlinks">' + siteBtns + '</span>'
+      + '<span class="andfootacts">'
+      + '<button class="ghost small andfinbtn" type="button" data-a="finished" aria-pressed="false">'
+      + (window.ICON ? ICON.svg('check', 14) : '') + '<span>标为已看完</span></button>'
+      + '<button class="ghost small" type="button" data-a="dir">打开所在目录</button>'
+      + '<button class="primary" type="button" data-a="play"'
+      + (first ? '' : ' disabled title="还没有可播的集（下载中）"') + '>'
+      + esc((watchInfo && watchInfo.playLabel) || '播放第一集') + '</button>'
+      + '</span>'
+      + '</div>'
+      + '</div>';
+    return { wrap: wrap, first: first, covSrc: covSrc, haveEps: haveEps, missing: missing };
+  }
+
+  /** 站外链接与标签（两者都只动这张卡的 DOM）。 */
+  function wireLinks(K) {
+    var s = K.s, wrap = K.wrap;
+    var getBgmUrl = K.getBgmUrl, openTagPick = K.openTagPick;
+    wrap.querySelectorAll('[data-site]').forEach(function (b) {
+      var k = b.getAttribute('data-site');
+      var known = (s.sites || {})[k] || (k === 'bangumi' ? getBgmUrl() : '');
+      /* 没缓存的那一家：title 说清楚"第一次点要查一下"，别让人以为坏了 */
+      if (!known) b.title = '这一部还没查过，第一次点会去 ' + b.textContent + ' 找一下';
+      /* 点击时**现读** s.sites —— 静默预取可能在这之间刚好回来，那就直接跳 */
+      b.onclick = function () {
+        openSite(k, s.name, b, (s.sites || {})[k] || (k === 'bangumi' ? getBgmUrl() : ''));
+      };
+    });
+    /* 卡片一打开就**静默**把缺的那几家补齐（不显示"查找中"、失败也不吵）——
+       用户看信息的这几秒正好够跑完，等他真去点就是秒开。后端会落盘，下次连
+       这几个请求都不用。 */
+    SITES.forEach(function (x) {
+      if ((s.sites || {})[x.key]) return;
+      post('/api/anime/site', { site: x.key, name: s.name })
+        .then(function (r) {
+          if (r && r.url) { s.sites = s.sites || {}; s.sites[x.key] = r.url; }
+        })
+        .catch(function () { /* 静默：点的时候还会再试一次 */ });
+    });
+    (function paintTags() {
+      var box = wrap.querySelector('[data-card-tags]');
+      var listEl = wrap.querySelector('[data-card-taglist]');
+      var more = wrap.querySelector('[data-tagmore]');
+      if (!box || !listEl || !more) return;
+      var tags = (s.tags || []).map(function (t) {
+        return typeof t === 'string' ? t : (t && t.name) || '';
+      }).filter(function (t) { return !!t; });
+      if (!tags.length) { box.hidden = true; return; }
+      var open = false, MAX = 10;
+      var draw = function () {
+        var show = open ? tags : tags.slice(0, MAX);
+        listEl.innerHTML = show.map(function (t) {
+          return '<button class="ostag" type="button" data-ostag="' + esc(t) + '">'
+            + esc(t) + '</button>';
+        }).join('');
+        box.classList.toggle('is-open', open);
+        var rest = tags.length - MAX;
+        more.hidden = rest <= 0;
+        more.textContent = open ? '收起' : ('更多 ' + rest);
+      };
+      more.onclick = function () { open = !open; draw(); };
+      listEl.onclick = function (ev) {
+        var b = ev.target.closest && ev.target.closest('[data-ostag]');
+        if (b) openTagPick(b.getAttribute('data-ostag'));
+      };
+      box.hidden = false;
+      draw();
+    })();
+  }
+
+  function syncKeepBtn(K) {
+    var s = K.s, wrap = K.wrap;
+    var btn = wrap.querySelector('[data-card-keep]');
+    if (!btn) return;
+    if (!s.online && s.dir) {
+      btn.classList.add('on');
+      btn.textContent = '本地已有';
+      btn.title = '点击选择仅删本地文件夹或整个卡全删';
+    } else {
+      var kept = !s._unkept;
+      btn.classList.toggle('on', kept);
+      btn.textContent = kept ? '已存进动画库' : '存进动画库';
+      btn.title = kept
+        ? '再点一下从动画库移出（本地文件一个都不动）'
+        : '在动画库留一张卡 —— 没有本地文件，点开还是这一页';
+    }
+  }
+
+  function handleLocalRemoved(K, mode) {
+    var s = K.s;
+    if (mode === 'all') {
+      K.close();
+      return;
+    }
+    if (mode === 'folder') {
+      s.dir = '';
+      s.online = true;
+      s._unkept = false;
+      s.eps = [];
+      s.count = 0;
+      K.setDirBtnHidden(true);
+      syncKeepBtn(K);
+      K.paintLocalEps();
+      if (!K.isOSON()) K.detOpen();
+    }
+  }
+
+  function bindKeep(K) {
+    var s = K.s, wrap = K.wrap;
+    var cardKeepBtn = wrap.querySelector('[data-card-keep]');
+    if (cardKeepBtn) {
+      cardKeepBtn.onclick = function () {
+        if (!s.online && s.dir && removeLocalAnime) {
+          cardKeepBtn.disabled = true;
+          removeLocalAnime({
+            title: s.name || '', dir: s.dir,
+            sid: s.sid || '', source: s.source || '', cover: s.cover || '',
+            year: s.year || '', kind: s.kind || '', status: s.status || '',
+            desc: s.desc || '', eps: Number(s.count || 0)
+          }).then(function (res) {
+            cardKeepBtn.disabled = false;
+            if (res) handleLocalRemoved(K, res.mode);
+          });
+          return;
+        }
+        if (s.online) {
+          var want = !!s._unkept;
+          cardKeepBtn.disabled = true;
+          post('/api/anime/online/keep', {
+            name: s.name || '', sid: s.sid || '', source: s.source || '',
+            cover: s.cover || '', year: s.year || '', kind: s.kind || '',
+            status: s.status || '', desc: s.desc || '',
+            eps: Number(s.count || 0), on: want
+          }).then(function (r) {
+            cardKeepBtn.disabled = false;
+            if (!r || !r.ok) { toast('没存成：' + ((r && r.error) || '未知原因'), 4600); return; }
+            s._unkept = !r.kept;
+            K.setInLib(!!r.kept);
+            K.setFinBtnHidden(!r.kept);
+            K.setDirBtnHidden(!r.kept);
+            syncKeepBtn(K);
+            toast(r.kept
+              ? ('已存进动画库：' + (s.name || '') + '（没有本地文件，点开还是这一页）')
+              : '已从动画库移出（本地文件一个都没动）', 4400);
+            load();
+          }).catch(function (e) {
+            cardKeepBtn.disabled = false;
+            toast('没存成：' + ((e && e.message) || e), 4600);
+          });
+        }
+      };
+    }
+  }
+
+  return {
+    build: build,
+    wireLinks: wireLinks,
+    syncKeepBtn: syncKeepBtn,
+    handleLocalRemoved: handleLocalRemoved,
+    bindKeep: bindKeep
+  };
+};

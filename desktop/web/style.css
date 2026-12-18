@@ -1,0 +1,22 @@
+/* 样式唯一入口。导入顺序是级联契约；新增规则先进入对应职责模块。 */
+@import "css/01-base.css";
+@import "css/02-library.css";
+@import "css/03-appearance.css";
+@import "css/04-reader.css";
+@import "css/05-workspace.css";
+@import "css/05b-tokens.css";
+@import "css/05e-tokens-root.css";
+@import "css/05c-controls.css";
+@import "css/05d-chrome.css";
+@import "css/07-flows.css";
+@import "css/07b-anime-grid.css";
+@import "css/07c-anime-panels.css";
+@import "css/08-interactions.css";
+@import "css/08b-interactions2.css";
+@import "css/10-shell.css";
+@import "css/11-selfcheck.css";
+@import "css/12-player-dock.css";
+@import "css/12b-player-menu.css";
+@import "css/13-window-edge.css";
+@import "css/14-detail-c.css";
+@import "css/14b-detail-d.css";

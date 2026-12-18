@@ -1,0 +1,7 @@
+# 使用 GNU 工具链 + MinGW-w64 编译（需要 windres 与 MinGW 运行库）。
+# 不要把 channel 改回 msvc：那需要 Visual Studio Build Tools 与 Windows SDK，
+# 而且 PATH 里 Git 自带的 link.exe 是 coreutils 命令，不是链接器。
+[toolchain]
+channel = "stable-x86_64-pc-windows-gnu"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

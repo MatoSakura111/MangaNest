@@ -1,0 +1,466 @@
+{
+ "content_type": "application/json; charset=utf-8",
+ "id": "config",
+ "json": {
+  "config": {
+   "_defaultsVersion": 6,
+   "animeBlocked": [
+    "X:\\sample\\audit\\stream\\sample-book 02"
+   ],
+   "animeBtCacheGB": "",
+   "animeQuarters": false,
+   "animeRoots": [
+    "X:\\sample\\app\\anime"
+   ],
+   "archiveMode": "split",
+   "authCode": "",
+   "autoPurgeOnStart": false,
+   "batchGapSec": 3,
+   "bg": "",
+   "btFirstWait": 8,
+   "cacheRoot": "",
+   "channelName": "",
+   "channelRules": {},
+   "channels": [
+    {
+     "botToken": "***",
+     "chatId": "-1000000000000",
+     "key": "main",
+     "kind": "pages",
+     "label": "Sample Book 03",
+     "workersBase": "https://example.invalid/i/"
+    }
+   ],
+   "claimFromPages": true,
+   "claimPageListLimit": 200,
+   "ctxHidden": [],
+   "defaultStore": "main",
+   "downloadRoot": "X:\\sample\\desktop",
+   "editEveryNImages": 20,
+   "editEverySec": 60,
+   "engineMode": true,
+   "firstBatchImages": 3,
+   "hiddenBooks": [
+    "x:/sample/manga/sample-book 04",
+    "x:/sample/manga/sample-book 05.zip",
+    "x:/sample/manga/sample-book 06.zip",
+    "x:/sample/desktop/sample-book 07"
+   ],
+   "httpProxy": "",
+   "imgbedBase": "https://imgbed.example.invalid",
+   "lastFolder": "X:\\sample\\manga",
+   "libOnly": {
+    "offline": false,
+    "set": false
+   },
+   "libSets": [
+    {
+     "id": "stest",
+     "keys": [
+      "f:x:/sample/manga/sample-book 08",
+      "f:x:/sample/manga/sample-book 09",
+      "f:x:/sample/manga/sample-book 10",
+      "f:x:/sample/manga/sample-book 11"
+     ],
+     "name": "Sample Book 12"
+    },
+    {
+     "id": "smvmr2x05h0tc",
+     "keys": [
+      "f:x:/sample/manga/sample-book 13",
+      "f:x:/sample/manga/sample-book 14",
+      "f:x:/sample/manga/sample-book 15",
+      "f:x:/sample/manga/sample-book 16",
+      "f:x:/sample/manga/sample-book 17"
+     ],
+     "name": "Sample Book 18"
+    },
+    {
+     "id": "smvnkju3v69e2",
+     "keys": [
+      "p:x:/sample/manga/sample-book 19.pdf",
+      "p:x:/sample/manga/sample-book 20.pdf"
+     ],
+     "name": "Sample Book 21"
+    },
+    {
+     "id": "smvnxss0c2xce",
+     "keys": [
+      "f:x:/sample/manga/sample-book 22",
+      "f:x:/sample/manga/sample-book 23"
+     ],
+     "name": "Sample Book 24"
+    },
+    {
+     "id": "smvww1axa1tt0",
+     "keys": [
+      "p:x:/sample/manga/sample-book 26.zip#Chapter 25",
+      "p:x:/sample/manga/sample-book 26.zip#Chapter 27",
+      "p:x:/sample/manga/sample-book 26.zip#Chapter 28",
+      "p:x:/sample/manga/sample-book 26.zip#Chapter 29",
+      "p:x:/sample/manga/sample-book 30.zip"
+     ],
+     "name": "sample-book 26"
+    },
+    {
+     "id": "smvww1mp8tquj",
+     "keys": [
+      "p:x:/sample/manga/sample-book 32.zip#Chapter 31",
+      "p:x:/sample/manga/sample-book 32.zip#Chapter 33",
+      "p:x:/sample/manga/sample-book 32.zip#Chapter 34",
+      "p:x:/sample/manga/sample-book 32.zip#Chapter 35",
+      "p:x:/sample/manga/sample-book 32.zip#Chapter 36"
+     ],
+     "name": "sample-book 32"
+    },
+    {
+     "id": "smvww2tmh89ep",
+     "keys": [
+      "p:x:/sample/manga/sample-book 38.zip#Chapter 37",
+      "p:x:/sample/manga/sample-book 38.zip#Chapter 39"
+     ],
+     "name": "Sample Book 40"
+    },
+    {
+     "id": "smvww36umqrku",
+     "keys": [
+      "p:x:/sample/manga/sample-book 41.zip",
+      "p:x:/sample/manga/sample-book 05.zip#Chapter 42",
+      "p:x:/sample/manga/sample-book 05.zip#Chapter 43"
+     ],
+     "name": "sample-book 05"
+    },
+    {
+     "id": "smvww3h7vcci2",
+     "keys": [
+      "p:x:/sample/manga/sample-book 44.zip",
+      "p:x:/sample/manga/sample-book 45.zip"
+     ],
+     "name": "Sample Book 46"
+    },
+    {
+     "id": "smvww63emwjgm",
+     "keys": [
+      "p:x:/sample/manga/sample-book 48.zip#Chapter 47",
+      "p:x:/sample/manga/sample-book 48.zip#Chapter 49",
+      "p:x:/sample/manga/sample-book 48.zip#Chapter 50",
+      "p:x:/sample/manga/sample-book 48.zip#Chapter 51"
+     ],
+     "name": "Sample Book 52"
+    }
+   ],
+   "libSort": "timeAsc",
+   "libView": "thumb",
+   "look": {
+    "accent": "#b26a00",
+    "autoAccent": false,
+    "bg": "#f5eee2",
+    "bgBri": 104,
+    "bgCont": 96,
+    "bgPosX": 42,
+    "bgPosY": 46,
+    "bgSat": 86,
+    "bgZoom": 0,
+    "cardAlpha": 0.26,
+    "darkMode": false,
+    "glassTint": "#fdf6ea",
+    "lv": 8,
+    "maskRatio": 0.17,
+    "radius": 20,
+    "railAlpha": 0.46,
+    "scrimBlur": 0,
+    "tone": "light",
+    "wash": "#f3cf94",
+    "washA": 0.2
+   },
+   "mangaRoot": "X:\\sample\\manga",
+   "manifestDroppedTitles": [
+    "如果想要我，就拿出真本事来干我啊",
+    "mango",
+    "ぼくの大好きな雌",
+    "ぼくの大好きな雌.pdf",
+    "001_胸垫汉化",
+    "01_ぼくの大好きな雌"
+   ],
+   "manifestPages": [
+    {
+     "path": "MLIB-清单-15-10-13-3",
+     "title": "Sample Book 53",
+     "url": "https://telegra.ph/sample-page-001"
+    },
+    {
+     "path": "MLIB-清单-25-10-13-3",
+     "title": "Sample Book 54",
+     "url": "https://telegra.ph/sample-page-002"
+    },
+    {
+     "path": "MLIB-清单-35-10-13-3",
+     "title": "Sample Book 55",
+     "url": "https://telegra.ph/sample-page-003"
+    },
+    {
+     "path": "MLIB-清单-45-10-13-3",
+     "title": "Sample Book 56",
+     "url": "https://telegra.ph/sample-page-004"
+    },
+    {
+     "path": "MLIB-清单-55-10-13-3",
+     "title": "Sample Book 57",
+     "url": "https://telegra.ph/sample-page-005"
+    },
+    {
+     "path": "MLIB-清单-66-10-23",
+     "title": "Sample Book 58",
+     "url": "https://telegra.ph/sample-page-006"
+    }
+   ],
+   "manifestUpdatedAt": "2026-10-23 14:16:05",
+   "maxImagesPerPage": 300,
+   "minSendIntervalSec": 0,
+   "netProxy": "auto",
+   "pageBudgetBytes": 61440,
+   "progressLimit": 25,
+   "publishFirst": true,
+   "publishFirstLiveUpdate": false,
+   "railCompact": false,
+   "readFromPages": true,
+   "readerBg": "xuan",
+   "readerCacheKeep": 30,
+   "readerCacheMaxMB": 150,
+   "readerFullscreen": "yes",
+   "readerMode": "dbl-rtl",
+   "readerZoom": 1.0,
+   "readingPref": "local",
+   "readingProgress": {
+    "1791567553124": {
+     "at": "2026-10-27T20:31:31.665Z",
+     "page": 2,
+     "total": 79
+    },
+    "1791567562434": {
+     "at": "2026-10-22T13:42:48.613Z",
+     "page": 25,
+     "total": 68
+    },
+    "1791567574505": {
+     "at": "2026-10-22T13:42:19.298Z",
+     "page": 8,
+     "total": 70
+    },
+    "1791567583292": {
+     "at": "2026-10-22T13:42:13.375Z",
+     "page": 6,
+     "total": 60
+    },
+    "1791569312474": {
+     "at": "2026-10-23T02:32:00.283Z",
+     "page": 10,
+     "total": 76
+    },
+    "1791570981022": {
+     "at": "2026-10-28T08:46:48.085Z",
+     "page": 100,
+     "total": 125
+    },
+    "1791573562889": {
+     "at": "2026-10-22T12:51:44.518Z",
+     "page": 2,
+     "total": 34
+    },
+    "1791574181455": {
+     "at": "2026-10-23T02:10:03.893Z",
+     "page": 0,
+     "total": 83
+    },
+    "1791654856644": {
+     "at": "2026-10-23T02:10:01.348Z",
+     "page": 0,
+     "total": 64
+    },
+    "1791654978573": {
+     "at": "2026-10-23T02:09:58.694Z",
+     "page": 18,
+     "total": 42
+    },
+    "1791655095559": {
+     "at": "2026-10-23T10:44:29.181Z",
+     "page": 28,
+     "total": 39
+    },
+    "1791655225024": {
+     "at": "2026-10-23T05:57:29.565Z",
+     "page": 0,
+     "total": 53
+    },
+    "1791659542187": {
+     "at": "2026-10-27T20:31:25.291Z",
+     "page": 38,
+     "total": 63
+    },
+    "1791765527869": {
+     "at": "2026-10-23T02:08:46.127Z",
+     "page": 0,
+     "total": 221
+    },
+    "1791765921429": {
+     "at": "2026-10-27T20:31:19.066Z",
+     "page": 214,
+     "total": 239
+    },
+    "1791766094504": {
+     "at": "2026-10-22T16:06:26.292Z",
+     "page": 6,
+     "total": 19
+    },
+    "1791766333698": {
+     "at": "2026-10-23T05:57:26.962Z",
+     "page": 52,
+     "total": 75
+    },
+    "1791931414557": {
+     "at": "2026-10-22T15:44:53.729Z",
+     "page": 14,
+     "total": 22
+    },
+    "1791932703550": {
+     "at": "2026-10-23T06:12:58.344Z",
+     "page": 24,
+     "total": 27
+    },
+    "1791950148952": {
+     "at": "2026-10-15T18:38:44.926Z",
+     "page": 3,
+     "total": 64
+    },
+    "1791950970557": {
+     "at": "2026-10-15T22:27:54.055Z",
+     "page": 10,
+     "total": 63
+    },
+    "1792023119953": {
+     "at": "2026-10-27T20:30:59.202Z",
+     "page": 186,
+     "total": 199
+    },
+    "1792276363584": {
+     "at": "2026-10-23T02:08:39.185Z",
+     "page": 4,
+     "total": 63
+    },
+    "1792276544901": {
+     "at": "2026-10-26T08:23:33.101Z",
+     "page": 10,
+     "total": 64
+    },
+    "1792671670981": {
+     "at": "2026-10-27T20:31:10.226Z",
+     "page": 12,
+     "total": 109
+    },
+    "1792685239434": {
+     "at": "2026-10-23T02:31:54.687Z",
+     "page": 14,
+     "total": 19
+    },
+    "1792722751468": {
+     "at": "2026-10-23T13:09:55.831Z",
+     "page": 14,
+     "total": 19
+    },
+    "1792734761483": {
+     "at": "2026-10-23T06:11:34.466Z",
+     "page": 0,
+     "total": 283
+    },
+    "disk:X:/sample/manga/sample-book-01": {
+     "at": "2026-10-23T02:32:11.375Z",
+     "page": 8,
+     "total": 19
+    },
+    "disk:X:/sample/manga/sample-book-02": {
+     "at": "2026-10-23T05:50:55.720Z",
+     "page": 232,
+     "total": 283
+    }
+   },
+   "relayBase": "",
+   "relocateBackupKeep": 3,
+   "runStore": "cloud",
+   "scanMergeLevel": 0,
+   "sendPhotoForImages": true,
+   "sources": [
+    {
+     "addedAt": "2026-10-29 05:54:08",
+     "path": "X:\\sample\\desktop\\sample-book 07"
+    }
+   ],
+   "startTab": "anime",
+   "storageBackend": "telegram",
+   "stores": [
+    {
+     "accessKey": "",
+     "botToken": "***",
+     "cfToken": "",
+     "chatId": "-1000000000000",
+     "key": "main",
+     "kind": "pages",
+     "label": "Telegram",
+     "provider": "telegram",
+     "secretKey": "",
+     "workersBase": "https://example.invalid/i/"
+    },
+    {
+     "accessKey": "***",
+     "botToken": "",
+     "bucket": "manga",
+     "cfAccount": "0123456789abcdef0123456789abcdef",
+     "cfToken": "***",
+     "endpoint": "https://r2.example.invalid",
+     "key": "cloud",
+     "kind": "pages",
+     "label": "Sample Book 01",
+     "prefix": "mh",
+     "provider": "s3",
+     "publicBase": "https://cdn.example.invalid/",
+     "quotaGB": 10.0,
+     "region": "us-west-004",
+     "secretKey": "***"
+    }
+   ],
+   "telegraphToken": "***",
+   "tgBotToken": "***",
+   "tgChannelId": "-1000000000000",
+   "thumbSize": 5,
+   "thumbsCacheMaxMB": 50,
+   "uploadChannel": "telegram",
+   "uploadConcurrency": 8,
+   "uploadDelaySec": 0.35,
+   "uploadFolderPrefix": "",
+   "uploadNameType": "short",
+   "uploadRetries": 3,
+   "verifyConcurrency": 4,
+   "verifyMode": "sample",
+   "verifySampleEvery": 50,
+   "verifySampleHead": 3,
+   "verifyUploads": true,
+   "webHost": "127.0.0.1",
+   "webPort": 8765,
+   "winGeom": {
+    "full": false,
+    "h": 1258,
+    "max": false,
+    "scale": 1.5,
+    "w": 2261,
+    "x": 148,
+    "y": 91
+   },
+   "windowShell": "custom",
+   "wizardDone": "yes",
+   "wizardStep": "done",
+   "workersBase": "https://example.invalid/i/"
+  }
+ },
+ "method": "GET",
+ "path": "/api/config",
+ "status": 200
+}

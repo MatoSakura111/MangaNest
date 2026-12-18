@@ -1,0 +1,350 @@
+use super::*;
+
+impl CoverService {
+    pub fn new() -> Self {
+        Self {
+            warm: Mutex::new(WarmState::default()),
+            pool_warm: Mutex::new(PoolWarmState::default()),
+            down_until: Mutex::new(0.0),
+            search: tokio::sync::Mutex::new(()),
+            net: Mutex::new(NetState::default()),
+            sem: tokio::sync::Semaphore::new(PIC_CONCURRENCY),
+            hot: Mutex::new(HashMap::new()),
+            inflight: Mutex::new(HashMap::new()),
+        }
+    }
+    pub fn warm_state(&self) -> Value {
+        let w = self.warm.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        json!({"busy": w.busy, "done": w.done, "miss": w.miss, "t0": w.t0, "last": w.last})
+    }
+    /// 联想池封面预热的进度（前端不用，给诊断/日志看）。
+    pub fn pool_warm_state(&self) -> Value {
+        let w = self
+            .pool_warm
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        json!({
+            "busy": w.busy, "done": w.done, "miss": w.miss,
+            "total": w.total, "t0": w.t0, "last": w.last
+        })
+    }
+    pub(super) fn hot_get(&self, key: &str) -> Option<(Vec<u8>, String)> {
+        let mut hot = self.hot.lock().unwrap_or_else(|e| e.into_inner());
+        let ent = hot.get(key)?;
+        if now() - ent.at > HOT_TTL_SECS {
+            hot.remove(key);
+            return None;
+        }
+        Some((ent.blob.as_ref().clone(), ent.mime.clone()))
+    }
+    pub(super) fn hot_put(&self, key: &str, blob: &[u8], mime: &str) {
+        if blob.is_empty() {
+            return;
+        }
+        let mut hot = self.hot.lock().unwrap_or_else(|e| e.into_inner());
+        let t = now();
+        hot.retain(|_, e| t - e.at <= HOT_TTL_SECS);
+        if hot.len() >= HOT_MAX {
+            if let Some(oldest) = hot
+                .iter()
+                .min_by(|a, b| {
+                    a.1.at
+                        .partial_cmp(&b.1.at)
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
+                .map(|(k, _)| k.clone())
+            {
+                hot.remove(&oldest);
+            }
+        }
+        hot.insert(
+            key.to_string(),
+            HotEntry {
+                blob: Arc::new(blob.to_vec()),
+                mime: mime.to_string(),
+                at: t,
+            },
+        );
+    }
+    pub(super) fn cache_dir(state: &AppState) -> PathBuf {
+        let d = state.data_dir.join("anime_covers");
+        let _ = std::fs::create_dir_all(&d);
+        d
+    }
+    /// 一部番的封面：缓存 → 目录图 → Bangumi 映射 → Bangumi 搜索 → 首集内嵌。
+    ///
+    /// 内嵌图排最后：WEB-DL 的 `covr` 常是 16:9，拿它当整部门面
+    /// 就是"随便截的一帧"，用户会直接说封面是错的。
+    pub async fn series_cover(
+        &self,
+        state: &Arc<AppState>,
+        dir: &str,
+        first_ep: &str,
+    ) -> Option<(Vec<u8>, String)> {
+        let dir = dir.trim();
+        if dir.is_empty() {
+            return self.video_cover(state, first_ep).await;
+        }
+        let name = clean_name(
+            &Path::new(dir)
+                .file_name()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_else(|| dir.to_string()),
+        );
+        let cpath = Self::cache_dir(state).join(format!("{}.img", series_cache_key(&name, dir)));
+        if let Some(hit) = read_img(&cpath) {
+            return Some(hit);
+        }
+        // 1) 目录级封面图（cover.jpg / poster.jpg）：用户自己挑的门面
+        if !first_ep.trim().is_empty() {
+            if let Some((blob, mime)) = core_covers::folder_cover(Path::new(first_ep)) {
+                write_img(&cpath, &blob);
+                return Some((blob, mime.to_string()));
+            }
+        }
+        // 2) 现成的 Bangumi 映射（`[bgm-554779]` 目录名 / 番名键）：不用联网搜，
+        //    搜索挂了也能出封面
+        if let Some(url) = mapped_cover(state, &name, dir).filter(|u| allowed_host(u)) {
+            if let Some((blob, _m)) = self.fetch_image(state, &url, FIT_W, false).await {
+                let mime = mime_of(&blob);
+                tracing::info!(name, url, "封面：映射");
+                write_img(&cpath, &blob);
+                return Some((blob, mime));
+            }
+        }
+        let imgs = self.bgm_images(state, &name).await;
+        for size in BGM_SIZES {
+            let Some(url) = imgs
+                .get(*size)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            else {
+                continue;
+            };
+            if let Some((blob, _mime)) = self.fetch_image(state, url, FIT_W, false).await {
+                let mime = mime_of(&blob);
+                tracing::warn!(name, url, "封面：搜索兜底（映射没命中）");
+                write_img(&cpath, &blob);
+                return Some((blob, mime));
+            }
+        }
+        // 3) 兜底：首集内嵌封面（离线可用，但不一定是张好门面）
+        if !first_ep.trim().is_empty() {
+            if let Some((blob, mime)) = core_covers::embedded_cover(Path::new(first_ep)) {
+                tracing::info!(name, "封面：首集内嵌");
+                write_img(&cpath, &blob);
+                return Some((blob, mime.to_string()));
+            }
+        }
+        None
+    }
+    /// 单个视频文件的封面（按 路径+mtime 缓存，视频重下才重解）。
+    pub async fn video_cover(
+        &self,
+        state: &Arc<AppState>,
+        video: &str,
+    ) -> Option<(Vec<u8>, String)> {
+        if video.trim().is_empty() {
+            return None;
+        }
+        let p = PathBuf::from(video);
+        let mtime = std::fs::metadata(&p)
+            .ok()
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let cpath = Self::cache_dir(state).join(format!(
+            "{}.img",
+            core_covers::cache_key(&format!(
+                "v{COVER_RECIPE}|{}|{mtime}",
+                dir_key(&p.to_string_lossy())
+            ))
+        ));
+        if let Some(hit) = read_img(&cpath) {
+            return Some(hit);
+        }
+        let got = self.video_cover_raw(video).await?;
+        write_img(&cpath, &got.0);
+        Some(got)
+    }
+    pub(super) async fn video_cover_raw(&self, video: &str) -> Option<(Vec<u8>, String)> {
+        let p = PathBuf::from(video);
+        let (blob, mime) = core_covers::cover_bytes(&p)?;
+        Some((blob, mime.to_string()))
+    }
+    /// 番名 → `{large, common, medium, grid}`（搜不到 / 连不上 = 空表）。
+    ///
+    /// 两条与现版对齐的规则：
+    /// 1. **按季挑**：`无职转生 第三季` 的 `list[0]` 常是第一季，必须按季数选；
+    /// 2. **换叫法重试**：两家站的搜索都不是模糊匹配，整名搜不到就去季号再搜。
+    pub(super) async fn bgm_images(&self, state: &Arc<AppState>, name: &str) -> Map<String, Value> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Map::new();
+        }
+        if now() < *self.down_until.lock().unwrap_or_else(|e| e.into_inner()) {
+            return Map::new();
+        }
+        let _one = self.search.lock().await;
+        /* 缓存键带口径版本：v3 之前存的是 `list[0]`（第一季），
+        不换 key 的话老用户会一直看着错季的封面。 */
+        let ck = format!("v{COVER_RECIPE}|{name}");
+        if let Some(images) = read_search_cache(state, &ck) {
+            return images;
+        }
+        let want = season_no(name);
+        for cand in series_variants(name) {
+            let url = format!(
+                "https://api.bgm.tv/search/subject/{}?type=2&responseGroup=small&max_results=5",
+                url_encode(&cand)
+            );
+            /* 官方 / 镜像的顺序由网络情况决定（有非大陆代理走官方，否则走镜像），
+            统一在 anime_discover::bgm_json 里，别在这里再抄一份。 */
+            let doc = match crate::anime_discover::bgm_json_pub(state, &url, 12).await {
+                Ok(v) => v,
+                Err(e) => {
+                    *self.down_until.lock().unwrap_or_else(|e| e.into_inner()) = now() + DOWN_SECS;
+                    tracing::warn!(name, cand, error = %e, "Bangumi 搜封面失败：静默 120 秒");
+                    return Map::new();
+                }
+            };
+            let list = doc
+                .get("list")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            if list.is_empty() {
+                continue;
+            }
+            let images = pick_by_season(&list, want)
+                .and_then(|it| it.get("images"))
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default();
+            if !images.is_empty() {
+                write_search_cache(state, &ck, &images);
+                return images;
+            }
+        }
+        Map::new()
+    }
+    /// 取一张网络图（镜像优先 / 原站兜底，自动判网），返回**已按宽度压好**的 JPEG。
+    pub async fn pic(
+        &self,
+        state: &Arc<AppState>,
+        url: &str,
+        width: u32,
+        fresh: bool,
+    ) -> Option<(Vec<u8>, String)> {
+        let url = url.trim();
+        if !allowed_host(url) {
+            return None;
+        }
+        let width = if width <= 200 { 200 } else { FIT_W };
+        let key = format!("{}_{}", sha1_short(url), width);
+
+        /* 0) 内存热缓存：已压好的图直接回，省掉磁盘 read + 图片头校验。 */
+        if let Some(hit) = self.hot_get(&key) {
+            if width == 200 {
+                self.ensure_thumb(state, &key, &hit.0);
+            }
+            return Some(hit);
+        }
+
+        /* 1) 磁盘缓存：命中后回填热缓存。 */
+        let cpath = Self::cache_dir(state).join(format!("fit_{key}.img"));
+        if let Some(hit) = read_img(&cpath) {
+            self.hot_put(&key, &hit.0, &hit.1);
+            if width == 200 {
+                self.ensure_thumb(state, &key, &hit.0);
+            }
+            return Some(hit);
+        }
+
+        /* 2) 同一 URL + 宽度的请求合并。首屏卡片会同时请求同一张图好几次
+        （列表、详情、悬浮预览），以前每条都去抢 8 条闸门；现在 leader 取图，
+        其余只订阅结果。`retry=1` 也走同一把合并锁，避免用户连点重试打爆网络。 */
+        let (tx, mut rx) = tokio::sync::watch::channel::<PicOutcome>(None);
+        enum Role {
+            Leader,
+            Follow,
+        }
+        let role = {
+            let mut map = self.inflight.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(old) = map.get(&key) {
+                /* 老 leader 还在跑（自己的 rx 还活着）→ 当跟随者。
+                如果它已经被取消 / 提前 drop，receiver_count 归零，直接接管。 */
+                if old.receiver_count() > 0 {
+                    rx = old.subscribe();
+                    Role::Follow
+                } else {
+                    map.insert(key.clone(), tx.clone());
+                    Role::Leader
+                }
+            } else {
+                map.insert(key.clone(), tx.clone());
+                Role::Leader
+            }
+        };
+        if let Role::Follow = role {
+            loop {
+                if let Some(v) = rx.borrow().clone() {
+                    return Some(v);
+                }
+                if rx.changed().await.is_err() {
+                    return None;
+                }
+            }
+        }
+
+        let guard = InflightGuard {
+            svc: self,
+            key: key.clone(),
+            tx,
+            done: false,
+        };
+        let out = self.fetch_image(state, url, width, fresh).await?;
+        let blob = core_covers::fit_width_jpeg(&out.0, width, 90).unwrap_or(out.0);
+        let mime = mime_of(&blob);
+        write_img(&cpath, &blob);
+        self.hot_put(&key, &blob, &mime);
+        if width == 200 {
+            self.ensure_thumb(state, &key, &blob);
+        }
+        guard.finish(Some((blob.clone(), mime.clone())));
+        Some((blob, mime))
+    }
+    /// 60px 小图（联想下拉 30×40，2x 屏 60 也够）。一次生成，之后只读。
+    pub(super) fn ensure_thumb(&self, state: &AppState, key: &str, blob: &[u8]) {
+        let p = Self::cache_dir(state).join(format!("thumb_{key}_60.img"));
+        if p.exists() {
+            return;
+        }
+        if let Some(t) = core_covers::fit_width_jpeg(blob, 60, 80) {
+            write_img(&p, &t);
+        }
+    }
+    /// 联想下拉用：把已缓存的 200px 封面压成 60px，直接回 data URL。
+    ///
+    /// 为什么要内联：下拉是本地即时出现的，而 `<img>` 走同源 HTTP 时只有 6 条
+    /// 连接 —— 源站搜索一开，缩略图全排在后面，露白底。内联后渲染即成像，
+    /// 一个请求都不用发。382 条约 1.5MB，比 8.6MB 的 200px 缓存小得多。
+    pub fn thumb_data_url(&self, state: &AppState, url: &str) -> Option<String> {
+        let url = url.trim();
+        if url.is_empty() {
+            return None;
+        }
+        let key = format!("{}_200", sha1_short(url));
+        let p = Self::cache_dir(state).join(format!("thumb_{key}_60.img"));
+        /* 只读：不在 HTTP 请求里现压图（几百张会把 /titles 卡住几秒）。
+        小图由预热线程在 pic 命中/新取时顺手生成。 */
+        let bytes = std::fs::read(&p).ok()?;
+        use base64::Engine;
+        let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+        Some(format!("data:image/jpeg;base64,{b64}"))
+    }
+}
+

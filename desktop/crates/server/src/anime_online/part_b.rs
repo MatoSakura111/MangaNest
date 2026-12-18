@@ -1,0 +1,578 @@
+use super::*;
+
+/// `POST /api/anime/online/state`
+pub async fn post_online_state(State(st): State<Arc<AppState>>, body: Bytes) -> Response {
+    let b = match parse_object(&body) {
+        Ok(m) => m,
+        Err(r) => return r,
+    };
+    axum::Json(online_state(&st.data_dir, &s_of(b.get("name")))).into_response()
+}
+
+/// `POST /api/anime/online/hide {"sid","name","eps":[...],"on"}`
+pub async fn post_online_hide(State(st): State<Arc<AppState>>, body: Bytes) -> Response {
+    let b = match parse_object(&body) {
+        Ok(m) => m,
+        Err(r) => return r,
+    };
+    let eps: Vec<Value> = b
+        .get("eps")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let on = b.get("on").and_then(Value::as_bool).unwrap_or(true);
+    let out = online_hide(
+        &st.data_dir,
+        &s_of(b.get("sid")),
+        &s_of(b.get("name")),
+        &eps,
+        on,
+    );
+    if out.get("ok").and_then(Value::as_bool) == Some(true) {
+        st.sync.mark_dirty(false);
+    }
+    axum::Json(out).into_response()
+}
+
+/// `GET /api/anime/online/hidden?sid=&name=`
+pub async fn get_online_hidden(
+    State(st): State<Arc<AppState>>,
+    Query(q): Query<std::collections::HashMap<String, String>>,
+) -> Response {
+    let eps = online_hidden(&st.data_dir, &q1(&q, "sid"), &q1(&q, "name"));
+    axum::Json(json!({"ok": true, "eps": eps})).into_response()
+}
+
+/// `POST /api/anime/block {"dir","on"}`
+pub async fn post_block(State(st): State<Arc<AppState>>, body: Bytes) -> Response {
+    let b = match parse_object(&body) {
+        Ok(m) => m,
+        Err(r) => return r,
+    };
+    let on = b.get("on").and_then(Value::as_bool).unwrap_or(true);
+    match anime_block(&st.store, &s_of(b.get("dir")), on) {
+        Ok(v) => {
+            st.sync.mark_dirty(false);
+            axum::Json(v).into_response()
+        }
+        Err(e) => (
+            axum::http::StatusCode::BAD_REQUEST,
+            axum::Json(json!({"ok": false, "error": e})),
+        )
+            .into_response(),
+    }
+}
+
+/// 索引里"认识的视频"的归一集合（安全边界第 1 道）。
+pub(super) fn known_paths(data_dir: &Path) -> std::collections::HashSet<String> {
+    let idx = mh_core::anime::load_index(&data_dir.join("anime_index.json"));
+    idx.files.iter().map(|f| norm_case(&f.path)).collect()
+}
+
+pub(super) fn is_video(p: &str) -> bool {
+    let lower = p.to_lowercase();
+    let ext = match lower.rfind('.') {
+        Some(i) => &lower[i..],
+        None => return false,
+    };
+    mh_core::anime::VIDEO_EXTS.contains(&ext)
+}
+
+/// `POST /api/anime/delete {"paths":[...]}` —— **真删**本地视频（进系统回收站）。
+///
+/// 与 `/api/anime/block` 分清楚：那个只是"不显示"，这个是真把文件删掉。
+///
+/// 安全边界（三道，缺一不可）：
+/// 1. 只删**索引里认识的**视频文件 —— 不接任意路径；
+/// 2. 必须是视频扩展名；
+/// 3. 走 `send_to_recycle`（FOF_ALLOWUNDO），误删能从回收站还原，不是 `remove_file`。
+///
+/// 一次最多 100 个（和现版一致）。删完把索引里那几条去掉。
+/// 若文件已在本地被删（`!path.exists()`），只要仍在索引里且是视频扩展名，
+/// 仍会将其从索引中清理（记入 `pruned`），避免幽灵条目卡死。
+pub fn anime_delete(data_dir: &Path, paths: &[Value]) -> Value {
+    let list: Vec<String> = paths
+        .iter()
+        .map(|v| s_of(Some(v)))
+        .filter(|s| !s.is_empty())
+        .collect();
+    if list.is_empty() {
+        return json!({"ok": false, "error": "没给要删的文件"});
+    }
+    let known = known_paths(data_dir);
+    let mut deleted: Vec<String> = Vec::new();
+    let mut pruned: Vec<String> = Vec::new();
+    let mut removed_paths: Vec<String> = Vec::new();
+    let mut failed: Vec<Value> = Vec::new();
+    for raw in list.iter().take(100) {
+        let p = std::path::absolute(raw)
+            .map(|b| b.to_string_lossy().to_string())
+            .unwrap_or_else(|_| raw.clone());
+        let key = norm_case(&p);
+        if !known.contains(&key) {
+            failed.push(json!({"path": p, "why": "不是索引里的动画文件"}));
+            continue;
+        }
+        if !is_video(&p) {
+            failed.push(json!({"path": p, "why": "不是视频文件"}));
+            continue;
+        }
+        let path = Path::new(&p);
+        if !path.exists() {
+            // 文件已被本地删掉：直接清理索引里的幽灵记录，别把用户卡死。
+            pruned.push(key);
+            removed_paths.push(raw.clone());
+            continue;
+        }
+        if !path.is_file() {
+            failed.push(json!({"path": p, "why": "目标不是文件"}));
+            continue;
+        }
+        match mh_core::recycle::send_to_recycle(path) {
+            Ok(()) => {
+                deleted.push(key);
+                removed_paths.push(raw.clone());
+            }
+            Err(why) => failed.push(json!({"path": p, "why": why})),
+        }
+    }
+    if !deleted.is_empty() || !pruned.is_empty() {
+        let gone: std::collections::HashSet<&String> =
+            deleted.iter().chain(pruned.iter()).collect();
+        let idx_path = data_dir.join("anime_index.json");
+        let idx = mh_core::anime::load_index(&idx_path);
+        let keep: Vec<mh_core::anime::AnimeFile> = idx
+            .files
+            .into_iter()
+            .filter(|f| !gone.contains(&norm_case(&f.path)))
+            .collect();
+        let _ = mh_core::anime::save_index(&idx_path, &keep);
+    }
+    let total_removed = deleted.len() + pruned.len();
+    json!({
+        "ok": total_removed > 0,
+        "deleted": deleted.len(),
+        "pruned": pruned.len(),
+        "removedPaths": removed_paths,
+        "failed": failed
+    })
+}
+
+/// `POST /api/anime/purge {"dir":"..."}` —— 真删一部：整个目录进回收站 + 索引。
+///
+/// 「我在库里删除了浪客剑心，为什么不删除任务和对应已下载内容？」
+/// 以前右键「删除」只写 `animeBlocked`，qB 任务照跑、文件照下。
+///
+/// ⚠ 这条**不碰 qB 任务**：那个要 qbt 引擎。
+/// 本地这一半先做扎实 —— 目录进回收站 + 索引清掉 + 屏蔽表清掉，
+/// 并在响应里如实标 `task: "skipped"`，**不许假装删了任务**。
+///
+/// 安全边界：只接受**索引里认得的番目录**，或屏蔽表里已有的目录；不接任意路径。
+pub fn anime_purge(
+    store: &mh_core::store::Store,
+    data_dir: &Path,
+    dir: &str,
+) -> Result<Value, String> {
+    let d = dir.trim();
+    if d.is_empty() || !Path::new(d).is_absolute() {
+        return Err("需要一个绝对路径目录".to_string());
+    }
+    let abs = std::path::absolute(d)
+        .map(|b| b.to_string_lossy().to_string())
+        .unwrap_or_else(|_| d.to_string());
+    let key = norm_case(&abs);
+
+    // 必须是认识的目录：索引里有文件在它下面，或者屏蔽表里已经记过
+    let idx = mh_core::anime::load_index(&data_dir.join("anime_index.json"));
+    let in_index = idx
+        .files
+        .iter()
+        .any(|f| norm_case(&f.path).starts_with(&format!("{key}\\")));
+    let cfg = store.config();
+    let in_blocked = cfg
+        .get("animeBlocked")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().any(|x| norm_case(s_of(Some(x)).as_str()) == key))
+        .unwrap_or(false);
+    /* 只在线上看的卡片：没有本地文件/索引，但 `anime_online.json` 里有登记 ——
+       以前这里直接拒绝「不是动画库里的番」，前端点删除只弹报错、卡片永远还在。 */
+    let online_name = online_name_for_dir(data_dir, &cfg, &abs);
+    if !in_index && !in_blocked && online_name.is_none() {
+        return Err("这个目录不是动画库里的番（拒绝删任意路径）".to_string());
+    }
+
+    // 1) 整个目录进回收站（可还原）
+    let target = Path::new(&abs);
+    if target.exists() {
+        mh_core::recycle::send_to_recycle(target)?;
+    }
+
+    // 2) 索引里这个目录下的文件去掉
+    let idx_path = data_dir.join("anime_index.json");
+    let keep: Vec<mh_core::anime::AnimeFile> = idx
+        .files
+        .into_iter()
+        .filter(|f| !norm_case(&f.path).starts_with(&format!("{key}\\")))
+        .collect();
+    let _ = mh_core::anime::save_index(&idx_path, &keep);
+
+    // 3) 屏蔽表里的旧记录清掉（它已经真删了，不该再挂在屏蔽表里）
+    if in_blocked {
+        let mut cur: Vec<String> = cfg
+            .get("animeBlocked")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        cur.retain(|x| norm_case(x) != key);
+        let mut patch = Map::new();
+        patch.insert("animeBlocked".into(), json!(cur));
+        store.save_config(&patch);
+    }
+
+    // 4) 在线登记一起摘掉（带 tombstone，避免同步/刷新把它又带回来）
+    let mut online_removed = false;
+    if let Some(name) = online_name {
+        let mut rec = Map::new();
+        rec.insert("name".into(), json!(name));
+        let r = online_keep(data_dir, &rec, false);
+        online_removed = r.get("ok").and_then(Value::as_bool).unwrap_or(false);
+    }
+
+    Ok(json!({
+        "ok": true,
+        "dir": abs,
+        "files": if in_index { "recycled" } else { "none" },
+        "online": online_removed,
+        "note": "目录已进回收站；同名下载任务由调用方先摘掉",
+    }))
+}
+
+/// `GET /api/anime/online/hidden` 的路由在下面；这里补 delete/purge 的路由。
+pub async fn post_delete(State(st): State<Arc<AppState>>, body: Bytes) -> Response {
+    let b = match parse_object(&body) {
+        Ok(m) => m,
+        Err(r) => return r,
+    };
+    let paths = b
+        .get("paths")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if paths.is_empty() {
+        return (
+            axum::http::StatusCode::BAD_REQUEST,
+            axum::Json(json!({"ok": false, "error": "没给要删的文件"})),
+        )
+            .into_response();
+    }
+    let res = anime_delete(&st.data_dir, &paths);
+    if res.get("ok").and_then(Value::as_bool).unwrap_or(false) {
+        st.anime.invalidate_index();
+    }
+    axum::Json(res).into_response()
+}
+
+/// 任务落点是否在这部番的目录下（大小写、斜杠不敏感）。
+pub(super) fn task_under(task_path: &str, dir_key: &str) -> bool {
+    if dir_key.is_empty() {
+        return false;
+    }
+    let p = norm_case(task_path);
+    p == dir_key || p.starts_with(&format!("{dir_key}\\"))
+}
+
+/// 删番之前先把这部番的下载任务从引擎里摘掉（`forget`，**不删文件**）。
+///
+/// 不这么做：目录进回收站后任务还在跑，librqbit 会把目录重新建出来、
+/// 继续写新文件 —— 界面看到的就是「删了还在下」。
+pub(super) async fn stop_tasks_under(st: &AppState, dir: &str) -> (u32, Vec<String>) {
+    // 引擎都没起过 → 不可能有任务，也就别为了删番把 DHT 拉起来
+    if !btdl::started() {
+        return (0, Vec::new());
+    }
+    let key = norm_case(dir);
+    let doc = btdl::tasks(st, 500).await;
+    let items = doc
+        .get("items")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut n = 0u32;
+    let mut errs = Vec::new();
+    for t in items {
+        let path = t.get("path").and_then(Value::as_str).unwrap_or("");
+        let hash = t.get("hash").and_then(Value::as_str).unwrap_or("");
+        if hash.is_empty() || !task_under(path, &key) {
+            continue;
+        }
+        let r = btdl::remove(st, hash, false).await;
+        if r.get("ok").and_then(Value::as_bool).unwrap_or(false) {
+            n += 1;
+        } else {
+            errs.push(format!(
+                "{hash}: {}",
+                r.get("error").and_then(Value::as_str).unwrap_or("摘任务失败")
+            ));
+        }
+    }
+    (n, errs)
+}
+
+pub async fn post_purge(State(st): State<Arc<AppState>>, body: Bytes) -> Response {
+    let b = match parse_object(&body) {
+        Ok(m) => m,
+        Err(r) => return r,
+    };
+    let dir = s_of(b.get("dir"));
+    // 先摘任务再删目录：顺序反了任务会把目录重新建出来
+    let (tasks, task_errors) = stop_tasks_under(&st, &dir).await;
+    match anime_purge(&st.store, &st.data_dir, &dir) {
+        Ok(mut v) => {
+            st.anime.invalidate_index();
+            if let Some(o) = v.as_object_mut() {
+                o.insert("tasks".into(), json!(tasks));
+                if !task_errors.is_empty() {
+                    o.insert("taskErrors".into(), json!(task_errors));
+                }
+            }
+            axum::Json(v).into_response()
+        }
+        Err(e) => (
+            axum::http::StatusCode::BAD_REQUEST,
+            axum::Json(json!({
+                "ok": false,
+                "error": e,
+                // 目录没删成时任务已经摘了：如实告诉前端，别让它以为还在下
+                "tasks": tasks,
+                "taskErrors": task_errors,
+            })),
+        )
+            .into_response(),
+    }
+}
+
+#[cfg(test)]
+mod delete_tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn tmp(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("mh-anidel-{}-{}", tag, std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// 造一份索引，返回 (数据目录, 视频文件路径)。
+    fn setup(tag: &str) -> (PathBuf, PathBuf) {
+        let data = tmp(tag);
+        let vid_dir = data.join("Anime").join("某番");
+        std::fs::create_dir_all(&vid_dir).unwrap();
+        let f = vid_dir.join("第01话.mkv");
+        std::fs::write(&f, b"fake video bytes").unwrap();
+        let idx = vec![mh_core::anime::AnimeFile {
+            path: f.to_string_lossy().to_string(),
+            name: "第01话.mkv".into(),
+            size: 15,
+            mtime: 1_700_000_000,
+            tag: String::new(),
+            series: String::new(),
+        }];
+        mh_core::anime::save_index(&data.join("anime_index.json"), &idx).unwrap();
+        (data, f)
+    }
+
+    /// 索引外的路径必须拒（安全边界第 1 道）。
+    #[test]
+    fn delete_refuses_unknown_path() {
+        let (data, _f) = setup("unknown");
+        let outsider = data.join("outside.mkv");
+        std::fs::write(&outsider, b"x").unwrap();
+        let r = anime_delete(&data, &[json!(outsider.to_string_lossy())]);
+        assert_eq!(r["ok"], false, "{r}");
+        assert_eq!(r["deleted"], 0);
+        assert!(outsider.exists(), "索引外的文件一个字节都不许动");
+        assert_eq!(r["failed"][0]["why"], "不是索引里的动画文件");
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    /// 非视频扩展名必须拒（第 2 道）。
+    #[test]
+    fn delete_refuses_non_video() {
+        let data = tmp("nonvideo");
+        let f = data.join("note.txt");
+        std::fs::write(&f, b"x").unwrap();
+        let idx = vec![mh_core::anime::AnimeFile {
+            path: f.to_string_lossy().to_string(),
+            name: "note.txt".into(),
+            size: 1,
+            mtime: 0,
+            tag: String::new(),
+            series: String::new(),
+        }];
+        mh_core::anime::save_index(&data.join("anime_index.json"), &idx).unwrap();
+        let r = anime_delete(&data, &[json!(f.to_string_lossy())]);
+        assert_eq!(r["deleted"], 0);
+        assert!(f.exists());
+        assert_eq!(r["failed"][0]["why"], "不是视频文件");
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    /// 空列表要如实报错。
+    #[test]
+    fn delete_needs_paths() {
+        let data = tmp("empty");
+        let r = anime_delete(&data, &[]);
+        assert_eq!(r["ok"], false);
+        assert!(r["error"].as_str().unwrap_or("").contains("没给"));
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    /// 本地文件已被外部删掉时，anime_delete 仍应清理索引里的幽灵条目，不把用户卡死。
+    #[test]
+    fn delete_prunes_missing_indexed_video() {
+        let (data, f) = setup("missing");
+        std::fs::remove_file(&f).unwrap();
+        let r = anime_delete(&data, &[json!(f.to_string_lossy())]);
+        assert_eq!(r["ok"], true, "{r}");
+        assert_eq!(r["deleted"], 0, "{r}");
+        assert_eq!(r["pruned"], 1, "{r}");
+        assert_eq!(r["failed"].as_array().map(|a| a.len()), Some(0), "{r}");
+        assert_eq!(r["removedPaths"].as_array().map(|a| a.len()), Some(1), "{r}");
+        let after = mh_core::anime::load_index(&data.join("anime_index.json"));
+        assert!(after.files.is_empty(), "幽灵条目应从索引里清掉");
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    /// 删集改盘后调用 invalidate_index，list_payload 不得再吐出内存旧缓存。
+    #[test]
+    fn invalidate_index_drops_stale_cached_episode() {
+        let (data, f) = setup("inv");
+        let svc = crate::anime_service::AnimeService::new();
+        let cfg = Map::new();
+        assert_eq!(svc.list_payload(&cfg, &data)["indexed"], 1);
+
+        std::fs::remove_file(&f).unwrap();
+        let r = anime_delete(&data, &[json!(f.to_string_lossy())]);
+        assert_eq!(r["ok"], true, "{r}");
+        // 未失效前仍命中旧内存缓存，失效后重新读盘应归零
+        assert_eq!(svc.list_payload(&cfg, &data)["indexed"], 1);
+        svc.invalidate_index();
+        assert_eq!(svc.list_payload(&cfg, &data)["indexed"], 0);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    /// purge 不认识的目录要拒；认识的目录要能把索引清掉。
+    #[test]
+    fn purge_guards_and_cleans_index() {
+        let data = tmp("purge");
+        let store = mh_core::store::Store::new(&data);
+
+        // 任意路径 → 拒
+        let outside = data.join("random");
+        std::fs::create_dir_all(&outside).unwrap();
+        let e = anime_purge(&store, &data, &outside.to_string_lossy());
+        assert!(e.is_err(), "不许删任意路径");
+        assert!(outside.exists(), "被拒时目录必须还在");
+
+        // 相对路径 → 拒
+        assert!(anime_purge(&store, &data, "relative/dir").is_err());
+
+        // 建一个"认识"的番目录（索引里有文件在它下面）
+        let series_dir = data.join("Anime").join("要删的番");
+        std::fs::create_dir_all(&series_dir).unwrap();
+        let f = series_dir.join("01.mkv");
+        std::fs::write(&f, b"v").unwrap();
+        let idx = vec![mh_core::anime::AnimeFile {
+            path: f.to_string_lossy().to_string(),
+            name: "01.mkv".into(),
+            size: 1,
+            mtime: 0,
+            tag: String::new(),
+            series: String::new(),
+        }];
+        mh_core::anime::save_index(&data.join("anime_index.json"), &idx).unwrap();
+
+        let r = anime_purge(&store, &data, &series_dir.to_string_lossy()).unwrap();
+        assert_eq!(r["ok"], true, "{r}");
+        assert_eq!(r["files"], "recycled", "目录必须真的进回收站");
+        // 任务由 post_purge 先摘掉；anime_purge 本身不再编造"任务已清"
+
+        // 索引已清
+        let after = mh_core::anime::load_index(&data.join("anime_index.json"));
+        assert!(after.files.is_empty(), "索引里这条该没了");
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    /// 只在线上看的卡（没有本地目录/索引）：purge 必须摘掉 online 登记（带 tombstone），
+    /// 不能再以「不是动画库里的番」拒绝，否则用户删多少次卡片都还在。
+    #[test]
+    fn purge_removes_online_only_card_record() {
+        let data = tmp("purge-online");
+        let store = mh_core::store::Store::new(&data);
+        let root = data.join("Anime");
+        let mut patch = Map::new();
+        patch.insert("animeRoot".into(), json!(root.to_string_lossy()));
+        store.save_config(&patch);
+
+        std::fs::write(
+            data.join("anime_online.json"),
+            serde_json::to_vec(&json!({"items": {
+                "链锯人剧场版：蕾塞篇": {"name": "链锯人剧场版：蕾塞篇", "eps": 1, "ts": 10.0}
+            }}))
+            .unwrap(),
+        )
+        .unwrap();
+        let card_dir = root.join("链锯人剧场版：蕾塞篇");
+        let r = anime_purge(&store, &data, &card_dir.to_string_lossy()).unwrap();
+        assert_eq!(r["ok"], true, "{r}");
+        assert_eq!(r["online"], true, "应摘掉在线登记：{r}");
+        let doc: Value =
+            serde_json::from_slice(&std::fs::read(data.join("anime_online.json")).unwrap()).unwrap();
+        assert!(doc["items"].get("链锯人剧场版：蕾塞篇").is_none(), "登记应已删除");
+        assert!(doc["tombstones"].get("链锯人剧场版：蕾塞篇").is_some(), "应留 tombstone");
+        // 再删一次：登记已不在、目录也不存在 → 按不认识拒绝
+        assert!(anime_purge(&store, &data, &card_dir.to_string_lossy()).is_err());
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    /// 任务落点与番目录的匹配：等于、在下面、大小写不同都算；像但不在不算。
+    #[test]
+    fn task_under_matches_only_the_same_series() {
+        let dir = r"D:\Anime\某番";
+        let key = norm_case(dir);
+        assert!(task_under(dir, &key));
+        assert!(task_under(r"D:\Anime\某番\第01集", &key));
+        assert!(task_under(r"d:\anime\某番\sub", &key), "路径大小写不敏感");
+        assert!(!task_under(r"D:\Anime\某番2", &key), "前缀像但不是同一部");
+        assert!(!task_under(r"D:\Anime\另一部", &key));
+        assert!(!task_under("", &key));
+        assert!(!task_under(dir, ""));
+    }
+
+    #[test]
+    fn online_keep_records_and_clears_tombstone() {
+        let data = tmp("tomb");
+        let rec = json!({"name": "葬送的芙莉莲", "sid": "s1"})
+            .as_object()
+            .cloned()
+            .unwrap();
+        assert_eq!(online_keep(&data, &rec, true)["kept"], true);
+        assert_eq!(online_keep(&data, &rec, false)["kept"], false);
+        let (items, tombs) = read_online_doc(&data);
+        assert!(items.is_empty());
+        let k = mh_core::anime::name_key("葬送的芙莉莲");
+        assert!(tombs[&k]["deleted_at"].as_f64().unwrap_or(0.0) > 0.0);
+        assert_eq!(online_keep(&data, &rec, true)["kept"], true);
+        let (items2, tombs2) = read_online_doc(&data);
+        assert!(items2.contains_key(&k));
+        assert!(!tombs2.contains_key(&k));
+        let _ = std::fs::remove_dir_all(&data);
+    }
+}
+

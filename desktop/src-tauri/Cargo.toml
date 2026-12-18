@@ -1,0 +1,62 @@
+[package]
+name = "manganest"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "MangaNest 桌面壳（Tauri + WebView2 + 内嵌 HTTP 服务）"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+mh-core = { path = "../crates/core" }
+mh-server = { path = "../crates/server" }
+# 播放内核的 FFI 层：libmpv 符号表 + Player 封装 + vf node 构造
+mh-mpv = { path = "../crates/mpv" }
+tauri = { version = "2", features = [] }
+tauri-plugin-single-instance = "2"
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+# 插帧自检加载 DLL（player/selftest.rs）
+libloading = "0.8"
+image = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+# 八向缩放自己写：frameless 窗口上系统的缩放循环不启动
+# ⚠ 必须改名：tauri 传递依赖里也有一个 `windows` 0.62，同名多版本会让
+# `windows::core` 的 trait 解析串版本（IFileOpenDialog 与 HWND 对不上）。
+windows58 = { package = "windows", version = "0.58", features = [
+  "Win32_Foundation",
+  "Win32_UI_WindowsAndMessaging",
+  "Win32_UI_Input_KeyboardAndMouse",
+  # GetDpiForWindow：重排视频子窗时算物理像素，避免回调 Tauri 的 scale_factor
+  "Win32_UI_HiDpi",
+  # 原生文件夹对话框（IFileOpenDialog）+ COM（STA、CoTaskMemFree）
+  "Win32_UI_Shell",
+  # IFileDialog::SetFileTypes 的 COMDLG_FILTERSPEC（外挂字幕的扩展名过滤）
+  "Win32_UI_Shell_Common",
+  # 传统文件对话框 GetOpenFileNameW（comdlg32）：IFileDialog::Show
+  # 在本机会静默终止进程，字幕入口改用这条成熟 API
+  "Win32_UI_Controls_Dialogs",
+  "Win32_System_Com",
+  # SetDllDirectoryW：先把 vendor/libmpv 塞进搜索路径再加载 kernel32 之外的依赖
+  "Win32_System_LibraryLoader",
+  # 进程级暂停（老 mpv.exe + 管道方案用过；libmpv 已不需要，留着给其它 Win32 调用）
+  "Win32_System_Threading",
+  # 视频子窗的圆角 region（CreateRoundRectRgn / SetWindowRgn）
+  "Win32_Graphics_Gdi",
+  # 主窗 8px 圆角 + 深色标题栏 + 边框色（DwmSetWindowAttribute）
+  "Win32_Graphics_Dwm",
+  # 真内嵌视频层：mpv 通过 D3D11 render API 画进我们的纹理，
+  # 再由 DirectComposition 合成到主窗（WebView2 之下）。
+  # 只用系统库 d3d11.dll / dcomp.dll / dxgi.dll，不引第三方。
+  "Win32_Graphics_Direct3D",
+  "Win32_Graphics_Direct3D11",
+  "Win32_Graphics_DirectComposition",
+  "Win32_Graphics_Dxgi",
+  "Win32_Graphics_Dxgi_Common",
+] }

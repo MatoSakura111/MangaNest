@@ -1,0 +1,16 @@
+{
+ "content_type": "application/json; charset=utf-8",
+ "id": "anime_updates",
+ "json": {
+  "at": "06:45",
+  "count": 0,
+  "day": "2026-11-22",
+  "dismissed": false,
+  "fresh": false,
+  "items": [],
+  "ok": true
+ },
+ "method": "GET",
+ "path": "/api/anime/updates",
+ "status": 200
+}

@@ -1,0 +1,270 @@
+/* ============================================================================
+   5. Continue Reading Carousel, Touch Cards & Empty States
+   ============================================================================ */
+body.mh-web.mh-mobile main #railResume {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 0 14px;
+  padding: 0;
+  border: 0;
+  flex: none;
+  max-height: none;
+}
+
+body.mh-web.mh-mobile main #railResume[hidden],
+body.mh-web.mh-mobile #tab-lib.onlinemode #railResume {
+  display: none;
+}
+
+body.mh-web.mh-mobile main #railResume .rrtitle {
+  padding: 0 2px;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+body.mh-web.mh-mobile main #railResume .rrscroll {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  gap: 10px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0 2px 4px;
+  scroll-snap-type: x proximity;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+
+body.mh-web.mh-mobile main #railResume .rrscroll::-webkit-scrollbar {
+  display: none;
+}
+
+body.mh-web.mh-mobile main #railResume .rrcard {
+  flex: 0 0 232px;
+  width: 232px;
+  height: auto;
+  min-height: 76px;
+  padding: 8px 10px;
+  scroll-snap-align: start;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border: 1px solid var(--m-border);
+  border-radius: 14px;
+  background: var(--m-card-bg);
+  backdrop-filter: var(--m-blur-surface);
+  -webkit-backdrop-filter: var(--m-blur-surface);
+  box-shadow: none;
+}
+
+body.mh-web.mh-mobile main #railResume .rrcov {
+  width: 42px;
+  height: 56px;
+  flex: none;
+  border-radius: 7px;
+  object-fit: cover;
+}
+
+body.mh-web.mh-mobile main #railResume .rrbody b {
+  font-size: 14px;
+  min-height: 0;
+  -webkit-line-clamp: 1;
+}
+
+/* Empty states */
+body.mh-web.mh-mobile .libdrop {
+  padding: 15vh 12px 0;
+  gap: 14px;
+}
+
+body.mh-web.mh-mobile .libdrop .re-drop {
+  min-width: 0;
+  width: min(320px, 100%);
+  padding: 24px 20px;
+  border: 1px solid var(--m-border);
+  border-radius: 20px;
+  background: var(--m-card-bg);
+  backdrop-filter: var(--m-blur-surface);
+  -webkit-backdrop-filter: var(--m-blur-surface);
+  opacity: 1;
+}
+
+body.mh-web.mh-mobile .libdrop .re-drop b {
+  font-size: 16px;
+}
+
+body.mh-web.mh-mobile .libdrop .re-drop span {
+  font-size: 13px;
+}
+
+body.mh-web.mh-mobile main .libdrop > .dropact {
+  height: 44px;
+  padding: 0 24px;
+  border-radius: 999px;
+  border: 1px solid var(--m-pill-border);
+  background: var(--m-card-bg-2);
+  backdrop-filter: var(--m-blur-surface);
+  -webkit-backdrop-filter: var(--m-blur-surface);
+  color: var(--ink);
+  font-size: 14.5px;
+  font-weight: 600;
+}
+
+/* Cards & List Rows */
+body.mh-web.mh-mobile .thumbcell .tchover,
+body.mh-web.mh-mobile .thumbcell:hover .tchover,
+body.mh-web.mh-mobile .thumbcell:focus-within .tchover,
+body.mh-web.mh-mobile .thumbcell .tchover.is-open {
+  display: none;
+  opacity: 0;
+  pointer-events: none;
+}
+
+body.mh-web.mh-mobile .thumbcell:hover {
+  transform: none;
+  box-shadow: none;
+}
+
+body.mh-web.mh-mobile .thumbcell:hover .tcslide > img,
+body.mh-web.mh-mobile .thumbcell:hover .anicov img {
+  transform: none;
+}
+
+body.mh-web.mh-mobile .thumbcell:active {
+  opacity: .92;
+}
+
+body.mh-web.mh-mobile.mh-phone .thumbgrid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+body.mh-web.mh-mobile.mh-phone.mh-landscape .thumbgrid {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+}
+
+body.mh-web.mh-mobile.mh-tablet .thumbgrid {
+  grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
+  gap: 12px;
+}
+
+body.mh-web.mh-mobile .thumbcell {
+  border-radius: var(--radius, 14px);
+  border: 1px solid var(--m-border);
+  background: var(--m-card-bg);
+  backdrop-filter: var(--m-blur-surface);
+  -webkit-backdrop-filter: var(--m-blur-surface);
+  box-shadow: none;
+}
+
+body.mh-web.mh-mobile #tab-lib .thumbcell .tcname,
+body.mh-web.mh-mobile #tab-anime .thumbcell .tcname,
+body.mh-web.mh-mobile .oncell .tcname {
+  padding: 6px 7px 2px;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.32;
+  min-height: calc(2.64em + 8px);
+}
+
+body.mh-web.mh-mobile #tab-lib .thumbcell .tcmeta,
+body.mh-web.mh-mobile #tab-anime .thumbcell .tcmeta,
+body.mh-web.mh-mobile .oncell .tcmeta {
+  padding: 0 7px 7px;
+  font-size: 11px;
+  color: var(--ink-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+body.mh-web.mh-mobile .mh-card-fav {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  z-index: 4;
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  background: rgba(12, 16, 24, .56);
+  color: #ffd166;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+
+body.mh-web.mh-mobile .mh-card-fav svg {
+  width: 13px;
+  height: 13px;
+}
+
+body.mh-web.mh-mobile .thumbcell .cellchk {
+  opacity: 0;
+  pointer-events: none;
+}
+
+body.mh-web.mh-mobile.has-selbar #libContent .thumbcell .cellchk,
+body.mh-web.mh-mobile.has-anisel #aniBody .thumbcell .cellchk,
+body.mh-web.mh-mobile .thumbcell.sel .cellchk {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+body.mh-web.mh-mobile .cellchk input[type=checkbox] {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  opacity: 1;
+}
+
+body.mh-web.mh-mobile .librow {
+  padding: 12px;
+  gap: 12px;
+  min-height: 76px;
+  border-radius: var(--radius, 16px);
+  border: 1px solid var(--m-border);
+  background: var(--m-card-bg);
+  backdrop-filter: var(--m-blur-surface);
+  -webkit-backdrop-filter: var(--m-blur-surface);
+}
+
+body.mh-web.mh-mobile .librow .rowchk {
+  display: none;
+}
+
+body.mh-web.mh-mobile.has-selbar #libContent .librow .rowchk,
+body.mh-web.mh-mobile.has-anisel #aniBody .librow .rowchk,
+body.mh-web.mh-mobile .librow.sel .rowchk {
+  display: inline-flex;
+  margin-left: 0;
+}
+
+body.mh-web.mh-mobile .librline {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+}
+
+body.mh-web.mh-mobile .librtitle {
+  max-width: 100%;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+body.mh-web.mh-mobile .libracts {
+  opacity: 1;
+  flex-wrap: nowrap;
+  gap: 6px;
+}
+
+body.mh-web.mh-mobile .rowact {
+  min-height: 36px;
+  height: 36px;
+  padding: 0 13px;
+  font-size: 13.5px;
+  border-radius: 999px;
+}

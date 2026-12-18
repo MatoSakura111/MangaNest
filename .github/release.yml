@@ -1,0 +1,21 @@
+# 自动生成 Release Notes 时的分类规则（GitHub → Releases → Generate release notes 会读取本文件）
+changelog:
+  exclude:
+    labels:
+      - skip-changelog
+  categories:
+    - title: 新增
+      labels:
+        - enhancement
+        - feature
+    - title: 修复
+      labels:
+        - bug
+        - fix
+    - title: 文档与工程
+      labels:
+        - documentation
+        - chore
+    - title: 其他变更
+      labels:
+        - "*"

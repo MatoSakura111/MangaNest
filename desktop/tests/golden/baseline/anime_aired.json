@@ -1,0 +1,18 @@
+{
+ "content_type": "application/json; charset=utf-8",
+ "id": "anime_aired",
+ "json": {
+  "aired": 1,
+  "hidden": [],
+  "id": 390200,
+  "missing": [
+   1
+  ],
+  "ok": true,
+  "total": 1,
+  "url": "https://bgm.tv/subject/390200"
+ },
+ "method": "GET",
+ "path": "/api/anime/aired",
+ "status": 200
+}

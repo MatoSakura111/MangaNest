@@ -1,0 +1,69 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      # runner 的 D:\a\_temp 是纯 ASCII 短路径；个别路径用例对 TEMP 位置敏感。
+      TMP: D:\a\_temp
+      TEMP: D:\a\_temp
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: "utf-8"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      # 与 desktop/rust-toolchain.toml 一致：Windows 上用 GNU 工具链 + MinGW-w64。
+      - name: Install Rust (GNU toolchain)
+        shell: pwsh
+        run: |
+          rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal
+          rustup default stable-x86_64-pc-windows-gnu
+          rustup component add rustfmt clippy
+
+      - name: Install MinGW-w64
+        id: msys2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: false
+          install: mingw-w64-x86_64-gcc
+
+      # 把 MinGW 接进 PATH 与 Cargo 环境变量（.cargo/config.toml 不写死本机路径）。
+      - name: Wire MinGW into PATH and Cargo
+        shell: pwsh
+        run: |
+          $mingw = Join-Path "${{ steps.msys2.outputs.msys2-location }}" "mingw64\bin"
+          if (-not (Test-Path (Join-Path $mingw "x86_64-w64-mingw32-gcc.exe"))) {
+            throw "MinGW not found: $mingw"
+          }
+          $mingw | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          "CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=$mingw\x86_64-w64-mingw32-gcc.exe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "CC_x86_64_pc_windows_gnu=$mingw\x86_64-w64-mingw32-gcc.exe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          # MSYS2 的 binutils 只提供 ar.exe / ranlib.exe（不带 target 前缀）。
+          "AR_x86_64_pc_windows_gnu=$mingw\ar.exe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Verify (JS + Rust gates)
+        run: python tools/verify.py
+
+      - name: Rust unit tests
+        working-directory: desktop
+        run: cargo test -p mh-core -p mh-server --lib

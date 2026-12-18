@@ -1,0 +1,458 @@
+/* ============================================================================
+   7. Manga & Anime Toolbars & Online Pane
+   ============================================================================ */
+body.mh-web.mh-mobile #tab-lib .libhead,
+body.mh-web.mh-mobile #tab-anime .anihead {
+  display: none;
+}
+
+body.mh-web.mh-mobile .onbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+body.mh-web.mh-mobile .onbar .storetab,
+body.mh-web.mh-mobile .onbar .onsrc {
+  display: none;
+}
+
+body.mh-web.mh-mobile .onbar .onfind {
+  order: -1;
+  flex: 1 1 100%;
+  width: 100%;
+  max-width: none;
+  height: 44px;
+  border-radius: 999px;
+  background: var(--m-card-bg);
+  backdrop-filter: var(--m-blur-surface);
+  -webkit-backdrop-filter: var(--m-blur-surface);
+  border: 1px solid var(--m-border);
+}
+
+body.mh-web.mh-mobile .onbar .onfind input {
+  height: 42px;
+  padding-left: 40px;
+  font-size: 16px;
+  background: transparent;
+  border: 0;
+}
+
+body.mh-web.mh-mobile .onbar .onfind .onfindgo {
+  flex: 0 0 36px;
+  width: 36px;
+  height: 36px;
+  min-height: 36px;
+  border-radius: 999px;
+}
+
+body.mh-web.mh-mobile .onbar button.ghost.small {
+  height: 36px;
+  min-height: 36px;
+  line-height: 34px;
+  padding: 0 13px;
+  font-size: 13.5px;
+  border-radius: 999px;
+}
+
+body.mh-web.mh-mobile .onbar .ghost.iconbtn {
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
+  border-radius: 999px;
+}
+
+body.mh-web.mh-mobile .ontabs {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  gap: 8px;
+  padding: 0 0 4px;
+}
+
+body.mh-web.mh-mobile .ontabs::-webkit-scrollbar {
+  display: none;
+}
+
+body.mh-web.mh-mobile .ontab {
+  flex: 0 0 auto;
+  height: 36px;
+  min-height: 36px;
+  padding: 0 15px;
+  font-size: 13.5px;
+  border-radius: 999px;
+}
+
+body.mh-web.mh-mobile .onchip {
+  height: 36px;
+  min-height: 36px;
+  padding: 0 13px;
+  font-size: 13px;
+  border-radius: 999px;
+}
+
+body.mh-web.mh-mobile .onpager button {
+  min-height: 42px;
+  height: 42px;
+  padding: 0 18px;
+  font-size: 14px;
+  border-radius: 999px;
+}
+
+body.mh-web.mh-mobile.mh-phone .ondtop {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 14px;
+}
+
+body.mh-web.mh-mobile.mh-phone .ondcover {
+  width: 112px;
+  flex: 0 0 112px;
+  border-radius: 12px;
+}
+
+body.mh-web.mh-mobile .ondacts button {
+  min-height: 42px;
+  height: 42px;
+  padding: 0 16px;
+  font-size: 14px;
+  border-radius: 999px;
+}
+
+body.mh-web.mh-mobile.mh-phone .onchs {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  max-height: none;
+}
+
+body.mh-web.mh-mobile .onch {
+  min-height: 46px;
+  padding: 10px 12px;
+  font-size: 14px;
+  border-radius: 12px;
+}
+
+/* ============================================================================
+   8. Anime Detail & Anime Finder Modals
+   ============================================================================ */
+body.mh-web.mh-mobile.mh-phone .modal.anidetail.dl-c:not(.pd-split) > .modalbox > .mhead {
+  padding: var(--m-safe-t) var(--m-pad-x) 0;
+  min-height: calc(var(--m-top-h) + var(--m-safe-t));
+  border-bottom: 1px solid var(--m-border);
+}
+
+body.mh-web.mh-mobile .modal.anidetail.dl-c .mhead b {
+  font-size: 17px;
+  font-weight: 600;
+}
+
+body.mh-web.mh-mobile .modal.anidetail.dl-c .mhead button {
+  min-height: 40px;
+  height: 40px;
+  min-width: 40px;
+  border-radius: 999px;
+}
+
+body.mh-web.mh-mobile.mh-phone .modal.anidetail.dl-c:not(.pd-split) > .modalbox > .mbody {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 16px var(--m-pad-x) 20px;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+body.mh-web.mh-mobile.mh-phone .modal.anidetail.dl-c:not(.pd-split) .dlleft,
+body.mh-web.mh-mobile.mh-phone .modal.anidetail.dl-c:not(.pd-split) .dlright,
+body.mh-web.mh-mobile.mh-phone .modal.anidetail.dl-c:not(.pd-split) .dlrightbody {
+  overflow: visible;
+  padding-right: 0;
+}
+
+body.mh-web.mh-mobile.mh-phone .modal.anidetail.dl-c:not(.pd-split) .dlleft .andet {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+}
+
+body.mh-web.mh-mobile.mh-phone .modal.anidetail.dl-c:not(.pd-split) .dlleft .andetcov {
+  width: 112px;
+  flex: none;
+  border-radius: 12px;
+}
+
+body.mh-web.mh-mobile .modal.anidetail.dl-c .cardmain .osname {
+  font-size: 19px;
+  white-space: normal;
+}
+
+body.mh-web.mh-mobile .modal.anidetail.dl-c .carddesc .osdesc {
+  font-size: 14px;
+  line-height: 1.65;
+}
+
+body.mh-web.mh-mobile.mh-phone .modal.anidetail.dl-c:not(.pd-split) > .modalbox > .mfoot {
+  padding: 10px var(--m-pad-x) max(12px, var(--m-safe-b));
+  background: var(--m-chrome-bg);
+  backdrop-filter: var(--m-blur-surface);
+  -webkit-backdrop-filter: var(--m-blur-surface);
+  border-top: 1px solid var(--m-border);
+}
+
+body.mh-web.mh-mobile .modal.anidetail.dl-c > .modalbox > .mfoot button {
+  min-height: 44px;
+  height: 44px;
+  padding: 0 18px;
+  font-size: 14.5px;
+  border-radius: 999px;
+}
+
+body.mh-web.mh-mobile .eplist {
+  gap: 8px;
+}
+
+body.mh-web.mh-mobile .eprow {
+  min-height: 54px;
+  padding: 11px 14px;
+  gap: 12px;
+  border-radius: 14px;
+  border: 1px solid var(--m-border);
+  background: var(--m-card-bg);
+}
+
+body.mh-web.mh-mobile .eprow::before {
+  display: none;
+}
+
+body.mh-web.mh-mobile .stripcap {
+  display: none;
+}
+
+body.mh-web.mh-mobile .epplay {
+  width: 38px;
+  height: 38px;
+  min-width: 38px;
+  min-height: 38px;
+  border-radius: 999px;
+}
+
+/* Anime Finder Modal */
+body.mh-web.mh-mobile .modal.anifinder:not(.pd-split) > .modalbox > .mhead {
+  padding: calc(var(--m-safe-t) + 8px) var(--m-pad-x) 10px;
+  gap: 8px;
+}
+
+body.mh-web.mh-mobile.mh-phone .modal.anifinder:not(.pd-split) > .modalbox > .mhead {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+}
+
+body.mh-web.mh-mobile .anifinder .mhead [data-a="close"],
+body.mh-web.mh-mobile .anifinder .mhead [data-a="backhome"] {
+  width: 42px;
+  height: 42px;
+  min-width: 42px;
+  min-height: 42px;
+  border-radius: 999px;
+}
+
+body.mh-web.mh-mobile .anifinder .afmhead {
+  flex: 0 0 42px;
+  width: 42px;
+}
+
+body.mh-web.mh-mobile .anifinder .afmhead:not(:has(> button:not([hidden]))) {
+  display: none;
+}
+
+body.mh-web.mh-mobile.mh-phone .anifinder .afq {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+body.mh-web.mh-mobile.mh-phone .anifinder .afqbox {
+  flex: 1 1 100%;
+}
+
+body.mh-web.mh-mobile.mh-phone .anifinder .afheads {
+  padding-top: 0;
+}
+
+body.mh-web.mh-mobile .anifinder .afqin {
+  height: 46px;
+  min-height: 46px;
+  font-size: 16px;
+  border-radius: 999px;
+  padding: 0 56px 0 18px;
+}
+
+body.mh-web.mh-mobile .anifinder .afqgo {
+  min-height: 46px;
+  height: 46px;
+  padding: 0 18px;
+  font-size: 14.5px;
+  border-radius: 999px;
+}
+
+body.mh-web.mh-mobile .anifinder .afmodes {
+  padding: 3px;
+}
+
+body.mh-web.mh-mobile .anifinder .afmodes button {
+  min-height: 36px;
+  height: 36px;
+  line-height: 36px;
+  padding: 0 16px;
+  font-size: 14px;
+}
+
+body.mh-web.mh-mobile .modal.anifinder:not(.pd-split) .afsub,
+body.mh-web.mh-mobile .modal.anifinder:not(.pd-split) .aflist,
+body.mh-web.mh-mobile .modal.anifinder:not(.pd-split) .afsites-foot,
+body.mh-web.mh-mobile .modal.anifinder:not(.pd-split) .mbody > .anosrchost {
+  padding-left: var(--m-pad-x);
+  padding-right: var(--m-pad-x);
+}
+
+body.mh-web.mh-mobile.mh-phone .modal.anifinder:not(.pd-split) .mbody > .anosrchost:has(> .anosrcp.osslim) {
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+body.mh-web.mh-mobile.mh-phone .anosrcp.osslim {
+  flex: none;
+  height: auto;
+}
+
+body.mh-web.mh-mobile.mh-phone .anosrcp.osslim > .osbody {
+  flex-direction: column;
+  gap: 14px;
+}
+
+body.mh-web.mh-mobile.mh-phone .anosrcp.osslim .oshead {
+  flex: 0 0 auto;
+  width: 100%;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+body.mh-web.mh-mobile.mh-phone .anosrcp.osslim .oshead .oscov {
+  width: 108px;
+  flex: 0 0 108px;
+  border-radius: 12px;
+}
+
+body.mh-web.mh-mobile.mh-phone .anosrcp.osslim .osright {
+  width: 100%;
+  padding-left: 0;
+  border-left: 0;
+}
+
+body.mh-web.mh-mobile.mh-phone .anosrcp.osslim .osmain b.osname {
+  font-size: 19px;
+  white-space: normal;
+  line-height: 1.3;
+}
+
+body.mh-web.mh-mobile.mh-phone .anosrcp.osslim .oslist {
+  overflow: visible;
+  padding-right: 0;
+}
+
+body.mh-web.mh-mobile .srowstrip {
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+  gap: 10px;
+  padding-bottom: 2px;
+}
+
+body.mh-web.mh-mobile .srowstrip::-webkit-scrollbar {
+  display: none;
+}
+
+body.mh-web.mh-mobile .srowstrip.mh-paged {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  gap: 0;
+  scroll-snap-type: x mandatory;
+}
+
+body.mh-web.mh-mobile .mh-strip-page {
+  flex: 0 0 100%;
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-strip-page .stripcell {
+  flex: none;
+  width: 100%;
+  border-radius: 10px;
+}
+
+.mh-strip-pager {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--m-border);
+  background: var(--m-card-bg);
+  color: var(--ink-2);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+}
+
+.mh-strip-dots {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding-top: 8px;
+}
+
+.mh-strip-dot {
+  width: 6px;
+  height: 6px;
+  min-width: 6px;
+  min-height: 6px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: var(--m-border-strong);
+  box-shadow: none;
+  transition: width 180ms var(--m-ease), background-color 160ms ease;
+}
+
+.mh-strip-dot.on {
+  width: 18px;
+  background: var(--accent);
+}
+
+body.mh-web.mh-mobile.mh-phone .seasgrid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+body.mh-web.mh-mobile .afsug {
+  width: 100%;
+  border-radius: 16px;
+  background: var(--m-drawer-bg);
+  backdrop-filter: var(--m-blur-overlay);
+  -webkit-backdrop-filter: var(--m-blur-overlay);
+  border-color: var(--m-border-strong);
+  box-shadow: var(--m-shadow-drawer);
+}

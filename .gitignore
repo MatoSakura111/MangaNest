@@ -1,0 +1,54 @@
+# 构建产物
+/target
+/desktop/target
+/desktop/extras/enhance/rs/target/
+/extras/enhance/rs/target/
+/dist
+/dist-full
+/dist-p26
+/dist-enhance
+/dist-full-test
+/dist-clean-test
+/webapp/dist
+/webapp/.wrangler
+/webapp/.prebake-cache
+/bundle/
+/artifacts/
+/cache-tmpdata
+/.tmpdata
+/demo-data
+
+# 大二进制运行时：不进 git，由 tools/build-*.sh 生成或从安装目录复制
+/vendor/libmpv
+/vendor/mpv
+/desktop/vendor/libmpv
+/desktop/vendor/mpv
+/vendor/vs
+/desktop/vendor/vs
+
+# 本地测试夹具与临时文件
+*.zip
+*.log
+/diag_matrix.log
+/desktop/crates/server/testdata_dmhy.xml
+/crates/server/testdata_dmhy.xml
+.scan_rs.json
+
+# 开发期备份与临时文件
+*.bak
+*.bak-*
+*.bak.*
+Thumbs.db
+desktop.ini
+
+# Python / Node 缓存
+__pycache__/
+*.pyc
+node_modules/
+
+# 本地环境
+.env
+.env.*
+
+# 含 Cloudflare 项目与 KV / R2 绑定的本机配置，不进公开仓库
+/webapp/wrangler.toml

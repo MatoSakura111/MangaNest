@@ -1,0 +1,126 @@
+name: Release (Windows installer)
+
+# 手动触发：本地已验证通过、版本号已改好、CHANGELOG 已更新、标签已推。
+# 为什么不是 push tag 自动发：构建安装包需要两份不进 git 的大二进制
+# （vendor/libmpv 约 48MB），而且 NSIS 需要联网下载；自动流水线在缺料时
+# 只会给用户一个失败的红叉。这里显式触发、缺料时明确报错。
+#
+# 前置：
+#   1. 把 libmpv 依赖包（libmpv-2.dll + 依赖 DLL，约 36 个）压成 zip，放到
+#      任意可直链下载的地址；
+#   2. 触发时在 libmpv_url 里填这个地址（或先在仓库 Variables 配 VENDOR_LIBMPV_URL）。
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "要发布的标签（必须已存在，例如 v0.1.0）"
+        required: true
+      libmpv_url:
+        description: "libmpv 依赖 zip 的下载地址（留空则用仓库变量 VENDOR_LIBMPV_URL）"
+        required: false
+        default: ""
+      prerelease:
+        description: "标记为预发布"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  build-installer:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      MH_SKIP_DM_PREBAKE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Rust (GNU toolchain)
+        shell: pwsh
+        run: |
+          rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal
+          rustup default stable-x86_64-pc-windows-gnu
+
+      - name: Install MinGW-w64
+        id: msys2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: false
+          install: mingw-w64-x86_64-gcc
+
+      - name: Wire MinGW into PATH and Cargo
+        shell: pwsh
+        run: |
+          $mingw = Join-Path "${{ steps.msys2.outputs.msys2-location }}" "mingw64\bin"
+          if (-not (Test-Path (Join-Path $mingw "x86_64-w64-mingw32-gcc.exe"))) {
+            throw "MinGW not found: $mingw"
+          }
+          $mingw | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          "CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=$mingw\x86_64-w64-mingw32-gcc.exe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "CC_x86_64_pc_windows_gnu=$mingw\x86_64-w64-mingw32-gcc.exe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          # MSYS2 的 binutils 只提供 ar.exe / ranlib.exe（不带 target 前缀）。
+          "AR_x86_64_pc_windows_gnu=$mingw\ar.exe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Fetch libmpv vendor bundle
+        shell: pwsh
+        run: |
+          $url = "${{ inputs.libmpv_url }}"
+          if (-not $url) { $url = "${{ vars.VENDOR_LIBMPV_URL }}" }
+          if (-not $url) {
+            throw "缺少 libmpv 依赖包地址：在触发时填 libmpv_url，或在仓库 Settings → Variables 配置 VENDOR_LIBMPV_URL"
+          }
+          $zip = Join-Path $env:TEMP "libmpv.zip"
+          Invoke-WebRequest -Uri $url -OutFile $zip
+          $dst = "desktop\vendor\libmpv"
+          New-Item -ItemType Directory -Force -Path $dst | Out-Null
+          Expand-Archive -Path $zip -DestinationPath $dst -Force
+          # 有些压缩包会多套一层 libmpv/ 目录：压平到 desktop\vendor\libmpv
+          $inner = Join-Path $dst "libmpv"
+          if ((Test-Path (Join-Path $inner "libmpv-2.dll")) -and -not (Test-Path (Join-Path $dst "libmpv-2.dll"))) {
+            Move-Item (Join-Path $inner "*") $dst -Force
+            Remove-Item $inner -Recurse -Force
+          }
+          if (-not (Test-Path (Join-Path $dst "libmpv-2.dll"))) { throw "libmpv 包解出来没有 libmpv-2.dll" }
+
+      - name: Build NSIS installer
+        shell: pwsh
+        run: powershell -ExecutionPolicy Bypass -File tools\bundle_installer.ps1
+
+      - name: Installer smoke test
+        shell: pwsh
+        run: powershell -ExecutionPolicy Bypass -File tools\installer_smoke.ps1
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $setup = Get-ChildItem "desktop\target\x86_64-pc-windows-gnu\release\bundle\nsis" -Filter "*_x64-setup.exe" | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          if (-not $setup) { throw "找不到安装包产物" }
+          $tag = "${{ inputs.tag }}"
+          $ver = $tag -replace '^v', ''
+          $pre = if ("${{ inputs.prerelease }}" -eq "true") { "--prerelease" } else { "--latest" }
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            $notesFile = Join-Path $env:TEMP "release-notes-$ver.md"
+            $cl = Get-Content "CHANGELOG.md" -Raw -Encoding UTF8
+            $pattern = "(?ms)^## \[$([regex]::Escape($ver))\][^\r\n]*\r?\n(.*?)(?=^## \[|\z)"
+            $m = [regex]::Match($cl, $pattern)
+            if ($m.Success) {
+              [System.IO.File]::WriteAllText($notesFile, $m.Groups[1].Value.Trim(), (New-Object System.Text.UTF8Encoding $false))
+              gh release create $tag $setup.FullName --title "MangaNest $ver" --notes-file $notesFile $pre
+            } else {
+              gh release create $tag $setup.FullName --title "MangaNest $ver" --generate-notes $pre
+            }
+          } else {
+            gh release upload $tag $setup.FullName --clobber
+          }

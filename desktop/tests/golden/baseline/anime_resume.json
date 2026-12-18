@@ -1,0 +1,11 @@
+{
+ "content_type": "application/json; charset=utf-8",
+ "id": "anime_resume",
+ "json": {
+  "items": [],
+  "ok": true
+ },
+ "method": "GET",
+ "path": "/api/anime/resume",
+ "status": 200
+}

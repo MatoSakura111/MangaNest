@@ -1,0 +1,344 @@
+{
+ "content_type": "application/json; charset=utf-8",
+ "id": "online_sources",
+ "json": {
+  "dir": "X:/sample/app/.tmpdata\\online",
+  "ok": true,
+  "repos": [],
+  "sources": [
+   {
+    "at": 1794646821,
+    "builtin": true,
+    "cls": "MH18",
+    "key": "mh18",
+    "missing": false,
+    "name": "Sample Book 177",
+    "url": "",
+    "version": "1.0.0"
+   },
+   {
+    "at": 1794646821,
+    "builtin": true,
+    "cls": "CCC",
+    "key": "ccc",
+    "missing": false,
+    "name": "Sample Book 178",
+    "url": "",
+    "version": "1.0.1"
+   },
+   {
+    "at": 1794646821,
+    "builtin": true,
+    "cls": "Goda",
+    "key": "goda",
+    "missing": false,
+    "name": "Sample Book 179",
+    "url": "",
+    "version": "1.2.1"
+   },
+   {
+    "at": 1794646821,
+    "builtin": true,
+    "cls": "HComic",
+    "key": "hcomic",
+    "missing": false,
+    "name": "H-Comic",
+    "url": "",
+    "version": "1.0.0"
+   },
+   {
+    "at": 1794646821,
+    "builtin": true,
+    "cls": "Kavita",
+    "key": "kavita",
+    "missing": false,
+    "name": "Kavita",
+    "url": "",
+    "version": "1.0.0"
+   },
+   {
+    "at": 1794646821,
+    "builtin": true,
+    "cls": "Komga",
+    "key": "komga",
+    "missing": false,
+    "name": "Komga",
+    "url": "",
+    "version": "1.0.0"
+   },
+   {
+    "at": 1794646821,
+    "builtin": true,
+    "cls": "Komiic",
+    "key": "Komiic",
+    "missing": false,
+    "name": "Komiic",
+    "url": "",
+    "version": "1.0.3"
+   },
+   {
+    "at": 1794646821,
+    "builtin": true,
+    "cls": "Lanraragi",
+    "key": "lanraragi",
+    "missing": false,
+    "name": "Lanraragi",
+    "url": "",
+    "version": "1.2.0"
+   },
+   {
+    "at": 1794646821,
+    "builtin": true,
+    "cls": "MangaDex",
+    "key": "manga_dex",
+    "missing": false,
+    "name": "MangaDex",
+    "url": "",
+    "version": "1.2.0"
+   },
+   {
+    "at": 1794646821,
+    "builtin": true,
+    "cls": "Picacg",
+    "key": "picacg",
+    "missing": false,
+    "name": "Picacg",
+    "url": "",
+    "version": "1.0.7"
+   },
+   {
+    "at": 1794646821,
+    "builtin": true,
+    "cls": "Comick",
+    "key": "comick",
+    "missing": false,
+    "name": "comick",
+    "url": "",
+    "version": "1.2.0"
+   },
+   {
+    "at": 1794646821,
+    "builtin": true,
+    "cls": "Ehentai",
+    "key": "ehentai",
+    "missing": false,
+    "name": "ehentai",
+    "url": "",
+    "version": "1.2.0"
+   },
+   {
+    "at": 1794646821,
+    "builtin": true,
+    "cls": "",
+    "key": "hitomi",
+    "missing": false,
+    "name": "hitomi.la",
+    "url": "",
+    "version": "1.1.2"
+   },
+   {
+    "at": 1794646821,
+    "builtin": true,
+    "cls": "JComic",
+    "key": "jcomic",
+    "missing": false,
+    "name": "jcomic.net",
+    "url": "",
+    "version": "1.0.1"
+   },
+   {
+    "at": 1794646821,
+    "builtin": true,
+    "cls": "Nhentai",
+    "key": "nhentai",
+    "missing": false,
+    "name": "nhentai",
+    "url": "",
+    "version": "1.1.0"
+   },
+   {
+    "at": 1794646821,
+    "builtin": true,
+    "cls": "",
+    "key": "mycomic",
+    "missing": false,
+    "name": "x",
+    "url": "",
+    "version": "1.1.0"
+   },
+   {
+    "at": 1794646821,
+    "builtin": true,
+    "cls": "ComicWalker",
+    "key": "comic_walker",
+    "missing": false,
+    "name": "Sample Book 180",
+    "url": "",
+    "version": "1.0.1"
+   },
+   {
+    "at": 1794646821,
+    "builtin": true,
+    "cls": "YKMHSource",
+    "key": "ykmh",
+    "missing": false,
+    "name": "Sample Book 181",
+    "url": "",
+    "version": "1.0.0"
+   },
+   {
+    "at": 1794646821,
+    "builtin": true,
+    "cls": "Zaimanhua",
+    "key": "zaimanhua",
+    "missing": false,
+    "name": "Sample Book 182",
+    "url": "",
+    "version": "1.0.2"
+   },
+   {
+    "at": 1794646821,
+    "builtin": true,
+    "cls": "Baozi",
+    "key": "baozi",
+    "missing": false,
+    "name": "Sample Book 183",
+    "url": "",
+    "version": "1.1.6"
+   },
+   {
+    "at": 1794646821,
+    "builtin": true,
+    "cls": "Happy",
+    "key": "happy",
+    "missing": false,
+    "name": "Sample Book 184",
+    "url": "",
+    "version": "1.0.0"
+   },
+   {
+    "at": 1794646821,
+    "builtin": true,
+    "cls": "ShonenJumpPlus",
+    "key": "shonen_jump_plus",
+    "missing": false,
+    "name": "Sample Book 185",
+    "url": "",
+    "version": "1.1.1"
+   },
+   {
+    "at": 1794646821,
+    "builtin": true,
+    "cls": "CopyManga",
+    "key": "copy_manga",
+    "missing": false,
+    "name": "Sample Book 186",
+    "url": "",
+    "version": "1.4.3"
+   },
+   {
+    "at": 1794646821,
+    "builtin": true,
+    "cls": "CopyManga",
+    "key": "copy_manga_multi_accounts",
+    "missing": false,
+    "name": "Sample Book 187",
+    "url": "",
+    "version": "1.4.1"
+   },
+   {
+    "at": 1794646821,
+    "builtin": true,
+    "cls": "MXS",
+    "key": "mxs",
+    "missing": false,
+    "name": "Sample Book 188",
+    "url": "",
+    "version": "1.0.0"
+   },
+   {
+    "at": 1794646821,
+    "builtin": true,
+    "cls": "MH1234",
+    "key": "mh1234",
+    "missing": false,
+    "name": "Sample Book 189",
+    "url": "",
+    "version": "1.0.0"
+   },
+   {
+    "at": 1794646821,
+    "builtin": true,
+    "cls": "ManHuaRen",
+    "key": "manhuaren",
+    "missing": false,
+    "name": "Sample Book 190",
+    "url": "",
+    "version": "1.0.0"
+   },
+   {
+    "at": 1794646821,
+    "builtin": true,
+    "cls": "ManHuaGui",
+    "key": "ManHuaGui",
+    "missing": false,
+    "name": "Sample Book 191",
+    "url": "",
+    "version": "1.2.1"
+   },
+   {
+    "at": 1794646821,
+    "builtin": true,
+    "cls": "ManWaBa",
+    "key": "manwaba",
+    "missing": false,
+    "name": "Sample Book 192",
+    "url": "",
+    "version": "1.0.3"
+   },
+   {
+    "at": 1794646821,
+    "builtin": true,
+    "cls": "HotManga",
+    "key": "hot_manga",
+    "missing": false,
+    "name": "Sample Book 193",
+    "url": "",
+    "version": "1.0.0"
+   },
+   {
+    "at": 1794646821,
+    "builtin": true,
+    "cls": "",
+    "key": "ikmmh",
+    "missing": false,
+    "name": "Sample Book 194",
+    "url": "",
+    "version": "1.0.6"
+   },
+   {
+    "at": 1794646821,
+    "builtin": true,
+    "cls": "JM",
+    "key": "jm",
+    "missing": false,
+    "name": "Sample Book 195",
+    "url": "",
+    "version": "1.4.0"
+   },
+   {
+    "at": 1794646821,
+    "builtin": true,
+    "cls": "Wnacg",
+    "key": "wnacg",
+    "missing": false,
+    "name": "Sample Book 196",
+    "url": "",
+    "version": "1.0.6"
+   }
+  ]
+ },
+ "method": "GET",
+ "path": "/api/online/sources",
+ "status": 200
+}

@@ -1,0 +1,60 @@
+[workspace]
+members = ["crates/mpv", "crates/core", "crates/server", "src-tauri"]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.82"
+license = "MIT"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "fs", "io-util", "process", "signal"] }
+axum = { version = "0.8", features = ["json", "query"] }
+tower = "0.5"
+tower-http = { version = "0.6", features = ["fs", "compression-gzip"] }
+percent-encoding = "2"
+# P3 起要出网（Telegram / S3 / Bangumi）→ native-tls 走系统 schannel（纯 Rust FFI，不需要编 C）
+reqwest = { version = "0.12", default-features = false, features = ["stream", "charset", "native-tls", "multipart"] }
+# 纯 Rust BT 下载引擎，替换外部 qB。只开 TLS，不要它自带的 HTTP 客户端/WebUI。
+librqbit = { version = "9.1", default-features = false, features = ["default-tls"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+thiserror = "2"
+blake2 = "0.10"
+base64 = "0.22"
+# 归档：zip 走库（快），rar/7z 走 bsdtar（Windows 自带 tar.exe 就是 bsdtar）
+zip = { version = "2", default-features = false, features = ["deflate"] }
+tar = "0.4"
+flate2 = "1"
+encoding_rs = "0.8"
+regex = "1"
+# 缩略图：解码 jpeg/png/gif/webp，编码 jpeg（quality 82，与现版 THUMB_QUALITY 一致）
+sha1 = "0.10"
+hmac = "0.12"
+sha2 = "0.10"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp"] }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[profile.release.package.image]
+opt-level = 3
+
+[profile.release.package.flate2]
+opt-level = 3
+
+[profile.release.package.zune-jpeg]
+opt-level = 3
+
+[profile.release.package.png]
+opt-level = 3
+
+[profile.release.package.blake2]
+opt-level = 3

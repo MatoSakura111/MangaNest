@@ -1,0 +1,18 @@
+{
+ "content_type": "application/json; charset=utf-8",
+ "id": "queue",
+ "json": {
+  "current": "",
+  "done": 0,
+  "error": 0,
+  "items": [],
+  "message": "",
+  "paused": false,
+  "pending": 0,
+  "running": false,
+  "total": 0
+ },
+ "method": "GET",
+ "path": "/api/queue",
+ "status": 200
+}

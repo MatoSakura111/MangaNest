@@ -1,0 +1,498 @@
+use super::*;
+
+/// 扫描进度（字段名照前端 `scanBits` 读的那套给）。
+#[derive(Clone, Default)]
+pub(super) struct ScanState {
+    pub(super) running: bool,
+    pub(super) t0: f64,
+    pub(super) dirs: usize,
+    pub(super) found: usize,
+    pub(super) drive: String,
+    pub(super) drive_i: usize,
+    pub(super) drive_n: usize,
+    pub(super) error: String,
+}
+
+impl ScanState {
+    pub(super) fn to_json(&self) -> Value {
+        let elapsed = if self.running && self.t0 > 0.0 {
+            (now_secs() - self.t0).max(0.0)
+        } else {
+            0.0
+        };
+        json!({
+            "running": self.running,
+            "t0": self.t0,
+            "dirs": self.dirs,
+            "files": self.found,
+            "found": self.found,
+            "drive": self.drive,
+            "drive_i": self.drive_i,
+            "drive_n": self.drive_n,
+            "error": self.error,
+            "total_hint": 0,
+            "elapsed": (elapsed * 10.0).round() / 10.0,
+        })
+    }
+}
+
+pub struct AnimeService {
+    pub(super) index: Mutex<Option<AnimeIndex>>,
+    pub(super) scan: Mutex<ScanState>,
+}
+
+impl Default for AnimeService {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl AnimeService {
+    pub fn new() -> Self {
+        Self {
+            index: Mutex::new(None),
+            scan: Mutex::new(ScanState::default()),
+        }
+    }
+    pub(super) fn index_path(data_dir: &Path) -> PathBuf {
+        data_dir.join("anime_index.json")
+    }
+    /// 索引（首次读盘，之后走缓存）。
+    pub(super) fn index(&self, data_dir: &Path) -> AnimeIndex {
+        let mut g = self.index.lock().unwrap_or_else(|e| e.into_inner());
+        if g.is_none() {
+            *g = Some(anime::load_index(&Self::index_path(data_dir)));
+        }
+        g.clone().unwrap_or_default()
+    }
+    pub(super) fn put_index(&self, idx: AnimeIndex) {
+        *self.index.lock().unwrap_or_else(|e| e.into_inner()) = Some(idx);
+    }
+    /// 索引文件被外部（如删集/删番）改写后清空内存缓存，下次读取重新从盘加载。
+    pub fn invalidate_index(&self) {
+        *self.index.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+    pub fn status(&self) -> Value {
+        self.scan
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .to_json()
+    }
+    /// `GET /api/anime/list` 的主体。
+    pub fn list_payload(&self, cfg: &Map<String, Value>, data_dir: &Path) -> Value {
+        let idx = self.index(data_dir);
+        let blocked = blocked_all(cfg, data_dir);
+        let loose = loose_dirs(cfg, data_dir);
+        let mut series: Vec<Value> = anime::group(&idx.files, &blocked, &loose)
+            .iter()
+            .map(|s| {
+                let mut v = serde_json::to_value(s).unwrap_or(Value::Null);
+                if let Some(o) = v.as_object_mut() {
+                    // 站外详情页 / BGM 评分要联网查，P4a 先不接：给空值，
+                    // 前端不加判断也能照常画卡（拿不到评分就不显示那枚角标）
+                    o.insert("sites".into(), json!([]));
+                    o.insert("score".into(), json!(0));
+                }
+                v
+            })
+            .collect();
+
+        series.extend(online_cards(cfg, data_dir, &series));
+        series.sort_by(|a, b| {
+            let la = a.get("latest").and_then(Value::as_f64).unwrap_or(0.0);
+            let lb = b.get("latest").and_then(Value::as_f64).unwrap_or(0.0);
+            lb.partial_cmp(&la)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| {
+                    a.get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .cmp(b.get("name").and_then(Value::as_str).unwrap_or(""))
+                })
+        });
+
+        let st = self.scan.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let total = series.len();
+        let episodes: u64 = series
+            .iter()
+            .map(|s| s.get("count").and_then(Value::as_u64).unwrap_or(0))
+            .sum();
+        let bytes: u64 = series
+            .iter()
+            .map(|s| s.get("bytes").and_then(Value::as_u64).unwrap_or(0))
+            .sum();
+        let age = if idx.stale {
+            -1i64
+        } else if idx.ts > 0.0 {
+            (now_secs() as i64) - (idx.ts as i64)
+        } else {
+            -1
+        };
+        json!({
+            "ok": true,
+            "scanning": st.running,
+            "progress": st.to_json(),
+            "at": idx.at,
+            "age": age,
+            "drives": anime::fixed_drives(),
+            "total": total,
+            "pending": 0,
+            "episodes": episodes,
+            "bytes": bytes,
+            "indexed": idx.files.len(),
+            "series": series,
+            "seen": seen_map(data_dir),
+            "watch": watch_map(data_dir),
+            "onlineWatch": online_watch_map(data_dir),
+            "seriesDone": series_done_map(data_dir),
+            "blocked": cfg.get("animeBlocked").cloned().unwrap_or(json!([])),
+            // 空态要写清"该往哪儿放"：主目录 = 下载落点，附加目录 = 只读的那几个
+            "root": anime::anime_root(cfg, data_dir),
+            "sources": anime::anime_sources(cfg),
+            // 封面预热是 P4b 的事：给一个"闲着"的形状，前端据此决定重试节奏
+            "cover": {"busy": false, "done": 0, "miss": 0, "t0": 0, "last": 0},
+        })
+    }
+    /// `GET /api/anime/resume` —— 左栏「继续观看」：合并本地与在线观看记录，按最近观看倒序。
+    /// 始终以最远观看进度为准（不因回看前面集数而回退）；若最远一集已看完且存在下一集，自动推进到下一集（从头播）。
+    pub fn resume_items(&self, cfg: &Map<String, Value>, data_dir: &Path, limit: usize) -> Value {
+        let idx = self.index(data_dir);
+        let blocked = blocked_all(cfg, data_dir);
+        let loose = loose_dirs(cfg, data_dir);
+        let series = anime::group(&idx.files, &blocked, &loose);
+        let doc = read_anime_doc(data_dir);
+        let seen_obj = doc.get("seen").and_then(Value::as_object);
+        let watch_obj = doc.get("watch").and_then(Value::as_object);
+        let mut by_key: HashMap<String, Value> = HashMap::new();
+        for s in &series {
+            let mut furthest_idx: Option<usize> = None;
+            let mut latest_at: Option<String> = None;
+            for (i, ep) in s.eps.iter().enumerate() {
+                let w_at = watch_obj
+                    .and_then(|m| get_path_entry(m, &ep.path))
+                    .and_then(|v| v.get("at"))
+                    .and_then(Value::as_str);
+                let s_at = seen_obj
+                    .and_then(|m| get_path_entry(m, &ep.path))
+                    .and_then(Value::as_str);
+                let at = match (w_at, s_at) {
+                    (Some(a), Some(b)) => Some(if a >= b { a } else { b }),
+                    (Some(a), None) => Some(a),
+                    (None, Some(b)) => Some(b),
+                    (None, None) => None,
+                };
+                if let Some(at) = at {
+                    let prev_numbered = furthest_idx.map(|pi| s.eps[pi].e > 0).unwrap_or(false);
+                    if furthest_idx.is_none() || ep.e > 0 || !prev_numbered {
+                        furthest_idx = Some(i);
+                    }
+                    if latest_at.as_ref().map(|b| at > b.as_str()).unwrap_or(true) {
+                        latest_at = Some(at.to_string());
+                    }
+                }
+            }
+            let (Some(idx_ep), Some(at)) = (furthest_idx, latest_at) else {
+                continue;
+            };
+            let ep = &s.eps[idx_ep];
+            let w = watch_obj.and_then(|m| get_path_entry(m, &ep.path));
+            let pos = w.and_then(|v| v.get("pos")).and_then(Value::as_f64).unwrap_or(0.0);
+            let dur = w.and_then(|v| v.get("duration")).and_then(Value::as_f64).unwrap_or(0.0);
+            let done = w.and_then(|v| v.get("done")).and_then(Value::as_bool).unwrap_or(false)
+                || is_ep_done(pos, dur, false);
+            let next_ep = if done {
+                s.eps.get(idx_ep + 1).filter(|n| ep.e == 0 || n.e > 0)
+            } else {
+                None
+            };
+            let item = if let Some(next) = next_ep {
+                json!({
+                    "online": false, "dir": s.dir, "name": s.name, "path": next.path,
+                    "ep": next.e, "s": next.s, "label": ep_label(next),
+                    "count": s.count, "at": at, "pos": 0.0, "duration": 0.0,
+                    "done": false, "nextUp": true, "fromLabel": ep_label(ep),
+                })
+            } else {
+                json!({
+                    "online": false, "dir": s.dir, "name": s.name, "path": ep.path,
+                    "ep": ep.e, "s": ep.s, "label": ep_label(ep),
+                    "count": s.count, "at": at, "pos": pos, "duration": dur,
+                    "done": done, "nextUp": false,
+                })
+            };
+            let nk = anime::name_key(&s.name);
+            let k = if nk.is_empty() { s.dir.clone() } else { nk };
+            merge_resume_item(&mut by_key, k, item);
+        }
+
+        append_online_resume(data_dir, &doc, &mut by_key);
+        let hidden_obj = doc.get("resumeHidden").and_then(Value::as_object);
+        let pinned_obj = doc.get("resumePinned").and_then(Value::as_object);
+        let mut items: Vec<Value> = by_key
+            .into_iter()
+            .filter_map(|(k, mut item)| {
+                let at = item.get("at").and_then(Value::as_str).unwrap_or("");
+                if let Some(hat) = hidden_obj.and_then(|m| m.get(&k)).and_then(Value::as_str) {
+                    if !hat.is_empty() && hat >= at {
+                        return None;
+                    }
+                }
+                let pin_at = pinned_obj
+                    .and_then(|m| m.get(&k))
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                if let Some(o) = item.as_object_mut() {
+                    o.insert("pinned".into(), json!(!pin_at.is_empty()));
+                    o.insert("pinAt".into(), json!(pin_at));
+                }
+                Some(item)
+            })
+            .collect();
+        items.sort_by(|a, b| {
+            let pa = a["pinned"].as_bool().unwrap_or(false);
+            let pb = b["pinned"].as_bool().unwrap_or(false);
+            pb.cmp(&pa).then_with(|| {
+                b["at"]
+                    .as_str()
+                    .unwrap_or("")
+                    .cmp(a["at"].as_str().unwrap_or(""))
+            })
+        });
+        items.truncate(limit.max(1));
+        json!({"ok": true, "items": items})
+    }
+    /// `POST /api/anime/progress/manage` —— 手动管理「继续观看」进度（自定义已看到第几集 / 全看 / 置顶 / 移出 / 重置）。
+    pub fn manage_watch_progress(
+        &self,
+        cfg: &Map<String, Value>,
+        data_dir: &Path,
+        body: &Map<String, Value>,
+    ) -> Value {
+        let action = body.get("action").and_then(Value::as_str).unwrap_or("").trim();
+        if action == "set_finished_many" {
+            let mut doc = read_anime_doc(data_dir);
+            if !doc.is_object() {
+                doc = json!({});
+            }
+            let at = iso_now();
+            let res = apply_finished_many_action(&mut doc, body, &at);
+            write_anime_doc(data_dir, &doc);
+            return res;
+        }
+        let name = body.get("name").and_then(Value::as_str).unwrap_or("").trim();
+        let dir = body.get("dir").and_then(Value::as_str).unwrap_or("").trim();
+        let nk = anime::name_key(name);
+        let skey = if !nk.is_empty() { nk } else { anime::norm_key(dir) };
+        if skey.is_empty() {
+            return json!({"ok": false, "error": "缺少番剧标识"});
+        }
+        let idx = self.index(data_dir);
+        let blocked = blocked_all(cfg, data_dir);
+        let loose = loose_dirs(cfg, data_dir);
+        let local_ser = anime::group(&idx.files, &blocked, &loose).into_iter().find(|s| {
+            (!dir.is_empty() && anime::norm_key(&s.dir) == anime::norm_key(dir))
+                || (!name.is_empty() && anime::name_key(&s.name) == anime::name_key(name))
+        });
+
+        let mut doc = read_anime_doc(data_dir);
+        if !doc.is_object() {
+            doc = json!({});
+        }
+        let at = iso_now();
+        let res = match action {
+            "pin" => apply_pin_action(&mut doc, &skey, &at),
+            "hide" => apply_hide_action(&mut doc, &skey, &at),
+            "unhide" => apply_unhide_action(&mut doc, &skey),
+            "reset" => apply_reset_action(&mut doc, &skey, local_ser.as_ref()),
+            "set_finished" => apply_finished_action(&mut doc, &skey, body, &at),
+            "set_ep" | "mark_all" => apply_set_ep_action(
+                &mut doc,
+                &skey,
+                action == "mark_all",
+                body,
+                local_ser.as_ref(),
+                &at,
+            ),
+            _ => return json!({"ok": false, "error": "不支持的操作类型"}),
+        };
+        write_anime_doc(data_dir, &doc);
+        res
+    }
+}
+
+impl AnimeService {
+    /// `POST /api/anime/scan`：起后台扫描；已经在扫就直接回当前进度。
+    pub fn start_scan(
+        self: &Arc<Self>,
+        cfg: Map<String, Value>,
+        data_dir: PathBuf,
+        roots: Option<Vec<String>>,
+        why: &str,
+    ) -> Value {
+        {
+            let st = self.scan.lock().unwrap_or_else(|e| e.into_inner());
+            if st.running {
+                return st.to_json();
+            }
+        }
+        // 范围只由配置决定：主目录 + 附加目录，**不再回落到全盘扫**。
+        // 显式给了 roots = 定向扫描（刚下完一部）：只替换这几棵目录的条目。
+        let targeted = roots.as_ref().map(|r| !r.is_empty()).unwrap_or(false);
+        let mut roots: Vec<String> = roots
+            .filter(|r| !r.is_empty())
+            .unwrap_or_else(|| anime::anime_scan_roots(&cfg, &data_dir));
+        roots.retain(|r| Path::new(r).is_dir());
+        if roots.is_empty() {
+            let mut st = self.scan.lock().unwrap_or_else(|e| e.into_inner());
+            st.error = "没有可扫描的目录：设置页「动画主目录」不存在，也没加附加目录".into();
+            return st.to_json();
+        }
+        {
+            let mut st = self.scan.lock().unwrap_or_else(|e| e.into_inner());
+            st.running = true;
+            st.t0 = now_secs();
+            st.dirs = 0;
+            st.found = 0;
+            st.drive.clear();
+            st.drive_i = 0;
+            st.drive_n = roots.len();
+            st.error.clear();
+        }
+        tracing::info!(why, drives = roots.len(), "动画库开始扫描");
+
+        let me = Arc::clone(self);
+        std::thread::spawn(move || {
+            let blocked = blocked_all(&cfg, &data_dir);
+            let loose = loose_dirs(&cfg, &data_dir);
+            let found = Arc::new(AtomicUsize::new(0));
+            let dirs = Arc::new(AtomicUsize::new(0));
+            let mut all: Vec<AnimeFile> = Vec::new();
+            let mut err = String::new();
+
+            // 一块盘一个线程（最多 4）：多盘机器上是分钟级 → 十秒级的差别。
+            // 分波跑，一波结束就落一次索引 —— 中途关软件不至于全丢。
+            for (wave_no, wave) in roots.chunks(4).enumerate() {
+                {
+                    let mut st = me.scan.lock().unwrap_or_else(|e| e.into_inner());
+                    st.drive = wave.join(" / ");
+                }
+                let got: Vec<Vec<AnimeFile>> = std::thread::scope(|sc| {
+                    let mut handles = Vec::new();
+                    for r in wave {
+                        let blocked = blocked.clone();
+                        let loose = loose.clone();
+                        let found = Arc::clone(&found);
+                        let dirs = Arc::clone(&dirs);
+                        handles.push(sc.spawn(move || {
+                            let mut out = Vec::new();
+                            anime::walk_dir(
+                                Path::new(r),
+                                &blocked,
+                                &loose,
+                                &|| false,
+                                &mut |f| {
+                                    found.fetch_add(1, Ordering::Relaxed);
+                                    out.push(f);
+                                },
+                                &mut || {
+                                    dirs.fetch_add(1, Ordering::Relaxed);
+                                },
+                            );
+                            out
+                        }));
+                    }
+                    handles
+                        .into_iter()
+                        .filter_map(|h| h.join().ok())
+                        .collect()
+                });
+                for one in got {
+                    all.extend(one);
+                }
+                let done = wave_no * 4 + wave.len();
+                {
+                    let mut st = me.scan.lock().unwrap_or_else(|e| e.into_inner());
+                    st.drive_i = done;
+                    st.found = found.load(Ordering::Relaxed);
+                    st.dirs = dirs.load(Ordering::Relaxed);
+                }
+                match save_scan_index(&Self::index_path(&data_dir), &roots, &all, targeted) {
+                    Ok(doc) => me.put_index(AnimeIndex { stale: false, ..doc }),
+                    Err(e) => {
+                        err = format!("索引落盘失败：{e}");
+                        tracing::warn!(error = %e, "动画索引落盘失败");
+                    }
+                }
+            }
+
+            {
+                let mut st = me.scan.lock().unwrap_or_else(|e| e.into_inner());
+                st.running = false;
+                st.found = found.load(Ordering::Relaxed);
+                st.dirs = dirs.load(Ordering::Relaxed);
+                st.error = err;
+            }
+            tracing::info!(
+                files = found.load(Ordering::Relaxed),
+                dirs = dirs.load(Ordering::Relaxed),
+                "动画库扫描结束"
+            );
+        });
+        self.status()
+    }
+}
+
+/// 扫描结果落盘。定向扫描（刚下完一部）只替换**这次范围**里的条目，
+/// 其余原样保留 —— 索引是整份重写的，不合并就把别的番冲没了。
+pub(super) fn save_scan_index(
+    path: &Path,
+    roots: &[String],
+    all: &[AnimeFile],
+    targeted: bool,
+) -> std::io::Result<AnimeIndex> {
+    if !targeted {
+        return anime::save_index(path, all);
+    }
+    let mut out = all.to_vec();
+    for f in anime::load_index(path).files {
+        if !anime::under(&f.path, roots) {
+            out.push(f);
+        }
+    }
+    anime::save_index(path, &out)
+}
+
+/// 要排除的目录 = 用户手动屏蔽的 + **程序自己的 data 目录**。
+///
+/// data 下是我们自己的缓存（在线播放/BT 落点），索引里可能还存着老路径，
+/// 所以列表组装时也要过一遍，不能只靠下次重扫。
+pub fn blocked_all(cfg: &Map<String, Value>, data_dir: &Path) -> Vec<String> {
+    let mut out = blocked_dirs(cfg);
+    out.push(data_dir.to_string_lossy().to_string());
+    out
+}
+
+pub fn blocked_dirs(cfg: &Map<String, Value>) -> Vec<String> {
+    cfg.get("animeBlocked")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// 「根目录」集合：主目录 + 附加目录 + 各固定盘根。
+///
+/// 直接落在这里的散装视频是在线播放的缓存，不构成一部番。
+pub fn loose_dirs(cfg: &Map<String, Value>, data_dir: &Path) -> Vec<String> {
+    let mut out = anime::anime_scan_roots(cfg, data_dir);
+    out.extend(anime::fixed_drives());
+    out
+}
+

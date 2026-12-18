@@ -1,0 +1,400 @@
+/**
+ * MangaNest Web Shim — Persistent IndexedDB storage & shared pure utilities.
+ * Stores all lightweight state, FileSystemDirectoryHandles, cached thumbnails, and blobs.
+ */
+(function (root) {
+  'use strict';
+
+  var MHWEB = (root.MHWEB = root.MHWEB || {});
+
+  var DB_NAME = 'manganest_web_v2';
+  var DB_VERSION = 1;
+  var STORES = ['kv', 'handles', 'thumbs', 'blobs'];
+
+  var dbPromise = null;
+  var memKv = Object.create(null);
+
+  function openDb() {
+    if (dbPromise) return dbPromise;
+    if (typeof indexedDB === 'undefined') {
+      return Promise.resolve(null);
+    }
+    dbPromise = new Promise(function (resolve, reject) {
+      var req = indexedDB.open(DB_NAME, DB_VERSION);
+      req.onupgradeneeded = function () {
+        var db = req.result;
+        for (var i = 0; i < STORES.length; i += 1) {
+          if (!db.objectStoreNames.contains(STORES[i])) {
+            db.createObjectStore(STORES[i]);
+          }
+        }
+      };
+      req.onsuccess = function () {
+        var db = req.result;
+        if (db) {
+          db.onversionchange = function () {
+            try { db.close(); } catch (e) { }
+            dbPromise = null;
+          };
+        }
+        resolve(db);
+      };
+      req.onerror = function () { dbPromise = null; resolve(null); };
+      req.onblocked = function () { dbPromise = null; resolve(null); };
+    });
+    return dbPromise;
+  }
+
+  function idbGet(store, key) {
+    return openDb().then(function (db) {
+      if (!db) return store === 'kv' ? memKv[key] : undefined;
+      return new Promise(function (resolve, reject) {
+        var tx = db.transaction(store, 'readonly');
+        var req = tx.objectStore(store).get(key);
+        req.onsuccess = function () { resolve(req.result); };
+        req.onerror = function () { reject(req.error); };
+      });
+    });
+  }
+
+  function idbSet(store, key, value) {
+    return openDb().then(function (db) {
+      if (!db) {
+        if (store === 'kv') memKv[key] = value;
+        return;
+      }
+      return new Promise(function (resolve, reject) {
+        var tx = db.transaction(store, 'readwrite');
+        tx.objectStore(store).put(value, key);
+        tx.oncomplete = function () {
+          if (store === 'kv') memKv[key] = value;
+          resolve();
+        };
+        tx.onerror = function () { reject(tx.error || new Error('IndexedDB write failed')); };
+        tx.onabort = function () { reject(tx.error || new Error('IndexedDB write aborted')); };
+      });
+    });
+  }
+
+  function idbDel(store, key) {
+    return openDb().then(function (db) {
+      if (!db) {
+        if (store === 'kv') delete memKv[key];
+        return;
+      }
+      return new Promise(function (resolve, reject) {
+        var tx = db.transaction(store, 'readwrite');
+        tx.objectStore(store).delete(key);
+        tx.oncomplete = function () {
+          if (store === 'kv') delete memKv[key];
+          resolve();
+        };
+        tx.onerror = function () { reject(tx.error || new Error('IndexedDB delete failed')); };
+        tx.onabort = function () { reject(tx.error || new Error('IndexedDB delete aborted')); };
+      });
+    });
+  }
+
+  function idbEntries(store) {
+    return openDb().then(function (db) {
+      if (!db) {
+        if (store !== 'kv') return [];
+        return Object.keys(memKv).map(function (k) { return [k, memKv[k]]; });
+      }
+      return new Promise(function (resolve, reject) {
+        var out = [];
+        var tx = db.transaction(store, 'readonly');
+        var req = tx.objectStore(store).openCursor();
+        req.onsuccess = function () {
+          var cur = req.result;
+          if (!cur) { resolve(out); return; }
+          out.push([cur.key, cur.value]);
+          cur.continue();
+        };
+        req.onerror = function () { reject(req.error); };
+      });
+    });
+  }
+
+  function idbCursorStats(store) {
+    return openDb().then(function (db) {
+      if (!db) {
+        if (store !== 'kv') return { count: 0, bytes: 0 };
+        var keys = Object.keys(memKv);
+        return { count: keys.length, bytes: 0 };
+      }
+      return new Promise(function (resolve, reject) {
+        var count = 0;
+        var bytes = 0;
+        var tx = db.transaction(store, 'readonly');
+        var req = tx.objectStore(store).openCursor();
+        req.onsuccess = function () {
+          var cur = req.result;
+          if (!cur) { resolve({ count: count, bytes: bytes }); return; }
+          count += 1;
+          var v = cur.value;
+          if (v && v.blob && typeof v.blob.size === 'number') bytes += v.blob.size;
+          else if (v && typeof v.size === 'number') bytes += v.size;
+          cur.continue();
+        };
+        req.onerror = function () { reject(req.error); };
+      });
+    });
+  }
+
+  function idbEvictLRU(store, maxCount, maxBytes) {
+    maxCount = Number(maxCount) || 1500;
+    maxBytes = Number(maxBytes) || (150 * 1024 * 1024);
+    return openDb().then(function (db) {
+      if (!db) return { evicted: 0 };
+      return new Promise(function (resolve, reject) {
+        var meta = [];
+        var totalBytes = 0;
+        var tx = db.transaction(store, 'readonly');
+        var req = tx.objectStore(store).openCursor();
+        req.onsuccess = function () {
+          var cur = req.result;
+          if (!cur) {
+            if (meta.length <= maxCount && totalBytes <= maxBytes) {
+              resolve({ evicted: 0 });
+              return;
+            }
+            meta.sort(function (a, b) { return a.at - b.at; });
+            var toDelete = [];
+            var remCount = meta.length;
+            var remBytes = totalBytes;
+            for (var i = 0; i < meta.length; i += 1) {
+              if (remCount <= maxCount && remBytes <= maxBytes) break;
+              toDelete.push(meta[i].key);
+              remCount -= 1;
+              remBytes -= meta[i].size;
+            }
+            if (!toDelete.length) { resolve({ evicted: 0 }); return; }
+            var wtx = db.transaction(store, 'readwrite');
+            var os = wtx.objectStore(store);
+            for (var j = 0; j < toDelete.length; j += 1) os.delete(toDelete[j]);
+            wtx.oncomplete = function () { resolve({ evicted: toDelete.length }); };
+            wtx.onerror = function () { reject(wtx.error || new Error('IndexedDB LRU evict failed')); };
+            return;
+          }
+          var v = cur.value;
+          var sz = (v && v.blob && typeof v.blob.size === 'number') ? v.blob.size : ((v && typeof v.size === 'number') ? v.size : 0);
+          var at = (v && typeof v.at === 'number') ? v.at : ((v && typeof v.mtime === 'number') ? v.mtime : 0);
+          totalBytes += sz;
+          meta.push({ key: cur.key, at: at, size: sz });
+          cur.continue();
+        };
+        req.onerror = function () { reject(req.error); };
+      });
+    });
+  }
+
+  function idbClear(store) {
+    return openDb().then(function (db) {
+      if (!db) {
+        if (store === 'kv') memKv = Object.create(null);
+        return;
+      }
+      return new Promise(function (resolve, reject) {
+        var tx = db.transaction(store, 'readwrite');
+        tx.objectStore(store).clear();
+        tx.oncomplete = function () {
+          if (store === 'kv') memKv = Object.create(null);
+          resolve();
+        };
+        tx.onerror = function () { reject(tx.error || new Error('IndexedDB clear failed')); };
+        tx.onabort = function () { reject(tx.error || new Error('IndexedDB clear aborted')); };
+      });
+    });
+  }
+
+  var collator = (typeof Intl !== 'undefined' && Intl.Collator)
+    ? new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
+    : null;
+
+  function naturalCompare(a, b) {
+    var sa = String(a || '');
+    var sb = String(b || '');
+    if (collator) return collator.compare(sa, sb);
+    return sa < sb ? -1 : (sa > sb ? 1 : 0);
+  }
+
+  function normPath(p) {
+    return String(p || '')
+      .replace(/\\/g, '/')
+      .replace(/\/+/g, '/')
+      .replace(/\/$/, '')
+      .toLowerCase();
+  }
+
+  /**
+   * Deterministic 48-bit safe-integer book ID (mirrors Rust blake2b-48 ID semantics).
+   * Always returns a positive safe integer (> 0, < 2^48).
+   */
+  function hashBookId(pathStr) {
+    var s = normPath(pathStr);
+    var h1 = 0x811c9dc5;
+    var h2 = 0x9e3779b1;
+    for (var i = 0; i < s.length; i += 1) {
+      var ch = s.charCodeAt(i);
+      h1 ^= ch;
+      h1 = Math.imul(h1, 0x01000193) >>> 0;
+      h2 ^= (ch + i);
+      h2 = Math.imul(h2, 0x85ebca6b) >>> 0;
+    }
+    var hi = (h2 & 0xffff) * 4294967296;
+    var val = hi + h1;
+    return val === 0 ? 1 : val;
+  }
+
+  /**
+   * Fast header-only image dimension parser (JPEG, PNG, GIF, WebP).
+   * Reads at most the first 64 KB so reader layout knows wide pages before full decode.
+   */
+  function parseImageSize(bytes) {
+    if (!bytes || bytes.byteLength < 10) return null;
+    var b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    var dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+
+    // PNG: 89 50 4E 47 0D 0A 1A 0A
+    if (b.byteLength >= 24 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) {
+      return { w: dv.getUint32(16, false), h: dv.getUint32(20, false) };
+    }
+    // GIF: GIF87a / GIF89a
+    if (b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46) {
+      return { w: dv.getUint16(6, true), h: dv.getUint16(8, true) };
+    }
+    // WebP: RIFF....WEBP
+    if (b.byteLength >= 30 && b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46
+      && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50) {
+      var chunk = String.fromCharCode(b[12], b[13], b[14], b[15]);
+      if (chunk === 'VP8X' && b.byteLength >= 30) {
+        var w = 1 + (b[24] | (b[25] << 8) | (b[26] << 16));
+        var h = 1 + (b[27] | (b[28] << 8) | (b[29] << 16));
+        return { w: w, h: h };
+      }
+      if (chunk === 'VP8 ' && b.byteLength >= 30) {
+        return { w: dv.getUint16(26, true) & 0x3fff, h: dv.getUint16(28, true) & 0x3fff };
+      }
+      if (chunk === 'VP8L' && b.byteLength >= 25) {
+        var bits = dv.getUint32(21, true);
+        return { w: (bits & 0x3fff) + 1, h: ((bits >>> 14) & 0x3fff) + 1 };
+      }
+    }
+    // JPEG: FF D8
+    if (b[0] === 0xff && b[1] === 0xd8) {
+      var off = 2;
+      while (off + 9 < b.byteLength) {
+        if (b[off] !== 0xff) { off += 1; continue; }
+        while (off < b.byteLength && b[off] === 0xff) off += 1;
+        if (off >= b.byteLength) break;
+        var marker = b[off];
+        off += 1;
+        if (marker === 0xd8 || marker === 0x01) continue;
+        if (marker === 0xd9 || marker === 0xda) break;
+        if (off + 2 > b.byteLength) break;
+        var segLen = dv.getUint16(off, false);
+        if (segLen < 2) break;
+        var isSof = (marker >= 0xc0 && marker <= 0xc3)
+          || (marker >= 0xc5 && marker <= 0xc7)
+          || (marker >= 0xc9 && marker <= 0xcb)
+          || (marker >= 0xcd && marker <= 0xcf);
+        if (isSof && off + 7 <= b.byteLength) {
+          return { h: dv.getUint16(off + 3, false), w: dv.getUint16(off + 5, false) };
+        }
+        off += segLen;
+      }
+    }
+    return null;
+  }
+
+  function guessMime(name) {
+    var lower = String(name || '').toLowerCase();
+    if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+    if (lower.endsWith('.png')) return 'image/png';
+    if (lower.endsWith('.webp')) return 'image/webp';
+    if (lower.endsWith('.gif')) return 'image/gif';
+    if (lower.endsWith('.avif')) return 'image/avif';
+    if (lower.endsWith('.bmp')) return 'image/bmp';
+    if (lower.endsWith('.svg')) return 'image/svg+xml';
+    if (lower.endsWith('.mp4') || lower.endsWith('.m4v')) return 'video/mp4';
+    if (lower.endsWith('.webm')) return 'video/webm';
+    if (lower.endsWith('.mkv')) return 'video/x-matroska';
+    if (lower.endsWith('.mov')) return 'video/quicktime';
+    if (lower.endsWith('.m3u8')) return 'application/vnd.apple.mpegurl';
+    if (lower.endsWith('.ass') || lower.endsWith('.ssa') || lower.endsWith('.srt') || lower.endsWith('.vtt')) {
+      return 'text/plain;charset=utf-8';
+    }
+    return 'application/octet-stream';
+  }
+
+  function idbNuke() {
+    memKv = Object.create(null);
+    return Promise.all(STORES.map(function (st) {
+      return idbClear(st).catch(function () { });
+    })).then(function () {
+      var cur = dbPromise;
+      dbPromise = null;
+      if (!cur) return;
+      return cur.then(function (db) {
+        try { if (db && typeof db.close === 'function') db.close(); } catch (e) { }
+      }).catch(function () { });
+    }).then(function () {
+      if (typeof indexedDB === 'undefined' || !indexedDB.deleteDatabase) return;
+      var names = [DB_NAME, 'manganest_web_v1'];
+      return Promise.all(names.map(function (name) {
+        return new Promise(function (resolve) {
+          try {
+            var req = indexedDB.deleteDatabase(name);
+            req.onsuccess = resolve;
+            req.onerror = resolve;
+            req.onblocked = resolve;
+            setTimeout(resolve, 1500);
+          } catch (e) { resolve(); }
+        });
+      }));
+    });
+  }
+
+  function decodeSubtitleBytes(buf) {
+    if (!buf) return '';
+    var u8 = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+    if (u8.length >= 3 && u8[0] === 0xEF && u8[1] === 0xBB && u8[2] === 0xBF) {
+      return new TextDecoder('utf-8').decode(u8.subarray(3));
+    }
+    if (u8.length >= 2 && u8[0] === 0xFF && u8[1] === 0xFE) {
+      return new TextDecoder('utf-16le').decode(u8);
+    }
+    if (u8.length >= 2 && u8[0] === 0xFE && u8[1] === 0xFF) {
+      return new TextDecoder('utf-16be').decode(u8);
+    }
+    try {
+      return new TextDecoder('utf-8', { fatal: true }).decode(u8);
+    } catch (e) {
+      try {
+        return new TextDecoder('gb18030').decode(u8);
+      } catch (e2) {
+        return new TextDecoder('utf-8').decode(u8);
+      }
+    }
+  }
+
+  MHWEB.idb = {
+    get: idbGet,
+    set: idbSet,
+    del: idbDel,
+    entries: idbEntries,
+    cursorStats: idbCursorStats,
+    evictLRU: idbEvictLRU,
+    clear: idbClear,
+    nuke: idbNuke,
+  };
+  MHWEB.util = {
+    naturalCompare: naturalCompare,
+    normPath: normPath,
+    hashBookId: hashBookId,
+    parseImageSize: parseImageSize,
+    guessMime: guessMime,
+    decodeSubtitleBytes: decodeSubtitleBytes,
+  };
+})(typeof globalThis !== 'undefined' ? globalThis : window);

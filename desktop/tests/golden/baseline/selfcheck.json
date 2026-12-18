@@ -1,0 +1,16 @@
+{
+ "content_type": "application/json; charset=utf-8",
+ "id": "selfcheck",
+ "json": {
+  "checks": [],
+  "ms": 0,
+  "ok": false,
+  "provider": "",
+  "running": false,
+  "store": "",
+  "storeLabel": ""
+ },
+ "method": "GET",
+ "path": "/api/selfcheck",
+ "status": 200
+}

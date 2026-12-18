@@ -1,0 +1,11 @@
+{
+ "content_type": "application/json; charset=utf-8",
+ "id": "anime_bt_sources",
+ "json": {
+  "ok": true,
+  "source": {}
+ },
+ "method": "GET",
+ "path": "/api/anime/bt/sources",
+ "status": 200
+}

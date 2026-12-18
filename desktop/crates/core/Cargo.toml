@@ -1,0 +1,40 @@
+[package]
+name = "mh-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "MangaNest 核心：路径归一化、书 id、配置与账本（不依赖窗口壳）"
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+blake2 = { workspace = true }
+base64 = { workspace = true }
+encoding_rs = { workspace = true }
+regex = { workspace = true }
+sha1 = { workspace = true }
+hmac = { workspace = true }
+sha2 = { workspace = true }
+image = { workspace = true }
+flate2 = { workspace = true }
+tar = { workspace = true }
+zip = { workspace = true }
+tracing = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+# DPAPI（K4）：CryptProtectData / CryptUnprotectData
+windows = { version = "0.58", features = [
+  "Win32_Foundation",
+  "Win32_Security_Cryptography",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Registry",
+  "Win32_System_SystemInformation",
+  "Win32_System_ProcessStatus",
+  "Win32_System_Threading",
+  "Win32_UI_Shell",
+  # 插帧后端推荐：DXGI 枚举物理适配器（VendorId / 显存），不碰窗口
+  "Win32_Graphics_Dxgi",
+  "Win32_Graphics_Dxgi_Common",
+] }

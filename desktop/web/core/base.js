@@ -1,0 +1,484 @@
+'use strict';
+
+/* ============================================================================
+ 动效—— 一套统一的"进出场"，别再各写一套
+   ----------------------------------------------------------------------------
+   「很多地方也没有动画，我搞动画的基本思维大概是越小的地方动画的
+   曲线越快越不显眼（但是要有），越大的地方越是明显（比如切换上传页等五个界面，
+   目前效果很好不用改）你自己看看哪些交互点没有做到，注意，很多 esc 的位置你肯定
+   会漏掉动画效果。」
+
+   口径（CSS 那边是同一套 keyframes）：
+     · 微（按钮/标签/图标）    90~120ms ease-out，只改背景/边框/颜色，位移 ≤1px
+     · 小（右键菜单/拖拽提示） 120ms，scale(.97) + 淡入；退场 90ms
+     · 中（弹窗/确认框）       180ms 进、130ms 出，translateY(7px) + scale(.985)
+     · 大（五个页面切换）      已有，别动
+   ⚠ 所有"关掉一层"的地方统一走这里：Esc / 取消 / 点外面 / 选完都算。
+     直接 removeChild 或 hidden=true 就是硬切 —— 明确要求会漏的就是那些 Esc。
+   ============================================================================ */
+var MHMOTION = (function () {
+  var reduce = false;
+  try { reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches; }
+  catch (e) { reduce = false; }   // 老 WebView 没有 matchMedia：按"要动画"处理
+
+  /** 动态弹层（createElement 出来的 .modal）：先播退场，再摘节点。
+   *  ⚠ 真正的补间在 anim.js（rAF）—— CSS animation 在 WebView2 里会跳帧，
+ * 文件头那段 结论仍然有效，别改回 CSS。 */
+  function leave(el, done) {
+    if (!el || !el.parentNode) { if (done) done(); return; }
+    var drop = function () {
+      if (el.parentNode) el.parentNode.removeChild(el);
+      if (done) done();
+    };
+    if (reduce || !window.ANIM || !ANIM.modalOut) { drop(); return; }
+    ANIM.modalOut(el, drop);
+  }
+
+  /** 静态弹层（#confirmBox 这种 hidden 切换的）：退场完再 hidden=true。
+   *  用 __hideTok 记一代：这 130ms 里如果又被打开（enter 会 +1），就别关。 */
+  function hide(el, done) {
+    if (!el || el.hidden) { if (done) done(); return; }
+    var tok = (el.__hideTok = (el.__hideTok || 0) + 1);
+    var put = function () {
+      if (el.__hideTok !== tok) { if (done) done(); return; }
+      el.hidden = true;
+      if (done) done();
+    };
+    if (reduce || !window.ANIM || !ANIM.modalOut) { put(); return; }
+    ANIM.modalOut(el, put);
+  }
+
+  /** 打开静态弹层（进场由 anim.js 盯 hidden 的那个 MutationObserver 负责）。 */
+  function enter(el) {
+    if (!el) return;
+    el.__hideTok = (el.__hideTok || 0) + 1;   // 作废还没跑完的退场
+    el.hidden = false;
+  }
+
+  /* 右键菜单：120ms 进 / 90ms 出（小件，比弹层快一档） */
+  function showMenu(el) {
+    if (!el) return;
+    if (window.ANIM && ANIM.menuIn) { ANIM.menuIn(el); return; }
+    el.classList.add('show');
+  }
+  function hideMenu(el) {
+    if (!el || !el.classList.contains('show')) return;
+    if (window.ANIM && ANIM.menuOut) { ANIM.menuOut(el); return; }
+    el.classList.remove('show');
+  }
+
+  return { leave: leave, hide: hide, enter: enter,
+           showMenu: showMenu, hideMenu: hideMenu, reduce: reduce };
+})();
+
+/* 全站唯一 Esc 与模态历史栈分发器：
+   所有弹层/页面栈统一经 MHESC.push(fn, opts) 注册，window 捕获阶段按后进先出
+   一次只关最顶层；带 history:true 的弹层在打开时 pushState、关闭时成对 history.back()，
+   避免历史栈泄漏幽灵条目。 */
+window.MHESC = (function () {
+  var stack = [];
+  var nextId = 1;
+  var suppressPop = 0;
+  var backDelegate = null;
+
+  function delegateOwnsHistory() {
+    return !!(backDelegate && typeof backDelegate.ownsHistory === 'function' && backDelegate.ownsHistory());
+  }
+
+  function push(fn, opts) {
+    opts = opts || {};
+    var id = nextId++;
+    var entry = {
+      id: id,
+      fn: fn,
+      modal: !!opts.modal,
+      page: !!opts.page,
+      hasHistory: false
+    };
+    var delegated = delegateOwnsHistory();
+    if (!delegated && opts.history && window.history && typeof window.history.pushState === 'function') {
+      try {
+        window.history.pushState({ __mhModal: id }, '', location.pathname);
+        entry.hasHistory = true;
+      } catch (e) { }
+    }
+    stack.push(entry);
+    if (delegated && typeof backDelegate.onPush === 'function') {
+      try { backDelegate.onPush(entry); } catch (e) { }
+    }
+    var removed = false;
+    return function pop() {
+      if (removed) return;
+      removed = true;
+      var i = stack.indexOf(entry);
+      if (i >= 0) stack.splice(i, 1);
+      if (entry.hasHistory) {
+        entry.hasHistory = false;
+        try {
+          if (window.history && history.state && history.state.__mhModal === id) {
+            suppressPop++;
+            history.back();
+          }
+        } catch (e) { }
+      }
+      if (delegateOwnsHistory() && typeof backDelegate.onPop === 'function') {
+        try { backDelegate.onPop(entry); } catch (e) { }
+      }
+    };
+  }
+
+  function findLast(pred) {
+    for (var i = stack.length - 1; i >= 0; i--) {
+      if (pred(stack[i])) return stack[i];
+    }
+    return null;
+  }
+
+  function popModal() {
+    var top = findLast(function (it) { return it.modal; });
+    if (!top) return false;
+    top.fn();
+    return true;
+  }
+
+  function popPage() {
+    var top = findLast(function (it) { return it.page; });
+    if (!top) return false;
+    top.fn();
+    return true;
+  }
+
+  function popTop() {
+    var topModal = findLast(function (it) { return it.modal; });
+    if (topModal) {
+      topModal.fn();
+      return true;
+    }
+    if (!stack.length) return false;
+    stack[stack.length - 1].fn();
+    return true;
+  }
+
+  function pageEscFirst() {
+    if (!stack.some(function (it) { return it.page; })) return false;
+    var pl = window.MHPLAYER;
+    return !(pl && pl.hasLayer && pl.hasLayer());
+  }
+
+  function dispatchEsc(ev) {
+    var topModal = findLast(function (it) { return it.modal; });
+    if (topModal) {
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      topModal.fn();
+      return true;
+    }
+    var imp = document.getElementById('importBox');
+    if (imp && !imp.hidden) {
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      MHMOTION.hide(imp);
+      return true;
+    }
+    if (window.MHWEB && window.MHWEB.mobile
+        && typeof window.MHWEB.mobile.isMobile === 'function'
+        && window.MHWEB.mobile.isMobile()
+        && typeof window.MHWEB.mobile.popLayer === 'function'
+        && window.MHWEB.mobile.popLayer()) {
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      return true;
+    }
+    var menu = document.getElementById('ctxMenu');
+    if (menu && menu.classList.contains('show')) {
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      MHMOTION.hideMenu(menu);
+      return true;
+    }
+    var pl = window.MHPLAYER;
+    var pageFirst = pageEscFirst();
+    if (pl && pl.isOpen && pl.isOpen() && !pageFirst) {
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      if (pl.escape) pl.escape();
+      return true;
+    }
+    if (stack.length) {
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      stack[stack.length - 1].fn();
+      return true;
+    }
+    return false;
+  }
+
+  window.addEventListener('keydown', function (ev) {
+    var k = ev.key;
+    if (k !== 'Escape' && k !== 'Esc' && k !== 27) return;
+    if (ev.defaultPrevented) return;
+    dispatchEsc(ev);
+  }, true);
+
+  window.addEventListener('popstate', function () {
+    if (delegateOwnsHistory()) return;
+    if (suppressPop > 0) {
+      suppressPop--;
+      return;
+    }
+    var topHist = findLast(function (it) { return it.hasHistory; });
+    if (!topHist) return;
+    topHist.hasHistory = false;
+    topHist.fn();
+  });
+
+  return {
+    push: push,
+    size: function () { return stack.length; },
+    hasModal: function () { return !!findLast(function (it) { return it.modal; }); },
+    hasPage: function () { return !!findLast(function (it) { return it.page; }); },
+    popModal: popModal,
+    popPage: popPage,
+    popTop: popTop,
+    setBackDelegate: function (d) { backDelegate = d || null; }
+  };
+})();
+
+var _shortcutEscPop = null;
+function _mhShortcutScope() {
+  var pl = window.MHPLAYER;
+  if (pl && typeof pl.isOpen === 'function' && pl.isOpen()) return 'player';
+  var rl = document.getElementById('readerLayer');
+  if (rl && !rl.hidden && rl.classList.contains('on')) return 'reader';
+  return 'lib';
+}
+function _mhCloseShortcuts() {
+  var m = document.getElementById('shortcutModal');
+  if (_shortcutEscPop) { _shortcutEscPop(); _shortcutEscPop = null; }
+  if (!m || m.hidden) return false;
+  if (window.MHMOTION && MHMOTION.hide) MHMOTION.hide(m);
+  else m.hidden = true;
+  return true;
+}
+function _mhOpenShortcuts() {
+  var m = document.getElementById('shortcutModal');
+  if (!m) return;
+  var scope = _mhShortcutScope();
+  m.querySelectorAll('.sc-col[data-sc-scope]').forEach(function (c) {
+    c.classList.toggle('on', c.getAttribute('data-sc-scope') === scope);
+  });
+  var cls = document.getElementById('shortcutClose');
+  if (cls && !cls.__bound) {
+    cls.__bound = true;
+    cls.onclick = _mhCloseShortcuts;
+    m.addEventListener('click', function (ev) { if (ev.target === m) _mhCloseShortcuts(); });
+  }
+  if (_shortcutEscPop) { _shortcutEscPop(); _shortcutEscPop = null; }
+  _shortcutEscPop = window.MHESC.push(_mhCloseShortcuts, { modal: true });
+  if (window.MHMOTION && MHMOTION.show) MHMOTION.show(m);
+  else m.hidden = false;
+}
+window.MHSHORTCUTS = { open: _mhOpenShortcuts, close: _mhCloseShortcuts };
+
+/* 全局非 Esc 快捷键分发（? 帮助、/ 与 Ctrl+K 快捷搜索）。Esc 已统一由 MHESC 捕获处理。 */
+document.addEventListener('keydown', function (ev) {
+  var k = ev.key;
+  if (k === 'Escape' || k === 'Esc' || k === 27) return;
+  if (ev.isComposing || ev.defaultPrevented) return;
+  var tgt = ev.target;
+  var tag = tgt && tgt.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (tgt && tgt.isContentEditable)) return;
+
+  /* 撤销 Toast（动画库批量标已看完 / 取消隐藏）：Ctrl+Z 只在动画页签生效。 */
+  if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey && !ev.altKey
+      && String(k || '').toLowerCase() === 'z' && window.MHUNDO && window.MHUNDO.has()) {
+    var aniTab = document.getElementById('tab-anime');
+    if (aniTab && aniTab.classList.contains('on')) {
+      ev.preventDefault();
+      window.MHUNDO.undoLatest();
+      return;
+    }
+  }
+
+  if (k === '?' && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+    ev.preventDefault();
+    var sm = document.getElementById('shortcutModal');
+    if (sm && !sm.hidden) _mhCloseShortcuts();
+    else _mhOpenShortcuts();
+    return;
+  }
+
+  var isQuickSearch = (k === '/' && !ev.ctrlKey && !ev.metaKey && !ev.altKey)
+    || ((ev.ctrlKey || ev.metaKey) && (k === 'k' || k === 'K') && !ev.altKey);
+  if (isQuickSearch) {
+    var scope = _mhShortcutScope();
+    if (scope !== 'lib') return;
+    ev.preventDefault();
+    if (typeof currentTab === 'function' && currentTab() === 'anime') {
+      var afq = document.querySelector('.modal.anifinder .afqin');
+      if (afq) { afq.focus(); afq.select(); return; }
+      var fb = document.getElementById('aniFind');
+      if (fb) fb.click();
+      return;
+    }
+    var rail = document.querySelector('.rail');
+    if (rail && document.body.classList.contains('rail-compact')) {
+      document.body.classList.remove('rail-compact');
+    }
+    var rt = document.getElementById('rtSearch');
+    if (rt) { rt.focus(); rt.select(); }
+  }
+});
+
+/* ---- 错误留痕-----------------------------------------------------
+   全站有近两百个 `catch (e) { }`：它们是"这一步失败也不影响继续用"的降级，
+   本身没错，但**错误就此消失**，出问题时界面上只剩"没反应"。
+   所以把出口收在一处：只要走 api()（所有后端请求都走），失败一定留痕。
+   F12 里敲 `MHERR.list()` 看最近 50 条；不用再去翻那一堆空 catch。
+   ⚠ 这里不是"再包一层兜底"：记录完照常 throw，调用方该失败还是失败。 */
+const MH_ERR_MAX = 50;
+
+function mhErr(path, msg) {
+  const log = (window.__mhErrLog = window.__mhErrLog || []);
+  log.push({ t: new Date().toISOString(), path: String(path), msg: String(msg) });
+  if (log.length > MH_ERR_MAX) log.splice(0, log.length - MH_ERR_MAX);
+  if (window.console && console.warn) console.warn('[api] ' + path + ' → ' + msg);
+}
+
+window.MHERR = {
+  list: () => (window.__mhErrLog || []).slice(),
+  clear: () => { window.__mhErrLog = []; },
+};
+
+/* UL 档提示：i 卡走 UL·i（gate16，1.33× 跳过放大），N/A 走完整 UL。
+   片源高度由播放器状态提供；设置页没有片源时只给方向，不判红。 */
+window.MHUL = {
+  intel: function (vendor) { return Number(vendor) === 0x8086; },
+  risky: function (vendor, height) {
+    var h = Number(height) || 0;
+    return h > 1080;
+  },
+  short: function (vendor) {
+    return this.intel(vendor) ? 'UL·i 轻量链' : '4K 片源慎用';
+  },
+  hint: function (vendor, height) {
+    var h = Number(height) || 0;
+    if (this.intel(vendor)) {
+      return h > 1080
+        ? 'UL·i：还原仍是 UL；4K 片源仍很吃 GPU，容易出现错时。'
+        : 'UL·i：还原仍是 UL，1080p 源跳过 1.33× 放大，成本约完整 UL 的一半。';
+    }
+    if (h > 1080) return 'UL 最吃 GPU，4K 片源上容易出现明显错时和卡顿；建议 L/M。';
+    if (h > 0) return 'UL 最吃 GPU；1080p 源可先试 L/VL，4K 片源慎用。';
+    return 'UL 最吃 GPU；4K 片源上容易出现明显错时和卡顿，1080p 源可先试 L/VL。';
+  }
+};
+
+async function api(path, opts) {
+  let r;
+  try {
+    r = await fetch(path, opts || {});
+  } catch (e) {
+    /* 连不上（后端没起 / 端口被占 / 断网）—— 这是最常见的一类"界面空白" */
+    mhErr(path, '连不上：' + ((e && e.message) || e));
+    throw e;
+  }
+  const text = await r.text();
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch (e) { data = { error: text }; }
+  if (!r.ok) {
+    const msg = (data && (data.error || data.message)) || ('HTTP ' + r.status);
+    mhErr(path, msg);
+    throw new Error(msg);
+  }
+  return data;
+}
+/** `/api/library` 为省字节去掉了 `folder` / `key`（每本 234 字节）。
+    这里按 `path` 补回来，规则和后端 media.book_key / os.path.dirname 一致：
+      · 分话书的 path 是 `<包>#<子目录>`，父目录要按 `#` 前面那段算
+      · key = `f:`（图集）/ `p:`（归档）+ 小写正斜杠路径
+    补在数据入口一处，下游所有读 `b.folder` / `b.key` 的代码都不用改。 */
+function hydrateBookFields(list) {
+  (list || []).forEach(function (b) {
+    if (!b) return;
+    if (b.folder === undefined) {
+      var real = String(b.path || '').split('#')[0];
+      var i = Math.max(real.lastIndexOf('/'), real.lastIndexOf('\\'));
+      b.folder = i > 0 ? real.slice(0, i) : '';
+    }
+    if (b.key === undefined) {
+      var p = String(b.path || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+      /* 云端整包书本地没有文件，archiveFile 一定是 false；这时要看 archiveKind。
+         只看 archiveFile 会把 p: 算成 f:，合集折叠/重绑就认错人。 */
+      var isPack = !!b.archiveFile || !!b.archiveKind;
+      b.key = (isPack ? 'p:' : 'f:') + p;
+    }
+  });
+  return list;
+}
+
+const post = (p, b) => api(p, {
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b || {}),
+}).then(function (res) {
+  if (p === '/api/config' && window.MHCFG) {
+    window.MHCFG.notify(res);
+  }
+  return res;
+});
+
+/** 共享配置缓存（T5.1）：合并冷启并发 /api/config，POST /api/config 后自动失效并广播 mh:configchange。 */
+window.MHCFG = (function () {
+  var _cache = null;
+  var _inflight = null;
+  function get(force) {
+    if (!force && _cache) return Promise.resolve(_cache);
+    if (!force && _inflight) return _inflight;
+    _inflight = api('/api/config').then(function (data) {
+      _cache = data;
+      _inflight = null;
+      return data;
+    }, function (err) {
+      _inflight = null;
+      throw err;
+    });
+    return _inflight;
+  }
+  function invalidate() { _cache = null; }
+  function notify(cfg) {
+    _cache = null;
+    try {
+      window.dispatchEvent(new CustomEvent('mh:configchange', { detail: cfg || null }));
+    } catch (e) { }
+  }
+  return { get: get, invalidate: invalidate, notify: notify };
+})();
+
+/** 共享状态缓存（T5.1）：合并冷启并发 /api/status。 */
+window.MHSTATUS = (function () {
+  var _p = null, _t = 0;
+  return {
+    get: function (force) {
+      var now = Date.now();
+      if (!force && _p && (now - _t) < 2000) return _p;
+      _t = now;
+      _p = api('/api/status').catch(function (e) { _p = null; throw e; });
+      return _p;
+    }
+  };
+})();
+
+/** 用系统默认浏览器打开外链（桌面端走 /api/openurl，纯网页版走 window.open）。 */
+function openExternal(url) {
+  var u = String(url || '').trim();
+  if (!u) return;
+  if (window.MH_WEB) {
+    try { window.open(u, '_blank', 'noopener'); } catch (e) { }
+    return;
+  }
+  post('/api/openurl', { url: u })
+    .then(function (r) {
+      if (!r || !r.ok) toast('打不开：' + ((r && r.error) || '未知原因'));
+    })
+    .catch(function (e) { toast('打不开：' + ((e && e.message) || e)); });
+}
+

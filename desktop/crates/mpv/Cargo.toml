@@ -1,0 +1,22 @@
+[package]
+name = "mh-mpv"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "MangaNest 播放内核：libmpv FFI + 安全封装（不依赖窗口壳，可单测）"
+
+[dependencies]
+libloading = "0.8"
+
+[dev-dependencies]
+serde_json = { workspace = true }
+
+[target.'cfg(windows)'.dev-dependencies]
+# bench 例子要先 SetDllDirectory 再加载 libmpv（Windows 不搜 DLL 自己的目录）
+windows = { version = "0.58", features = [
+    "Win32_Foundation",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Threading",
+    "Win32_System_ProcessStatus",
+] }

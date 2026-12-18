@@ -1,0 +1,20 @@
+{
+ "content_type": "application/json; charset=utf-8",
+ "id": "anime_bt_cache",
+ "json": {
+  "bytes": 0,
+  "dir": "X:\\sample\\app\\cache-tmpdata\\anime\\bt",
+  "limitGB": 20.0,
+  "logicalBytes": 0,
+  "ok": true,
+  "owned": 0,
+  "streamBytes": 0,
+  "streamDir": "X:\\sample\\app\\cache-tmpdata\\anime\\stream",
+  "streamLogicalBytes": 0,
+  "totalBytes": 0,
+  "totalLogicalBytes": 0
+ },
+ "method": "GET",
+ "path": "/api/anime/bt/cache",
+ "status": 200
+}

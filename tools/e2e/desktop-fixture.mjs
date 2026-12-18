@@ -1,0 +1,271 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { launchEdge } from './cdp-helper.mjs';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const WEB_DIR = path.join(ROOT, 'desktop', 'web');
+const ARTIFACT_DIR = path.join(ROOT, 'artifacts', 'e2e');
+
+// Minimal valid 1x1 JPEG
+const TINY_JPG = Buffer.from(
+  '/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=',
+  'base64'
+);
+
+function findMhServer() {
+  const candidates = [
+    process.env.MANGANEST_SERVER_BIN,
+    path.join(ROOT, 'desktop', 'target', 'x86_64-pc-windows-gnu', 'debug', 'mh-server.exe'),
+    path.join(ROOT, 'desktop', 'target', 'x86_64-pc-windows-gnu', 'release', 'mh-server.exe'),
+    path.join(ROOT, 'desktop', 'target', 'debug', 'mh-server.exe'),
+    path.join(ROOT, 'desktop', 'target', 'release', 'mh-server.exe'),
+  ].filter(Boolean);
+  for (const p of candidates) {
+    if (fs.existsSync(p)) return p;
+  }
+  return null;
+}
+
+async function getFreePort() {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.listen(0, '127.0.0.1', () => {
+      const addr = srv.address();
+      srv.close(() => resolve(addr.port));
+    });
+    srv.on('error', reject);
+  });
+}
+
+async function evalJs(cdp, expression) {
+  const res = await cdp('Runtime.evaluate', {
+    expression,
+    awaitPromise: true,
+    returnByValue: true,
+  });
+  if (res.exceptionDetails) {
+    throw new Error(res.exceptionDetails.text || JSON.stringify(res.exceptionDetails));
+  }
+  return res.result ? res.result.value : undefined;
+}
+
+async function waitFor(fn, timeoutMs = 15000, stepMs = 200) {
+  const deadline = Date.now() + timeoutMs;
+  let lastErr = null;
+  while (Date.now() < deadline) {
+    try {
+      const v = await fn();
+      if (v) return v;
+    } catch (e) {
+      lastErr = e;
+    }
+    await new Promise((r) => setTimeout(r, stepMs));
+  }
+  throw lastErr || new Error('waitFor timeout');
+}
+
+function makeFixture(tmpDir) {
+  const mangaRoot = path.join(tmpDir, 'manga');
+  const dataDir = path.join(tmpDir, 'data');
+  const outDir = path.join(tmpDir, 'out');
+  fs.mkdirSync(dataDir, { recursive: true });
+  fs.mkdirSync(outDir, { recursive: true });
+
+  const seriesDir = path.join(mangaRoot, '测试合集');
+  for (const vol of ['第01卷', '第02卷', '第03卷']) {
+    const vd = path.join(seriesDir, vol);
+    fs.mkdirSync(vd, { recursive: true });
+    fs.writeFileSync(path.join(vd, '001.jpg'), TINY_JPG);
+    fs.writeFileSync(path.join(vd, '002.jpg'), TINY_JPG);
+  }
+
+  fs.writeFileSync(path.join(dataDir, 'config.json'), JSON.stringify({
+    mangaRoot,
+    downloadRoot: outDir,
+    scanOnStart: false,
+  }));
+
+  return { mangaRoot, dataDir, outDir };
+}
+
+async function main() {
+  const bin = findMhServer();
+  if (!bin) {
+    const msg = '[e2e] SKIP desktop-fixture.mjs: mh-server.exe not built (run cargo build -p mh-server --bin mh-server)';
+    if (process.argv.includes('--allow-skip')) {
+      console.log(msg);
+      return;
+    }
+    console.error(msg);
+    process.exitCode = 2;
+    return;
+  }
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mn-e2e-desk-'));
+  const { dataDir, outDir } = makeFixture(tmpDir);
+  const port = await getFreePort();
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  const srvProc = spawn(bin, ['--web', WEB_DIR, '--data', dataDir, '--port', String(port)], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let srvLogs = '';
+  srvProc.stdout.on('data', (d) => { srvLogs += d.toString(); });
+  srvProc.stderr.on('data', (d) => { srvLogs += d.toString(); });
+
+  let edge = null;
+  try {
+    await waitFor(async () => {
+      try {
+        const r = await fetch(`${baseUrl}/api/version`);
+        return r.ok;
+      } catch {
+        return false;
+      }
+    }, 15000, 150);
+
+    // Scan fixture mangaRoot
+    const scanRes = await fetch(`${baseUrl}/api/scan`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    assert.ok(scanRes.ok, 'POST /api/scan failed');
+    await waitFor(async () => {
+      const st = await (await fetch(`${baseUrl}/api/status`)).json();
+      return !st.running;
+    }, 10000);
+
+    const lib = await (await fetch(`${baseUrl}/api/library`)).json();
+    const books = (lib.books || []).filter((b) => String(b.title || '').includes('第0'));
+    assert.equal(books.length, 3, `Expected 3 fixture volumes, got ${books.length}`);
+    console.log('[e2e] 1. Isolated mh-server + 3-volume fixture scan ok');
+
+    // Open in Edge CDP and test download modal geometry invariants
+    edge = await launchEdge({ headless: true });
+    const { cdp, on, screenshot } = edge;
+    const consoleErrors = [];
+    await cdp('Page.enable');
+    await cdp('Runtime.enable');
+    on('Runtime.exceptionThrown', (p) => consoleErrors.push(p.exceptionDetails?.text || 'exception'));
+
+    await cdp('Page.navigate', { url: baseUrl });
+    await waitFor(() => evalJs(cdp, 'typeof BATCH !== "undefined" && typeof BATCH.openDownload === "function" && typeof LIB !== "undefined" && Array.isArray(LIB.books) && LIB.books.length === 3'));
+
+    const geomRes = await evalJs(cdp, `(async () => {
+      const books = LIB.books.slice().sort((a, b) => a.title.localeCompare(b.title));
+      BATCH.openDownload(books, '测试合集');
+      await new Promise((r) => setTimeout(r, 250));
+      const box = document.querySelector('.modal.dlm .dlm-box');
+      if (!box) return { error: 'Missing .dlm-box' };
+      const rect0 = box.getBoundingClientRect();
+      const vols = document.querySelectorAll('#dlmVols .dlm-vol').length;
+
+      document.querySelector('.modal.dlm [data-a="none"]').click();
+      await new Promise((r) => setTimeout(r, 50));
+      const rectNone = box.getBoundingClientRect();
+
+      document.querySelector('.modal.dlm [data-a="all"]').click();
+      await new Promise((r) => setTimeout(r, 50));
+      const cbs = document.querySelectorAll('#dlmVols input[type="checkbox"]');
+      if (cbs[2]) cbs[2].click();
+      await new Promise((r) => setTimeout(r, 50));
+
+      const mergeBtn = document.querySelector('#dlModeSeg button[data-mode="merge"]');
+      if (mergeBtn) mergeBtn.click();
+      await new Promise((r) => setTimeout(r, 100));
+      const rectMerge = box.getBoundingClientRect();
+
+      const pdfDesc = document.querySelector('.modal.dlm [data-f="pdf"] .dlm-fmt-d')?.textContent || '';
+      const folderDesc = document.querySelector('.modal.dlm [data-f="folder"] .dlm-fmt-d')?.textContent || '';
+      document.querySelector('.modal.dlm [data-a="close"]').click();
+      return {
+        vols,
+        pdfDesc,
+        folderDesc,
+        r0: { l: rect0.left, t: rect0.top, w: rect0.width, h: rect0.height },
+        rNone: { l: rectNone.left, t: rectNone.top, w: rectNone.width, h: rectNone.height },
+        rMerge: { l: rectMerge.left, t: rectMerge.top, w: rectMerge.width, h: rectMerge.height },
+      };
+    })()`);
+
+    assert.equal(geomRes.error, undefined, geomRes.error || '');
+    assert.equal(geomRes.vols, 3, 'Download modal should list 3 volumes');
+    assert.equal(geomRes.pdfDesc, '合并成一个 PDF');
+    assert.equal(geomRes.folderDesc, '合并成一个文件夹');
+    for (const key of ['l', 't', 'w', 'h']) {
+      assert.ok(Math.abs(geomRes.r0[key] - geomRes.rNone[key]) <= 1, `Geometry drift on none (${key}): ${geomRes.r0[key]} vs ${geomRes.rNone[key]}`);
+      assert.ok(Math.abs(geomRes.r0[key] - geomRes.rMerge[key]) <= 1, `Geometry drift on merge (${key}): ${geomRes.r0[key]} vs ${geomRes.rMerge[key]}`);
+    }
+    console.log('[e2e] 2. Download modal geometry invariants ok (<=1px drift)');
+
+    // 3. Merged PDF, ZIP, and Folder output verification
+    const ids = books.slice(0, 2).map((b) => b.id);
+    for (const [format, ext] of [['pdf', '.pdf'], ['zip', '.zip'], ['folder', '']]) {
+      const dlRes = await fetch(`${baseUrl}/api/library/download`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ids,
+          format,
+          dest: outDir,
+          perBook: false,
+          merge: true,
+          name: '测试合集',
+        }),
+      });
+      assert.ok(dlRes.ok, `POST /api/library/download (${format}) failed`);
+      const dlJson = await dlRes.json();
+      assert.equal(dlJson.ok, true, `download (${format}) returned error: ${dlJson.error || JSON.stringify(dlJson)}`);
+      await new Promise((r) => setTimeout(r, 150));
+      let lastSt = null;
+      await waitFor(async () => {
+        lastSt = await (await fetch(`${baseUrl}/api/status`)).json();
+        return !lastSt.download?.running;
+      }, 10000);
+      console.log(`[e2e] download (${format}) done:`, lastSt?.download?.message || '', 'files:', fs.readdirSync(outDir));
+    }
+
+    const leftovers = fs.readdirSync(outDir).filter((n) => n.endsWith('.part'));
+    assert.equal(leftovers.length, 0, `Unexpected .part residue: ${leftovers.join(', ')}`);
+
+    const pdfPath = path.join(outDir, '测试合集.pdf');
+    assert.ok(fs.existsSync(pdfPath), 'Merged PDF should exist');
+    const pdfBuf = fs.readFileSync(pdfPath);
+    assert.ok(pdfBuf.subarray(0, 5).toString('ascii') === '%PDF-', 'Merged PDF must start with %PDF-');
+    assert.ok(pdfBuf.toString('ascii').trimEnd().endsWith('%%EOF'), 'Merged PDF must end with %%EOF');
+
+    const zipPath = path.join(outDir, '测试合集.zip');
+    assert.ok(fs.existsSync(zipPath), 'Merged ZIP should exist');
+    const zipBuf = fs.readFileSync(zipPath);
+    assert.equal(zipBuf[0], 0x50);
+    assert.equal(zipBuf[1], 0x4b);
+
+    const folderPath = path.join(outDir, '测试合集');
+    assert.ok(fs.existsSync(folderPath), 'Merged folder should exist');
+    const folderFiles = fs.readdirSync(folderPath);
+    assert.equal(folderFiles.length, 4, `Merged folder should have 4 pages (2 vols x 2 pages), got ${folderFiles.length}`);
+
+    assert.equal(consoleErrors.length, 0, `Unexpected console errors: ${consoleErrors.join('; ')}`);
+    console.log('[e2e] 3. Merged PDF / ZIP / Folder output ok');
+    console.log('[e2e] PASS desktop-fixture.mjs');
+  } catch (err) {
+    if (edge) {
+      try { await edge.screenshot(path.join(ARTIFACT_DIR, 'desktop-fixture-fail.png')); } catch { }
+    }
+    console.error('[e2e] Server logs:\n', srvLogs);
+    throw err;
+  } finally {
+    if (edge) await edge.close();
+    const exitP = new Promise((r) => srvProc.once('exit', r));
+    try { srvProc.kill(); } catch { }
+    await Promise.race([exitP, new Promise((r) => setTimeout(r, 3000))]);
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch { }
+  }
+}
+
+main().catch((err) => {
+  console.error('[e2e] FAIL desktop-fixture.mjs:', err);
+  process.exit(1);
+});

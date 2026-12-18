@@ -1,0 +1,12 @@
+{
+ "content_type": "application/json; charset=utf-8",
+ "id": "anime_bt_stat",
+ "json": {
+  "ok": true,
+  "state": "none",
+  "why": ""
+ },
+ "method": "GET",
+ "path": "/api/anime/bt/stat",
+ "status": 200
+}

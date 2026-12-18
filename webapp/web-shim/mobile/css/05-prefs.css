@@ -1,0 +1,315 @@
+/* ============================================================================
+   9. Appearance (`#tab-look`) — Clean Level-1 Presets + Level-2 Guided Subpages
+   ============================================================================ */
+body.mh-web.mh-mobile #tab-look [data-mh-look-hidden="1"],
+body.mh-web.mh-mobile #tab-look[data-mh-level="1"] .lookgrid {
+  display: none;
+}
+
+body.mh-web.mh-mobile .presettray {
+  padding: 14px 16px;
+  margin-bottom: 14px;
+  border-radius: var(--radius, 16px);
+  border: 1px solid var(--m-border);
+  background: var(--m-card-bg);
+  backdrop-filter: var(--m-blur-surface);
+  -webkit-backdrop-filter: var(--m-blur-surface);
+  box-shadow: none;
+}
+
+body.mh-web.mh-mobile .presettray .pt-h {
+  flex-direction: row;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+body.mh-web.mh-mobile .presettray .pt-h b {
+  font-size: 14.5px;
+  font-weight: 700;
+}
+
+body.mh-web.mh-mobile .presettray .pt-h span {
+  font-size: 11.5px;
+}
+
+body.mh-web.mh-mobile.mh-phone .presettray .glass-presets {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  gap: 10px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+  scroll-snap-type: x proximity;
+  scrollbar-width: none;
+  padding-bottom: 2px;
+}
+
+body.mh-web.mh-mobile.mh-phone .presettray .glass-presets::-webkit-scrollbar {
+  display: none;
+}
+
+body.mh-web.mh-mobile.mh-phone .presettray .glasscard {
+  flex: 0 0 134px;
+  width: 134px;
+  min-height: 62px;
+  scroll-snap-align: start;
+  padding: 10px 11px;
+  border-radius: 13px;
+  border: 1px solid var(--m-border);
+  background: var(--m-card-bg-2);
+  box-shadow: none;
+}
+
+body.mh-web.mh-mobile .presettray .glasscard.mh-preset-themed .gc-dot {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 2px solid var(--mh-p-bg, transparent);
+  box-shadow: 0 0 0 1px var(--m-border-strong);
+}
+
+body.mh-web.mh-mobile .presettray .glasscard.on,
+body.dark.mh-web.mh-mobile .presettray .glasscard.on {
+  border-color: var(--accent);
+  background: var(--m-pill-bg);
+  box-shadow: none;
+}
+
+body.mh-web.mh-mobile .presettray .glasscard b {
+  font-size: 13.5px;
+}
+
+body.mh-web.mh-mobile .presettray .glasscard i {
+  font-size: 11px;
+  line-height: 1.3;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+}
+
+body.mh-web.mh-mobile .lookgrid {
+  grid-template-columns: 1fr;
+  gap: 12px;
+}
+
+body.mh-web.mh-mobile .lookcard {
+  padding: 0;
+  border-radius: 0;
+  border: 0;
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
+  gap: 14px;
+}
+
+body.mh-web.mh-mobile .lookcard > .section-title,
+body.mh-web.mh-mobile .lookcard > #bgEffects:empty,
+body.mh-web.mh-mobile .lookcard > .actions #resetLook {
+  display: none;
+}
+
+body.mh-web.mh-mobile .lookcard > .actions {
+  margin: 0;
+  padding: 0;
+  height: 0;
+  overflow: hidden;
+}
+
+.mh-look-subwrap {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* Live 16:9 Mini Preview Card */
+.mh-look-preview {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--radius, 16px);
+  border: 1px solid var(--m-border-strong);
+  overflow: hidden;
+  background: var(--bg);
+}
+
+body:not(.has-bg).dark.mh-web.mh-mobile .mh-look-preview {
+  background: color-mix(in srgb, #0b0d10 84%, var(--bg) 16%);
+}
+
+body:not(.has-bg):not(.dark).mh-web.mh-mobile .mh-look-preview {
+  background: color-mix(in srgb, #f5f6f8 80%, var(--bg) 20%);
+}
+
+.mh-lp-bg,
+.mh-lp-tint,
+.mh-lp-glass {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.mh-lp-bg {
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  filter: blur(var(--glass-blur, 0px))
+          brightness(var(--bg-bri, 100%))
+          contrast(var(--bg-con, 100%))
+          saturate(var(--bg-sat, 100%));
+}
+
+.mh-lp-tint {
+  background-image:
+    linear-gradient(rgba(var(--scrim-rgb, 255, 255, 255), var(--scrim, 0)),
+                    rgba(var(--scrim-rgb, 255, 255, 255), var(--scrim, 0))),
+    linear-gradient(rgba(var(--wash-rgb, 255, 255, 255), var(--wash-alpha, 0)),
+                    rgba(var(--wash-rgb, 255, 255, 255), var(--wash-alpha, 0)));
+}
+
+.mh-lp-glass {
+  background-color: rgba(var(--glass-tint, 255, 255, 255), var(--glass-alpha, .14));
+}
+
+body:not(.has-bg) .mh-lp-tint,
+body:not(.has-bg) .mh-lp-glass {
+  opacity: 0;
+}
+
+.mh-lp-ui {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.mh-lp-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mh-lp-chip,
+.mh-lp-meta {
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--m-border);
+  background: var(--m-card-bg);
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.mh-lp-meta {
+  color: var(--ink-2);
+  font-weight: 500;
+}
+
+.mh-lp-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius, 16px);
+  border: 1px solid var(--m-border);
+  background: var(--m-card-bg);
+  backdrop-filter: var(--m-blur-surface);
+  -webkit-backdrop-filter: var(--m-blur-surface);
+}
+
+.mh-lp-thumb {
+  width: 30px;
+  height: 40px;
+  flex: none;
+  border-radius: var(--radius-xs, 6px);
+  border: 1px solid var(--m-border);
+  background: linear-gradient(145deg, var(--accent-soft), var(--m-card-bg-2));
+}
+
+.mh-lp-lines {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mh-lp-lines b {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mh-lp-lines span {
+  font-size: 11px;
+  color: var(--ink-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mh-lp-cta {
+  flex: none;
+  padding: 5px 10px;
+  border-radius: var(--radius-sm, 8px);
+  background: var(--accent);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+body.dark.mh-web.mh-mobile .mh-lp-cta {
+  color: #0b1422;
+}
+
+/* Segmented Wallpaper Actions */
+.mh-look-segacts {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+
+.mh-look-segacts button,
+.mh-look-segacts label.filebtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 42px;
+  height: 42px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm, 10px);
+  border: 1px solid var(--m-border-strong);
+  background: var(--m-card-bg);
+  color: var(--ink);
+  font-size: 13.5px;
+  font-weight: 600;
+  text-align: center;
+  white-space: nowrap;
+  box-shadow: none;
+}
+
+.mh-look-segacts label.filebtn {
+  border-color: var(--m-pill-border);
+  background: var(--m-pill-bg);
+  color: var(--accent);
+}
+
+.mh-look-segacts #removeBg {
+  border-color: var(--danger-line);
+  background: var(--danger-soft);
+  color: var(--danger);
+}

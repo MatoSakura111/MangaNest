@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>MangaNest Web 跨域助手</title>
+  <style>
+    body {
+      margin: 0;
+      padding: 14px;
+      width: 280px;
+      background: #141720;
+      color: #eef1f7;
+      font: 13px/1.5 system-ui, sans-serif;
+    }
+    h1 {
+      margin: 0 0 8px;
+      font-size: 14px;
+    }
+    p {
+      margin: 0 0 10px;
+      color: #98a2b3;
+      font-size: 12px;
+    }
+    .row {
+      display: flex;
+      gap: 6px;
+      margin-bottom: 10px;
+    }
+    input {
+      flex: 1;
+      padding: 6px 8px;
+      border-radius: 6px;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      background: #1d2230;
+      color: #eef1f7;
+      font: inherit;
+    }
+    button {
+      padding: 6px 10px;
+      border-radius: 6px;
+      border: 0;
+      background: #e07a5f;
+      color: #fff;
+      cursor: pointer;
+      font: inherit;
+    }
+    ul {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: grid;
+      gap: 6px;
+    }
+    li {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 5px 8px;
+      border-radius: 6px;
+      background: #1d2230;
+      font-size: 12px;
+    }
+    .del {
+      background: transparent;
+      color: #e05263;
+      padding: 2px 6px;
+    }
+  </style>
+</head>
+<body>
+  <h1>MangaNest Web 跨域助手</h1>
+  <p>默认已放行 <code>*.pages.dev</code> 与本地调试地址。如果你绑定了自定义域名，请在此添加 Origin：</p>
+  <div class="row">
+    <input id="originInput" placeholder="https://manga.example.com">
+    <button type="button" id="addOriginBtn">添加</button>
+  </div>
+  <ul id="originList"></ul>
+  <script src="./popup.js"></script>
+</body>
+</html>

@@ -1,0 +1,16 @@
+# Windows 上统一使用 GNU 目标 + MinGW-w64（自带 windres，Tauri 的资源嵌入也需要它）。
+# 链接器与 C 编译器由 PATH 里的 x86_64-w64-mingw32-gcc / ar 提供。
+#
+# ⚠ 不要把 linker 改成 `rust-lld`：它缺 MinGW 的 CRT 静态库
+#    （libmingw32.a / libmingwex.a / libmsvcrt.a），会报一堆
+#    `unable to find library -lkernel32`。
+# ⚠ 也不要用 PATH 里那个 `link.exe` —— Git 自带的是 coreutils 的 link 命令，
+#    报错是 `link: extra operand`，看起来像链接失败，其实是找错了程序。
+# ⚠ **项目路径必须是纯 ASCII**：MinGW 的 dlltool/windres 走系统 ANSI 代码页，
+#    中文路径会被读成乱码（报 `Can't open def file`）。
+
+[build]
+target = "x86_64-pc-windows-gnu"
+
+[target.x86_64-pc-windows-gnu]
+rustflags = ["-C", "link-self-contained=no"]

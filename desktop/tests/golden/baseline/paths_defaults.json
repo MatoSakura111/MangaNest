@@ -1,0 +1,13 @@
+{
+ "content_type": "application/json; charset=utf-8",
+ "id": "paths_defaults",
+ "json": {
+  "animeRoot": "X:\\sample\\app\\anime",
+  "app": "X:\\sample\\app",
+  "downloadRoot": "X:\\sample\\app\\download",
+  "mangaRoot": "X:\\sample\\app\\manga"
+ },
+ "method": "GET",
+ "path": "/api/paths/defaults",
+ "status": 200
+}

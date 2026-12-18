@@ -1,0 +1,13 @@
+{
+ "content_type": "application/json; charset=utf-8",
+ "id": "anime_dl_list",
+ "json": {
+  "cached": true,
+  "error": "qBittorrent 没在运行",
+  "items": [],
+  "ok": false
+ },
+ "method": "GET",
+ "path": "/api/anime/dl/list",
+ "status": 200
+}

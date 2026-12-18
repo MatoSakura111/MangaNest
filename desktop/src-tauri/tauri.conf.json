@@ -1,0 +1,51 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "MangaNest",
+  "mainBinaryName": "MangaNest",
+  "version": "0.1.0",
+  "identifier": "com.manganest.desktop",
+  "build": {
+    "frontendDist": "../web"
+  },
+  "app": {
+    "windows": [],
+    "security": {
+      "csp": null
+    },
+    "withGlobalTauri": false
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "nsis"
+    ],
+    "icon": [
+      "icons/icon.ico"
+    ],
+    "publisher": "MangaNest",
+    "copyright": "© 2026 MangaNest",
+    "category": "Utility",
+    "shortDescription": "Windows 漫画 / 动画库与播放器",
+    "longDescription": "本地优先的漫画与动画库：目录 / ZIP / CBZ / PDF 直接读，进程内 libmpv 播放，支持 Anime4K 超分与 RIFE 插帧。",
+    "licenseFile": "../../LICENSE",
+    "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper",
+        "silent": true
+      },
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": [
+          "SimpChinese",
+          "English"
+        ],
+        "displayLanguageSelector": false,
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico",
+        "installerHooks": "nsis/installer-hooks.nsh",
+        "compression": "lzma",
+        "startMenuFolder": "MangaNest"
+      }
+    }
+  }
+}

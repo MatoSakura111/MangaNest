@@ -1,0 +1,34 @@
+{
+ "content_type": "application/json; charset=utf-8",
+ "id": "stores_usage",
+ "json": {
+  "ok": true,
+  "stores": [
+   {
+    "bytes": null,
+    "error": "",
+    "exact": false,
+    "key": "main",
+    "kind": "pages",
+    "label": "Telegram",
+    "objects": null,
+    "provider": "telegram",
+    "quota": 0
+   },
+   {
+    "bytes": 2438960901,
+    "error": "",
+    "exact": true,
+    "key": "cloud",
+    "kind": "pages",
+    "label": "Sample Book 01",
+    "objects": 4034,
+    "provider": "s3",
+    "quota": 10737418240
+   }
+  ]
+ },
+ "method": "GET",
+ "path": "/api/stores/usage",
+ "status": 200
+}

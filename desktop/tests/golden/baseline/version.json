@@ -1,0 +1,14 @@
+{
+ "content_type": "application/json; charset=utf-8",
+ "id": "version",
+ "json": {
+  "backend": "rust",
+  "dataDir": "X:/sample/app/.tmpdata",
+  "platform": "windows",
+  "version": "0.1.0",
+  "webDir": "X:\\sample\\app\\web"
+ },
+ "method": "GET",
+ "path": "/api/version",
+ "status": 200
+}

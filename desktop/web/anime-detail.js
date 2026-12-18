@@ -1,0 +1,535 @@
+/* 动画库 · 详情弹层（从 anime.js 拆出来的第二块）
+   双击卡片 / 右键「详情」打开的那张居中卡片：大封面 + 事实表 + 集数列表，
+   点一行就播；底栏三颗「去外面看」和「在线看」页签也在这里。
+
+   为什么是工厂函数：它要用列表那边的 helper（epHtml / pendLine / scoreBadge /
+   dayStr / fillMissing / openSite / openFinder / reveal / play / load /
+   wireBrush）和 SITES 表，这些是 anime.js 的私有实现。工厂把它们当参数收进来，
+   不往 window 上撒。
+   共享状态只有一份：`ctx.state`（DSTATE）—— 「现在有没有详情开着、开的是哪一部」，
+   anime.js 的 pollDl 也要读它，所以它留在那边，这里只读写同一个对象。 */
+window.MHANIME_DETAIL = function (ctx) {
+  'use strict';
+
+  var esc = ctx.esc;
+  var api = ctx.api, post = ctx.post;
+  var toast = ctx.toast, appConfirm = ctx.appConfirm;
+  var MHMOTION = ctx.MHMOTION, escPush = ctx.escPush;
+  var epHtml = ctx.epHtml, pendLine = ctx.pendLine, scoreBadge = ctx.scoreBadge;
+  var dayStr = ctx.dayStr, fillMissing = ctx.fillMissing, openSite = ctx.openSite;
+  var openFinder = ctx.openFinder, reveal = ctx.reveal, play = ctx.play;
+  var load = ctx.load, wireBrush = ctx.wireBrush, SITES = ctx.SITES;
+  var onsrcByName = ctx.onsrcByName, onsrcTweenScroll = ctx.onsrcTweenScroll;
+  /* 源名只在在线源注册表里有一份；详情页不再自己写死「AGE 在线源」 */
+  var onsrcSrcLabel = ctx.onsrcSrcLabel || function () { return '在线'; };
+  var onsrcSkeleton = ctx.onsrcSkeleton, onsrcScrollToHost = ctx.onsrcScrollToHost;
+  var removeLocalAnime = ctx.removeLocalAnime;
+  var S = ctx.state;
+  var D = {
+    ctx: ctx, esc: esc, post: post, escPush: escPush, pageIn: pageIn,
+    openDetail: function (s, o) { return openDetail(s, o); },
+    refreshDetail: function () { return refreshDetail(); },
+    api: api, toast: toast, appConfirm: appConfirm, MHMOTION: MHMOTION,
+    epHtml: epHtml, pendLine: pendLine, scoreBadge: scoreBadge,
+    dayStr: dayStr, fillMissing: fillMissing, openSite: openSite,
+    wireBrush: wireBrush, load: load, play: play, SITES: SITES,
+    onsrcSrcLabel: onsrcSrcLabel, removeLocalAnime: removeLocalAnime
+  };
+  var TAGPICK = window.MHANIME_DETAIL_TAGPICK(D);
+  var CARD = window.MHANIME_DETAIL_CARD(D);
+  var SELECT = window.MHANIME_DETAIL_SELECT(D);
+  var FILL = window.MHANIME_DETAIL_FILL(D);
+  var openTagPick = TAGPICK.openTagPick;
+
+  /** 换页只给**左页卡片**一个下方浮入，播放器一个像素都不动。
+   *  不再左移：translateX 读起来就是「向右移入」；旧版还是 CSS keyframes，
+   *  WebView2 会合帧（2026-11-30）。整页 .modal 做动画会留残影，所以只动卡片。 */
+  function pageIn(el, opts) {
+    if (!el) return;
+    var box = el.querySelector && el.querySelector('.modalbox');
+    if (!box) return;
+    /* 回港（从详情退回标签页/搜索页）用 28px 浮入；从标签页**新开**详情时只做
+       240ms 纯淡入 —— 那一刻同时还在插在线看骨架、首屏滚动，再叠 28px 位移
+       就是用户说的「一开始有微小跳动」（2026-11-30）。 */
+    var plain = !!(opts && opts.plain);
+    if (window.ANIM && ANIM.floatIn) {
+      ANIM.floatIn(box, { ms: plain ? 240 : 420, lift: plain ? 0 : 26 });
+    }
+  }
+
+  /** 标签页（详情卡左栏 / 搜索页在线看左栏共用）。
+   *
+   *  **点下去先开页，再取数**：2026-12-01 用户反馈「标签点击后加载等待半天才出弹层」。
+   *  以前整窗那条路要等第一页回来才建弹层，网络慢时点击完全没有反馈。现在无论
+   *  停靠还是整窗，都先同步建页（标题 + 三点），第一页回来再铺卡片 ——
+   *  弹层出现不再受 Bangumi 响应时间影响。
+   *
+   *  `window.MH_TAG_OPEN` 给 anime-onsrc.js 用 —— 搜索页没有详情卡，也需要这块。 */
+
+    /** 补的集下完 → 重拉列表（后端把已完成的补集并进剧集）→ 原地重开详情。
+        `fresh=1` 绕过后端 3 秒的并集缓存：刚下完那一刻列表可能还是旧的。 */
+    function refreshDetail() {
+      if (!S.close || !S.dir) return;
+      /* 播放器就挂在详情弹层里（右侧停靠）。重开详情 = 拆掉整张卡 = 正在播的
+         画面一起没了，所以播放中不重开；等用户关掉播放器再刷新。 */
+      if (window.MHPLAYER && MHPLAYER.isOpen()) return;
+      api('/api/anime/list?fresh=1').then(function (d) {
+        ctx.setData(d);
+        ctx.render();
+        var s = (d.series || []).filter(function (x) { return x.dir === S.dir; })[0];
+        if (s && S.close) openDetail(s);
+      }).catch(function () {});
+    }
+
+
+    /* 双击 / 右键「详情」= 居中详情页。
+       「双击我不是不要侧边栏而是详情页吗」—— 以前这里开的是
+       **右侧抽屉**（PANEL），跟书库的「详情 / 属性」卡根本不是一回事。现在照
+       `libShowInfo` 那套来：大封面 + 事实表 + 集数列表，点一行就播。
+       选集能力留在同一张卡里，所以抽屉整条不再需要。 */
+    function openDetail(s, opts) {
+      if (!s) return;
+      opts = opts || {};
+      /* keepPrev：从标签页叠上来的详情 —— 不关下面那页，Esc 一层层退回去。
+         普通打开照旧，先走正规 close（含 escPop），别在 Esc 栈里留孤儿。 */
+      var stacked = !!opts.keepPrev;
+      var prevClose = S.close, prevDir = S.dir;
+      if (!stacked && S.close) { S.close(); S.close = null; }
+      S.dir = s.dir || '';
+      var inLib = !!((!s.online && s.dir) || (s.online && !s._unkept));
+      var built = CARD.build({ s: s, stacked: stacked, inLib: inLib });
+      var wrap = built.wrap;
+      var first = built.first;
+      var covSrc = built.covSrc;
+      var haveEps = built.haveEps;
+      var missing = built.missing;
+      var done = false;
+      var closed = false;
+      var liveT = 0;
+      var escPop = escPush(function () { close(); }, stacked ? { page: true } : null);
+      /* 播放器自己关掉之后（它派 mh-player-gone）：卡片早就被收没了，
+         这时候才整层退掉。 */
+      function onPlayerGone() {
+        if (window.MHPLAYER && MHPLAYER.isOpen()) return;   // 还有别的播放器实例：不管
+        close();
+      }
+      document.addEventListener('mh-player-gone', onPlayerGone);
+      function onWatchProg() {
+        if (closed || !wrap.isConnected) return;
+        syncWatchUI();
+      }
+      window.addEventListener('mh:anime-progress', onWatchProg);
+      window.addEventListener('mh:anime-finished', onWatchProg);
+      function close() {
+        if (done) return;
+        /* 「左边页面点关闭还是直接全部退出，我前面明确指出
+           只关闭对应页面，剩余页面占据完整空间即可」。
+           播放器开着时，这颗「关闭」只收**卡片**：加 .pd-cardoff（宽度→0），
+           播放器接满整行继续播；要整层退掉，按播放器自己的 ×。 */
+        if (!stacked && window.MHPLAYER && MHPLAYER.isDockedIn && MHPLAYER.isDockedIn(wrap)
+            && !wrap.classList.contains('pd-cardoff')) {
+          wrap.classList.remove('pd-peek');
+          wrap.classList.add('pd-cardoff');
+          if (MHPLAYER.cardClosed) MHPLAYER.cardClosed();
+          return;
+        }
+        done = true;
+        closed = true;
+        document.removeEventListener('mh-player-gone', onPlayerGone);
+        window.removeEventListener('mh:anime-progress', onWatchProg);
+        window.removeEventListener('mh:anime-finished', onWatchProg);
+        if (unbindPeek) { unbindPeek(); unbindPeek = null; }
+        select.destroyList();
+        if (window.MHEPLIST) MHEPLIST.closePop();
+        /* 顺序：先停播放器（quit → join → 销毁视频子窗），再拆卡片。
+           反了的话子窗还挂在已销毁的父窗上，关应用时会崩。 */
+        /* 只收“停在这张详情卡里”的播放器；它可能已经被搜索页接管了。
+           从标签页叠上来的详情只退一层：播放器交还给下面的标签页继续播。 */
+        if (window.MHPLAYER && MHPLAYER.isDockedIn && MHPLAYER.isDockedIn(wrap)) {
+          if (stacked && opts.below && opts.below.isConnected) {
+            MHPLAYER.dockTo(opts.below, { keepOld: true });
+          } else MHPLAYER.close();
+        }
+        if (stacked && opts.below && opts.below.isConnected) pageIn(opts.below);
+        if (liveT) { clearInterval(liveT); liveT = 0; }
+        if (S.close === close) {
+          if (stacked && prevClose) { S.close = prevClose; S.dir = prevDir; }
+          else S.close = null;
+        }
+        select.releaseEsc();
+        escPop();
+        
+        if (stacked) {
+          if (OSON) detLeave();
+          if (wrap.parentNode) wrap.parentNode.removeChild(wrap);
+        } else {
+          MHMOTION.leave(wrap, function () {
+            
+            if (OSON) detLeave();
+            if (wrap.parentNode) wrap.parentNode.removeChild(wrap);
+          });
+        }
+      }
+      S.close = close;
+      var unbindPeek = window.MHPEEK ? MHPEEK.attach(wrap) : null;
+      (function wireFactsTog() {
+        var factsTog = wrap.querySelector('[data-pd-facts-tog]');
+        var dlLeft = wrap.querySelector('.dlleft');
+        if (factsTog && dlLeft) {
+          factsTog.onclick = function () {
+            var open = dlLeft.classList.toggle('pd-facts-open');
+            var ch = factsTog.querySelector('i');
+            if (ch) ch.textContent = open ? '▴' : '▾';
+          };
+        }
+      })();
+      /* 剧集行：单击 = 选中（给删除用），按住拖动 = 批量划选，双击 = 播放 / 在线播放。
+         单击与双击由下面那套 185ms 分发器统一判定，wireBrush 只管划选。 */
+      var epList = wrap.querySelector('.eplist');
+      var delBtn = wrap.querySelector('[data-a="del"]');
+      var epModeBtn = wrap.querySelector('[data-a="epmode"]');
+      var epAllBtn = wrap.querySelector('[data-a="epall"]');
+      var epCancelBtn = wrap.querySelector('[data-a="epcancel"]');
+      var bgmUrl = '', bgmSid = 0;
+      var select = SELECT.create({
+        s: s, wrap: wrap, epList: epList,
+        delBtn: delBtn, epModeBtn: epModeBtn, epAllBtn: epAllBtn,
+        epCancelBtn: epCancelBtn,
+        isOSON: function () { return OSON; },
+        detScrollBox: detScrollBox,
+        paintAirBadge: function () { fill.paintAirBadge(); }
+      });
+      var fill = FILL.create({
+        s: s, wrap: wrap, haveEps: haveEps, missing: missing,
+        bindResearch: function (scope) { return bindResearch(scope); },
+        isClosed: function () { return closed; },
+        isInLib: function () { return inLib; },
+        setBgm: function (url, sid) { bgmUrl = url; bgmSid = sid; }
+      });
+      var keepK = {
+        s: s, wrap: wrap,
+        close: close,
+        isOSON: function () { return OSON; },
+        detOpen: function () { detOpen(); },
+        paintLocalEps: function () { select.paintLocalEps(); },
+        getInLib: function () { return inLib; },
+        setInLib: function (v) { inLib = v; },
+        setFinBtnHidden: function (h) { if (finBtn) finBtn.hidden = h; },
+        setDirBtnHidden: function (h) { if (dirBtn) dirBtn.hidden = h; }
+      };
+      var finBtn = wrap.querySelector('[data-a="finished"]');
+      var dirBtn = wrap.querySelector('[data-a="dir"]');
+      if (finBtn) finBtn.hidden = !inLib;
+      if (dirBtn) dirBtn.hidden = !inLib;
+      function syncFinishedUI() {
+        if (!finBtn || !ctx.completionInfo) return;
+        var ci = ctx.completionInfo(s);
+        finBtn.classList.toggle('on', !!ci.done);
+        finBtn.setAttribute('aria-pressed', ci.done ? 'true' : 'false');
+        var sp = finBtn.querySelector('span');
+        if (sp) sp.textContent = ci.done ? '已看完' : '标为已看完';
+        finBtn.title = ci.reason || '';
+      }
+      if (finBtn) {
+        finBtn.onclick = function () {
+          if (!ctx.toggleSeriesFinished) return;
+          finBtn.disabled = true;
+          Promise.resolve(ctx.toggleSeriesFinished(s)).finally(function () {
+            finBtn.disabled = false;
+            syncFinishedUI();
+          });
+        };
+        syncFinishedUI();
+      }
+
+      function syncWatchUI() {
+        var wi = ctx.seriesWatchInfo ? ctx.seriesWatchInfo(s) : null;
+        var dd = wrap.querySelector('[data-seen-fact]');
+        if (dd && wi) dd.textContent = wi.summary;
+        if (playBtn && wi) playBtn.textContent = wi.playLabel;
+        syncFinishedUI();
+        fill.paintAirBadge();
+        if (!OSON) select.paintLocalEps();
+      }
+      select.paintLocalEps(false);
+
+      fill.bindFill();
+
+      fill.paintAirBadge();
+      fill.fetchAired();
+
+      if (dirBtn) dirBtn.onclick = function () { reveal(s.dir, s.online); };
+ /*：剧集 / 在线看是并列的两页，用软件自己的分段滑块切 —— 不再是一颗
+         孤立白胶囊，也不再靠改按钮文字（「查源站…」/「看剧集」）来回变。 */
+      var OSON = false;
+      var andetSeg = wrap.querySelector('[data-andetseg]');
+      function detSegOn(on) {
+        Array.prototype.forEach.call(andetSeg.querySelectorAll('button'), function (b) {
+          b.classList.toggle('on', (b.getAttribute('data-osw') === 'online') === on);
+        });
+        if (window.SEG) SEG.sync(andetSeg);
+      }
+      function detRestore() {
+        OSON = false;
+        detSegOn(false);
+        var host = wrap.querySelector('[data-osh]');
+        if (host && host.parentNode) host.parentNode.removeChild(host);
+        /* 在线看那一页把番名 / 源站事实表 / 简介搬进了卡片
+           （onsrcHoist 的 data-slot-*）。它们已经不在 host 里，host 被摘掉收不走 ——
+           必须在这里清，否则切回剧集会剩一张源站事实表挂在本地页。 */
+        ['src', 'name', 'facts', 'desc'].forEach(function (k) {
+          var slot = wrap.querySelector('[data-slot-' + k + ']');
+          if (slot) slot.innerHTML = '';
+        });
+        syncPlayBtn();
+        /* 集数还原成本地那份（在线看时被 onsrc 改成源站的集数） */
+        var cnt = wrap.querySelector('[data-dlrn-count]');
+        if (cnt) cnt.textContent = cnt.getAttribute('data-local') || ('共 ' + s.count + ' 集');
+        var listEl = wrap.querySelector('.eplist');
+        var fillBox = wrap.querySelector('[data-fillbox]');
+        if (listEl) listEl.hidden = false;
+        /* 在线看时收起来的「去搜索挑一个源」跟着回来（见 detOpen）。 */
+        var goLocal = wrap.querySelector('.andgo');
+        if (goLocal) goLocal.hidden = false;
+ /*：原来 !!getAttribute('data-empty') 恒 false，空的补齐面板被
+           放出来，切回剧集就多一条灰色空条。空的一律收起来。 */
+        if (fillBox) fillBox.hidden = !String(fillBox.innerHTML || '').trim();
+        wrap.classList.remove('osing');
+        var ck = wrap.querySelector('[data-card-keep]');
+        if (ck) ck.hidden = false;
+        /* 切回本地：连续列表重新挂载并定位到上次观看附近；前 4 集直接回到顶部。 */
+        var mb = detScrollBox();
+        if (mb) mb.scrollTop = 0;
+        select.paintLocalEps(true);
+      }
+      /* 滚动容器随布局变：双栏时是右栏 .dlrightbody；播放器打开后卡片折成
+         一列，滚动的是整个 .mbody。别写死一个，否则切页/切集滚不动。 */
+      function detScrollBox() {
+        return wrap.classList.contains('pd-split')
+          ? wrap.querySelector('.mbody')
+          : (wrap.querySelector('.dlrightbody') || wrap.querySelector('.mbody'));
+      }
+      function detLeave() {
+        if (!OSON) return;
+        var host = wrap.querySelector('[data-osh]');
+        if (host && host._onsrcQuit) host._onsrcQuit();   /* quit → detRestore */
+        else detRestore();
+      }
+      function detOpen(first) {
+        if (OSON) return;
+        OSON = true;
+        select.setSelMode(false);
+        /* 卡面「立即播放」或左栏「继续观看」没本地时走这里：只自动播目标集一次；
+           用户之后手动切回在线看不重复自动播。 */
+        var autoPlay = !!(opts && opts.autoPlay);
+        var resumeEp = Number(opts && opts.resumeEp) || 0;
+        var resumeStart = Number(opts && opts.resumeStart) || 0;
+        if (opts) { opts.autoPlay = false; opts.resumeEp = 0; opts.resumeStart = 0; }
+        detSegOn(true);
+        var b = wrap.querySelector('[data-a="onsrc"]');
+        /* 骨架的 minH 要按真正的滚动区算，否则在线看页比视口矮时滚不到位 */
+        var box = detScrollBox();
+        var listEl = wrap.querySelector('.eplist');
+        var fillBox = wrap.querySelector('[data-fillbox]');
+        var host = box.querySelector('[data-osh]');
+        if (!host) {
+          host = document.createElement('div');
+          host.className = 'anosrchost';
+          host.setAttribute('data-osh', '1');
+          if (listEl && listEl.parentNode) listEl.parentNode.insertBefore(host, listEl);
+          else box.appendChild(host);
+        }
+ /* ★ （「从剧集切换到在线看会瞬间删一下」）：
+           以前这里先把剧集列表 hidden，然后**等源站搜索回来**才建内容 ——
+           这 1.2 秒（被限流时能到 20 秒）卡片是空的，看起来像整块被删掉。
+           现在先把占位摆进去，列表再收；等真内容到了 onsrcEmbed 会整体换掉。
+ ★ （「这边的移动要等到下方选集读出来才挪到图示位置」）：
+           占位改成**和真面板同一套结构**的骨架（信息卡 + 三点），摆进去就立刻把这一屏
+           送到番剧信息卡（留 8px 缝）—— 不用等选集，点完当场就在该在的位置。 */
+        if (!host.childNodes.length) {
+          onsrcSkeleton(host, {
+            title: s.name, label: s.name, coverSrc: covSrc, compact: true,
+            note: '正在打开在线看…',
+            /* 只占本地列表那么高，不拿整卡高度撑满 —— 撑满会让标题/事实表/集数
+               在切换瞬间整体位移，WebView2 刷不出新帧就留残影。 */
+            minH: listEl ? listEl.offsetHeight : box.clientHeight
+          });
+          /* 摆好就滚：量位置会强制一次布局，不用等下一帧（无头下 rAF 也未必发）。
+             播放器打开后的竖版卡不滚 —— 要的是封面/信息留在首屏，
+             把源信息条滚到顶部等于又把它藏起来。 */
+          /* 切换时也瞬时钉到信息卡：和切回剧集同一口径，避免平滑滚动 + 重排
+             同时发生把文字拖出残影。首次 true 的语义保留，后续也走同一条。 */
+          setTimeout(function () {
+            if (!OSON || !host.parentNode) return;
+            if (wrap.classList.contains('pd-split')) return;
+            onsrcScrollToHost(host, null, true);
+          }, 16);
+        }
+        if (listEl) listEl.hidden = true;
+        if (fillBox) fillBox.hidden = true;
+        /* ★ 「在线看你跳出这个剧集才有的搜索源干啥？」
+           `.andgo`（这部还没下载 → 去搜索挑一个源）说的是**本地那一页**的事，
+           在线看页里不该出现。它和 eplist 同住 .dlrightbody，所以要单独收。 */
+        var goLocal = wrap.querySelector('.andgo');
+        if (goLocal) goLocal.hidden = true;
+
+        b.disabled = true;
+        select.destroyList(true);
+        /* 落点已经在上面那一帧滚过了（骨架撑住了高度）；真内容回来时 load() 会再
+           校一次，差几像素就补几像素，不来回跳。 */
+ /* （「本来剧集和在线看是并列的…这边的你还整了个返回
+           有点搞笑」）：上面那条「剧集 | 在线看」滑块就是返回入口，不再单独给按钮。 */
+        /* 库里存过 sid + source 就直达这一条：名字被改过也能开，
+           不用靠「按番名重搜」碰运气。没有 source 的老记录才回落到搜索。 */
+        onsrcByName(s.name, host, detRestore,
+          { dir: s.dir, compact: true,
+            keepable: true,
+            autoPlay: autoPlay, resumeEp: resumeEp, resumeStart: resumeStart,
+            sid: s.sid || '', source: s.source || '', cover: s.cover || '',
+            subject: s.subject || '',
+            title: s.name, desc: s.desc || '', year: s.year || '',
+            kind: s.kind || '', status: s.status || '',
+            onKeepChange: function (kept) {
+              s._unkept = !kept;
+              inLib = kept || (!s.online && !!s.dir);
+              if (finBtn) finBtn.hidden = !inLib;
+              if (dirBtn) dirBtn.hidden = !inLib;
+              CARD.syncKeepBtn(keepK);
+            },
+            onLocalRemoved: function (mode) { CARD.handleLocalRemoved(keepK, mode); },
+            onMeta: function (m) {
+              if (!m) return;
+              var dirty = false;
+              ['desc', 'year', 'kind', 'status'].forEach(function (k) {
+                if (!s[k] && m[k]) { s[k] = m[k]; dirty = true; }
+              });
+              if (dirty && inLib && s.online && s.name) {
+                post('/api/anime/online/keep', {
+                  name: s.name, sid: s.sid || '', source: s.source || '',
+                  cover: s.cover || '', year: s.year || '', kind: s.kind || '',
+                  status: s.status || '', desc: s.desc || '',
+                  eps: Number(s.count || 0), on: true
+                }).catch(function () { });
+              }
+            },
+            /* 在线看是卡里的默认页：按 Esc 直接关整张卡，不再先退回「剧集」
+               （「esc 居然先转到剧集再按一次才退出」）。 */
+            onEsc: close })
+          .then(function (found) {
+            b.disabled = false;
+            if (!found) { detLeave(); return; }  /* 源站没这一部：别留一页骨架 */
+            /* 真内容已经 hoist 进卡片，这时才切在线看版式：
+               本地标题/事实表/简介一路留在原位，最后一次性换掉，不再先空后填。 */
+            wrap.classList.add('osing');
+            var ck = wrap.querySelector('[data-card-keep]');
+            if (ck) ck.hidden = true;
+            syncPlayBtn();
+          });
+      }
+      CARD.bindKeep(keepK);
+      andetSeg.addEventListener('click', function (ev) {
+        var b = ev.target.closest && ev.target.closest('button[data-osw]');
+        if (!b || b.disabled) return;
+        if (b.getAttribute('data-osw') === 'online') detOpen();
+        else detLeave();
+      });
+      var detBackBtn = wrap.querySelector('[data-a="detback"]');
+      if (detBackBtn) detBackBtn.onclick = close;
+      wrap.querySelector('[data-a="close"]').onclick = function () {
+        if (window.MHPLAYER && MHPLAYER.isDockedIn && MHPLAYER.isDockedIn(wrap)
+            && !wrap.classList.contains('pd-cardoff')) {
+          close();
+          return;
+        }
+        close();
+        if (stacked) {
+          var rest = document.querySelectorAll('.modal.anidetail, .modal.anifinder, .modal.tagpick');
+          for (var i = rest.length - 1; i >= 0; i--) {
+            if (rest[i] === wrap) continue;
+            var btn = rest[i].querySelector('[data-a="close"], [data-a="tagclose"]');
+            if (btn) btn.click();
+          }
+        }
+      };
+      CARD.wireLinks({
+        s: s, wrap: wrap,
+        getBgmUrl: function () { return bgmUrl; },
+        openTagPick: openTagPick
+      });
+      var playBtn = wrap.querySelector('[data-a="play"]');
+      function syncPlayBtn() {
+        if (!playBtn) return;
+        var wi = ctx.seriesWatchInfo ? ctx.seriesWatchInfo(s) : null;
+        var can = OSON ? true : !!first;
+        playBtn.disabled = !can;
+        playBtn.title = can ? '' : '还没有可播的集（下载中）';
+        if (wi) playBtn.textContent = wi.playLabel;
+      }
+      playBtn.onclick = function () {
+        if (OSON) {
+          var osHost = wrap.querySelector('[data-osh]');
+          var osTarget = osHost && (
+            osHost.querySelector('[data-oseps] .eprow.nextup[data-ep]')
+            || osHost.querySelector('[data-oseps] .eprow.last[data-ep]')
+            || osHost.querySelector('[data-oseps] .eprow[data-ep]')
+          );
+          if (osTarget) { osTarget.click(); return; }
+        }
+        var wi = ctx.seriesWatchInfo ? ctx.seriesWatchInfo(s) : null;
+        var targetPath = (wi && wi.resumeEp && wi.resumeEp.path) || first;
+        var targetStart = (wi && wi.resumeStart) || 0;
+        if (!targetPath) return;
+        var allEps = s.eps || [];
+        var targetIdx = -1;
+        for (var ti = 0; ti < allEps.length; ti++) {
+          if (allEps[ti] && allEps[ti].path === targetPath) { targetIdx = ti; break; }
+        }
+        var row0 = select.ensureRow(targetIdx)
+          || epList.querySelector('.eprow[data-path="' + targetPath.replace(/["\\]/g, '\\$&') + '"]')
+          || epList.querySelector('.eprow[data-path]');
+        if (row0) select.syncQueue(row0);
+        play(targetPath, row0, targetStart);
+      };
+      /* 「换源」（下载中的那一行）和未下载副标题的「去搜索挑一个源」是同一个
+         动作：**详情弹层留在下面**，搜索弹层盖上；番名已预填 —— 一套接线管两处。
+ ★ （「点击去搜索一个源，但是 esc 或者返回不是返回图3
+           的位置」）：以前这里是 close() 之后再 openFinder()，详情弹层被真的销毁了，
+           所以 Esc 只能退到搜索页/首页，回不到刚才那张卡。现在按栈叠上去，
+           Esc 关掉搜索层就回到原来那一屏（位置不丢）。 */
+      function bindResearch(scope) {
+        (scope || wrap).querySelectorAll('[data-a="research"],[data-a="gosearch"]')
+          .forEach(function (b) {
+            b.onclick = function () { openFinder(s.name); };
+          });
+      }
+      bindResearch();
+
+      fill.liveTick();
+      liveT = setInterval(function () { fill.liveTick(); }, 1800);
+      /* 从标签页叠上来的详情：先挂 pd-split 再入 DOM，避免整窗弹层背板闪一帧。 */
+      var dockP = !!(stacked && window.MHPLAYER && MHPLAYER.isOpen());
+      if (dockP) wrap.classList.add('pd-split');
+      document.body.appendChild(wrap);
+      if (dockP) MHPLAYER.dockTo(wrap, { keepOld: true });
+      /* 从标签页新开详情：纯淡入 + 首屏滚动瞬时到位，避免和骨架/滚动叠加成跳动。 */
+      if (stacked) pageIn(wrap, { plain: true });
+      var autoLocal = (opts && opts.autoLocal) || '';
+      if (autoLocal) {
+        /* 卡面「立即播放」本地有片：先停在详情页的「剧集」页，再播第一集。
+           不能在这里 detOpen()，否则左页会切到在线看。 */
+        detRestore();
+      } else {
+        /* 开卡默认直接进在线看（和搜索页默认一致）；要本地剧集点「剧集」切回去。
+           true = 首次打开，首屏滚动用瞬时（不是 300ms 平滑），见 detOpen。 */
+        detOpen(true);
+      }
+      if (window.SEG) { try { SEG.sync(andetSeg); } catch (e) { } }
+      if (autoLocal) {
+        var row0 = epList.querySelector('.eprow[data-path]');
+        if (row0) select.syncQueue(row0);
+        play(autoLocal, row0 || null);
+        opts.autoLocal = '';
+      }
+    }
+  return { openDetail: openDetail, refreshDetail: refreshDetail };
+};

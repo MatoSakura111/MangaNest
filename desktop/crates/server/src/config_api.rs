@@ -1,0 +1,246 @@
+//! `/api/config` 与 `/api/progress`（P1 第一批真正由 Rust 服务的端点）。
+//!
+//! 返回形状逐字对齐现版（`backend/api_config.py` / `api_books.py`）：
+//!
+//! | 端点 | 返回 |
+//! |---|---|
+//! | `GET /api/config` | `{"config": {...}}` —— **含明文密钥**（设置页要回填输入框） |
+//! | `POST /api/config` | `{"ok":true,"config":{...}}`；被拒时 `{"ok":false,"key","error"}` + 400 |
+//! | `GET /api/progress` | `{"progress":{...},"readerMode":"..."}` |
+//! | `POST /api/progress` | `{"ok": bool}` |
+//!
+//! ⚠ 关于密钥：`/api/config` 返回**明文**，这是现版事实（`h_config` 直接回
+//! `store.get_config()`）。只有 `/api/channels`（多库列表）才打码。
+//! 如果这里"顺手改成打码"，前端保存时会把打码值写回去 → 密钥被毁。
+//! `ARCHITECTURE.md` 里那句"密钥只出打码值"说的是 channels 那条路径。
+
+use axum::body::Bytes;
+use axum::extract::State;
+use axum::http::{header, StatusCode};
+use axum::response::{IntoResponse, Response};
+use serde_json::{json, Map, Value};
+use std::sync::Arc;
+
+use mh_core::roots;
+
+use crate::state::AppState;
+
+/// `GET /api/version` —— 版本号的唯一出口。
+///
+/// 前端启动时拿它覆盖 `core.js` 里那个兜底值；页脚显示的数据目录也来自这里。
+/// 少了它，纯 Rust 模式下页脚会写「.13 · 数据目录：undefined」。
+pub async fn get_version(State(state): State<Arc<AppState>>) -> Response {
+    axum::Json(json!({
+        "version": mh_core::APP_VERSION,
+        "dataDir": state.data_dir.to_string_lossy(),
+        "webDir": state.web_root.to_string_lossy(),
+        "platform": "windows",
+        "backend": mh_core::APP_VERSION,
+    }))
+    .into_response()
+}
+
+fn json_err(status: StatusCode, body: Value) -> Response {
+    (status, axum::Json(body)).into_response()
+}
+
+/// 解析请求体：必须是 JSON 对象，否则回一句人话（不许静默当 `{}` 继续跑）。
+fn parse_object(body: &Bytes) -> Result<Map<String, Value>, Response> {
+    if body.is_empty() {
+        return Ok(Map::new());
+    }
+    match serde_json::from_slice::<Value>(body) {
+        Ok(Value::Object(m)) => Ok(m),
+        Ok(_) => Err(json_err(
+            StatusCode::BAD_REQUEST,
+            json!({"ok": false, "error": "请求体必须是 JSON 对象"}),
+        )),
+        Err(e) => Err(json_err(
+            StatusCode::BAD_REQUEST,
+            json!({"ok": false, "error": format!("请求体不是合法 JSON：{e}")}),
+        )),
+    }
+}
+
+/// `GET /api/config`
+pub async fn get_config(State(state): State<Arc<AppState>>) -> Response {
+    axum::Json(json!({ "config": state.store.config() })).into_response()
+}
+
+/// 出厂外观（与 `desktop/web/look-core.js` 的 `FACTORY_LOOK` 同值：白玉）。
+///
+/// 配置里还没有 `look`（新装 / 新数据目录）时必须输出这一份，不能回 `{}`：
+/// 回 `{}` 会让首帧脚本退回 localStorage 里的旧外观（换装 / 换端口前的暗色），
+/// 前端 `loadLook` 也会把空对象迁成暗夜釉色 —— 新装第一屏就变成暗色。
+const FACTORY_LOOK_JSON: &str = r##"{"bg":"#eef2f8","accent":"#1f6feb","autoAccent":true,"darkMode":false,"tone":"light","maskRatio":0.16,"cardAlpha":0.05,"scrimBlur":0,"bgZoom":100,"bgPosX":50,"bgPosY":50,"radius":18,"bgSat":90,"bgBri":106,"bgCont":96,"glassTint":"#fbfcff","wash":"#ffffff","washA":0.16,"lv":8}"##;
+
+/// `/veil.js` —— 启动遮罩的同步脚本。
+///
+/// config.json 里的 `look` 是唯一真源：遮罩在首帧就要按用户预设上色，
+/// 等不到异步的 `/api/config`，由服务端直接生成同步脚本，首帧即按预设上色。
+pub async fn get_veil_js(State(state): State<Arc<AppState>>) -> Response {
+    let saved = state.store.config().get("look").cloned().unwrap_or(Value::Null);
+    let valid = saved
+        .get("bg")
+        .and_then(Value::as_str)
+        .map(|s| !s.trim().is_empty())
+        .unwrap_or(false);
+    let body = if valid {
+        serde_json::to_string(&saved).unwrap_or_else(|_| FACTORY_LOOK_JSON.to_string())
+    } else {
+        FACTORY_LOOK_JSON.to_string()
+    };
+    let js = format!("window.MH_LOOK = {body};\n");
+    (
+        [
+            (header::CONTENT_TYPE, "application/javascript; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
+        js,
+    )
+        .into_response()
+}
+
+/// `POST /api/config` —— 合并保存，**没有键白名单**（C3）。
+pub async fn post_config(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
+    let patch = match parse_object(&body) {
+        Ok(m) => m,
+        Err(resp) => return resp,
+    };
+
+    // 唯一的闸口：所有写 mangaRoot 的入口最终都发到这里
+    for (key, label) in [("mangaRoot", "漫画主目录"), ("downloadRoot", "下载目录")] {
+        if let Some(v) = patch.get(key).and_then(Value::as_str) {
+            if let Some(why) = roots::reject_reason(v) {
+                return json_err(
+                    StatusCode::BAD_REQUEST,
+                    json!({
+                        "ok": false, "key": key,
+                        "error": format!("{label}不能用：{why}。请选里面装漫画的那一层目录（{v}）")
+                    }),
+                );
+            }
+        }
+    }
+
+    let prev_cfg = state.store.config();
+    let old_manga_root = prev_cfg
+        .get("mangaRoot")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+
+    // 缓存位置：先合并 patch 再校验，不许是根，也不许放在库目录里
+    if let Some(cache) = patch
+        .get("cacheRoot")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+    {
+        if let Some(why) = roots::reject_reason(cache) {
+            return json_err(
+                StatusCode::BAD_REQUEST,
+                json!({"ok": false, "key": "cacheRoot",
+                       "error": format!("缓存位置不能用：{why}（{cache}）")}),
+            );
+        }
+        let mut merged = prev_cfg.clone();
+        for (k, v) in &patch {
+            merged.insert(k.clone(), v.clone());
+        }
+        let mut libs: Vec<String> = Vec::new();
+        if let Some(m) = merged.get("mangaRoot").and_then(Value::as_str) {
+            libs.push(m.to_string());
+        }
+        for k in ["animeRoot", "animeSources"] {
+            match merged.get(k) {
+                Some(Value::Array(a)) => libs.extend(a.iter().filter_map(|v| v.as_str().map(str::to_string))),
+                Some(Value::String(s)) if !s.is_empty() => libs.push(s.clone()),
+                _ => {}
+            }
+        }
+        if let Some(why) = roots::cache_root_conflict(cache, &libs) {
+            return json_err(
+                StatusCode::BAD_REQUEST,
+                json!({"ok": false, "key": "cacheRoot", "error": why}),
+            );
+        }
+    }
+
+    let old_sub = state
+        .store
+        .config()
+        .get("animeOnsrcSubscription")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let new_sub = patch
+        .get("animeOnsrcSubscription")
+        .and_then(Value::as_str)
+        .map(|s| s.trim().to_string());
+    let cfg = state.store.save_config(&patch);
+    if patch.contains_key("httpProxy") {
+        crate::cloud::proxy::invalidate();
+        crate::webdav::invalidate_cache();
+    }
+    if let Some(new_root) = patch.get("mangaRoot").and_then(Value::as_str) {
+        if new_root.trim() != old_manga_root {
+            state.library.bust(None);
+        }
+    }
+    if let Some(new_sub) = new_sub {
+        if new_sub != old_sub {
+            let st = state.clone();
+            tokio::spawn(async move {
+                crate::anime_onsrc_auto::refresh_subscription(st).await;
+            });
+        }
+    }
+    if patch.keys().any(|k| crate::sync_snapshot::SNAPSHOT_CONFIG_KEYS.contains(&k.as_str())) {
+        state.sync.mark_dirty(false);
+    }
+    axum::Json(json!({ "ok": true, "config": cfg })).into_response()
+}
+
+/// `GET /api/progress`
+pub async fn get_progress(State(state): State<Arc<AppState>>) -> Response {
+    // store.progress() 的形状已经是 {"progress":{...},"readerMode":"..."}
+    axum::Json(state.store.progress()).into_response()
+}
+
+/// `POST /api/progress`
+pub async fn post_progress(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
+    let patch = match parse_object(&body) {
+        Ok(m) => m,
+        Err(resp) => return resp,
+    };
+    let flush = patch.get("flushSync").and_then(Value::as_bool).unwrap_or(false);
+    let ok = state.store.set_progress(&patch);
+    if ok {
+        state.sync.mark_dirty(flush);
+    }
+    axum::Json(json!({ "ok": ok })).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_body_is_empty_patch() {
+        assert!(parse_object(&Bytes::new()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn non_object_body_is_rejected_with_reason() {
+        let err = parse_object(&Bytes::from_static(b"[1,2]")).unwrap_err();
+        assert_eq!(err.status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[test]
+    fn invalid_json_is_rejected_with_reason() {
+        let err = parse_object(&Bytes::from_static(b"{oops")).unwrap_err();
+        assert_eq!(err.status(), StatusCode::BAD_REQUEST);
+    }
+}

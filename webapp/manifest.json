@@ -1,0 +1,23 @@
+{
+  "name": "MangaNest Web",
+  "short_name": "MangaNest",
+  "description": "免安装、零服务器成本的纯网页漫画与番剧库",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#111319",
+  "theme_color": "#111319",
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

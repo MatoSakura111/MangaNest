@@ -1,0 +1,51 @@
+{
+ "content_type": "application/json; charset=utf-8",
+ "id": "mh_sources",
+ "json": {
+  "books": [
+   {
+    "archiveCount": 0,
+    "archiveExt": "",
+    "archiveFile": false,
+    "archiveImages": 0,
+    "archiveKind": "",
+    "archiveRange": [],
+    "archiveSrc": "",
+    "bytes": 35039772,
+    "canDownload": false,
+    "category": "",
+    "cloudOnly": false,
+    "count": 5,
+    "diskOnly": true,
+    "fileId": "",
+    "folder": "X:\\sample\\desktop",
+    "full": false,
+    "id": 54949172636039,
+    "key": "f:x:/sample/desktop/sample-book 07",
+    "localExists": true,
+    "mtime": 1794241196,
+    "pages": [],
+    "path": "X:\\sample\\desktop\\sample-book 07",
+    "store": "",
+    "storeLabel": "",
+    "thumbSource": "local",
+    "title": "sample-book 07",
+    "totalImages": 5,
+    "uploadMode": "pages",
+    "uploaded": 0,
+    "uploadedTotal": 5,
+    "url": ""
+   }
+  ],
+  "degraded": false,
+  "sources": [
+   {
+    "addedAt": "2026-10-29 05:54:08",
+    "path": "X:\\sample\\desktop\\sample-book 07"
+   }
+  ]
+ },
+ "method": "GET",
+ "path": "/api/mh/sources",
+ "status": 200
+}

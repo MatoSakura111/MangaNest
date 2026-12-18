@@ -1,0 +1,533 @@
+//! 目录对齐（`/api/library/stale` + `/api/library/relocate`）。
+//!
+//! 解决的是这件事：用户在资源管理器里把番/书目录改了名或搬了家，
+//! 账本里记的还是旧路径 —— 书在书架上"消失"了，上传进度也对不上。
+//!
+//! 口径（宁可不动也不猜错）：
+//! - **只认"同名唯一命中"**：新位置必须在当前书单里**只有一本**同名的；
+//!   两本同名就进 `skipped` 让人自己看，不替用户挑。
+//! - **落盘前自动备份 data**（`pre-relocate`）—— 这是改账本，不是改缓存。
+//! - `data/split_open/<hash>` 是软件自己的解包临时目录：
+//!   目录还在 = 上传中的凭证（`protected`，不动）；目录没了 = 残留（`leftovers`，可清）。
+//! - 合集条目（`library.json`）**这一版不碰**：它的结构还没在 Rust 侧接管，
+//!   假装处理了比不处理更糟。响应里 `entries: []` + `note` 说清楚。
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use axum::extract::State;
+use axum::response::{IntoResponse, Response};
+use serde_json::{json, Map, Value};
+
+use mh_core::dataguard;
+use mh_core::library;
+
+use crate::state::AppState;
+
+fn jerr(msg: impl Into<String>) -> Response {
+    axum::Json(json!({"ok": false, "error": msg.into()})).into_response()
+}
+
+use mh_core::store::s;
+
+/// 路径最后一段（`<zip>#<子话>` 取子话；`f:`/`p:` 前缀先剥掉）。
+fn tail_name(raw: &str) -> String {
+    let p = raw.rsplit('#').next().unwrap_or(raw);
+    let p = p.trim_start_matches("f:").trim_start_matches("p:");
+    p.rsplit(['\\', '/'])
+        .next()
+        .unwrap_or(p)
+        .trim()
+        .to_string()
+}
+
+/// 分话书的 path 是 `<zip>#<子话>`：查盘存不存在要剥掉 `#` 后半段。
+fn disk_path(real: &str) -> &str {
+    real.split_once('#').map(|(f, _)| f).unwrap_or(real)
+}
+
+/// `data/split_open/<hash>/…` → `Some(那个 hash 目录)`。
+fn split_open_dir(data_dir: &Path, real: &str) -> Option<PathBuf> {
+    let root = data_dir.join("split_open");
+    let p = Path::new(real);
+    if !p.starts_with(&root) {
+        return None;
+    }
+    let rel = p.strip_prefix(&root).ok()?;
+    let first = rel.components().next()?;
+    Some(root.join(first.as_os_str()))
+}
+
+struct Scan {
+    /// 旧路径 → 新路径（同名唯一命中）
+    records: Vec<Value>,
+    /// 对不上/有歧义的
+    skipped: Vec<Value>,
+    /// 解包临时目录残留：`(目录, 坏记录数)`
+    leftovers: Vec<(PathBuf, u32)>,
+    /// 上传中的分卷凭证（目录还在）
+    protected: Vec<Value>,
+}
+
+/// 扫一遍"账本里的旧路径 vs 盘上现在的书单"。
+///
+/// `books` 是当前扫描结果（调用方给，允许旧快照）：只有它的路径才算"现在的位置"。
+fn inspect(state: &AppState, books: &[library::Book], with_suggest: bool) -> Scan {
+    // 同名 → 现在的位置。只有**唯一**才认。
+    let mut by_tail: HashMap<String, Vec<String>> = HashMap::new();
+    for b in books {
+        let t = tail_name(&b.path);
+        if !t.is_empty() {
+            by_tail.entry(t).or_default().push(b.path.clone());
+        }
+    }
+
+    let mut out = Scan {
+        records: Vec::new(),
+        skipped: Vec::new(),
+        leftovers: Vec::new(),
+        protected: Vec::new(),
+    };
+    let mut leftover_map: HashMap<PathBuf, u32> = HashMap::new();
+
+    for (key, rec) in state.index.pairs() {
+        let real = {
+            let p = s(rec.get("path"));
+            if p.is_empty() {
+                key.clone()
+            } else {
+                p
+            }
+        };
+        if Path::new(disk_path(&real)).exists() {
+            continue;
+        }
+        // 解包临时目录：分两类，别混进"用户搬过目录"里吓人
+        if let Some(dir) = split_open_dir(&state.data_dir, &real) {
+            if dir.is_dir() {
+                out.protected.push(json!({"old": real, "dir": dir.to_string_lossy()}));
+            } else {
+                *leftover_map.entry(dir).or_insert(0) += 1;
+            }
+            continue;
+        }
+        if !with_suggest {
+            out.records.push(json!({"old": real, "new": Value::Null, "reason": ""}));
+            continue;
+        }
+        let tail = tail_name(&real);
+        let hits = by_tail.get(&tail).cloned().unwrap_or_default();
+        if hits.len() == 1 {
+            out.records.push(json!({
+                "old": real, "new": hits[0], "reason": "同名唯一命中"
+            }));
+        } else {
+            out.skipped.push(json!({
+                "old": real,
+                "files": rec
+                    .get("pageFiles")
+                    .and_then(Value::as_object)
+                    .map(|m| m.len())
+                    .unwrap_or(0),
+                "reason": if hits.is_empty() {
+                    "盘上找不到同名目录（可能已删）"
+                } else {
+                    "有多本同名，不敢替你挑"
+                },
+                "suggest": hits.first().cloned().unwrap_or_default(),
+            }));
+        }
+    }
+    out.leftovers = leftover_map.into_iter().collect();
+    out.leftovers.sort_by(|a, b| a.0.cmp(&b.0));
+    out
+}
+
+/// 当前书单：优先用缓存快照；没有就扫一次（这两个接口都是用户点出来的动作）。
+async fn books_now(state: &Arc<AppState>) -> Vec<library::Book> {
+    let cfg = state.store.config();
+    let mut out = Vec::new();
+    for r in library::scan_roots(&cfg) {
+        let p = PathBuf::from(&r);
+        if let Some(snap) = state.library.cached(&p) {
+            out.extend(snap.books.iter().cloned());
+            continue;
+        }
+        let svc = state.library.clone();
+        let pp = p.clone();
+        if let Ok(snap) = tokio::task::spawn_blocking(move || svc.snapshot(&pp, true)).await {
+            out.extend(snap.books.iter().cloned());
+        }
+    }
+    out
+}
+
+/// `GET /api/library/stale` —— 书架顶上那条"发现 N 处目录可能被移动"。
+pub async fn get_stale(State(state): State<Arc<AppState>>) -> Response {
+    let books = books_now(&state).await;
+    let scan = inspect(&state, &books, true);
+    let leftovers: Vec<Value> = scan
+        .leftovers
+        .iter()
+        .map(|(d, n)| json!({"dir": d.to_string_lossy(), "files": n}))
+        .collect();
+    axum::Json(json!({
+        "records": scan.records,
+        "entries": [],
+        "leftovers": leftovers,
+        "protected": scan.protected,
+        "note": "合集条目（library.json）这一版还没接，entries 恒为空",
+    }))
+    .into_response()
+}
+
+/// `POST /api/library/relocate`
+///
+/// - `{dryRun:true}`：只给建议（records/skipped），不动任何东西
+/// - `{dryRun:false}`：把能对上的记录搬到新路径（先备份 data）
+/// - `{dryRun:false, purgeLeftovers:true}`：清掉解包临时目录的残留记录（先备份）
+pub async fn post_relocate(
+    State(state): State<Arc<AppState>>,
+    axum::Json(body): axum::Json<Map<String, Value>>,
+) -> Response {
+    let dry = body.get("dryRun").and_then(Value::as_bool).unwrap_or(true);
+
+    if body
+        .get("purgeLeftovers")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        return purge_leftovers(&state, dry).await;
+    }
+
+    let books = books_now(&state).await;
+    let scan = inspect(&state, &books, true);
+    let skipped: Vec<Value> = scan.skipped.clone();
+
+    if dry {
+        return axum::Json(json!({
+            "dryRun": true,
+            "records": scan.records,
+            "entries": [],
+            "skipped": skipped,
+            "note": "只预览，没动任何文件；entries（合集条目）这一版还没接",
+        }))
+        .into_response();
+    }
+
+    if scan.records.is_empty() {
+        return axum::Json(json!({
+            "dryRun": false, "records": [], "entries": [], "skipped": skipped,
+            "note": "没有能自动对齐的记录",
+        }))
+        .into_response();
+    }
+
+    // 改账本前先备份（失败就别动：宁可这次不对齐，也不能把账本改坏）
+    let backup = {
+        let data = state.data_dir.clone();
+        match tokio::task::spawn_blocking(move || dataguard::make_backup(&data, "pre-relocate")).await
+        {
+            Ok(Ok(v)) => v,
+            Ok(Err(e)) => return jerr(format!("备份失败，未改动任何记录：{e}")),
+            Err(e) => return jerr(format!("备份失败，未改动任何记录：{e}")),
+        }
+    };
+
+    let mut applied = Vec::new();
+    let mut failed = Vec::new();
+    for row in &scan.records {
+        let old = row["old"].as_str().unwrap_or("");
+        let new = row["new"].as_str().unwrap_or("");
+        if old.is_empty() || new.is_empty() {
+            continue;
+        }
+        match state.index.rename_key(old, new) {
+            Ok(true) => applied.push(row.clone()),
+            Ok(false) => failed.push(json!({
+                "old": old, "why": "目标位置已经有记录（不敢覆盖）"
+            })),
+            Err(e) => failed.push(json!({"old": old, "why": format!("写账本失败：{e}")})),
+        }
+    }
+    // 账本变了，书架的云端合并要重算
+    let cfg = state.store.config();
+    for r in library::scan_roots(&cfg) {
+        state.library.bust(Some(Path::new(&r)));
+    }
+    if !applied.is_empty() {
+        state.sync.mark_dirty(false);
+    }
+
+    axum::Json(json!({
+        "dryRun": false,
+        "records": applied,
+        "entries": [],
+        "skipped": skipped,
+        "failed": failed,
+        "backup": backup.get("name").cloned().unwrap_or(json!("")),
+    }))
+    .into_response()
+}
+
+/// 清解包临时目录的残留记录。
+async fn purge_leftovers(state: &Arc<AppState>, dry: bool) -> Response {
+    let leftovers = {
+        let books: Vec<library::Book> = Vec::new();
+        inspect(state, &books, false).leftovers
+    };
+    let total: u32 = leftovers.iter().map(|(_, n)| *n).sum();
+    let dirs: Vec<Value> = leftovers
+        .iter()
+        .map(|(d, n)| json!({"dir": d.to_string_lossy(), "files": n}))
+        .collect();
+    if dry || total == 0 {
+        return axum::Json(json!({
+            "dryRun": dry,
+            "purgeLeftovers": {"removed": 0, "wouldRemove": total, "dirs": dirs},
+        }))
+        .into_response();
+    }
+
+    let backup = {
+        let data = state.data_dir.clone();
+        match tokio::task::spawn_blocking(move || dataguard::make_backup(&data, "pre-purge")).await
+        {
+            Ok(Ok(v)) => v.get("name").cloned().unwrap_or(json!("")),
+            Ok(Err(e)) => return jerr(format!("备份失败，未删除记录：{e}")),
+            Err(e) => return jerr(format!("备份失败，未删除记录：{e}")),
+        }
+    };
+
+    let mut removed = 0u32;
+    let mut skipped = Vec::new();
+    for (key, rec) in state.index.pairs() {
+        let real = {
+            let p = s(rec.get("path"));
+            if p.is_empty() {
+                key
+            } else {
+                p
+            }
+        };
+        let Some(dir) = split_open_dir(&state.data_dir, disk_path(&real)) else {
+            continue;
+        };
+        if dir.is_dir() {
+            continue; // 还在上传，别碰
+        }
+        match state.index.remove(&real) {
+            Ok(true) => removed += 1,
+            Ok(false) => {}
+            Err(e) => skipped.push(json!({"old": real, "why": format!("{e}")})),
+        }
+    }
+    axum::Json(json!({
+        "dryRun": false,
+        "purgeLeftovers": {
+            "removed": removed, "dirs": dirs, "backup": backup, "skipped": skipped,
+        },
+    }))
+    .into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cloud::Hub;
+    use crate::host::NullHost;
+    use serde_json::json;
+
+    fn tmp(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("mh-rel-{}-{}", tag, std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn state_with(root: &Path, data: &Path) -> Arc<AppState> {
+        std::fs::create_dir_all(data).unwrap();
+        let cfg = json!({"mangaRoot": root.to_string_lossy()});
+        std::fs::write(data.join("config.json"), serde_json::to_vec(&cfg).unwrap()).unwrap();
+        AppState::with_cloud(
+            PathBuf::from("web"),
+            data.to_path_buf(),
+            Arc::new(NullHost),
+            Hub::real(),)
+    }
+
+    fn make_book(dir: &Path) {
+        std::fs::create_dir_all(dir).unwrap();
+        for i in 1..=2 {
+            std::fs::write(dir.join(format!("{i:03}.jpg")), b"x").unwrap();
+        }
+    }
+
+    fn put_rec(st: &Arc<AppState>, path: &str, pages: u32) {
+        let mut rec = Map::new();
+        rec.insert("path".into(), json!(path));
+        rec.insert("title".into(), json!("书"));
+        let mut pf = Map::new();
+        for i in 1..=pages {
+            pf.insert(i.to_string(), json!(format!("mh/{i}.jpg")));
+        }
+        rec.insert("pageFiles".into(), Value::Object(pf));
+        st.index.put(path, rec).unwrap();
+    }
+
+    async fn body_of<F: std::future::Future<Output = Response>>(f: F) -> Value {
+        let resp = f.await;
+        let b = axum::body::to_bytes(resp.into_body(), 1 << 20).await.unwrap();
+        serde_json::from_slice(&b).unwrap()
+    }
+
+    fn map(v: Value) -> Map<String, Value> {
+        v.as_object().cloned().unwrap_or_default()
+    }
+
+    /// 旧路径没了 → 按"同名唯一命中"对齐，进度一页不丢，落盘前有备份。
+    #[tokio::test]
+    async fn relocate_moves_record_to_unique_match_and_keeps_progress() {
+        let data = tmp("rel-data");
+        let root = tmp("rel-root");
+        let new = root.join("新分类").join("书一");
+        make_book(&new);
+        let old = root.join("旧分类").join("书一");
+        let st = state_with(&root, &data);
+        put_rec(&st, &old.to_string_lossy(), 2);
+
+        let stale = body_of(get_stale(State(Arc::clone(&st)))).await;
+        let recs = stale["records"].as_array().unwrap();
+        assert_eq!(recs.len(), 1, "{stale}");
+        assert_eq!(recs[0]["old"], json!(old.to_string_lossy()));
+        assert_eq!(recs[0]["new"], json!(new.to_string_lossy()));
+
+        let pre = body_of(post_relocate(
+            State(Arc::clone(&st)),
+            axum::Json(map(json!({"dryRun": true}))),
+        ))
+        .await;
+        assert_eq!(pre["dryRun"], true);
+        assert_eq!(pre["records"].as_array().unwrap().len(), 1, "{pre}");
+        assert!(st.index.get(&old.to_string_lossy()).is_some(), "预览不许动账本");
+
+        let rep = body_of(post_relocate(
+            State(Arc::clone(&st)),
+            axum::Json(map(json!({"dryRun": false}))),
+        ))
+        .await;
+        assert_eq!(rep["records"].as_array().unwrap().len(), 1, "{rep}");
+        assert!(rep["backup"].as_str().unwrap().starts_with("mh-data-"), "{rep}");
+        assert!(st.index.get(&old.to_string_lossy()).is_none());
+        let got = st.index.get(&new.to_string_lossy()).expect("记录应当挂到新路径");
+        assert_eq!(
+            got.get("pageFiles").and_then(Value::as_object).map(|m| m.len()),
+            Some(2),
+            "上传进度不能丢：{got:?}"
+        );
+        assert_eq!(got.get("path").and_then(Value::as_str), Some(new.to_string_lossy().as_ref()));
+
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    /// 分话书的 path 是 `<zip>#<子话>`：zip 在盘上就不算漂移。
+    ///
+    /// 2026-11-23 实测踩到：不剥 `#` 就把 17 条分话记录全报成"目录被移动"，
+    /// 而且建议的新路径就是它自己 —— 点一下"对齐"等于原地改名，纯噪音。
+    #[tokio::test]
+    async fn archive_split_paths_are_not_drift() {
+        let data = tmp("split-data");
+        let root = tmp("split-root");
+        std::fs::create_dir_all(&root).unwrap();
+        let zip = root.join("某本.zip");
+        std::fs::write(&zip, b"PK\x05\x06").unwrap();
+        let st = state_with(&root, &data);
+        let split = format!("{}#002_第2話", zip.to_string_lossy());
+        put_rec(&st, &split, 4);
+
+        let stale = body_of(get_stale(State(Arc::clone(&st)))).await;
+        assert!(
+            stale["records"].as_array().unwrap().is_empty(),
+            "zip 还在，分话记录不该算漂移：{stale}"
+        );
+
+        let pre = body_of(post_relocate(
+            State(Arc::clone(&st)),
+            axum::Json(map(json!({"dryRun": true}))),
+        ))
+        .await;
+        assert!(pre["records"].as_array().unwrap().is_empty(), "{pre}");
+        assert!(pre["skipped"].as_array().unwrap().is_empty(), "{pre}");
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    /// 两本同名 → 跳过，不许替用户挑。
+    #[tokio::test]
+    async fn ambiguous_names_are_skipped_not_guessed() {
+        let data = tmp("amb-data");
+        let root = tmp("amb-root");
+        make_book(&root.join("A").join("书一"));
+        make_book(&root.join("B").join("书一"));
+        let st = state_with(&root, &data);
+        put_rec(&st, &root.join("旧").join("书一").to_string_lossy(), 1);
+
+        let pre = body_of(post_relocate(
+            State(Arc::clone(&st)),
+            axum::Json(map(json!({"dryRun": true}))),
+        ))
+        .await;
+        assert!(pre["records"].as_array().unwrap().is_empty(), "{pre}");
+        let sk = pre["skipped"].as_array().unwrap();
+        assert_eq!(sk.len(), 1);
+        assert!(sk[0]["reason"].as_str().unwrap().contains("同名"), "{sk:?}");
+
+        // 落盘也不许动
+        let rep = body_of(post_relocate(
+            State(Arc::clone(&st)),
+            axum::Json(map(json!({"dryRun": false}))),
+        ))
+        .await;
+        assert!(rep["records"].as_array().unwrap().is_empty());
+        assert!(st.index.get(&root.join("旧").join("书一").to_string_lossy()).is_some());
+
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    /// data/split_open 下的残留：列出来、能清掉；目录还在的算 protected 不动。
+    #[tokio::test]
+    async fn leftovers_are_listed_and_purged_but_live_ones_are_protected() {
+        let data = tmp("lo-data");
+        let root = tmp("lo-root");
+        make_book(&root.join("书"));
+        let st = state_with(&root, &data);
+
+        let gone = data.join("split_open").join("deadhash");
+        let live = data.join("split_open").join("livehash");
+        std::fs::create_dir_all(&live).unwrap();
+        put_rec(&st, &gone.join("书.zip").to_string_lossy(), 3);
+        put_rec(&st, &live.join("书.zip").to_string_lossy(), 1);
+
+        let stale = body_of(get_stale(State(Arc::clone(&st)))).await;
+        assert_eq!(stale["leftovers"].as_array().unwrap().len(), 1, "{stale}");
+        assert_eq!(stale["leftovers"][0]["files"], 1);
+        assert_eq!(stale["protected"].as_array().unwrap().len(), 1, "{stale}");
+
+        let rep = body_of(post_relocate(
+            State(Arc::clone(&st)),
+            axum::Json(map(json!({"dryRun": false, "purgeLeftovers": true}))),
+        ))
+        .await;
+        assert_eq!(rep["purgeLeftovers"]["removed"], 1, "{rep}");
+        assert!(st.index.get(&gone.join("书.zip").to_string_lossy()).is_none());
+        assert!(
+            st.index.get(&live.join("书.zip").to_string_lossy()).is_some(),
+            "还在上传的凭证不许删"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+}

@@ -156,7 +156,16 @@
     },
 
     // Fullscreen (reader & player dock)
-    mh_set_fullscreen: function (on) { return setBrowserFullscreen(!!on); },
+    /* 第二个参数 {auto:true} = 打开阅读器时自动进的全屏：移动端不自动请求全屏
+       （reader 层本就 edge-to-edge，自动全屏会弹系统横幅、和侧滑返回打架），
+       桌面浏览器按用户手势语义请求；用户主动按 F/点按钮仍走普通全屏。 */
+    mh_set_fullscreen: function (on, opts) {
+      if (on && opts && opts.auto) {
+        if (isMobileWeb()) return Promise.resolve({ ok: true, fullscreen: false });
+        return setBrowserFullscreen(true, { allowVirtual: false });
+      }
+      return setBrowserFullscreen(!!on);
+    },
     mh_reader_full: function (on) { return setBrowserFullscreen(!!on); },
     toggle_fullscreen: function () { return setBrowserFullscreen(!isFullscreenNow()); },
 

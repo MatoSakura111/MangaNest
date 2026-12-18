@@ -70,11 +70,12 @@ async function readerOpen(bookId, hint) {
      这里只是报告，失败不挡任何事。 */
   try { post("/api/mem/reader", { on: true }); } catch (e) { }
   readerLeaseStart();                   /* 每 3 分钟续一次，后端 8 分钟过期 */
-  /* 2026-11-29：设了「打开阅读器时最大化」就临时最大化窗口（退出时还原），
-     这样阅读器铺满、退回软件时窗口该多小还是多小。 */
-  if (readerPref.full) { try { await readerEnterMax(); } catch (e) { } }
   readerRender();                       /* ① 立刻可见（#readerLayer 就是在这里建的） */
   readerApplyBg(readerPref.bg);         /* 底色：同一帧内补上，不会先闪一下纯黑 */
+  /* 打开阅读器即真全屏（与网页版一致；退出阅读器时由 readerClose 还原）。
+     先挂阅读器层再进全屏：页面层 fixed inset:0 直接跟着窗口铺满，书库不会在
+     全屏窗口里闪一下；不 await，进全屏与回填内容并行。 */
+  if (readerPref.full) { try { readerEnterFull(); } catch (e) { } }
 
   /* 这里起只负责内容回填 */
 
@@ -185,10 +186,10 @@ async function readerOpenRemote(opts) {
   /* 在线源也是阅读器会话：同样报告 + 续租（否则看书时会被当成"没人用"回收） */
   try { post("/api/mem/reader", { on: true }); } catch (e) { }
   readerLeaseStart();
-  /* 同本地书：设置为最大化就先临时最大化窗口（退出时还原）再挂层 */
-  if (readerPref.full) { try { await readerEnterMax(); } catch (e) { } }
   readerRender();                       /* ① 先摆空壳：点击立刻有反馈 */
   readerApplyBg(readerPref.bg);
+  /* 同本地书：设置项开着就先挂层再进真全屏 */
+  if (readerPref.full) { try { readerEnterFull(); } catch (e) { } }
   if (!readerState.open) return;        /* 中途被关掉 */
   readerState.pages = pages;
   readerState.total = pages.length;
@@ -218,10 +219,18 @@ function readerClose() {
   readerVolPopOpen = false;
  /* .9：条漫跳页的补间一起收掉（免得对着已经拆掉的 DOM 继续写 scrollTop） */
   if (typeof readerScrollCancel === "function") readerScrollCancel();
- /* .9b：退出阅读器时若还在全屏，先把窗口还原，否则"退出了还全屏"。
-     2026-11-27：全屏退场由宿主整屏幕接管 —— 幕全黑、窗口复原之后才摘层；
-     窗口态那条照旧走 180ms 淡出。两条路不要混。 */
-  /* 2026-11-29：阅读器不再改窗口，退场只有一条前端淡出路径 */
+ /* 退出阅读器即退出全屏（与网页版一致：浏览器先退出全屏，阅读器层在普通窗口上淡出）。
+     在淡出开始时就发 mh_set_fullscreen(false)：窗口先还原，阅读器层照常 230ms 淡出
+     露出书库；不再等淡出完才还原（那会闪一下"全屏形态的书库"）。 */
+  if (readerAutoFull || readerFullOn) {
+    readerAutoFull = false;
+    try {
+      var _fsa = readerFullApi();
+      if (_fsa && typeof _fsa.mh_set_fullscreen === "function") _fsa.mh_set_fullscreen(false);
+    } catch (e) { }
+    try { readerFullSync(false); } catch (e) { }
+    readerShellRefresh();
+  }
   [readerProgressTimer, readerPreloadTimer, readerTapTimer, readerChromeTimer].forEach(function (t) {
     if (t) clearTimeout(t);
   });
@@ -252,17 +261,6 @@ function readerClose() {
     readerLoadRemove();
     /* PREFETCH_215：关掉就把 blob 全撤了（内存 / blob 归零） */
     readerByteClear();
-    /* 2026-11-29：进阅读器时若自动最大化了，淡出跑完再还原窗口 ——
-       退回软件时窗口该多小还是多小。放在 done 里是因为先还原会在淡出中途
-       改窗口尺寸，WebView 重排把混合层清掉，看起来就“没有动画”。 */
-    if (readerAutoMaxed) {
-      readerAutoMaxed = false;
-      try {
-        var _a = readerFullApi();
-        if (_a && typeof _a.mh_shell_ctl === "function") _a.mh_shell_ctl("restore");
-      } catch (e) { }
-      try { readerFullSync(false); } catch (e) { }
-    }
   };
   /* ANIM_215：反向 230ms 淡出后再 remove（原来直接 remove = 硬切）。
      这一段与窗口无关：淡出期间窗口尺寸一帧都不动（全屏复原延后到 done），

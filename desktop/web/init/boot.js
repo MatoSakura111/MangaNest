@@ -222,6 +222,6 @@ function applyStartTab() {
   } catch (e) {
     $('footInfo').textContent = '版本信息读取失败';
   }
-  /* 2026-11-29 定稿：不再“启动即最大化”。改为设置项「打开阅读器时最大化窗口」：
-     进入阅读器时临时最大化、退出还原到进入前的窗口大小（见 reader.js readerEnterMax）。 */
+  /* 不再“启动即最大化”。改为设置项「进入时全屏」：打开阅读器即真全屏，
+     退出还原到进入前的窗口大小（见 reader/chrome.js readerEnterMax）。 */
 })();

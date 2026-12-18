@@ -99,7 +99,7 @@ function readerBindResize() {
   window.addEventListener("resize", function () {
     readerInvalidateFrame();
     if (readerState.zoom > 1.001) { readerClampPan(); readerApplyZoom(); }
-    /* 全屏进 / 出不再在这里做缩放补间：窗口是在宿主整屏幕底下改的，
+    /* 全屏进 / 出不在缩放里做补间：全屏由宿主窗口直接切，页面层不缩放、
        前端不必也不该跟着做形变（见 readerSetFull 的注释）。 */
   });
 }
@@ -453,8 +453,7 @@ function readerKeys(ev) {
   if (k === "Escape") {
     if (readerVolPopOpen) { readerVolPopShow(false); return; }
     if (readerMenuOpen) { readerToggleMenu(false); return; }
-    /* Esc **一步**回主页面。2026-11-29 起阅读器不再持有窗口全屏状态，
-       readerClose 只做页面层退场，不需要再复原窗口。 */
+    /* Esc **一步**回主页面：readerClose 淡出后统一退出全屏（见 session.js done）。 */
     readerClose(); return;
   }
   if (k === "m" || k === "M") { ev.preventDefault(); readerToggleMenu(); return; }

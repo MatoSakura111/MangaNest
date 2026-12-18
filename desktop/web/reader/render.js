@@ -22,13 +22,12 @@ function readerRender() {
     '<div id="readerTopWrap" class="rwrap rwrap-top">',
     '<div id="readerTop" class="rchrome">',
       /* 「阅读器上栏的退出键放到最右边，右边原有的选项顺位向左排」。
-         2026-11-29 起全屏按钮移除（阅读器不再改窗口，见 readerPrefInit），
-         右侧只剩「卷 / 菜单 / 退出」，标题独占左边整段。 */
+         右侧是「卷 / 全屏 / 菜单 / 退出」，标题独占左边整段。 */
       '<div id="readerMeta"><span id="readerTitle"></span><span id="readerPos"></span></div>',
       '<div id="readerTopRight">',
  /* .9 合集：只有这套确实有多卷时才显示（readerSyncVolUI 里控制） */
         '<button id="readerVolBtn" class="ricon rvolbtn" title="跳到这一套的其他卷" hidden>卷<span class="rvolcaret">▾</span></button>',
-        /* 2026-11-29：按钮 = 真全屏（用户主动触发，阅读器进出不自动改窗口） */
+        /* 按钮 = 真全屏 / 退出全屏（F）：桌面端与网页版同一套宿主桥 */
         '<button id="readerFull" class="ricon" title="窗口铺满屏幕（F）">⛶</button>',
         '<button id="readerMenuBtn" class="ricon" title="阅读设置（M）">☰</button>',
         '<button id="readerClose" class="ricon" title="退出阅读（Esc）" aria-label="退出阅读">'
@@ -145,10 +144,8 @@ function readerRender() {
   readerBindTopDrag();
 }
 
-/* ENTERANIM_214F：进阅读器只有一条路 —— **一帧都不动窗口**（2026-11-29）。
-   尺寸不变就不需要幕、不需要遮边，进场只做一次 160ms 短淡入（书库 → 阅读器）。
-   旧版那条“全屏由宿主压黑、改窗口、再淡出”的二分法整段停用：改窗口必然有
-   一次几何跳变，退出时再怎么调曲线/时长都复刻不出窗口内渐隐的自然感。 */
+/* 进阅读器只做一次 160ms 短淡入（书库 → 阅读器）；窗口全屏由宿主直接切
+   （页面层 fixed inset:0 跟着铺满），不再做旧版的整屏幕/压黑过场。 */
 function readerBootFade(layer) {
   if (!layer) return;
   var noMotion = false;

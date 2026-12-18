@@ -1,32 +1,23 @@
-/* ---- 真·无边框全屏（2026-11-29 停用）----
-   阅读器不再改宿主窗口尺寸：窗口尺寸一帧不动，进出只做页面层淡入/淡出
-   （readerBootFade / ANIM.flipClose），没有幕、没有窗口几何跳变。
-   下面这套 `mh_reader_full` 桥保留但**没有任何调用点** —— 若将来要做
-   “独立全屏窗口”（另开一个窗口、不动主窗），再从这里接。
-   宿主侧 `src-tauri/src/win_curtain.rs` 的幕同样保留未调用。
+/* ---- 阅读器真全屏（桌面端 / 网页版同一语义）----
+   桌面端 `mh_set_fullscreen(on)` = 主窗 set_fullscreen（真全屏，覆盖任务栏）；
+   网页版同一个桥 = documentElement.requestFullscreen()。
+   进出全屏窗口直接变/还原，页面层 #readerLayer 本身 fixed inset:0，不改布局、
+   不再走旧版「整屏幕 → 改窗口 → 淡出」过场。
+   状态唯一真源是宿主 mh_shell_info() 的 fullscreen；按钮类只是投影。 */
 
-   ⚠ 没有桥时（浏览器预览）**不许假装成功**：按钮置灰 + 说明原因。 */
-
-/** F 键过场进行中：宿主正在铺幕 / 改窗口，这一下不再叠第二次请求。 */
+/** 全屏切换进行中（防抖：连点两下不该来回切）。 */
 var readerFullAnim = false;
-/** 最近一次确认的全屏态（宿主真值）。关阅读器时用它决定走“幕”还是走淡出。 */
+/** 最近一次从宿主确认的全屏态（按钮外观 / 退出阅读器时判断用）。 */
 var readerFullOn = false;
 
-/** 问宿主要**真实**的全屏状态（桥的 is_fullscreen）。拿不到 → null。
- *
- * ★ .6：为什么必须问真值 —— 以前全屏状态的唯一真相是 #readerFull 上的
- *    `.on` 类，而 toggle_fullscreen() 是**翻转**语义。类一旦丢（重绘菜单 /
- *    合集换卷 / 刚退出过一次），翻转方向就反了。三种症状其实是同一个病：
- *      · 按 Esc 回主页面，软件整体留在全屏（退出时类不在 on → 没退全屏）
- *      · 合集换下一集，全屏有概率变回窗口化（重开时又翻了一次）
- *      · 离线书/已上传书表现不一样（时序巧合，不是"离线"的特性） */
+/** 问宿主真实的全屏状态（mh_shell_info().fullscreen）。拿不到 → null。 */
 function readerFullQuery() {
   var api = readerFullApi();
   if (!api || typeof api.mh_shell_info !== "function") return Promise.resolve(null);
-  /* 2026-11-29：只认「最大化」—— 按钮语义就是窗口铺满 / 还原。 */
   var take = function (v) {
-    if (!v || v.supported === false || v.maximized === undefined) return null;
-    return !!v.maximized;
+    /* 网页版的 mh_shell_info 里 supported 是 false（不是桌面窗口壳），但 fullscreen 仍是真值 */
+    if (!v || v.fullscreen === undefined) return null;
+    return !!v.fullscreen;
   };
   try {
     var r0 = api.mh_shell_info();
@@ -35,122 +26,102 @@ function readerFullQuery() {
   } catch (e) { return Promise.resolve(null); }
 }
 
-/** 把「要的状态」告诉宿主（**幂等**）：已经就是那个状态 → 什么都不做。
- *  所有地方（默认全屏 / Esc / F 键 / 退出阅读器）都走这一个函数，别再直接
- *  调 api.toggle_fullscreen() —— 那是翻转，一次多调就翻反一次。
- *
- * ★ .9：桥有 `mh_set_fullscreen`（绝对语义）就**只用它**，不再"先问再翻"。
- *    旧写法有两个致命点， 就是被这两个卡住的
- *    （mh_drop.log：19:54:24 `full: -> True` 之后**再没有一次 False**，
- *      窗口一直停在 2560x1440，退出阅读器也出不来）：
- *      ① `is_fullscreen()` 一旦没答上来，就退回"看按钮类"，而 readerFullExitIfNeeded
- *         刚好**先把类清掉了** → 判成"本来就不是全屏" → 干脆不发 toggle；
- *      ② toggle 是翻转语义，中间任何一次丢包/异常都会让两边永久错位，
- *         而且错位之后再切只会越错越远。
- *    绝对语义不猜、不翻：告诉宿主"我要窗口态"，要不要动由宿主按**真实几何**决定。
- *
- * 2026-11-29 停用：阅读器不再改宿主窗口尺寸（全屏进出只动页面层），
- * 本文件里已经没有调用点。整段保留是为了将来若真做"独立全屏窗口"时
- * 还能复用宿主那套 `mh_reader_full`；不要再接回 readerOpen / readerClose。 */
-function readerSetFull(on, opening) {
-  return Promise.resolve(false);
-}
-
-/** .9：让自绘标题栏重读一次宿主状态。
- *
- *  为什么需要：顶栏是靠 `body.shell-full` 藏起来的（CSS 把它 translateY(-100%)），
- *  而 SHELL 只在 **resize / visibilitychange** 时重读。如果窗口没有按预期变小
- *  （上一版就卡在这儿），resize 不来 → 顶栏永远藏着。
- *  「整个软件变全屏的 bug 又出来了……最上面一条直接缺了」。 */
-function readerShellRefresh() {
-  setTimeout(function () {
-    try { if (window.SHELL && typeof SHELL.refresh === "function") SHELL.refresh(); } catch (e) { }
-  }, 90);
-}
-
-/** 桥在不在？
- *
- *  宿主桥（`/__mh_shim.js`）只给 `mh_*` 开函数，所以按能力判断：
- *  需要 mh_shell_ctl + mh_shell_info 同时存在（语义是窗口最大化/还原）。 */
+/** 全屏桥在不在：mh_set_fullscreen + mh_shell_info 同时存在（桌面端与网页版都有）。 */
 function readerFullApi() {
   try {
     var a = window.manganest && window.manganest.api;
     if (!a) return null;
-    /* 语义 = 窗口最大化/还原（不是真全屏） */
-    if (typeof a.mh_shell_ctl === "function" && typeof a.mh_shell_info === "function") return a;
+    if (typeof a.mh_set_fullscreen === "function" && typeof a.mh_shell_info === "function") return a;
   } catch (e) { }
   return null;
 }
 
-/** 按桥的返回值/真实状态刷新按钮外观。 */
+/** 按宿主真实全屏态刷新按钮（.on = 全屏中）。 */
 function readerFullSync(on) {
   readerFullOn = !!on;
   var b = readerEl("readerFull");
   if (!b) return;
   b.classList.toggle("on", !!on);
-  b.title = on ? "还原窗口大小（F）" : "窗口铺满屏幕（F）";
+  b.title = on ? "退出全屏（F）" : "全屏（F）";
   b.textContent = on ? "⤡" : "⛶";
 }
 
-/** 按钮可用态：没有桥就不给按（不做"按了没反应"的假按钮）。 */
+/** 按钮可用态：没有桥就置灰 + 说明原因（不做按了没反应的假按钮）。 */
 function readerFullBindState() {
   var b = readerEl("readerFull");
   if (!b) return;
   var api = readerFullApi();
   b.disabled = !api;
   if (!api) {
-    b.title = "全屏要桌面端支持窗口控制（当前宿主没有这个接口）";
+    b.title = "全屏要宿主支持窗口全屏接口（当前宿主没有）";
     b.classList.add("rbtn-off");
   } else {
     b.classList.remove("rbtn-off");
- /* .6：以桥的真值为准 —— 以前读的是按钮自己的类，等于自己证明自己，
-       重绘一次就失真了。每次 readerRender 都会走到这里，所以重绘后状态自动回正。 */
-    readerFullQuery().then(function (on) { if (on !== null) readerFullSync(on); });
+    readerFullQuery().then(function (on) {
+      /* 自动全屏/切换进行中不拿这次旧查询结果覆盖（waitFull 会回写真值） */
+      if (on !== null && !readerAutoFull && !readerFullAnim) readerFullSync(on);
+    });
   }
 }
 
+/** 等宿主真的到目标全屏态（轮询，最多约 400ms；超时按真实状态回写）。 */
+function readerWaitFull(want, done) {
+  var n = 0;
+  var poll = function () {
+    readerFullQuery().then(function (cur) {
+      if (cur === want || n >= 16) {
+        readerFullSync(cur === null ? want : cur);
+        if (done) done();
+        return;
+      }
+      n += 1;
+      setTimeout(poll, 20);
+    });
+  };
+  poll();
+}
 
-/** 切换“窗口铺满屏幕”= 最大化 / 还原（不碰全屏状态）。
- *  2026-11-29 定稿：按钮就是窗口最大化/还原；阅读器进出仍然不动窗口。 */
+/** 全屏 / 退出全屏（F 键与顶栏按钮）。绝对语义：只发目标状态；不等查询，立刻发。 */
 function readerToggleFull() {
   var api = readerFullApi();
   var b = readerEl("readerFull");
   if (!api) {
     if (b) readerFullBindState();
-    try { toast("铺满屏幕要桌面端支持窗口控制（当前宿主没有这个接口）", 3600); } catch (e) { }
+    try { toast("全屏要宿主支持窗口全屏接口（当前宿主没有）", 3600); } catch (e) { }
     return;
   }
   if (readerFullAnim) return;
-  readerAutoMaxed = false;
-  return readerFullQuery().then(function (cur) {
-    if (cur === null) cur = !!(b && b.classList.contains("on"));
-    readerFullAnim = true;
-    var p = null;
-    try { p = api.mh_shell_ctl(cur ? "restore" : "max"); } catch (e) { p = null; }
-    var fin = function () {
-      readerFullAnim = false;
-      readerFullSync(!cur);
-      readerShellRefresh();
-    };
-    if (p && p.then) p.then(fin, fin); else setTimeout(fin, 120);
+  readerFullAnim = true;
+  readerAutoFull = false;
+  var want = !readerFullOn;
+  try { api.mh_set_fullscreen(want); } catch (e) { }
+  readerWaitFull(want, function () {
+    readerFullAnim = false;
+    readerShellRefresh();
   });
 }
 
-/* 2026-11-29：进阅读器时临时最大化。记 readerAutoMaxed，退出时 readerClose 的
-   done 里 restore —— unmaximize 会还原到最大化之前的窗口尺寸，所以“退回去窗口
-   该多小还是多小”。窗口本来就最大化则不记（退出也别动它）。 */
-var readerAutoMaxed = false;
-function readerEnterMax() {
+/** 让自绘标题栏重读一次宿主状态（全屏切换后 body.shell-full 跟着宿主真值刷新）。 */
+function readerShellRefresh() {
+  setTimeout(function () {
+    try { if (window.SHELL && typeof SHELL.refresh === "function") SHELL.refresh(); } catch (e) { }
+  }, 90);
+}
+
+/* 进阅读器时自动全屏（与网页版一致：打开即真全屏）。
+   同步发 mh_set_fullscreen(true)（不再先问宿主，少一个 HTTP 往返；网页版还需要
+   这次调用留在点击手势里）；状态由 readerWaitFull 回写。
+   记 readerAutoFull：退出阅读器时 readerClose 立即退出全屏并还原窗口
+   （全屏态归这次阅读器会话所有，与网页版「退阅读即退全屏」一致）。 */
+var readerAutoFull = false;
+function readerEnterFull() {
   var a = readerFullApi();
   if (!a) return Promise.resolve(false);
-  return readerFullQuery().then(function (maxed) {
-    if (maxed) return false;
-    readerAutoMaxed = true;
-    try { a.mh_shell_ctl("max"); } catch (e) { return false; }
-    return new Promise(function (res) {
-      setTimeout(function () { try { readerFullSync(true); } catch (e) { } res(true); }, 140);
-    });
-  }).catch(function () { return false; });
+  readerAutoFull = true;
+  try { a.mh_set_fullscreen(true, { auto: true }); } catch (e) { return Promise.resolve(false); }
+  return new Promise(function (res) {
+    readerWaitFull(true, function () { res(true); });
+  });
 }
 
 /** 顶栏可拖动窗口：阅读器四周是自绘、抓不到系统边框；上栏显示时按下即拖。
@@ -176,19 +147,6 @@ function readerBindTopDrag() {
 }
 
 
-/** 退出阅读器时把窗口从全屏复原。
- *
- * .6：判据从"按钮类在不在 on"换成**桥的真值**。原来的写法一旦类丢了
- *  （重绘 / 换卷之后）就直接 return，窗口留在全屏 —— 界面看到的就是
- *  「退回主页面，整个软件变成全屏」。
- *
- * ★ .9：**无条件**要窗口态，而且不再先清按钮类。
- *    上一版这里先 readerFullSync(false) 摘掉 .on，再 readerSetFull(false)；
- *    只要 is_fullscreen() 那次没答上来（超时/异常 → 返回 null），readerSetFull
- *    就退回"看按钮类"——可类刚被自己摘掉了 → 判成"本来就不是全屏" → **不发请求**。
- *     卡住的正是这一步：mh_drop.log 里 `full: -> True` 之后
- *    再没有一次 False，窗口一直停在整屏、顶栏还被 shell-full 藏掉。
- *    现在绝对语义（mh_set_fullscreen）不猜不翻，多调一次也只是 no-op。 */
 /* 条漫：按视口中心算当前页 */
 function readerSyncCurFromScroll() {
   if (Date.now() < readerJumpUntil) return;   /* 跳页引出的平滑滚动，不是用户滚的 */
@@ -291,7 +249,7 @@ function readerBuildMenu() {
     '</div>',
     '<div class="rmenu-sec"><div class="rmenu-title">窗口</div>',
       '<div class="rmenu-row">',
-        '<button id="readerMaxToggle" class="rmenu-btn">进入时最大化</button>',
+        '<button id="readerMaxToggle" class="rmenu-btn">进入时全屏</button>',
         '<button id="readerShortcutsBtn" class="rmenu-btn">快捷键（?）</button>',
       '</div>',
     '</div>',

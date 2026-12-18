@@ -9,7 +9,7 @@
  *     "往后读 / 往回翻"的绝对语义，不随镜像变。**凡新增带左右语义的入口，一律走
  *     readerLeftDir() / readerRightDir()**，别再各自写 readerIsReverse() ? -1 : 1。
  *   · 滚轮：单页=翻页（200ms 锁，一格一页）、条漫=原生滚动、缩放态=平移
- *   · ← → ↑ ↓ PageUp/PageDown 空格翻页；Ctrl+滚轮 与 +/- 缩放；Esc 退出；F 铺满屏幕；M 菜单
+ *   · ← → ↑ ↓ PageUp/PageDown 空格翻页；Ctrl+滚轮 与 +/- 缩放；Esc 退出；F 全屏/退出全屏；M 菜单
  *   · 单击屏幕左 25% / 右 25% 翻页（桌面惯例），中间不动
  *   · 双击放大到 2 倍 / 还原（以点击点为锚）；放大后可左键拖动平移
  *
@@ -175,9 +175,9 @@ function readerPrefInit() {
     var bg = localStorage.getItem('readerBg') || '';
     bg = readerBgKey(bg);
     if (readerBgOk(bg)) readerPref.bg = bg;
-    /* 2026-11-29 定稿：设置项「打开阅读器时最大化窗口」（默认开）。
-       进入时临时最大化、退出时还原到进入前的窗口大小（unmaximize），
-       所以阅读器铺满屏幕，但退回软件时窗口该多小还是多小。 */
+    /* 设置项「进入时全屏」（默认开，键名沿用旧的 readerMaxOnOpen 兼容老数据）：
+       打开阅读器即真全屏（覆盖任务栏，与网页版 HTML5 全屏一致），
+       退出阅读器时退出全屏并还原到进入前的窗口大小。 */
     var _mx = localStorage.getItem('readerMaxOnOpen');
     readerPref.full = (_mx === null || _mx === 'yes');
   } catch (e) { }
@@ -190,14 +190,14 @@ function readerPrefInit() {
       if (!localStorage.getItem('readerBg') && readerBgOk(cb)) {
         readerPref.bg = cb; changed = true;
       }
-      /* 2026-11-29：全屏已改为页面内，readerFullscreen 不再参与判定 */
+      /* 全屏由 readerPref.full（开关）与宿主真值决定，旧 config.readerFullscreen 不再参与判定 */
       if (changed) readerApplyBg(readerPref.bg);
     }).catch(function () { });
   } catch (e) { }
 }
 
 /** 设置页控件的绑定（设置页是静态 DOM，脚本在 body 末尾，元素已在）。
-    「进入时最大化」放在阅读器自己的设置抽屉里（见 readerMenuHtml），不在这里。 */
+    「进入时全屏」放在阅读器自己的设置抽屉里（见 readerBuildMenu），不在这里。 */
 function readerBindPrefUI() {
   var pick = document.getElementById('readerBgPick');
   if (pick) {

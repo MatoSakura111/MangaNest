@@ -7,7 +7,7 @@
 [![License](https://img.shields.io/badge/license-MIT-16a34a?style=flat-square)](LICENSE)
 [![Web](https://img.shields.io/badge/web-manganest--web.pages.dev-2563eb?style=flat-square&logo=cloudflare&logoColor=white)](https://manganest-web.pages.dev)
 
-[下载安装](#下载与运行) · [在线网页版](https://manganest-web.pages.dev) · [界面与使用教程](#界面与使用教程) · [从源码构建](#从源码构建)
+[下载安装](#下载与运行) · [界面与使用教程](#界面与使用教程) · [从源码构建](#从源码构建)
 
 网页版：<https://manganest-web.pages.dev>。纯静态、Local-First，数据只存在浏览器里，和桌面端共用同一份前端源码。
 
@@ -20,12 +20,6 @@
 ### 漫画库
 
 把漫画目录、ZIP / CBZ / PDF 放进主目录并扫描，书架就以封面网格显示。左上角「全部藏书」切换只看哪个库，右上角切「缩略图网格 / 详细列表」（没错就是没有图示）
-
-### 选库面板
-
-点左上角「全部藏书」打开：全部藏书、Telegram、图床、在线源、云端，选哪个就只显示哪个库里的书；点「全部藏书」恢复显示全部。
-
-![选库面板](assets/screenshots/store-picker.jpg)
 
 ### 动画库
 
@@ -50,6 +44,12 @@
 把左侧面板展开（或在动画库点开一部番剧），就是完整详情页：左边是封面、评分、标签、简介和选集，右侧内嵌播放器直接播放；字幕、音轨、倍速都在播放器里设置。
 
 ![详情与播放](assets/screenshots/anime-detail-player.jpg)
+
+### 选库面板
+
+点左上角「全部藏书」打开：全部藏书、Telegram、图床、在线源、云端，选哪个就只显示哪个库里的书；点「全部藏书」恢复显示全部。
+
+![选库面板](assets/screenshots/store-picker.jpg)
 
 ### 外观
 
@@ -102,20 +102,6 @@ Release 提供两种包，同一份程序，区别只在目录形态：
 >
 > 需要带上现有 `data/` 的自用构建，可在本机执行 `tools\build.ps1 -Release -Full -Zip` 自行打包；
 > 里面含个人配置与密钥，不要公开分发。
-
-## 网页版
-
-- 地址：<https://manganest-web.pages.dev>
-- 与桌面端共用 `desktop/web/` 这一份前端真源，`webapp/` 提供浏览器端虚拟后端与 Cloudflare Pages 边缘函数。
-- 数据存在 IndexedDB / localStorage，不上传服务器。
-- 在线源的跨域请求由 `extension/` 里的 Manifest V3 扩展或边缘函数转发。
-
-网页版部署（需要 Cloudflare 账号）：
-
-```powershell
-powershell -ExecutionPolicy Bypass -File tools\build_web.ps1
-powershell -ExecutionPolicy Bypass -File tools\deploy_web.ps1
-```
 
 ## 从源码构建
 

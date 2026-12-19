@@ -3,6 +3,18 @@
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.1.2] - 2026-12-19
+
+### 变更
+
+- **安全加固**：Tauri 配置与本地静态文件服务新增最小可用 CSP（允许本地回环、内联启动脚本与第三方封面/流媒体，同时禁止 `<object>`/`<base>` 劫持、iframe 嵌套与未知外部脚本注入）；静态服务拦截非运行时文件（`licenses/` 外的 `.md` 以及 `.bak*`、`.old`、`.log`、`.tmp`、`.test.js`）。
+- **构建产物清理**：`tools/build.ps1` 与 `tools/build_web.ps1` 排除 `AGENTS.md`，避免内部文档进入发布包。
+- **样式清理**：移除 11 个无引用的遗留 CSS 类名样式（`.android-only`、`.aniname`、`.cachebar`、`.dldest`、`.dldest-row`、`.dlpick`、`.dlpicklist`、`.grid2`、`.runhead`、`.setact`、`.setinfo`）。
+
+### 说明
+
+- README 安装说明与当前 `requireAdministrator` 清单保持一致（装到当前用户目录，启动时按清单请求管理员权限）。
+
 ## [0.1.1] - 2026-12-18
 
 ### 变更

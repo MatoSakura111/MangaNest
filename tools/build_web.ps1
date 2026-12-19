@@ -20,9 +20,10 @@ if (Test-Path $OutDir) {
 }
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 
-# 1. Mirror desktop/web verbatim (skip *.test.js)
+# 1. Mirror desktop/web verbatim (skip *.test.js and AGENTS.md)
 Copy-Item -Path (Join-Path $DesktopWeb "*") -Destination $OutDir -Recurse -Force
 Get-ChildItem -Path $OutDir -Recurse -Filter "*.test.js" -File | ForEach-Object { Remove-Item -Path $_.FullName -Force }
+Get-ChildItem -Path $OutDir -Recurse -Filter "AGENTS.md" -File | ForEach-Object { Remove-Item -Path $_.FullName -Force }
 
 # 2. Mirror desktop/online_seed and enrich index.json with each source's JS class name (`cls`)
 if (Test-Path $OnlineSeed) {

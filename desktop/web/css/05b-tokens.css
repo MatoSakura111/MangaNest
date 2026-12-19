@@ -7,25 +7,6 @@
   vertical-align:middle;
 }
 
-.setinfo{
-  margin-top:0;
-  border-radius:var(--radius-sm);
-  background:transparent;
-  display:flex;flex-direction:column;
-}
-.setinfo dl{margin:0;display:grid;grid-template-columns:auto minmax(0,1fr);
-  gap:3px 14px;font-size:11.5px;}
-.setinfo dt{color:var(--ink-2);white-space:nowrap;}
-.setinfo dd{margin:0;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-.setinfo dd#setDataDir{white-space:normal;word-break:break-all;}
-
-.setcard .setact{display:flex;align-items:center;gap:var(--sp-2);flex-wrap:wrap;margin:2px 0 8px;}
-.setcard .setact #saveCfg{height:30px;padding:0 14px;font-size:12.5px;border-radius:var(--radius-xs);}
-.setinfo .hint{margin:0;}
-
-.cachebar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:2px 0 10px;}
-.cachebar .cacheall{margin:0;gap:6px;font-size:11.5px;color:var(--sub);}
-.cachebar .sp{flex:1 1 auto;}
 .cacherows{display:flex;flex-direction:column;gap:2px;}
 
 .cacherow{
@@ -77,12 +58,6 @@
   .dbrow .dbsize{grid-column:2;}
 }
 
-.setstack .grid2{display:grid;grid-template-columns:1fr 1fr;gap:0 16px;}
-@media (max-width:760px){
-  .setstack .grid2{grid-template-columns:1fr;}
-  .setinfo dd#setDataDir{word-break:break-all;}
-}
-
 .statusbar-main{gap:0;}
 
 .setcard .field{margin-bottom:var(--sp-3);}
@@ -91,7 +66,6 @@
 .setcard input[type=text]{height:32px;font-size:12.5px;border-radius:var(--radius-xs);}
 .setcard .input-row button{height:32px;font-size:12.5px;}
 .setcard details.exp>summary{font-size:11.5px;padding:3px 0;}
-.setinfo{padding:10px 16px;gap:6px;}
 
 #queueBox .queue-head{
   display:grid;

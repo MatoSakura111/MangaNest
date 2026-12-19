@@ -29,6 +29,39 @@ static STATIC_CACHE: LazyLock<RwLock<HashMap<PathBuf, CachedStatic>>> =
 /// 垫片脚本路径。
 pub const SHIM_PATH: &str = "/__mh_shim.js";
 
+/// 最小可用 CSP：允许本地回环、内联启动脚本与第三方封面/流媒体，
+/// 同时禁止 `<object>`/`<base>` 劫持、iframe 嵌套和外部脚本注入。
+pub const STATIC_CSP: &str = "default-src 'self' http://127.0.0.1:* http://localhost:* https: data: blob:; script-src 'self' 'unsafe-inline' blob: http://127.0.0.1:* http://localhost:*; style-src 'self' 'unsafe-inline' http://127.0.0.1:* http://localhost:* https:; img-src 'self' http: https: data: blob:; media-src 'self' http: https: data: blob:; font-src 'self' data: https:; connect-src 'self' http: https: ws: wss:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'";
+
+/// 非运行时文件黑名单：拒绝开发文档、备份与测试脚本被本地 HTTP 暴露。
+/// `licenses/` 下的许可说明文件需要随应用展示，予以放行。
+fn is_blocked_static(rel: &Path) -> bool {
+    let lower_name = rel
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if lower_name.ends_with(".bak")
+        || lower_name.contains(".bak-")
+        || lower_name.contains(".bak.")
+        || lower_name.ends_with(".old")
+        || lower_name.ends_with(".log")
+        || lower_name.ends_with(".tmp")
+        || lower_name.ends_with(".test.js")
+    {
+        return true;
+    }
+    if lower_name.ends_with(".md") {
+        let in_licenses = rel
+            .components()
+            .next()
+            .and_then(|c| c.as_os_str().to_str())
+            .is_some_and(|s| s.eq_ignore_ascii_case("licenses"));
+        return !in_licenses;
+    }
+    false
+}
+
 /// 在 `</head>` 前插入垫片（若已存在则原样返回，避免重复注入）。
 pub fn inject_shim(html: &str) -> String {
     if html.contains(SHIM_PATH) {
@@ -66,12 +99,14 @@ pub fn safe_join(web_root: &Path, url_path: &str) -> Option<PathBuf> {
         }
     }
 
-    let joined = web_root.join(rel);
     // 根目录请求 → index.html
     if trimmed.is_empty() {
         return Some(web_root.join("index.html"));
     }
-    Some(joined)
+    if is_blocked_static(rel) {
+        return None;
+    }
+    Some(web_root.join(rel))
 }
 
 /// 提供静态文件（支持强 ETag + 304 Not Modified）。
@@ -188,6 +223,9 @@ pub async fn serve(state: &AppState, url_path: &str, req_headers: &axum::http::H
             resp.headers_mut().insert(header::ETAG, hv);
         }
     }
+    if is_html {
+        resp.headers_mut().insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(STATIC_CSP));
+    }
     resp.headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
     resp
@@ -279,5 +317,21 @@ mod tests {
         );
         // 根路径 → index.html
         assert_eq!(safe_join(root, "/").unwrap(), PathBuf::from("C:/app/web/index.html"));
+        // licenses/ 下的许可文档允许访问
+        assert_eq!(
+            safe_join(root, "/licenses/THIRD_PARTY_NOTICES.md").unwrap(),
+            PathBuf::from("C:/app/web/licenses/THIRD_PARTY_NOTICES.md")
+        );
+    }
+
+    #[test]
+    fn rejects_non_runtime_files() {
+        let root = Path::new("C:/app/web");
+        assert!(safe_join(root, "/AGENTS.md").is_none());
+        assert!(safe_join(root, "/sub/AGENTS.md").is_none());
+        assert!(safe_join(root, "/core.js.bak").is_none());
+        assert!(safe_join(root, "/core.js.bak-123").is_none());
+        assert!(safe_join(root, "/debug.log").is_none());
+        assert!(safe_join(root, "/player/input.test.js").is_none());
     }
 }

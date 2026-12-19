@@ -282,10 +282,6 @@ nav{width:100%;box-sizing:border-box}
   .section-title{font-size:15px}
 }
 
-.android-only{display:none}
-body.android .android-only{display:block}
-body.android .android-only.panel{margin-top:14px}
-
 .libbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;
   justify-content:flex-end;position:relative}
 .libbar>*{flex-shrink:0;white-space:nowrap}

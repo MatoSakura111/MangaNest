@@ -379,7 +379,7 @@ button.danger:active:not(:disabled){
 .eplab,.scbadge,.andair-main,.andair-sub,#aniSum,#libStats,.anihead .sub{
   font-variant-numeric:tabular-nums;
 }
-.anicell .aniname,.thumbcell .bname,.stripcell b,.modalbox h2{
+.thumbcell .bname,.stripcell b,.modalbox h2{
   text-wrap:balance;
 }
 .thumbcell .cov img,.cvimg,.anicell .anicov img{

@@ -121,7 +121,7 @@ $wvItem = Get-Item $wvOut
 $wvItem.Attributes = $wvItem.Attributes -bor [System.IO.FileAttributes]::Hidden
 # web 源目录里常留开发期备份（`*.bak-*` 这种），Copy-Item 会原样带进发布包。
 # 用 robocopy /XF 排掉；退出码 <8 都算成功（0=无变化，1=有复制）。
-robocopy (Join-Path $DesktopRoot "web") (Join-Path $OutDir "web") /E /XF *.bak* /NFL /NDL /NJH /NJS /NP | Out-Null
+robocopy (Join-Path $DesktopRoot "web") (Join-Path $OutDir "web") /E /XF *.bak* AGENTS.md /NFL /NDL /NJH /NJS /NP | Out-Null
 if ($LASTEXITCODE -ge 8) { throw "robocopy 复制 web 失败（exit=$LASTEXITCODE）" }
 
 # 开源许可：发布包根目录放 LICENSE / THIRD_PARTY_NOTICES.md / LICENSES/（便携 zip 直接可见）；

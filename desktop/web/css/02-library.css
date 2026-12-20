@@ -94,7 +94,7 @@
   justify-content:start;
   gap:var(--sp-3)}
 .cloudcell{display:flex;flex-direction:column;min-width:0;
-  content-visibility:auto;contain-intrinsic-size:auto 260px;
+  
   border:1px solid var(--hair);border-radius:var(--radius);overflow:hidden;
   background:var(--surface-1);box-shadow:var(--shadow-card);
   transition:transform 220ms cubic-bezier(.2,.8,.2,1),border-color var(--t-fast) ease,box-shadow 220ms cubic-bezier(.2,.8,.2,1)}
@@ -120,7 +120,7 @@
 
 .cloudlist{display:flex;flex-direction:column;gap:0}
 .cloudrow{display:flex;align-items:center;gap:12px;padding:9px 12px;
-  content-visibility:auto;contain-intrinsic-size:auto 82px;
+  
   border:0;border-bottom:1px solid var(--hair);border-radius:var(--radius-sm);background:transparent;
   transition:background var(--t-fast) ease,box-shadow var(--t-fast) ease}
 .cloudrow:last-child{border-bottom-color:transparent}
@@ -170,7 +170,7 @@ body.dark .cloudtag.off{background:rgba(255,255,255,.10)}
 }
 
 .librow{
-  content-visibility:auto;contain-intrinsic-size:auto 74px;
+  
   }
 .librthumb{
   display:flex;align-items:center;justify-content:center}
@@ -196,7 +196,7 @@ body.dark .cloudtag.off{background:rgba(255,255,255,.10)}
 
 .thumbgrid>.thumbcell{max-width:var(--thumb-max, none)}
 .thumbcell{
-  content-visibility:auto;contain-intrinsic-size:auto 260px;
+  
   }
 
 .tcslide{position:relative;display:block;overflow:hidden;background:var(--hover)}

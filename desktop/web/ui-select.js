@@ -97,7 +97,35 @@
       try { face.focus({ preventScroll: true }); } catch (err) { face.focus(); }
       if (openSel === sel) closePop(); else openPop(sel);
     });
+    /* 自绘脸点击的默认行为必须吃掉：在线源设置/首页筛选等 <select> 包在 <label> 里，
+       click 冒泡到 label 会触发 label 的默认激活，把原生 select 的系统下拉也弹出来，
+       于是自绘浮层和系统弹层叠在一起。 */
+    face.addEventListener('click', function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+    });
     face.addEventListener('keydown', onFaceKey);
+    /* 点 label 标题文字时同理：别让 label 去激活原生 select，改为打开自绘下拉。 */
+    function bindLabels() {
+      var lbs = [];
+      try { if (sel.labels) lbs = Array.prototype.slice.call(sel.labels); } catch (e) { }
+      if (sel.closest) {
+        var cl = sel.closest('label');
+        if (cl && lbs.indexOf(cl) < 0) lbs.push(cl);
+      }
+      lbs.forEach(function (lb) {
+        if (lb.__cselGuard) return;
+        lb.__cselGuard = true;
+        lb.addEventListener('click', function (e) {
+          if (e.target && e.target.closest && e.target.closest('.csel-face')) return;
+          e.preventDefault();
+          if (sel.disabled) return;
+          try { face.focus({ preventScroll: true }); } catch (err) { face.focus(); }
+          if (openSel === sel) closePop(); else openPop(sel);
+        });
+      });
+    }
+    bindLabels();
     /* 原生 select 自己收起时（点系统弹层外部等）同步关掉自绘层 */
     sel.addEventListener('blur', function () { if (openSel === sel) closePop(); });
 

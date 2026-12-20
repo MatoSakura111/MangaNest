@@ -78,7 +78,7 @@ label.filebtn:active{transform:translateY(1px)}
   display:grid;
   }
 
-.book > b{display:block;min-height:2.7em;overflow:auto;scroll-behavior:smooth;
+.book > b{display:block;min-height:2.7em;overflow:hidden;scroll-behavior:smooth;
   scrollbar-width:none;-ms-overflow-style:none;
   margin-bottom:2px;
   white-space:normal;overflow-wrap:anywhere;grid-column:2}

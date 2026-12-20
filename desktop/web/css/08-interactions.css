@@ -40,7 +40,7 @@ body.booting #bgTint,
 body.booting #bgLayer{transition:none}
 
 #bootVeil[data-phase=out]{
-  opacity:0;
+  opacity:0;pointer-events:none;
 }
 #bootVeil[data-phase=out] .boot-in{
   transform:perspective(900px) translateZ(-90px) scale(.55);

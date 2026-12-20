@@ -90,8 +90,6 @@ body[data-ball-side="l"] .dock{left:calc(var(--rail-w) + 70px);}
   min-height: 80vh;
   display: block;
   
-  content-visibility: auto;
-  contain-intrinsic-size: auto 80vh;
 }
 
 #readerLayer .rpage.rpending.rdefer {
@@ -100,8 +98,6 @@ body[data-ball-side="l"] .dock{left:calc(var(--rail-w) + 70px);}
 }
 
 #readerBody.vertical.rcv .rpage {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 80vh;
 }
 
 #readerBody.vertical.rmany .rpage.rpending {

@@ -44,7 +44,7 @@ body.has-selbar #libContent{padding-bottom:110px}
 
 .libcats button .catname{display:block;max-width:6em;max-height:1.35em;line-height:1.35;
   min-width:0;white-space:normal;overflow-wrap:anywhere;text-overflow:clip;
-  overflow:auto;scroll-behavior:smooth;scrollbar-width:none;-ms-overflow-style:none}
+  overflow:hidden;scroll-behavior:smooth;scrollbar-width:none;-ms-overflow-style:none}
 .libcats button .catname::-webkit-scrollbar{display:none}
 .libcats button .n{flex:none}
 .cattool{display:inline-flex;align-items:center;gap:6px;flex:none;order:2}
@@ -158,7 +158,7 @@ body.android #viewSw{display:none}
 .modalbox .shortcuts{display:flex;flex-wrap:wrap;gap:6px;padding:0 14px 8px}
 .modalbox .dirlist{overflow:auto;flex:1;padding:0 8px 8px}
 .modalbox .dirrow{display:flex;align-items:center;justify-content:space-between;
-  content-visibility:auto;contain-intrinsic-size:auto 48px;
+  
   width:100%;gap:10px;min-height:44px;padding:8px 10px;margin:2px 0;
   background:transparent;border:1px solid transparent;border-radius:var(--radius-sm);
   color:var(--text);font-size:14px;text-align:left;cursor:pointer}

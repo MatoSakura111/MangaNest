@@ -201,8 +201,6 @@
   gap:6px;
 }
 .lh-item{
-  content-visibility:auto;
-  contain-intrinsic-size:auto 72px;
   display:flex;
   align-items:flex-start;
   gap:10px;
@@ -309,8 +307,6 @@
 }
 
 .lh-group{
-  content-visibility:auto;
-  contain-intrinsic-size:auto 120px;
   display:flex;
   flex-direction:column;
   gap:6px;

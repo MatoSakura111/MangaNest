@@ -107,34 +107,63 @@ button{
   transition:background var(--t-mid) ease, border-color var(--t-mid) ease, color var(--t-mid) ease,
     transform var(--t-fast) cubic-bezier(.22,.61,.36,1), box-shadow var(--t-mid) ease, filter var(--t-mid) ease;
 }
+/* 三层按钮体系：默认/ghost 走柔和浅底（Tonal），图标/工具栏/关闭走静止无壳（Ghost），主/危险/上传/空态保留轮廓 */
 button, button.ghost, label.filebtn{
   display:inline-flex;align-items:center;justify-content:center;gap:6px;
   height:32px;padding:0 13px;border-radius:var(--radius-sm);
-  border:1px solid var(--ctl-edge);background:var(--ctl-bg);color:var(--ink);
+  border:1px solid transparent;background:var(--pill-bg);color:var(--ink);
   font-size:12.5px;font-weight:600;box-shadow:none;
 }
-button:hover:not(:disabled), button.ghost:hover:not(:disabled), label.filebtn:hover{
+label.filebtn{border-color:var(--ctl-edge);background:var(--ctl-bg)}
+button:hover:not(:disabled), button.ghost:hover:not(:disabled){
+  background:var(--pill-hover);
+  border-color:transparent;
+  color:var(--ink);
+  box-shadow:none;
+}
+label.filebtn:hover{
   background:var(--hover);
   border-color:var(--line-strong);
   color:var(--ink);
   box-shadow:none;
 }
 button:active:not(:disabled), label.filebtn:active{
-  transform:scale(.985);
-  filter:brightness(.94);
+  transform:scale(.98);
   box-shadow:none;
+}
+button.ghost:not(.on):not(.is-open):active:not(:disabled){
+  background:var(--row-active);
 }
 button:disabled{opacity:.42;cursor:not-allowed;transform:none;filter:none;box-shadow:none}
 button:focus-visible, label.filebtn:focus-visible{border-color:var(--line-strong);box-shadow:var(--focus-ring)}
 
-.mhead .ghost.iconbtn{
+.mhead .ghost.iconbtn,
+.mhead .iconbtn{
   border-radius:var(--radius-sm);
-  background:var(--pill-bg);
+  background:transparent;
   border-color:transparent;
   color:var(--ink-2);
   box-shadow:none;
 }
-.mhead .ghost.iconbtn:hover:not(:disabled){
+.mhead .ghost.iconbtn:hover:not(:disabled),
+.mhead .iconbtn:hover:not(:disabled){
+  background:var(--hover);
+  border-color:transparent;
+  color:var(--ink);
+  box-shadow:none;
+}
+
+/* 设置行尾、操作栏与状态栏次级按钮：继承浅底，统一弱化静止字色 */
+.ws-pathbox button.ghost,
+.ws-row-ctl button.ghost,
+.ws-actbar button.ghost,
+.statusbar .sbpath button.ghost{
+  color:var(--ink-2);
+}
+.ws-pathbox button.ghost:hover:not(:disabled),
+.ws-row-ctl button.ghost:hover:not(:disabled),
+.ws-actbar button.ghost:hover:not(:disabled),
+.statusbar .sbpath button.ghost:hover:not(:disabled){
   background:var(--pill-hover);
   border-color:transparent;
   color:var(--ink);
@@ -146,6 +175,10 @@ button.primary{background:var(--pri-bg);border-color:var(--pri-edge);color:var(-
 button.primary:hover:not(:disabled){
   background:var(--pri-bg-h);border-color:var(--pri-edge-h);color:var(--pri-ink);
   filter:none;box-shadow:var(--pri-shadow-h);
+}
+button.primary:active:not(:disabled),
+button.danger:active:not(:disabled){
+  filter:brightness(.94);
 }
 button.primary.wide{width:100%;}
 button.danger{border-color:var(--danger-line);color:var(--danger);background:var(--danger-soft);}
@@ -409,7 +442,7 @@ input.dirty{border-color:var(--warn);box-shadow:0 0 0 3px var(--warn-soft)}
 .libicons .iconbtn {
   width:32px;height:32px;padding:0;border:1px solid transparent;background:transparent;color:var(--ink-2);box-shadow:none;
 }
-.libicons .iconbtn:hover {background:var(--surface-2);color:var(--ink);}
+.libicons .iconbtn:hover {background:var(--hover);color:var(--ink);}
 .libicons .iconbtn.is-open {border-color:var(--accent);color:var(--accent);background:var(--accent-soft);}
 .libicons .iconbtn svg {width:16px;height:16px;}
 

@@ -202,7 +202,7 @@ body [hidden]{display:none;}#presetGrid[hidden]{display:none;}
 .railtags.rtfold .rtcount{display:none;}
 
 .rth .rtnew{width:22px;height:22px;border-color:transparent;background:transparent;box-shadow:none;}
-.rth .rtnew:hover{background:var(--hover);border-color:var(--accent);}
+.rth .rtnew:hover{background:var(--hover);border-color:transparent;}
 .rth .rtnew svg{width:14px;height:14px;}
 .rtfold svg{transition:transform var(--t-mid) ease-out;}
 .railtags.rtfold .rtfold svg{transform:rotate(-90deg);}
@@ -214,12 +214,13 @@ body [hidden]{display:none;}#presetGrid[hidden]{display:none;}
 .rticon{
   transition:border-color var(--t-fast) ease,background var(--t-fast) ease,color var(--t-fast) ease;
   width:24px;height:24px;padding:0;display:grid;place-items:center;
-  border-radius:var(--radius-xs);border:1px solid var(--ctl-edge);
-  background:var(--ctl-bg);
+  border-radius:var(--radius-xs);border:1px solid transparent;
+  background:transparent;
   box-shadow:none;
   cursor:pointer;
 }
-.rticon:hover{background:var(--hover);border-color:var(--line-strong);}
+.rticon:hover:not(:disabled){background:var(--hover);border-color:transparent;}
+.rticon:active:not(:disabled){background:var(--row-active);}
 .rticon svg{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:1.7;
   stroke-linecap:round;stroke-linejoin:round;color:var(--ink-2);}
 .rticon:hover svg{color:var(--ink);}

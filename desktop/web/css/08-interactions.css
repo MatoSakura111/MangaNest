@@ -231,15 +231,6 @@ body.dark .wz-note.warn{border-color:rgba(240,180,41,.45);background:rgba(240,18
   .wz-ring .ra{animation:none;stroke-dasharray:48 34}
 }
 
-main .wizbtn{
-  background:var(--ctl-bg);border:1px solid var(--ctl-edge);color:var(--ink);
-  box-shadow:var(--ctl-drop);
-}
-main .wizbtn:hover:not(:disabled){
-  background:var(--hover);border-color:var(--line-strong);color:var(--ink);
-  box-shadow:none;
-}
-
 #libContent,#aniBody{user-select:none;-webkit-user-select:none}
 #libContent img{-webkit-user-drag:none;user-drag:none}
 body.marquee-drag,body.marquee-drag *{user-select:none;cursor:crosshair}

@@ -501,13 +501,7 @@ body.rail-compact .railresume{display:none;}
 .anil{display:flex;align-items:center;gap:10px;min-width:0;flex:1 1 auto;}
 #aniTitle{font-size:15px;font-weight:600;color:var(--ink);flex:none;}
 
-.anifind{width:32px;height:32px;flex:none;padding:0;display:grid;place-items:center;
-  background:var(--ctl-bg);border:1px solid var(--ctl-edge);box-shadow:var(--ctl-drop);
-}
-.anifind:hover{
-  background:var(--hover);border-color:var(--line-strong);box-shadow:var(--shadow-sm);
-}
-.anifind:active{transform:translateY(.5px);}
+.anifind{width:32px;height:32px;flex:none;padding:0;display:grid;place-items:center}
 .anifind svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.9;
   stroke-linecap:round;stroke-linejoin:round;}
 

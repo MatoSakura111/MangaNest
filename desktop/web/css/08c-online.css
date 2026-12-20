@@ -22,12 +22,15 @@
 .onbar .storetab,
 .onbar .onsrc{display:inline-flex;align-items:center;gap:6px;flex:0 0 auto;
   height:32px;min-height:32px;padding:0 12px;font-size:12.5px;font-weight:600;
-  border-radius:var(--radius-sm);background:var(--ctl-bg);border:1px solid var(--ctl-edge);
-  box-shadow:var(--ctl-drop);color:var(--ink);
-  -webkit-backdrop-filter:blur(var(--glass-blur,0px)) saturate(1.1);
-  backdrop-filter:blur(var(--glass-blur,0px)) saturate(1.1)}
-.onbar .storetab:hover,
-.onbar .onsrc:hover{background:var(--hover);border-color:var(--line-strong)}
+  border-radius:var(--radius-sm);border:1px solid transparent;
+  box-shadow:none;color:var(--ink);
+  -webkit-backdrop-filter:none;
+  backdrop-filter:none}
+.onbar .storetab{background:transparent}
+.onbar .storetab:hover:not(:disabled){background:var(--hover);border-color:transparent}
+/* 源切换下拉触发器保留浅底，与搜索框/分段器保持清晰的可点层级 */
+.onbar .onsrc{background:var(--pill-bg)}
+.onbar .onsrc:hover:not(:disabled){background:var(--pill-hover);border-color:transparent}
 .onbar .storetab svg,
 .onbar .onsrc svg{width:14px;height:14px;flex:0 0 auto;fill:none;stroke:currentColor;
   stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
@@ -331,7 +334,3 @@ body.dark .onhub-card .onhub-ping.up{color:#4ade80}
   border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
 .onset-box .mfoot{display:flex;align-items:center;justify-content:flex-end;gap:8px;
   padding:10px 16px 12px;border-top:1px solid var(--hair)}
-
-/* ---- 无背景态去掉多余模糊（遵循 05c-controls.css 规则） ---- */
-body:not(.has-bg) .onbar .storetab,
-body:not(.has-bg) .onbar .onsrc{backdrop-filter:none;-webkit-backdrop-filter:none}

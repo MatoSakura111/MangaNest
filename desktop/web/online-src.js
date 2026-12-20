@@ -1,47 +1,121 @@
 /* 在线漫画源（VeneraNext 兼容脚本）—— 执行层 + 界面。
- *
- * 为什么源脚本在前端跑：
- *   VeneraNext 的源是 `class X extends ComicSource`，它要的是 JS 引擎 + DOM 解析。
- *   WebView2 两样都现成（DOMParser 比那边用的 Dart html 包还全），后端一个依赖都不用加。
- *
- * 为什么网络必须走后端：
- *   ① 浏览器禁止脚本设置 Referer / Cookie 这类头，而源站基本都校验；
- *   ② 源站没有 CORS 头，前端直连一律被挡；
- *   ③ 系统代理只有后端和 WebView2 认，源站被墙时得靠后端那条路。
- *
- * ⚠ 源是**第三方代码**：这里用 new Function 把它关在函数作用域里，只注入下面
- *   这几个对象。它碰不到 window / document / api，也不许它碰。
+ * 源脚本通过 blob: ES Module 动态加载（不依赖 CSP unsafe-eval），网络与图片统一走后端代理。
  */
 var ONLINE = (function () {
   'use strict';
 
+  var factoryCache = {};
+  var computeCache = {};
+  var canBlobImport = (typeof Blob === 'function'
+    && typeof URL !== 'undefined'
+    && typeof URL.createObjectURL === 'function');
+
+  function evalViaBlob(modCode) {
+    var blob = new Blob([modCode], { type: 'text/javascript;charset=utf-8' });
+    var url = URL.createObjectURL(blob);
+    return import(url).then(function (m) {
+      try { URL.revokeObjectURL(url); } catch (e) {}
+      return m && m.default;
+    }, function (err) {
+      try { URL.revokeObjectURL(url); } catch (e) {}
+      throw err;
+    });
+  }
+
+  function compileComputeFn(script) {
+    if (computeCache[script]) return Promise.resolve(computeCache[script]);
+    var src = String(script || '').trim();
+    if (!src) return Promise.reject(new Error('compute() 收到空脚本'));
+    var trailing = /^([\s\S]*?)([A-Za-z_$][\w$]*)\s*;?\s*$/.exec(src);
+    var bodyExpr;
+    if (trailing && /\b(function|const|let|var)\b/.test(trailing[1])) {
+      bodyExpr = '(function(){"use strict";\n' + trailing[1] + '\nreturn (' + trailing[2] + ');\n})()';
+    } else {
+      bodyExpr = '(' + src.replace(/;+\s*$/, '') + ')';
+    }
+    var job;
+    if (canBlobImport) {
+      job = evalViaBlob('export default ' + bodyExpr + ';\n');
+    } else {
+      job = Promise.resolve().then(function () {
+        var evaluator = new Function('"use strict"; return ' + bodyExpr + ';');
+        return evaluator();
+      });
+    }
+    return job.then(function (fn) {
+      if (typeof fn !== 'function') throw new Error('compute() 收到无效脚本');
+      var keys = Object.keys(computeCache);
+      if (keys.length >= 64) delete computeCache[keys[0]];
+      computeCache[script] = fn;
+      return fn;
+    });
+  }
+
+  function extractClsName(js, meta) {
+    var cls = (meta && meta.cls) ? String(meta.cls).trim() : '';
+    if (cls && /^[A-Za-z_$][\w$]*$/.test(cls)) return cls;
+    var m = /class\s+([A-Za-z_$][\w$]*)\s+extends\s+ComicSource\b/.exec(String(js || ''));
+    return m ? m[1] : '';
+  }
+
+  function compileSourceFactory(key, names, clsName, js) {
+    var cacheKey = key + '|' + clsName + '|' + js.length + '|' + js.slice(0, 64) + '|' + js.slice(-64);
+    if (factoryCache[cacheKey]) return Promise.resolve(factoryCache[cacheKey]);
+    var body = '"use strict";\n' + js + '\n;return (typeof ' + clsName + '!=="undefined")?' + clsName + ':null;\n';
+    var job;
+    if (canBlobImport) {
+      var modCode = 'export default function(' + names.join(',') + '){\n' + body + '}\n';
+      job = evalViaBlob(modCode);
+    } else {
+      job = Promise.resolve().then(function () {
+        return new Function(names.join(','), body);
+      });
+    }
+    return job.then(function (fn) {
+      if (typeof fn !== 'function') throw new Error('源脚本编译失败');
+      var keys = Object.keys(factoryCache);
+      if (keys.length >= 48) delete factoryCache[keys[0]];
+      factoryCache[cacheKey] = fn;
+      return fn;
+    });
+  }
+
   var S = {
-    on: false,          // 是否在「在线源」这一层
+    on: false,
     loaded: false,
-    sources: [],        // 已装的源（后端来源）
-    repo: null,         // 刚导入的仓库（未装条目）
-    cur: null,          // 当前选中的源 key
-    inst: null,         // 当前源的实例（懒加载）
+    sources: [],
+    repos: [],
+    cur: null,
+    inst: null,
     q: '',
     busy: false,
     err: '',
+    errReason: '',
     loading: false,
-    tab: 0,             // 当前是第几个探索页（explore[i]）
-    view: null,         // {kind:'grid'|'sections'|'none', ...} 当前主区域
-    cache: {},          // "源key#探索页序号" -> view，切回来不用重拉
-    covers: {},         // 漫画 id -> Promise<封面地址>（异步封面后填）
-    expand: {},         // 哪个分区点了「更多」
-    catOpen: false,     // 分类面板开着没
-    countText: '',      // 工具条上那句「共 N 本」
+    tab: 0,
+    view: null,
+    cache: {},
+    covers: {},
+    expand: {},
+    catOpen: false,
+    countText: '',
     detail: null,
     images: [],
-    ep: null,           // 当前读的话（单卷本是 null）
-    readToken: 0,       // 关掉阅读器就作废上一轮的取图任务
+    ep: null,
+    readToken: 0,
     readTitle: '',
-    favOpen: false      // 收藏页开着没
+    favOpen: false,
+    favAllSources: false,
+    favSel: {},
+    histOpen: false,
+    chSortDesc: false,
+    chFilter: '',
+    descOpen: false
   };
 
   function pane() { return document.getElementById('onlinePane'); }
+
+  function headEl() { return document.getElementById('onHead'); }
 
   function bodyEl() { return document.getElementById('onBody'); }
 
@@ -90,67 +164,104 @@ var ONLINE = (function () {
 
   /** 加载态：顶栏固定展示统一的「库」切换入口，三点复用 core.js 的 dotsHtml()。 */
   function renderLoading(text) {
+    var h = headEl();
     var b = bodyEl();
-    if (!b) return;
-    b.innerHTML = '<div class="onbar onloadbar">'
-      + storeBtnHtml()
-      + '<span class="sp"></span></div>'
-      + '<div class="on-load">' + dotsHtml()
-      + '<em>' + esc0(text || '正在读取源列表…') + '</em></div>';
+    if (h) { h.innerHTML = storeBtnHtml() + '<span class="sp"></span>'; h.__onWired = 0; }
+    if (b) {
+      b.innerHTML = (h ? '' : '<div class="onbar onloadbar">' + storeBtnHtml() + '<span class="sp"></span></div>')
+        + '<div class="on-load">' + dotsHtml()
+        + '<em>' + esc0(text || '正在读取源列表…') + '</em></div>';
+    }
     wireStoreBtn();
   }
 
   /** 失败态：原因 + 重试，顶栏复用统一的「库」切换入口。 */
   function renderFail(title, detail, retry) {
+    var h = headEl();
     var b = bodyEl();
-    if (!b) return;
-    b.innerHTML = '<div class="onbar onloadbar">'
-      + storeBtnHtml()
-      + '<span class="sp"></span></div>'
-      + '<div class="on-fail">'
-      + '<b>' + esc0(title || '没读出来') + '</b>'
-      + (detail ? '<p>' + esc0(detail) + '</p>' : '')
-      + '<div class="on-failacts">'
-      + '<button class="primary small" type="button" id="onRetry">重试</button>'
-      + '</div></div>';
+    if (h) { h.innerHTML = storeBtnHtml() + '<span class="sp"></span>'; h.__onWired = 0; }
+    if (b) {
+      b.innerHTML = (h ? '' : '<div class="onbar onloadbar">' + storeBtnHtml() + '<span class="sp"></span></div>')
+        + '<div class="on-fail">'
+        + '<b>' + esc0(title || '没读出来') + '</b>'
+        + (detail ? '<p>' + esc0(detail) + '</p>' : '')
+        + '<div class="on-failacts">'
+        + '<button class="primary small" type="button" id="onRetry">重试</button>'
+        + '</div></div>';
+    }
     wireStoreBtn();
     var r = document.getElementById('onRetry');
-    if (r) r.onclick = function () { enter(); };
+    if (r) r.onclick = function () { (typeof retry === 'function' ? retry : enter)(); };
   }
 
-  /* 源自己抛的 "Not logged in"（picacg / komga 这类要账号的）直接显示英文太生硬，
-     而且不告诉人下一步做什么 —— 截图问的就是这句。
-     统一在这里翻成人话 + 指路（账号入口在左上角源名 → 账号）。 */
-  function humanErr(msg) {
+  function enrichErr(err, inst) {
+    var msg = (err && err.message) ? String(err.message) : String(err || '');
+    var reason = (err && err.onlineReason) || '';
+    var net = inst && inst.__net;
+    var lf = net && net.__lastFail;
+    if (!reason && lf && lf.reason && (Date.now() - lf.at) < 15000) {
+      reason = lf.reason;
+      if (OE.WHY && OE.WHY[reason] && (/status|40[13]|429|5\d\d|failed|error|unexpected|json|null|undefined/i.test(msg) || !msg)) {
+        msg = OE.WHY[reason];
+      }
+    }
+    return { message: msg, reason: reason };
+  }
+
+  function humanErr(msg, reason) {
     msg = String(msg || '');
-    if (/not logged in|not login|unauthorized|please login|请先登录|需要登录/i.test(msg)) {
+    if (reason === 'login' || /not logged in|not login|unauthorized|please login|请先登录|需要登录/i.test(msg)) {
       var nm = '';
       try { nm = (curSource() || {}).name || ''; } catch (e) { nm = ''; }
       return (nm ? '「' + nm + '」' : '这个源')
-        + '要先登录才能浏览推荐页。点右上角「去登录」；没账号的话，'
-        + '上面的搜索框一般还能直接搜。';
+        + '需要先登录才能浏览。点击右侧「去登录」，或直接换一个免登录的源。';
     }
     return msg;
   }
 
-  function setErr(msg) {
-    S.err = humanErr(msg);
+  function detectErrReason(msg, reason) {
+    if (reason) return reason;
+    msg = String(msg || '');
+    if (/要先登录|需要先登录|not logged in|unauthorized/i.test(msg)) return 'login';
+    if (/Cloudflare|人机验证/i.test(msg)) return 'cf';
+    if (/拒绝|403|特定地区/i.test(msg)) return 'deny';
+    if (/限流|429/i.test(msg)) return 'limit';
+    if (/连不上|超时|5xx|源站抽风/i.test(msg)) return 'net';
+    return '';
+  }
+
+  function setErr(msg, reason) {
+    S.errReason = msg ? detectErrReason(msg, reason) : '';
+    S.err = msg ? humanErr(msg, S.errReason) : '';
     var box = document.getElementById('onErr');
     if (!box) return;
-    /* 要登录的错，直接在错误条上给一颗「去登录」——
-       哔咔（picacg）的探索页是**源自己硬性要求登录**（`if (!this.isLogged) throw`），
-       不登录它三条探索页全抛 Not logged in。以前只在文字里说"点左上角源名 →
-       账号"，入口太深，用户根本找不到。 */
-    var needLogin = /要先登录/.test(S.err);
-    if (needLogin) {
-      box.innerHTML = '<span>' + esc0(S.err) + '</span>'
-        + '<button class="ghost small" type="button" id="onErrLogin">去登录</button>';
-      var b = document.getElementById('onErrLogin');
-      if (b) b.onclick = function () { sourceMenu(); };
-    } else {
-      box.textContent = S.err;
+    if (!S.err) {
+      box.hidden = true;
+      box.innerHTML = '';
+      return;
     }
-    box.hidden = !S.err;
+    var acts = '';
+    if (S.errReason === 'login') {
+      acts = '<button class="ghost small" type="button" data-err-act="login">去登录</button>'
+        + '<button class="ghost small" type="button" data-err-act="switch">切换源</button>';
+    } else if (S.errReason === 'cf' || S.errReason === 'deny') {
+      acts = '<button class="ghost small" type="button" data-err-act="settings">源设置 / 换分流</button>'
+        + '<button class="ghost small" type="button" data-err-act="switch">切换源</button>';
+    } else if (S.errReason === 'net' || S.errReason === 'limit') {
+      acts = '<button class="ghost small" type="button" data-err-act="retry">重试</button>'
+        + '<button class="ghost small" type="button" data-err-act="settings">源设置</button>'
+        + '<button class="ghost small" type="button" data-err-act="switch">切换源</button>';
+    }
+    box.innerHTML = '<span>' + esc0(S.err) + '</span>' + (acts ? '<div class="onerr-acts">' + acts + '</div>' : '');
+    box.querySelectorAll('[data-err-act]').forEach(function (btn) {
+      btn.onclick = function () {
+        var act = btn.getAttribute('data-err-act');
+        if (act === 'login' || act === 'settings') sourceMenu();
+        else if (act === 'switch') O.pickSourceModal();
+        else if (act === 'retry') O.loadExplore(true);
+      };
+    });
+    box.hidden = false;
   }
 
   var OE = window.ONLINE_ENGINE;
@@ -222,16 +333,16 @@ var ONLINE = (function () {
         });
       }
       if (m === 'http') {
-        return net.sendRequest(msg.http_method || 'GET', msg.url, msg.headers, msg.data)
-          .then(function (r) {
-            if (msg.bytes) {
-              return { status: r.status, headers: r.headers, body: utf8(r.body).buffer };
-            }
-            return r;
-          });
+        if (msg.bytes) {
+          return net.fetchBytes(msg.http_method || 'GET', msg.url, msg.headers, msg.data)
+            .then(function (r) {
+              var u8 = toBytes(r.body);
+              var ab = u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength);
+              return { status: r.status, headers: r.headers, body: ab };
+            });
+        }
+        return net.sendRequest(msg.http_method || 'GET', msg.url, msg.headers, msg.data);
       }
-      /* compute / image 这几类要原生图像处理，本版没做。
-         不假装成功 —— 源会拿到 null 然后自己抛错，比静默错位好。 */
       return null;
     }
     return {
@@ -239,7 +350,12 @@ var ONLINE = (function () {
       randomInt: function (a, b) { return sendMessage({ method: 'random', type: 'int', min: a, max: b }); },
       randomDouble: function (a, b) { return sendMessage({ method: 'random', type: 'double', min: a, max: b }); },
       createUuid: function () { return sendMessage({ method: 'uuid' }); },
-      compute: function () { throw new Error('这个源用了 compute()，本版不支持'); },
+      compute: function (fnOrScript, arg) {
+        if (typeof fnOrScript === 'function') {
+          try { return Promise.resolve(fnOrScript(arg)); } catch (e) { return Promise.reject(e); }
+        }
+        return compileComputeFn(fnOrScript).then(function (fn) { return fn(arg); });
+      },
       log: function () {},
       setClipboard: function (t) {
         try { navigator.clipboard.writeText(String(t)); } catch (e) {}
@@ -252,46 +368,131 @@ var ONLINE = (function () {
   }
 
   function makeUI() {
+    function openModalInput(title, validator, image) {
+      return new Promise(function (resolve) {
+        var wrap = document.createElement('div');
+        wrap.className = 'modal onhub';
+        var imgUrlObj = '';
+        if (image) {
+          try {
+            var bytes = toBytes(image);
+            imgUrlObj = URL.createObjectURL(new Blob([bytes]));
+          } catch (e) { imgUrlObj = ''; }
+        }
+        wrap.innerHTML = '<div class="modalbox onhub-box onhub-sm">'
+          + '<div class="mhead"><b>' + esc0(String(title || '输入')) + '</b>'
+          + '<button class="ghost iconbtn" type="button" data-v="no" aria-label="取消">'
+          + '<svg class="ico" width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div>'
+          + '<div class="mbody">'
+          + (imgUrlObj ? '<div class="on-captcha"><img src="' + imgUrlObj + '" alt="验证码"></div>' : '')
+          + '<input class="onhub-input" type="text" id="onPromptVal" autocomplete="off">'
+          + '<p class="on-tip onhub-err" id="onPromptErr" aria-live="polite"></p>'
+          + '<div class="onhub-acts">'
+          + '<button class="ghost small" type="button" data-v="no">取消</button>'
+          + '<button class="primary small" type="button" id="onPromptOk">确定</button>'
+          + '</div></div></div>';
+        document.body.appendChild(wrap);
+        var done = false;
+        var escPop = null;
+        function close(val) {
+          if (done) return;
+          done = true;
+          if (escPop) { escPop(); escPop = null; }
+          if (imgUrlObj) { try { URL.revokeObjectURL(imgUrlObj); } catch (e) {} }
+          if (window.MHMOTION && MHMOTION.leave) MHMOTION.leave(wrap);
+          else if (wrap.parentNode) wrap.parentNode.removeChild(wrap);
+          resolve(val);
+        }
+        escPop = window.MHESC ? window.MHESC.push(function () { close(null); }, { modal: true }) : null;
+        var inp = wrap.querySelector('#onPromptVal');
+        var errEl = wrap.querySelector('#onPromptErr');
+        function submit() {
+          var v = inp ? inp.value : '';
+          if (typeof validator === 'function') {
+            var msg = null;
+            try { msg = validator(v); } catch (e) { msg = String(e && e.message || e); }
+            if (msg) {
+              if (errEl) { errEl.textContent = String(msg); errEl.hidden = false; }
+              return;
+            }
+          }
+          close(v);
+        }
+        wrap.querySelectorAll('[data-v="no"]').forEach(function (b) { b.onclick = function () { close(null); }; });
+        wrap.querySelector('#onPromptOk').onclick = submit;
+        if (inp) {
+          inp.onkeydown = function (e) { if (e.key === 'Enter' && !e.isComposing) submit(); };
+          setTimeout(function () { if (wrap.parentNode) inp.focus(); }, 20);
+        }
+        wrap.onclick = function (ev) { if (ev.target === wrap) close(null); };
+      });
+    }
+
+    function openModalSelect(title, opts) {
+      var list = Array.isArray(opts) ? opts : [];
+      return new Promise(function (resolve) {
+        var wrap = document.createElement('div');
+        wrap.className = 'modal onhub';
+        wrap.innerHTML = '<div class="modalbox onhub-box onhub-sm">'
+          + '<div class="mhead"><b>' + esc0(String(title || '选择')) + '</b>'
+          + '<button class="ghost iconbtn" type="button" data-v="no" aria-label="取消">'
+          + '<svg class="ico" width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div>'
+          + '<div class="mbody">'
+          + '<div class="onhub-list">' + list.map(function (o, i) {
+            return '<button class="onhub-row" type="button" data-idx="' + i + '">'
+              + '<span class="onhub-name">' + esc0(String(o)) + '</span></button>';
+          }).join('') + '</div></div></div>';
+        document.body.appendChild(wrap);
+        var done = false;
+        var escPop = null;
+        function close(val) {
+          if (done) return;
+          done = true;
+          if (escPop) { escPop(); escPop = null; }
+          if (window.MHMOTION && MHMOTION.leave) MHMOTION.leave(wrap);
+          else if (wrap.parentNode) wrap.parentNode.removeChild(wrap);
+          resolve(val);
+        }
+        escPop = window.MHESC ? window.MHESC.push(function () { close(null); }, { modal: true }) : null;
+        wrap.querySelector('[data-v="no"]').onclick = function () { close(null); };
+        wrap.querySelectorAll('[data-idx]').forEach(function (b) {
+          b.onclick = function () { close(Number(b.getAttribute('data-idx'))); };
+        });
+        wrap.onclick = function (ev) { if (ev.target === wrap) close(null); };
+      });
+    }
+
     return {
       showMessage: function (m) { toast(String(m), 3200); },
       showDialog: function (t, c) { toast(t + (c ? '：' + c : ''), 5000); },
       launchUrl: function (u) { openExternal(u); },
       showLoading: function () { return 1; },
       cancelLoading: function () {},
-      showInputDialog: function (t) {
-        var v = window.prompt(t);
-        return Promise.resolve(v === null ? null : v);
-      },
-      showSelectDialog: function (t, opts) {
-        var v = window.prompt(t + '\n' + (opts || []).join('\n'), '0');
-        return Promise.resolve(v === null ? null : Number(v) || 0);
-      }
+      showInputDialog: openModalInput,
+      showSelectDialog: openModalSelect
     };
   }
 
   // ================= 实例化源 =================
   function instantiate(key, js, meta, saved) {
     var srcKey = key;
-    var net = makeNetwork(srcKey);
-    /* `this.loadData/saveData` 的落点：**存后端**，不是 localStorage。
-       桌面壳的 WebView 使用 private_mode，localStorage 每次启动都是空的，
-       登录 token / 域名选择存那儿等于没存。 */
     var store = saved || {};
     var saveTimer = null;
     function flushStore() {
-      /* 先掐掉还没触发的防抖计时器，再发真正这一次 POST —— 否则它 400ms 后
-         还会再发一遍同样的数据（虽然不致命，但两份请求会互相追尾）。 */
       if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
-      /* ⚠ 必须把 Promise 交出去：调用方经常要「先落盘、再重建实例」，
-         不返回的话它只能靠 setTimeout 猜 —— 赌输就是读到旧数据（见 flushAndReload）。 */
-      return post('/api/online/data', { key: key, data: store }).catch(function () {
-        /* 存不下就只留在内存里：这一轮还能用，下次启动要重来 —— 不挡流程 */
-      });
+      return post('/api/online/data', { key: key, data: store }).catch(function () {});
     }
     function scheduleSave() {
       if (saveTimer) clearTimeout(saveTimer);
       saveTimer = setTimeout(flushStore, 400);
     }
+    if (OE.importCookies && Array.isArray(store.__cookies)) {
+      OE.importCookies(srcKey, store.__cookies);
+    }
+    var net = makeNetwork(srcKey, function (cookies) {
+      store.__cookies = cookies;
+      scheduleSave();
+    });
     var settings = {};
 
     var api = {
@@ -325,76 +526,56 @@ var ONLINE = (function () {
 
     var names = Object.keys(api);
     var args = names.map(function (n) { return api[n]; });
-    // 源脚本末尾追加 return：把 class 从函数作用域里取出来
-    var factory = new Function(names.join(','),
-      '"use strict";' + js + '\n;return (typeof ' + meta.cls + '!=="undefined")?' + meta.cls + ':null;');
-    var Cls = factory.apply(null, args);
-    if (!Cls) throw new Error('这份源里没有 ' + meta.cls + '，装的时候可能认错了');
+    var clsName = extractClsName(js, meta);
+    if (!clsName) {
+      return Promise.reject(new Error('这份源里找不到 ComicSource 类定义'));
+    }
 
-    var inst = new Cls();
-    /* 源的设置项是**带默认值**的（`settings = {base_url: {default: 'api.copy-manga.com'}}`），
-       宿主必须把默认值铺进去 —— 否则 this.loadSetting('base_url') 回 undefined，
-       源拼出来的地址就是 `https://undefined`（拷贝漫画第一版就是这么挂的）。 */
-    var schema = inst.settings || {};
-    /* 用户改过的设置（wnacg 的域名、拷贝漫画的分流）也要活过重启：
-       存在 store.__settings 里，跟着 data.json 一起走。 */
-    var mine = (store.__settings && typeof store.__settings === 'object') ? store.__settings : {};
-    Object.keys(schema).forEach(function (k) {
-      if (k in mine) { settings[k] = mine[k]; return; }
-      var d = schema[k] || {};
-      if ('default' in d) settings[k] = d.default;
-      else if (d.options && d.options.length) settings[k] = d.options[0].value;
-    });
- /*：源自己没声明 `settings`，但类上写了 `static defaultApiUrl`
-       （picacg 就是这种）。不补这一下，`loadSetting('base_url')` 是 undefined，
-       登录请求会打到 `undefined/auth/sign-in` —— 界面上就是一直「正在登录…」，
-       用户还以为账号密码错了。 */
-    if (!('base_url' in settings) && inst.constructor && inst.constructor.defaultApiUrl) {
-      settings.base_url = inst.constructor.defaultApiUrl;
-    }
-    // 宿主要给的能力（源里 this.loadData / this.loadSetting 是实例方法）
-    inst.loadData = function (k) { return store[k]; };
-    inst.saveData = function (k, v) { store[k] = v; scheduleSave(); };
-    inst.deleteData = function (k) { delete store[k]; scheduleSave(); };
-    inst.loadSetting = function (k) {
-      return (k in settings) ? settings[k] : undefined;
-    };
-    inst.saveSetting = function (k, v) {
-      settings[k] = v; store.__settings = settings; flushStore();
-    };
-    inst.__flush = flushStore;
-    /* 必须调 init()：一批源把辅助方法建在这里（`this.fetchJson = async ...`），
-       不调就是 "this.fetchJson is not a function"。上游也是 new 完立刻 init。
-       ⚠ init 里可能做**网络**（jm 靠它拉 API 域名表，拉不到就用内置兜底域名），
-       不等它完成就去搜索，地址还是 undefined —— 所以把 promise 挂在实例上，
-       loadInst 会 await 它（带超时兜底，别让一个慢 init 卡死整个源）。 */
- /* ★ init 之前先拿源自己写死的兜底域名顶上。
-       jm 的 `baseUrl` 是 `https://${JM.apiDomains[index]}`，而 `apiDomains`
-       只有 `refreshApiDomains()` 跑完（要联网拉一份加密域名表）才会被赋值。
-       init 一慢（源站抽风时很常见），loadInst 12 秒就放行，放行后第一个请求
-       必然崩在 "Cannot read properties of undefined" —— 界面看到的就是
-       "这个源时好时坏，官方 App 也一样"。fallbackServers 是源里写死的，
-       先用它把地址填上，init 回来再覆盖成最新的。 */
-    try {
-      var Ctor = inst.constructor;
-      if (typeof inst.overwriteApiDomains === 'function' && Ctor &&
-          !(Ctor.apiDomains && Ctor.apiDomains.length) &&
-          Ctor.fallbackServers && Ctor.fallbackServers.length) {
-        inst.overwriteApiDomains(Ctor.fallbackServers.slice());
+    return compileSourceFactory(srcKey, names, clsName, js).then(function (factory) {
+      var Cls = factory.apply(null, args);
+      if (!Cls) throw new Error('这份源里没有 ' + clsName + '，装的时候可能认错了');
+
+      var inst = new Cls();
+      var schema = inst.settings || {};
+      var mine = (store.__settings && typeof store.__settings === 'object') ? store.__settings : {};
+      Object.keys(schema).forEach(function (k) {
+        if (k in mine) { settings[k] = mine[k]; return; }
+        var d = schema[k] || {};
+        if ('default' in d) settings[k] = d.default;
+        else if (d.options && d.options.length) settings[k] = d.options[0].value;
+      });
+      if (!('base_url' in settings) && inst.constructor && inst.constructor.defaultApiUrl) {
+        settings.base_url = inst.constructor.defaultApiUrl;
       }
-    } catch (e) { /* 没有这套字段的源直接跳过 */ }
-    if (typeof inst.init === 'function') {
+      inst.loadData = function (k) { return store[k]; };
+      inst.saveData = function (k, v) { store[k] = v; scheduleSave(); };
+      inst.deleteData = function (k) { delete store[k]; scheduleSave(); };
+      inst.loadSetting = function (k) {
+        return (k in settings) ? settings[k] : undefined;
+      };
+      inst.saveSetting = function (k, v) {
+        settings[k] = v; store.__settings = settings; flushStore();
+      };
+      inst.__flush = flushStore;
+      inst.__net = net;
       try {
-        inst.__initJob = Promise.resolve(inst.init())
-          .catch(function (e) {
-            // init 失败不连坐（源自己在用时再报），但**要留个案底**：
-            // 不然像 jm 这种"init 拉域名表失败 → 地址还是 undefined"的，
-            // 到搜索时才崩，中间那条线就断了，排查根本对不上。
-            inst.__initErr = (e && e.message) ? e.message : String(e);
-          });
-      } catch (e) { /* 同步抛错也一样不连坐 */ }
-    }
-    return inst;
+        var Ctor = inst.constructor;
+        if (typeof inst.overwriteApiDomains === 'function' && Ctor &&
+            !(Ctor.apiDomains && Ctor.apiDomains.length) &&
+            Ctor.fallbackServers && Ctor.fallbackServers.length) {
+          inst.overwriteApiDomains(Ctor.fallbackServers.slice());
+        }
+      } catch (e) {}
+      if (typeof inst.init === 'function') {
+        try {
+          inst.__initJob = Promise.resolve(inst.init())
+            .catch(function (e) {
+              inst.__initErr = (e && e.message) ? e.message : String(e);
+            });
+        } catch (e) {}
+      }
+      return inst;
+    });
   }
 
   // ================= 取图 =================
@@ -469,13 +650,16 @@ var ONLINE = (function () {
             ImageLoadingConfig: ImageLoadingConfig, LOGIN_CREDS: LOGIN_CREDS, OE: OE, S: S,
             aesCbcDecrypt: aesCbcDecrypt, aesEcbDecrypt: aesEcbDecrypt, b64decode: b64decode,
             b64encode: b64encode, bodyEl: bodyEl, coverSpec: coverSpec, coverUrl: coverUrl,
-            coverUrlFor: coverUrlFor, decodeUtf8: decodeUtf8, hexOf: hexOf, hmacSha256: hmacSha256,
+            coverUrlFor: coverUrlFor, decodeUtf8: decodeUtf8, enrichErr: enrichErr,
+            headEl: headEl, hexOf: hexOf, hmacSha256: hmacSha256,
             humanErr: humanErr, imgUrl: imgUrl, instantiate: instantiate, makeGlobals: makeGlobals,
             makeNetwork: makeNetwork, makeUI: makeUI, md5: md5, pane: pane, refererOf: refererOf,
             renderFail: renderFail, renderLoading: renderLoading, setErr: setErr, sha256: sha256,
-            sha512: sha512, storeBtnHtml: storeBtnHtml, toBytes: toBytes, utf8: utf8,
+            sha512: sha512, storeBtnHtml: storeBtnHtml, toBytes: toBytes, uiRow: null, utf8: utf8,
             wireStoreBtn: wireStoreBtn, withTimeout: withTimeout };
+  Object.assign(O, window.MHONLINE_CATALOG(O));
   Object.assign(O, window.MHONLINE_UI(O));
+  Object.assign(O, window.MHONLINE_SETTINGS(O));
   Object.assign(O, window.MHONLINE_PICKER(O));
   Object.assign(O, window.MHONLINE_FLOW(O));
   Object.assign(O, window.MHONLINE_DETAIL(O));
@@ -489,6 +673,7 @@ var ONLINE = (function () {
     isOn: function () { return S.on; },
     state: S,
     render: renderHome,
+    focusSearch: function () { if (typeof O.focusSearch === 'function') O.focusSearch(); },
     /* 只给自检用（backend/onlinecheck.py）：在不拉起整套界面的情况下
        验一次「源能不能实例化、能不能搜出东西」。别在业务代码里用它。 */
     _test: { instantiate: instantiate, sha256: sha256, hmacSha256: hmacSha256,

@@ -31,6 +31,7 @@ body.mh-web.mh-mobile.mh-subpage.mh-has-capsule main {
 
 body.mh-web.mh-mobile main::-webkit-scrollbar,
 body.mh-web.mh-mobile .modalbox .mbody::-webkit-scrollbar,
+body.mh-web.mh-mobile .modal.onhub .onhub-scroll::-webkit-scrollbar,
 body.mh-web.mh-mobile .modal.anifinder .aflist::-webkit-scrollbar,
 body.mh-web.mh-mobile #rtFly .rtlist::-webkit-scrollbar,
 body.mh-web.mh-mobile #spdrawer .spbody::-webkit-scrollbar {
@@ -38,6 +39,7 @@ body.mh-web.mh-mobile #spdrawer .spbody::-webkit-scrollbar {
 }
 
 body.mh-web.mh-mobile .modalbox .mbody,
+body.mh-web.mh-mobile .modal.onhub .onhub-scroll,
 body.mh-web.mh-mobile .modal.anifinder .aflist {
   scrollbar-width: none;
   scrollbar-gutter: auto;

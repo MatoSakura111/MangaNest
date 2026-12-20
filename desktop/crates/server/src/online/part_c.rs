@@ -20,24 +20,31 @@ impl Online {
         timeout: u64,
         src: &str,
     ) -> Result<Out, String> {
-        // ★ 强制收敛 Accept-Encoding：源脚本常写 `gzip, deflate, br, zstd`，
-        // 服务端（尤其 CF）就会真的回 br/zstd。没有那两个依赖时只能把压缩字节
-        // 原样交回去，上层 JSON/HTML 解析当场崩 —— 表现就是"这个源随机抽风"。
+        let route = crate::cloud::proxy::resolve(&s_of(cfg.get("httpProxy"))).await;
+        self.outbound_with_proxy(&route.proxy, method, url, headers, body, timeout, src)
+            .await
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn outbound_with_proxy(
+        &self,
+        proxy: &str,
+        method: &str,
+        url: &str,
+        headers: Vec<(String, String)>,
+        body: Option<Vec<u8>>,
+        timeout: u64,
+        src: &str,
+    ) -> Result<Out, String> {
         let mut h: Vec<(String, String)> = headers
             .into_iter()
             .filter(|(k, _)| !k.eq_ignore_ascii_case("accept-encoding"))
             .collect();
         h.push(("Accept-Encoding".into(), "gzip, deflate".into()));
 
-        let route = crate::cloud::proxy::resolve(&s_of(cfg.get("httpProxy"))).await;
-        let proxy = route.proxy.clone();
-
         let mut last_err = String::new();
-        // 抽风重试：只重试一次，而且只认「连接层失败」和 5xx —— 403/404/429
-        // 重试没有意义，反而给源站添堵。
         for attempt in 0..2 {
             match self
-                .hops(&proxy, method, url, &h, body.clone(), timeout, src)
+                .hops(proxy, method, url, &h, body.clone(), timeout, src)
                 .await
             {
                 Ok(o) => {
@@ -48,6 +55,9 @@ impl Online {
                     return Ok(o);
                 }
                 Err(e) => {
+                    if !proxy.is_empty() && e == "连不上" {
+                        crate::cloud::proxy::note_connect_error(proxy);
+                    }
                     last_err = e;
                     if attempt == 0 {
                         tokio::time::sleep(Duration::from_millis(600)).await;
@@ -56,7 +66,6 @@ impl Online {
                 }
             }
         }
-        // 代理不通就直连一次（反过来不试：代理是用户配的，优先尊重）
         if !proxy.is_empty() {
             if let Ok(o) = self
                 .hops("", method, url, &h, body.clone(), timeout, src)
@@ -70,6 +79,86 @@ impl Online {
         } else {
             last_err
         })
+    }
+    /// 探测专用：单次快速请求（代理不通时降级直连一次），不做 5xx 二次重试。
+    pub(super) async fn outbound_once(
+        &self,
+        proxy: &str,
+        method: &str,
+        url: &str,
+        headers: Vec<(String, String)>,
+        timeout: u64,
+        src: &str,
+    ) -> Result<Out, String> {
+        let mut h: Vec<(String, String)> = headers
+            .into_iter()
+            .filter(|(k, _)| !k.eq_ignore_ascii_case("accept-encoding"))
+            .collect();
+        h.push(("Accept-Encoding".into(), "gzip, deflate".into()));
+        match self.hops(proxy, method, url, &h, None, timeout, src).await {
+            Ok(o) => Ok(o),
+            Err(e) => {
+                if !proxy.is_empty() {
+                    if let Ok(o) = self.hops("", method, url, &h, None, timeout, src).await {
+                        return Ok(o);
+                    }
+                }
+                Err(e)
+            }
+        }
+    }
+    /// 在线源出网地址安全校验：禁元数据地址；自建源允许局域网；代理模式下放行公网域名避免本地 Fake-IP 误杀；直连结果缓存 5 分钟。
+    pub(super) async fn url_allowed(&self, raw: &str, src: &str, has_proxy: bool) -> bool {
+        let Ok(u) = reqwest::Url::parse(raw.trim()) else {
+            return false;
+        };
+        if !matches!(u.scheme(), "http" | "https") {
+            return false;
+        }
+        let Some(host) = u.host_str() else {
+            return false;
+        };
+        let bare = host
+            .trim_matches(|c| c == '[' || c == ']')
+            .trim_end_matches('.')
+            .to_ascii_lowercase();
+        if bare.is_empty()
+            || matches!(
+                bare.as_str(),
+                "169.254.169.254" | "100.100.100.200" | "metadata.google.internal" | "metadata.goog"
+            )
+        {
+            return false;
+        }
+        if matches!(src, "komga" | "kavita" | "lanraragi") {
+            return true;
+        }
+        if bare == "localhost" || bare.ends_with(".local") {
+            return false;
+        }
+        if let Ok(ip) = bare.parse::<std::net::IpAddr>() {
+            return is_public_addr(ip);
+        }
+        if has_proxy {
+            return true;
+        }
+        {
+            let cache = self.host_ok.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some((ok, at)) = cache.get(&bare) {
+                if at.elapsed() < Duration::from_secs(300) {
+                    return *ok;
+                }
+            }
+        }
+        let ok = crate::anime_onsrc_auto::is_safe_http_url(raw).await;
+        {
+            let mut cache = self.host_ok.lock().unwrap_or_else(|e| e.into_inner());
+            if cache.len() >= 512 {
+                cache.clear();
+            }
+            cache.insert(bare, (ok, Instant::now()));
+        }
+        ok
     }
     #[allow(clippy::too_many_arguments)]
     pub(super) async fn hops(
@@ -90,8 +179,13 @@ impl Online {
         for hop in 0..=MAX_HOPS {
             let mut hdrs = headers.to_vec();
             let ck = self.cookie_header(src, &cur);
-            if !ck.is_empty() && !has_hdr(&hdrs, "cookie") {
-                hdrs.push(("Cookie".into(), ck));
+            if !ck.is_empty() {
+                if let Some(pos) = hdrs.iter().position(|(k, _)| k.eq_ignore_ascii_case("cookie")) {
+                    let merged = merge_cookie_header(&ck, &hdrs[pos].1);
+                    hdrs[pos].1 = merged;
+                } else {
+                    hdrs.push(("Cookie".into(), ck));
+                }
             }
             let mut rb = client
                 .request(
@@ -158,32 +252,63 @@ impl Online {
         }
         out.join("; ")
     }
-    /// 只认一条 Set-Cookie。绝大多数站一次只设一个，够用。
+    /// 解析并保存全部 Set-Cookie；尊重 Domain 属性与 Max-Age=0 / 空值删除。
     pub(super) fn save_cookies(&self, src: &str, url: &str, headers: &[(String, String)]) {
-        let raw = headers
-            .iter()
-            .find(|(k, _)| k.eq_ignore_ascii_case("set-cookie"))
-            .map(|(_, v)| v.clone())
-            .unwrap_or_default();
-        if raw.is_empty() {
+        let fallback_host = host_of(url).to_lowercase();
+        if fallback_host.is_empty() {
             return;
         }
-        let first = raw.split(';').next().unwrap_or("").trim();
-        let Some((name, val)) = first.split_once('=') else {
-            return;
-        };
-        let name = name.trim();
-        let val = val.trim();
-        if name.is_empty()
-            || matches!(
-                name.to_lowercase().as_str(),
-                "path" | "expires" | "domain" | "max-age"
-            )
-        {
-            return;
+        let mut updates: Vec<(String, String, Option<String>)> = Vec::new();
+        for (k, raw) in headers {
+            if !k.eq_ignore_ascii_case("set-cookie") || raw.trim().is_empty() {
+                continue;
+            }
+            let mut parts = raw.split(';');
+            let first = parts.next().unwrap_or("").trim();
+            let Some((name, val)) = first.split_once('=') else {
+                continue;
+            };
+            let name = name.trim();
+            let val = val.trim();
+            if name.is_empty()
+                || matches!(
+                    name.to_lowercase().as_str(),
+                    "path" | "expires" | "domain" | "max-age"
+                )
+            {
+                continue;
+            }
+            let mut dom = fallback_host.clone();
+            let mut remove = val.is_empty();
+            for attr in parts {
+                let attr = attr.trim();
+                let Some((ak, av)) = attr.split_once('=') else {
+                    continue;
+                };
+                match ak.trim().to_lowercase().as_str() {
+                    "domain" => {
+                        let d = av.trim().trim_start_matches('.').to_lowercase();
+                        if !d.is_empty() {
+                            dom = d;
+                        }
+                    }
+                    "max-age" => {
+                        if let Ok(secs) = av.trim().parse::<i64>() {
+                            if secs <= 0 {
+                                remove = true;
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            updates.push((
+                dom,
+                name.to_string(),
+                if remove { None } else { Some(val.to_string()) },
+            ));
         }
-        let host = host_of(url).to_lowercase();
-        if host.is_empty() {
+        if updates.is_empty() {
             return;
         }
         let mut jars = self.jars.lock().unwrap_or_else(|e| e.into_inner());
@@ -192,9 +317,25 @@ impl Online {
                 jars.remove(&oldest);
             }
         }
-        jars.entry(src.to_string())
-            .or_default()
-            .insert((host, name.to_string()), val.to_string());
+        let jar = jars.entry(src.to_string()).or_default();
+        for (dom, name, val) in updates {
+            match val {
+                Some(v) => {
+                    jar.insert((dom, name), v);
+                }
+                None => {
+                    jar.remove(&(dom, name));
+                }
+            }
+        }
+    }
+    pub fn clear_cookies(&self, src: &str) {
+        let key = src.trim();
+        if key.is_empty() {
+            return;
+        }
+        let mut jars = self.jars.lock().unwrap_or_else(|e| e.into_inner());
+        jars.remove(key);
     }
     /// client 仅按代理缓存，每次请求单独设置 timeout。redirect 自己跟，所以设 none。
     pub(super) fn client(&self, proxy: &str) -> Result<reqwest::Client, String> {
@@ -207,7 +348,9 @@ impl Online {
         }
         let mut b = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
-            .pool_max_idle_per_host(8);
+            .connect_timeout(Duration::from_secs(10))
+            .tcp_keepalive(Some(Duration::from_secs(30)))
+            .pool_max_idle_per_host(16);
         if !proxy.is_empty() {
             let p = reqwest::Proxy::all(proxy).map_err(|e| format!("代理地址不合法：{e}"))?;
             b = b.proxy(p);
@@ -422,10 +565,82 @@ pub(super) fn sniff_mime(raw: &[u8]) -> &'static str {
         "image/gif"
     } else if raw.len() > 12 && &raw[0..4] == b"RIFF" && &raw[8..12] == b"WEBP" {
         "image/webp"
+    } else if raw.len() >= 12
+        && &raw[4..8] == b"ftyp"
+        && matches!(&raw[8..12], b"avif" | b"avis" | b"mif1" | b"heic")
+    {
+        "image/avif"
     } else if raw.starts_with(b"BM") {
         "image/bmp"
     } else {
         "application/octet-stream"
+    }
+}
+
+/// 过滤被 CDN 200 返回的 HTML/JSON 错误页，避免毒化本地图片缓存。
+pub(super) fn is_image_bytes(raw: &[u8]) -> bool {
+    if raw.is_empty() {
+        return false;
+    }
+    if sniff_mime(raw) != "application/octet-stream" {
+        return true;
+    }
+    let trimmed = raw
+        .iter()
+        .skip_while(|b| b.is_ascii_whitespace())
+        .take(16)
+        .copied()
+        .collect::<Vec<u8>>();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let head = String::from_utf8_lossy(&trimmed).to_ascii_lowercase();
+    !(head.starts_with("<!doctype")
+        || head.starts_with("<html")
+        || head.starts_with("<head")
+        || head.starts_with("<?xml")
+        || head.starts_with('{'))
+}
+
+pub(super) fn merge_cookie_header(jar_ck: &str, client_ck: &str) -> String {
+    let mut order: Vec<String> = Vec::new();
+    let mut map: HashMap<String, String> = HashMap::new();
+    for src in [jar_ck, client_ck] {
+        for part in src.split(';') {
+            let p = part.trim();
+            let Some((k, v)) = p.split_once('=') else {
+                continue;
+            };
+            let k = k.trim();
+            if k.is_empty() {
+                continue;
+            }
+            if !map.contains_key(k) {
+                order.push(k.to_string());
+            }
+            map.insert(k.to_string(), v.trim().to_string());
+        }
+    }
+    order
+        .into_iter()
+        .filter_map(|k| map.get(&k).map(|v| format!("{k}={v}")))
+        .collect::<Vec<String>>()
+        .join("; ")
+}
+
+fn is_public_addr(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            !(v4.is_private()
+                || v4.is_loopback()
+                || v4.is_link_local()
+                || v4.is_broadcast()
+                || v4.is_unspecified()
+                || v4.is_multicast())
+        }
+        std::net::IpAddr::V6(v6) => {
+            !(v6.is_loopback() || v6.is_unspecified() || v6.is_multicast())
+        }
     }
 }
 
@@ -435,11 +650,15 @@ pub(super) fn decode_body(raw: Vec<u8>, headers: &[(String, String)]) -> Vec<u8>
         .find(|(k, _)| k.eq_ignore_ascii_case("content-encoding"))
         .map(|(_, v)| v.to_lowercase())
         .unwrap_or_default();
-    if enc.contains("gzip") {
+    if enc.contains("gzip") || raw.starts_with(&[0x1f, 0x8b]) {
         let mut out = Vec::new();
         match flate2::read::GzDecoder::new(&raw[..]).read_to_end(&mut out) {
-            Ok(_) => return out,
-            Err(_) => return raw,
+            Ok(_) if !out.is_empty() => return out,
+            _ => {
+                if enc.contains("gzip") {
+                    return raw;
+                }
+            }
         }
     }
     if enc.contains("deflate") {
@@ -450,7 +669,6 @@ pub(super) fn decode_body(raw: Vec<u8>, headers: &[(String, String)]) -> Vec<u8>
         {
             return out;
         }
-        // 有些站回的是裸 deflate（没有 zlib 头）
         let mut out2 = Vec::new();
         if flate2::read::DeflateDecoder::new(&raw[..])
             .read_to_end(&mut out2)
@@ -462,15 +680,18 @@ pub(super) fn decode_body(raw: Vec<u8>, headers: &[(String, String)]) -> Vec<u8>
     raw
 }
 
-/// 把"源站到底为什么不给"翻译成一句能显示的话。
-/// 33 个源里一半在这台机器上用不了，答案通常就这几类，混在一起看不出来。
+/// 将源站拦截状态翻译为前端可分流的原因码（仅在拦截状态或明确 CF 挑战页时判为 cf，避免误伤 200 正文）。
 pub(super) fn why(status: u16, text: &str) -> &'static str {
-    let body = text.to_lowercase();
-    if body.contains("just a moment")
-        || body.contains("cf-browser-verification")
-        || body.contains("attention required")
-        || body.contains("challenge-platform")
-    {
+    let body = text.chars().take(4096).collect::<String>().to_lowercase();
+    let cf_hard = body.contains("cf-browser-verification")
+        || body.contains("/cdn-cgi/challenge-platform")
+        || body.contains("<title>just a moment");
+    let cf_soft = matches!(status, 403 | 503 | 429)
+        && (body.contains("just a moment")
+            || body.contains("attention required")
+            || body.contains("challenge-platform")
+            || body.contains("cloudflare"));
+    if cf_hard || cf_soft {
         return "cf";
     }
     match status {

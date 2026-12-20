@@ -79,7 +79,7 @@ var RECATGUIDE = (function () {
         if (cb) cb.click();
       }
     } catch (e) { }
-    try { if (typeof gotoTab === 'function') gotoTab('lib'); } catch (e) { }
+    try { if (typeof gotoTab === 'function') gotoTab('lib', { animate: true }); } catch (e) { }
     on = true;
     build();
     sync();

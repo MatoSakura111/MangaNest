@@ -43,11 +43,11 @@ if (-not $Target) {
 }
 
 # 被替换的程序文件（顺序无关）。data\ 与 extras\ 刻意不在列表里。
-$ProgramItems = @("web", "vendor", "WebView2Loader.dll", "README.txt", "BUILD.txt")
+$ProgramItems = @("web", "vendor", "online_seed", "WebView2Loader.dll", "README.txt", "BUILD.txt")
 
 function Assert-Dist([string]$Path) {
     if (-not (Test-Path $Path)) { throw "产物目录不存在：$Path（先跑 tools\build.ps1 -Release）" }
-    foreach ($rel in @("web\index.html", "vendor\libmpv\libmpv-2.dll", "WebView2Loader.dll")) {
+    foreach ($rel in @("web\index.html", "online_seed\index.json", "vendor\libmpv\libmpv-2.dll", "WebView2Loader.dll")) {
         if (-not (Test-Path (Join-Path $Path $rel))) { throw "产物不完整，缺 $rel：$Path" }
     }
     $exes = @(Get-ChildItem $Path -Filter "MangaNest-*.exe" -File)
@@ -103,7 +103,7 @@ if ($DryRun) {
     $srcSize = (Get-ChildItem $Source -Recurse -File | Measure-Object -Property Length -Sum).Sum
     Write-Host ("  源：{0}（{1:yyyy-MM-dd HH:mm}，{2:N1} MB）" -f $Source, $srcExe.LastWriteTime, ($srcSize / 1MB))
     Write-Host ("  目标：{0}" -f $Target)
-    Write-Host "  将替换：exe / web / vendor / WebView2Loader.dll / README / BUILD"
+    Write-Host "  将替换：exe / web / vendor / online_seed / WebView2Loader.dll / README / BUILD"
     Write-Host "  将保留：data\（索引/进度/密钥）、extras\（插帧引擎）" -ForegroundColor DarkGray
     if ($WithData) { Write-Host "  额外复制：data\（首次安装）" -ForegroundColor Yellow }
     return
@@ -115,7 +115,7 @@ $stage = Join-Path $Target "_stage-deploy-$stamp"
 New-Item -ItemType Directory -Path $stage | Out-Null
 
 try {
-    foreach ($item in @("web", "vendor")) {
+    foreach ($item in @("web", "vendor", "online_seed")) {
         $src = Join-Path $Source $item
         $dst = Join-Path $stage $item
         robocopy $src $dst /E /XF *.bak* /NFL /NDL /NJH /NJS /NP | Out-Null
@@ -134,7 +134,7 @@ try {
     Copy-Item $srcExe.FullName $stage
 
     # 暂存自校验：移动前就要确认新程序是齐的
-    foreach ($rel in @("web\index.html", "vendor\libmpv\libmpv-2.dll", "WebView2Loader.dll")) {
+    foreach ($rel in @("web\index.html", "online_seed\index.json", "vendor\libmpv\libmpv-2.dll", "WebView2Loader.dll")) {
         if (-not (Test-Path (Join-Path $stage $rel))) { throw "暂存校验失败，缺 $rel" }
     }
     $stageExe = Get-ChildItem $stage -Filter "MangaNest-*.exe" -File | Select-Object -First 1

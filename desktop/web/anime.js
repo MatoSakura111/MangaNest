@@ -118,6 +118,8 @@
     try { localStorage.setItem('aniFilter', FILTER); } catch (e) { }
     syncFilterUI();
     render();
+    var ab = document.getElementById('aniBody');
+    if (ab && window.ANIM && ANIM.paneIn) ANIM.paneIn(ab, { axis: 'y', dir: 1, dist: 6, ms: 150, from: .35 });
   }
 
   /** 漏斗按钮点亮 + 弹框里两项的选中态。 */

@@ -204,12 +204,16 @@ window.MHVAPI_CORE = function (C) {
     var seed = await loadSeedIndex();
     var removed = new Set((await MHWEB.idb.get('kv', 'online_removed')) || []);
     var custom = (await MHWEB.idb.get('kv', 'online_sources')) || {};
+    var savedRepos = (await MHWEB.idb.get('kv', 'online_repos')) || [];
     var byKey = new Map();
+    var descByKey = new Map();
 
     var seedArr = Array.isArray(seed) ? seed : (seed.sources || []);
     for (var i = 0; i < seedArr.length; i += 1) {
       var s = seedArr[i];
-      if (!s || !s.key || removed.has(s.key)) continue;
+      if (!s || !s.key) continue;
+      if (s.description) descByKey.set(s.key, s.description);
+      if (removed.has(s.key)) continue;
       byKey.set(s.key, Object.assign({ builtin: true, missing: false }, s));
     }
     Object.keys(custom).forEach(function (k) {
@@ -220,6 +224,7 @@ window.MHVAPI_CORE = function (C) {
         name: rec.name || k,
         version: rec.version || '1.0',
         cls: rec.cls || '',
+        description: rec.description || descByKey.get(k) || '',
         url: rec.url || '',
         fileName: k + '.js',
         file: k + '.js',
@@ -228,24 +233,52 @@ window.MHVAPI_CORE = function (C) {
       });
     });
 
+    var seedRepos = (seed && !Array.isArray(seed) && Array.isArray(seed.repos)) ? seed.repos : [];
+    var repos = seedRepos.slice();
+    var seenRepo = new Set(repos.map(function (r) { return r && r.url; }).filter(Boolean));
+    (Array.isArray(savedRepos) ? savedRepos : []).forEach(function (r) {
+      if (r && r.url && !seenRepo.has(r.url)) {
+        seenRepo.add(r.url);
+        repos.push(r);
+      }
+    });
+
     return {
       ok: true,
       sources: Array.from(byKey.values()),
-      repos: (seed && seed.repos) || [],
+      repos: repos,
       dir: 'web://online_sources',
     };
   }
 
+  function verTuple(v) {
+    return String(v || '').split('.').map(function (p) {
+      var m = /^\d+/.exec(p);
+      return m ? Number(m[0]) : 0;
+    });
+  }
+
+  function verGt(a, b) {
+    var va = verTuple(a), vb = verTuple(b);
+    var n = Math.max(va.length, vb.length);
+    for (var i = 0; i < n; i += 1) {
+      var x = va[i] || 0, y = vb[i] || 0;
+      if (x !== y) return x > y;
+    }
+    return false;
+  }
+
   function parseSourceHeader(jsText, fallbackKey) {
     var text = String(jsText || '');
-    var pick = function (prop) {
-      var re = new RegExp(prop + '\\s*=\\s*[\'"]([^\'"]+)[\'"]');
-      var m = text.match(re);
-      return m ? m[1].trim() : '';
-    };
     var clsMatch = text.match(/class\s+([A-Za-z0-9_$]+)\s+extends\s+ComicSource/);
     var cls = clsMatch ? clsMatch[1] : '';
-    var key = pick('key') || fallbackKey || ('src_' + Date.now());
+    var scope = clsMatch ? text.slice(clsMatch.index, clsMatch.index + 4000) : text.slice(0, 4000);
+    var pick = function (prop) {
+      var re = new RegExp('^\\s*' + prop + '\\s*=\\s*[\'"]([^\'"]{1,120})[\'"]', 'm');
+      var m = scope.match(re);
+      return m ? m[1].trim() : '';
+    };
+    var key = pick('key') || fallbackKey || '';
     var name = pick('name') || key;
     var version = pick('version') || '1.0';
     var url = pick('url') || '';
@@ -456,5 +489,5 @@ window.MHVAPI_CORE = function (C) {
       .filter(function (n) { return Number.isFinite(n) && n > 0; })
       .sort(function (a, b) { return a - b; });
   }
-  return { fetchSiteDefaults: fetchSiteDefaults, isPhoneVisitor: isPhoneVisitor, siteSlot: siteSlot, siteWall: siteWall, getConfig: getConfig, getEffectiveConfig: getEffectiveConfig, saveConfig: saveConfig, getProgress: getProgress, saveProgress: saveProgress, getBookMetaMap: getBookMetaMap, saveBookMetaMap: saveBookMetaMap, guessAuthorFromPath: guessAuthorFromPath, loadSeedIndex: loadSeedIndex, getOnlineSourcesList: getOnlineSourcesList, parseSourceHeader: parseSourceHeader, getOnlineSourceJs: getOnlineSourceJs, jsonResp: jsonResp, blobResp: blobResp, parseJsonBody: parseJsonBody, mangaRootsOf: mangaRootsOf, animeRootsOf: animeRootsOf, animeNameKey: animeNameKey, animePathKey: animePathKey, animeIsBlocked: animeIsBlocked, loadAnimeOnline: loadAnimeOnline, saveAnimeOnline: saveAnimeOnline, animeOnlineCard: animeOnlineCard, animeVisibleSeries: animeVisibleSeries, parseTagList: parseTagList, isWebPath: isWebPath, animeHideKey: animeHideKey, loadAnimeHideMap: loadAnimeHideMap, saveAnimeHideMap: saveAnimeHideMap, sortedHideNums: sortedHideNums };
+  return { fetchSiteDefaults: fetchSiteDefaults, isPhoneVisitor: isPhoneVisitor, siteSlot: siteSlot, siteWall: siteWall, getConfig: getConfig, getEffectiveConfig: getEffectiveConfig, saveConfig: saveConfig, getProgress: getProgress, saveProgress: saveProgress, getBookMetaMap: getBookMetaMap, saveBookMetaMap: saveBookMetaMap, guessAuthorFromPath: guessAuthorFromPath, loadSeedIndex: loadSeedIndex, getOnlineSourcesList: getOnlineSourcesList, verGt: verGt, parseSourceHeader: parseSourceHeader, getOnlineSourceJs: getOnlineSourceJs, jsonResp: jsonResp, blobResp: blobResp, parseJsonBody: parseJsonBody, mangaRootsOf: mangaRootsOf, animeRootsOf: animeRootsOf, animeNameKey: animeNameKey, animePathKey: animePathKey, animeIsBlocked: animeIsBlocked, loadAnimeOnline: loadAnimeOnline, saveAnimeOnline: saveAnimeOnline, animeOnlineCard: animeOnlineCard, animeVisibleSeries: animeVisibleSeries, parseTagList: parseTagList, isWebPath: isWebPath, animeHideKey: animeHideKey, loadAnimeHideMap: loadAnimeHideMap, saveAnimeHideMap: saveAnimeHideMap, sortedHideNums: sortedHideNums };
 };

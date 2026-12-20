@@ -388,7 +388,7 @@ var RECYCLE = (function () {
 })();
 
 /** 打开回收站 = 切到那一页（旧调用点还叫这个名字，保留它免得别处报错）。 */
-function openRecycle() { try { gotoTab('recycle'); } catch (e) { } }
+function openRecycle() { try { gotoTab('recycle', { animate: true }); } catch (e) { } }
 
 /* ============================ 批量动作 ============================ */
 /** 上传页 dock 的「删除」（.1）。

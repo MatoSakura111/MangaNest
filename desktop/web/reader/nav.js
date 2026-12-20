@@ -402,9 +402,14 @@ function readerSaveProgress() {
      （书架的「继续阅读」、库里每本的页码都读它），塞一个在线源的书 id 进去
      只会让书架冒出一本"打不开的书"。在线源进度按 key 存本机。 */
   if (readerState.online) {
+    var curPg = readerState.cur;
+    var totPg = readerState.total || readerState.pages.length;
     try {
-      localStorage.setItem("readerOnlinePage:" + readerState.bookId, String(readerState.cur));
+      localStorage.setItem("readerOnlinePage:" + readerState.bookId, String(curPg));
     } catch (e) { /* 存不下就算了，下次从头读 */ }
+    if (typeof readerOnlineProgress === "function") {
+      try { readerOnlineProgress(curPg, totPg); } catch (e) { }
+    }
     return;
   }
   try {

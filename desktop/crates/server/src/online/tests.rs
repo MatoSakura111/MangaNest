@@ -413,5 +413,167 @@ mod tests {
         assert_eq!(row["missing"], true);
         let _ = std::fs::remove_dir_all(&data);
     }
+
+    #[test]
+    fn seed_once_fills_empty_unseeded_index_but_respects_seeded() {
+        let data = tmp("seed-empty");
+        let root = data.join("online");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("sources.json"), br#"{"repos":[],"items":{}}"#).unwrap();
+        let online = Online::with_home(&data, seed_dir(), home(&data));
+        let n = online.list()["sources"].as_array().unwrap().len();
+        assert!(n >= 30, "无 seeded 且空 items 的旧文件应自动补铺，实际 {n}");
+        drop(online);
+
+        let data2 = tmp("seed-delall");
+        let root2 = data2.join("online");
+        std::fs::create_dir_all(&root2).unwrap();
+        std::fs::write(
+            root2.join("sources.json"),
+            br#"{"repos":[],"items":{},"seeded":1}"#,
+        )
+        .unwrap();
+        let online2 = Online::with_home(&data2, seed_dir(), home(&data2));
+        assert_eq!(
+            online2.list()["sources"].as_array().unwrap().len(),
+            0,
+            "带 seeded 标记说明用户删空过，不得复活"
+        );
+        let _ = std::fs::remove_dir_all(&data);
+        let _ = std::fs::remove_dir_all(&data2);
+    }
+
+    #[test]
+    fn seed_catalog_and_install_seed_roundtrip() {
+        let data = tmp("seed-cat");
+        let online = Online::with_home(&data, seed_dir(), home(&data));
+        assert_eq!(online.remove("copy_manga")["ok"], true);
+        let cat = online.seed_catalog();
+        assert_eq!(cat["ok"], true);
+        let row = cat["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["key"] == "copy_manga")
+            .unwrap();
+        assert_eq!(row["installed"], false);
+
+        // 人造旧版本以校验 updatable 判定
+        let mut idx = online.read();
+        if let Some(o) = idx["items"].get_mut("baozi").and_then(Value::as_object_mut) {
+            o.insert("version".into(), json!("0.0.1"));
+        }
+        online.write(&idx);
+        let cat2 = online.seed_catalog();
+        let baozi = cat2["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["key"] == "baozi")
+            .unwrap();
+        assert_eq!(baozi["installed"], true);
+        assert_eq!(baozi["updatable"], true);
+
+        let res = online.install_seed(&["copy_manga".to_string(), "baozi".to_string()], false);
+        assert_eq!(res["ok"], true);
+        assert_eq!(res["installed"], 2);
+        assert!(online.source_js("copy_manga").is_some());
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn save_cookies_handles_multiple_domain_and_delete() {
+        let data = tmp("cookies");
+        let online = Online::with_home(&data, PathBuf::from("definitely-not-here"), home(&data));
+        let headers = vec![
+            (
+                "Set-Cookie".to_string(),
+                "a=1; Path=/; Domain=.example.com".to_string(),
+            ),
+            ("set-cookie".to_string(), "b=2; Path=/".to_string()),
+        ];
+        online.save_cookies("s1", "https://sub.example.com/login", &headers);
+        let ck = online.cookie_header("s1", "https://other.example.com/api");
+        assert!(ck.contains("a=1"), "Domain=.example.com 应对子域生效：{ck}");
+        assert!(!ck.contains("b=2"), "未设 Domain 的 cookie 应仅限原主机：{ck}");
+
+        let ck_sub = online.cookie_header("s1", "https://sub.example.com/api");
+        assert!(ck_sub.contains("a=1") && ck_sub.contains("b=2"), "{ck_sub}");
+
+        let del = vec![
+            (
+                "Set-Cookie".to_string(),
+                "a=; Max-Age=0; Domain=.example.com".to_string(),
+            ),
+            ("Set-Cookie".to_string(), "b=gone; Max-Age=0".to_string()),
+        ];
+        online.save_cookies("s1", "https://sub.example.com/logout", &del);
+        assert_eq!(
+            online.cookie_header("s1", "https://sub.example.com/api"),
+            ""
+        );
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn merge_cookies_and_clear_jar_work() {
+        let merged = merge_cookie_header("sid=abc; theme=dark", "theme=light; token=9");
+        assert_eq!(merged, "sid=abc; theme=light; token=9");
+
+        let data = tmp("clearck");
+        let online = Online::with_home(&data, PathBuf::from("definitely-not-here"), home(&data));
+        online.save_cookies(
+            "s1",
+            "https://api.example.com/",
+            &[("Set-Cookie".into(), "sid=xyz".into())],
+        );
+        assert_eq!(online.cookie_header("s1", "https://api.example.com/"), "sid=xyz");
+        online.clear_cookies("s1");
+        assert_eq!(online.cookie_header("s1", "https://api.example.com/"), "");
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn why_and_image_guard_avoid_false_positives() {
+        assert_eq!(why(200, r#"{"title":"Just a moment please"}"#), "");
+        assert_eq!(why(403, "<html><title>Just a moment...</title></html>"), "cf");
+        assert_eq!(why(200, "<html><title>Just a moment...</title></html>"), "cf");
+        assert_eq!(why(401, "unauthorized"), "login");
+
+        let avif = b"\x00\x00\x00\x1cftypavif\x00\x00\x00\x00";
+        assert_eq!(sniff_mime(avif), "image/avif");
+        assert!(is_image_bytes(avif));
+        assert!(!is_image_bytes(b"<!DOCTYPE html><html>error</html>"));
+        assert!(!is_image_bytes(b"{\"error\":\"not found\"}"));
+    }
+
+    #[test]
+    fn sync_seed_repairs_empty_cls_and_placeholder_name() {
+        let data = tmp("repaircls");
+        let online = Online::with_home(&data, seed_dir(), home(&data));
+        let mut idx = online.read();
+        if let Some(o) = idx["items"].get_mut("mycomic").and_then(Value::as_object_mut) {
+            o.insert("cls".into(), json!(""));
+            o.insert("name".into(), json!("x"));
+        }
+        online.write(&idx);
+        let repaired = online.sync_seed();
+        assert!(repaired >= 1, "应修复 cls 为空或占位名条目");
+        let after = online.read();
+        assert!(!s_of(after["items"]["mycomic"].get("cls")).is_empty());
+        assert_ne!(s_of(after["items"]["mycomic"].get("name")), "x");
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[tokio::test]
+    async fn url_allowed_respects_selfhost_and_proxy() {
+        let data = tmp("urlallow");
+        let online = Online::with_home(&data, PathBuf::from("definitely-not-here"), home(&data));
+        assert!(online.url_allowed("http://192.168.1.5:25600/api", "komga", false).await);
+        assert!(!online.url_allowed("http://169.254.169.254/latest/meta-data", "komga", false).await);
+        assert!(!online.url_allowed("http://192.168.1.5:25600/api", "copy_manga", true).await);
+        assert!(online.url_allowed("https://example.invalid/api", "copy_manga", true).await);
+        let _ = std::fs::remove_dir_all(&data);
+    }
 }
 

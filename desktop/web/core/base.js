@@ -275,7 +275,7 @@ function _mhOpenShortcuts() {
   }
   if (_shortcutEscPop) { _shortcutEscPop(); _shortcutEscPop = null; }
   _shortcutEscPop = window.MHESC.push(_mhCloseShortcuts, { modal: true });
-  if (window.MHMOTION && MHMOTION.show) MHMOTION.show(m);
+  if (window.MHMOTION && MHMOTION.enter) MHMOTION.enter(m);
   else m.hidden = false;
 }
 window.MHSHORTCUTS = { open: _mhOpenShortcuts, close: _mhCloseShortcuts };
@@ -319,6 +319,13 @@ document.addEventListener('keydown', function (ev) {
       if (afq) { afq.focus(); afq.select(); return; }
       var fb = document.getElementById('aniFind');
       if (fb) fb.click();
+      return;
+    }
+    /* 在线源模式：/ 与 Ctrl+K 展开并聚焦在线搜索条（#onQ 现在收在可折叠搜索行里）。 */
+    if (typeof currentTab === 'function' && currentTab() === 'lib'
+        && window.ONLINE && typeof ONLINE.isOn === 'function' && ONLINE.isOn()
+        && typeof ONLINE.focusSearch === 'function') {
+      ONLINE.focusSearch();
       return;
     }
     var rail = document.querySelector('.rail');

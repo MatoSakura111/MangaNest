@@ -189,7 +189,7 @@ var RUNSTORE = (function () {
         + (opts.online ? ('<button type="button" class="storecard onlinetile'
           + (eff === ONLINE_KEY ? ' on' : '') + '" data-k="' + ONLINE_KEY + '"'
           + ' title="在线源：联网看，不占存储">'
-          + '<b>在线源<i class="wip">尚未完成</i></b><span>网络</span>'
+          + '<b>在线源</b><span>网络</span>'
           + '<em>联网看，不占存储</em></button>') : '')
         + (opts.cloud ? ('<button type="button" class="storecard cloudtile'
           + (eff === CLOUD_KEY ? ' on' : '') + '" data-k="' + CLOUD_KEY + '"'

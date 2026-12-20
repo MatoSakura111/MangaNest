@@ -457,6 +457,11 @@
   function openLookSub(key) {
     M.state.lookSub = key;
     syncLookDrilldown();
+    var subIdx = LOOK_SUB_META[key] ? LOOK_SUB_META[key].cardIdx : -1;
+    var subCards = document.querySelectorAll('#tab-look .lookgrid > .lookcard');
+    if (subIdx >= 0 && subCards[subIdx] && window.ANIM && ANIM.paneIn) {
+      ANIM.paneIn(subCards[subIdx], { axis: 'x', dir: 1, dist: 14, ms: 190, from: .25 });
+    }
     if (M.enhanceMobileSliders) M.enhanceMobileSliders();
     if (M.syncTopBar) M.syncTopBar();
     if (M.syncMobileHistoryStack) M.syncMobileHistoryStack();

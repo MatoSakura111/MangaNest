@@ -5,6 +5,7 @@
   background:var(--p-badge-bg);color:var(--pd-dim);white-space:nowrap;
 }
 .pdchk{display:grid;place-items:center;color:var(--pd-ac);flex:none}
+.pdchk-ph{visibility:hidden}
 .pdchk svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2.1;
   stroke-linecap:round;stroke-linejoin:round;display:block}
 .pdnav{display:grid;place-items:center;color:var(--pd-dim);flex:none;opacity:.75}
@@ -434,11 +435,10 @@ button.pdq.on:hover:not(:disabled){
 }
 button.pdq.on em{color:var(--pd-ac)}
 .pdq-tag{
-  flex:none;font-style:normal;font-size:10px;font-weight:600;line-height:1.25;
-  padding:2px 6px;border-radius:var(--radius-xs,5px);
-  background:var(--p-badge-bg);color:var(--pd-dim);white-space:nowrap;
+  flex:none;font-style:normal;font-size:10.5px;font-weight:600;line-height:1.25;
+  color:var(--pd-dim);white-space:nowrap;font-variant-numeric:tabular-nums;
 }
-.pdq-tag.on{background:var(--pd-ac-soft);color:var(--pd-ac)}
+.pdq-tag.on{color:var(--pd-ac)}
 
 .pdkv{display:flex;flex-direction:column;gap:1px}
 .pdkv-r{display:flex;align-items:baseline;gap:10px;padding:5px 7px;
@@ -453,6 +453,7 @@ button.pdq.on em{color:var(--pd-ac)}
 
 .pd-open [data-pagebar]{display:none}
 
+.pd-enh-onboard .modalbox{width:var(--modal-w-md);height:var(--modal-h-md)}
 .pd-enh-onboard .iconbtn svg{width:16px;height:16px;display:block;fill:none;
   stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
 .pd-enh-onboard .pdobsub{margin:0 0 10px;color:var(--sub);font-size:12.5px}

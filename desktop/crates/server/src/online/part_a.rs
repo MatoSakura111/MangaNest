@@ -81,6 +81,12 @@ pub struct Online {
     pub(super) img_n: Mutex<usize>,
     /// 代理 / 直连两个 client 的缓存（键是代理地址，空串=直连）
     pub(super) clients: Mutex<HashMap<String, reqwest::Client>>,
+    /// 直连模式下的主机 DNS 安全判定缓存（TTL 5 分钟，避免整页封面重复 DNS 查询）
+    pub(super) host_ok: Mutex<HashMap<String, (bool, Instant)>>,
+    /// 图片代取并发上限（防止封面风暴饿死 API 请求）
+    pub(super) img_sem: Arc<Semaphore>,
+    /// 图片代取单飞去重表（相同缓存键只发一次上游请求）
+    pub(super) img_inflight: Mutex<HashMap<String, Arc<Notify>>>,
 }
 
 impl Online {
@@ -102,6 +108,9 @@ impl Online {
             io_lock: Mutex::new(()),
             img_n: Mutex::new(0),
             clients: Mutex::new(HashMap::new()),
+            host_ok: Mutex::new(HashMap::new()),
+            img_sem: Arc::new(Semaphore::new(12)),
+            img_inflight: Mutex::new(HashMap::new()),
         });
         for d in [&me.root, &me.src_dir, &me.img_dir] {
             let _ = std::fs::create_dir_all(d);
@@ -136,16 +145,47 @@ impl Online {
             tracing::warn!(error = %e, "在线源索引写不进去");
         }
     }
-    /// 首次启动铺一份内置源。**只铺一次**：已经有 sources.json 就跳过，
-    /// 用户删掉哪个源，下次不会再塞回来。
-    pub(super) fn seed_once(&self) {
-        if self.src_json.exists() || !self.seed_dir.is_dir() {
-            return;
+    /// 读取种子目录的 index.json（找不到或解析失败时静默返回空列表）。
+    pub(super) fn seed_rows(&self) -> Vec<Value> {
+        if !self.seed_dir.is_dir() {
+            return Vec::new();
         }
-        let rows: Vec<Value> = std::fs::read(self.seed_dir.join("index.json"))
+        std::fs::read(self.seed_dir.join("index.json"))
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
+            .unwrap_or_default()
+    }
+    /// 内置源说明映射：`key -> description`。
+    pub(super) fn seed_descriptions(&self) -> HashMap<String, String> {
+        let mut map = HashMap::new();
+        for row in self.seed_rows() {
+            let key = s_of(row.get("key"));
+            let desc = s_of(row.get("description"));
+            if !key.is_empty() && !desc.is_empty() {
+                map.insert(key, desc);
+            }
+        }
+        map
+    }
+    /// 首次启动铺一份内置源。若已带 `"seeded"` 标记或已有源条目则跳过，
+    /// 避免复活用户删掉的源；旧坏包留下的空 `sources.json`（无 `seeded`）可正常补铺。
+    pub(super) fn seed_once(&self) {
+        if !self.seed_dir.is_dir() {
+            return;
+        }
+        if self.src_json.exists() {
+            let existing = self.read();
+            let has_seeded = existing.get("seeded").is_some();
+            let has_items = existing
+                .get("items")
+                .and_then(Value::as_object)
+                .map(|m| !m.is_empty())
+                .unwrap_or(false);
+            if has_seeded || has_items {
+                return;
+            }
+        }
+        let rows = self.seed_rows();
         let mut items = Map::new();
         for row in rows {
             let file = s_of(row.get("fileName"));
@@ -166,6 +206,7 @@ impl Online {
                     "name": if meta.name.is_empty() { s_of(row.get("name")) } else { meta.name },
                     "version": if meta.version.is_empty() { s_of(row.get("version")) } else { meta.version },
                     "cls": meta.cls,
+                    "description": s_of(row.get("description")),
                     "url": "",
                     "at": now(),
                     "builtin": true,
@@ -179,18 +220,15 @@ impl Online {
     }
     /// 把内置源更新到本版本自带的那一份。
     ///
-    /// 三条规矩（现版 2.5.x 定的，别改）：
+    /// 三条规矩：
     /// 1. 只更新**还装着的、而且 builtin** 的源 —— 用户勾掉的不复活；
     /// 2. 只升不降（种子版本 <= 已装版本就跳过），免得仓库源被旧种子盖回去；
-    /// 3. 换脚本后把 version/name 一起写回索引，界面上能看到版本变了。
+    /// 3. 换脚本后把 version/name/description 一起写回索引。
     pub fn sync_seed(&self) -> usize {
         if !self.seed_dir.is_dir() {
             return 0;
         }
-        let rows: Vec<Value> = std::fs::read(self.seed_dir.join("index.json"))
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
+        let rows = self.seed_rows();
         let mut data = self.read();
         let mut n = 0;
         for row in rows {
@@ -211,7 +249,10 @@ impl Online {
             }
             let seed_ver = s_of(row.get("version"));
             let have_ver = s_of(item.get("version"));
-            if !ver_tuple(&seed_ver).gt(&ver_tuple(&have_ver)) {
+            let have_cls = s_of(item.get("cls"));
+            let have_name = s_of(item.get("name"));
+            let needs_repair = have_cls.is_empty() || have_name == "x" || have_name.is_empty();
+            if !needs_repair && !ver_tuple(&seed_ver).gt(&ver_tuple(&have_ver)) {
                 continue;
             }
             let Ok(js) = std::fs::read_to_string(self.seed_dir.join(&file)) else {
@@ -221,6 +262,8 @@ impl Online {
                 continue;
             }
             let meta = meta_of(&js);
+            let desc = s_of(row.get("description"));
+            let row_name = s_of(row.get("name"));
             if let Some(o) = data["items"].get_mut(&key).and_then(Value::as_object_mut) {
                 o.insert(
                     "version".into(),
@@ -230,8 +273,19 @@ impl Online {
                         meta.version
                     }),
                 );
-                if !meta.name.is_empty() {
-                    o.insert("name".into(), json!(meta.name));
+                let best_name = if !meta.name.is_empty() && meta.name != "x" {
+                    meta.name
+                } else {
+                    row_name
+                };
+                if !best_name.is_empty() {
+                    o.insert("name".into(), json!(best_name));
+                }
+                if !meta.cls.is_empty() {
+                    o.insert("cls".into(), json!(meta.cls));
+                }
+                if !desc.is_empty() {
+                    o.insert("description".into(), json!(desc));
                 }
                 o.insert("at".into(), json!(now()));
             }
@@ -242,19 +296,133 @@ impl Online {
         }
         n
     }
+    /// 内置源库目录（含当前安装状态与可更新标记）。
+    pub fn seed_catalog(&self) -> Value {
+        let data = self.read();
+        let installed_map = data["items"].as_object();
+        let mut items = Vec::new();
+        for row in self.seed_rows() {
+            let key = s_of(row.get("key"));
+            let file = s_of(row.get("fileName"));
+            if key.is_empty() || file.is_empty() {
+                continue;
+            }
+            let seed_ver = s_of(row.get("version"));
+            let entry = installed_map.and_then(|m| m.get(&key));
+            let script_exists = self.src_dir.join(format!("{key}.js")).exists();
+            let installed = entry.is_some() && script_exists;
+            let have_ver = entry.map(|v| s_of(v.get("version"))).unwrap_or_default();
+            let updatable = installed && ver_tuple(&seed_ver).gt(&ver_tuple(&have_ver));
+            items.push(json!({
+                "key": key,
+                "name": s_of(row.get("name")),
+                "version": seed_ver,
+                "fileName": file,
+                "description": s_of(row.get("description")),
+                "installed": installed,
+                "installedVersion": if installed { have_ver } else { String::new() },
+                "updatable": updatable,
+            }));
+        }
+        json!({ "ok": true, "items": items })
+    }
+    /// 从内置种子目录离线安装/更新指定源（`all == true` 时安装全部）。
+    pub fn install_seed(&self, keys: &[String], all: bool) -> Value {
+        if !self.seed_dir.is_dir() {
+            return json!({"ok": false, "error": "安装包里没有内置源目录（online_seed）"});
+        }
+        let rows = self.seed_rows();
+        if rows.is_empty() {
+            return json!({"ok": false, "error": "内置源目录索引为空"});
+        }
+        let _g = self.io_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let mut data = self.read();
+        let mut installed_items = Vec::new();
+        for row in rows {
+            let key = s_of(row.get("key"));
+            let file = s_of(row.get("fileName"));
+            if key.is_empty() || file.is_empty() {
+                continue;
+            }
+            if !all && !keys.iter().any(|k| k == &key) {
+                continue;
+            }
+            let Ok(js) = std::fs::read_to_string(self.seed_dir.join(&file)) else {
+                continue;
+            };
+            if std::fs::write(self.src_dir.join(format!("{key}.js")), &js).is_err() {
+                continue;
+            }
+            let meta = meta_of(&js);
+            let name = if meta.name.is_empty() {
+                s_of(row.get("name"))
+            } else {
+                meta.name
+            };
+            let version = if meta.version.is_empty() {
+                s_of(row.get("version"))
+            } else {
+                meta.version
+            };
+            let item = json!({
+                "name": name,
+                "version": version,
+                "cls": meta.cls,
+                "description": s_of(row.get("description")),
+                "url": "",
+                "at": now(),
+                "builtin": true,
+            });
+            if let Some(items) = data["items"].as_object_mut() {
+                items.insert(key.clone(), item.clone());
+            }
+            let mut out = item;
+            if let Some(o) = out.as_object_mut() {
+                o.insert("key".into(), json!(key));
+            }
+            installed_items.push(out);
+        }
+        if !installed_items.is_empty() {
+            if let Some(obj) = data.as_object_mut() {
+                obj.entry("seeded").or_insert(json!(now()));
+            }
+            self.write(&data);
+        }
+        json!({
+            "ok": true,
+            "installed": installed_items.len(),
+            "items": installed_items,
+        })
+    }
     pub fn list(&self) -> Value {
         let data = self.read();
+        let descs = self.seed_descriptions();
         let mut out: Vec<Value> = Vec::new();
         if let Some(items) = data["items"].as_object() {
             for (key, row) in items {
                 let mut r = row.clone();
                 if let Some(o) = r.as_object_mut() {
                     o.insert("key".into(), json!(key));
+                    if s_of(o.get("description")).is_empty() {
+                        if let Some(d) = descs.get(key) {
+                            o.insert("description".into(), json!(d));
+                        }
+                    }
+                    let script_path = self.src_dir.join(format!("{key}.js"));
+                    let exists = script_path.exists();
+                    if exists && s_of(o.get("cls")).is_empty() {
+                        if let Ok(js) = std::fs::read_to_string(&script_path) {
+                            let meta = meta_of(&js);
+                            if !meta.cls.is_empty() {
+                                o.insert("cls".into(), json!(meta.cls));
+                            }
+                            if s_of(o.get("name")) == "x" && !meta.name.is_empty() && meta.name != "x" {
+                                o.insert("name".into(), json!(meta.name));
+                            }
+                        }
+                    }
                     // 脚本被手动删了就别再摆着 —— 界面上点了必然报错
-                    o.insert(
-                        "missing".into(),
-                        json!(!self.src_dir.join(format!("{key}.js")).exists()),
-                    );
+                    o.insert("missing".into(), json!(!exists));
                 }
                 out.push(r);
             }
@@ -322,6 +490,7 @@ impl Online {
             "name": if meta.name.is_empty() { meta.key.clone() } else { meta.name },
             "version": meta.version,
             "cls": meta.cls,
+            "description": s_of(spec.get("description")),
             "url": url,
             "at": now(),
         });

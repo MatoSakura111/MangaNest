@@ -1,7 +1,7 @@
-/** 在线源子模块：flow.js（从 online-src.js 拆分）：探索加载 / 分类翻页 / 搜索 / 打开详情。 */
+/** 在线源子模块：flow.js — 探索加载 / 分类与搜索翻页 / 打开详情。 */
 window.MHONLINE_FLOW = function (O) {
   'use strict';
-  /* 结果先摆出来、封面后补：一张封面要走一次源站，串行等它整片会"点了没反应"。 */
+
   function decorate(list) {
     return (list || []).map(function (c) {
       var o = Object.assign({}, c);
@@ -12,8 +12,6 @@ window.MHONLINE_FLOW = function (O) {
 
   function settled(p) { return Promise.resolve(p); }
 
-  /* 世代号：切源（pickSource）时递增。旧源/旧页签的慢请求回来时世代号或源/页签已变，
-     结果直接丢弃 —— 否则会把新源的界面盖回上一个源的内容。 */
   function flowStale(gen, cur, tab) {
     if ((O.S.flowGen || 0) !== gen) return true;
     if (cur !== undefined && O.S.cur !== cur) return true;
@@ -21,33 +19,70 @@ window.MHONLINE_FLOW = function (O) {
     return false;
   }
 
-  function loadExplore(force) {
+  function reportErr(prefix, err) {
+    var info = typeof O.enrichErr === 'function'
+      ? O.enrichErr(err, O.S.inst)
+      : { message: (err && err.message) ? err.message : String(err || ''), reason: (err && err.onlineReason) || '' };
+    O.setErr(prefix + info.message, info.reason);
+  }
+
+  function countOf(v) {
+    if (!v) return '';
+    if (v.kind === 'grid') return '共 ' + (v.comics || []).length + ' 本';
+    var n = 0;
+    (v.sections || []).forEach(function (s) { n += (s.comics || []).length; });
+    return n ? ('共 ' + n + ' 本') : '';
+  }
+
+  function decorateSections(secs) {
+    return secs.map(function (s) {
+      return { title: s.title, comics: decorate(s.comics) };
+    });
+  }
+
+  function loadExplore(force, keepView) {
     var inst = O.S.inst;
     var ex = (inst && inst.explore) || [];
     var i = O.S.tab || 0;
     var gen = O.S.flowGen || 0;
     var cur0 = O.S.cur;
     var key = O.S.cur + '#' + i;
-    if (!force && O.S.cache[key]) { O.S.favOpen = false; O.S.view = O.S.cache[key]; O.renderHome(); return; }
+    var stay = !!keepView && (O.S.favOpen || O.S.histOpen);
+    if (!force && O.S.cache[key]) {
+      if (!stay) { O.S.favOpen = false; O.S.histOpen = false; }
+      O.S.view = O.S.cache[key];
+      if (stay) O.renderHome();
+      else O.renderHome({ axis: 'x', dir: 1, dist: 10, ms: 180, from: .25 });
+      return;
+    }
     var e = ex[i];
-    if (!e) { O.S.favOpen = false; O.S.view = { kind: 'none' }; O.renderHome(); return; }
-    O.S.loading = true; O.S.expand = {}; O.S.favOpen = false; O.setErr(''); O.S.countText = ''; O.renderHome();
-    /* 四种形态：singlePageWithMultiPart（默认，{分区: Comic[]}）/ multiPartPage /
-       multiPageComicList / mixed。默认值写在这里，别散在下面各分支。 */
+    if (!e) {
+      if (!stay) { O.S.favOpen = false; O.S.histOpen = false; }
+      O.S.view = { kind: 'none' };
+      if (!stay) O.renderHome();
+      return;
+    }
+    if (!stay) { O.S.favOpen = false; O.S.histOpen = false; }
+    O.S.loading = true; O.S.expand = {};
+    O.setErr(''); O.S.countText = '';
+    if (!stay) O.renderHome();
+    /* keepView：从收藏 / 历史跨源打开详情时，探索页在后台加载，底层界面保持不动。 */
     var t = e.type || 'singlePageWithMultiPart';
     var job;
     if (t === 'multiPageComicList') {
-      /* 两种契约：按页码的 load(1) 和按游标的 loadNext(null)。
-         ehentai 只有后者 —— 以前只认 load，整个源在界面上"没有内容"。 */
       if (typeof e.load === 'function') {
         job = settled(e.load(1)).then(function (r) {
-          return { kind: 'grid', comics: decorate(r && r.comics), page: 1,
-                   maxPage: (r && r.maxPage) || 1, title: e.title };
+          return {
+            kind: 'grid', mode: 'explore', comics: decorate(r && r.comics),
+            page: 1, maxPage: (r && r.maxPage) || 1, title: e.title
+          };
         });
       } else if (typeof e.loadNext === 'function') {
         job = settled(e.loadNext(null)).then(function (r) {
-          return { kind: 'grid', comics: decorate(r && r.comics), page: 1,
-                   maxPage: 1, next: (r && r.next) || null, cursor: true, title: e.title };
+          return {
+            kind: 'grid', mode: 'explore', comics: decorate(r && r.comics),
+            page: 1, maxPage: 1, next: (r && r.next) || null, cursor: true, title: e.title
+          };
         });
       } else {
         throw new Error('这个探索页既没有 load 也没有 loadNext');
@@ -77,27 +112,14 @@ window.MHONLINE_FLOW = function (O) {
       O.S.cache[key] = v;
       O.S.view = v;
       O.S.countText = countOf(v);
-      O.renderHome();
+      if (O.S.favOpen || O.S.histOpen) O.renderHome();
+      else O.renderHome({ axis: 'y', dir: 1, dist: 8, ms: 190, from: .25 });
     }).catch(function (err) {
       if (flowStale(gen, cur0, i)) return;
       O.S.loading = false;
       O.S.view = { kind: 'none' };
       O.renderHome();
-      O.setErr('这个探索页打不开：' + (err && err.message ? err.message : err));
-    });
-  }
-
-  function countOf(v) {
-    if (!v) return '';
-    if (v.kind === 'grid') return '共 ' + (v.comics || []).length + ' 本';
-    var n = 0;
-    (v.sections || []).forEach(function (s) { n += (s.comics || []).length; });
-    return n ? ('共 ' + n + ' 本') : '';
-  }
-
-  function decorateSections(secs) {
-    return secs.map(function (s) {
-      return { title: s.title, comics: decorate(s.comics) };
+      reportErr('这个探索页打不开：', err);
     });
   }
 
@@ -108,110 +130,134 @@ window.MHONLINE_FLOW = function (O) {
     var cur0 = O.S.cur;
     var e = ((O.S.inst.explore || [])[O.S.tab || 0]) || null;
     var cc = O.S.inst.categoryComics;
+    var sc = O.S.inst.search;
     if (v.cursor) {
       if (!v.next) return;
       O.S.loading = true; O.renderHome();
-      settled(e.loadNext(v.next)).then(function (r) {
+      var cursorJob;
+      if (v.mode === 'search' && sc && typeof sc.loadNext === 'function') {
+        cursorJob = settled(sc.loadNext(v.q, v.opts || O.optionsFrom(sc.optionList), v.next));
+      } else if (e && typeof e.loadNext === 'function') {
+        cursorJob = settled(e.loadNext(v.next));
+      } else {
+        O.S.loading = false; O.renderHome(); return;
+      }
+      cursorJob.then(function (r) {
         if (flowStale(gen, cur0)) return;
         O.S.loading = false;
-        O.S.view = { kind: 'grid', comics: decorate(r && r.comics), page: v.page + 1,
-                   maxPage: 1, next: (r && r.next) || null, cursor: true, title: v.title };
+        O.S.view = Object.assign({}, v, {
+          kind: 'grid',
+          comics: decorate(r && r.comics),
+          page: v.page + 1,
+          maxPage: 1,
+          next: (r && r.next) || null,
+          cursor: true
+        });
         O.S.countText = countOf(O.S.view);
-        O.renderHome();
+        O.renderHome({ axis: 'y', dir: 1, dist: 8, ms: 180, from: .25 });
       }).catch(function (err) {
         if (flowStale(gen, cur0)) return;
         O.S.loading = false; O.renderHome();
-        O.setErr('翻页失败：' + (err && err.message ? err.message : err));
+        reportErr('翻页失败：', err);
       });
       return;
     }
     if (page < 1 || page > (v.maxPage || 1)) return;
     O.S.loading = true; O.renderHome();
     var job;
-    if (v.mode === 'cat') {
-      job = settled(cc.load(v.cat, v.param, O.optionsFrom(cc.optionList), page));
-    } else if (e && e.load) {
+    if (v.mode === 'search' && sc && typeof sc.load === 'function') {
+      job = settled(sc.load(v.q, v.opts || O.optionsFrom(sc.optionList), page));
+    } else if (v.mode === 'cat' && cc && typeof cc.load === 'function') {
+      job = settled(cc.load(v.cat, v.param, v.opts || O.optionsFrom(cc.optionList), page));
+    } else if (e && typeof e.load === 'function') {
       job = settled(e.load(page));
     } else {
-      O.S.loading = false; return;
+      O.S.loading = false; O.renderHome(); return;
     }
     job.then(function (r) {
       if (flowStale(gen, cur0)) return;
       O.S.loading = false;
-      O.S.view = { kind: 'grid', comics: decorate(r && r.comics), page: page,
-                 maxPage: (r && r.maxPage) || v.maxPage, title: v.title, mode: v.mode,
-                 cat: v.cat, param: v.param };
+      O.S.view = Object.assign({}, v, {
+        kind: 'grid',
+        comics: decorate(r && r.comics),
+        page: page,
+        maxPage: (r && r.maxPage) || v.maxPage
+      });
       O.S.countText = countOf(O.S.view);
-      O.renderHome();
+      O.renderHome({ axis: 'y', dir: 1, dist: 8, ms: 180, from: .25 });
     }).catch(function (err) {
       if (flowStale(gen, cur0)) return;
       O.S.loading = false; O.renderHome();
-      O.setErr('翻页失败：' + (err && err.message ? err.message : err));
+      reportErr('翻页失败：', err);
     });
   }
 
-  function loadCat(cat, param, page) {
+  function loadCat(cat, param, page, opts) {
     var cc = O.S.inst && O.S.inst.categoryComics;
     if (!cc || typeof cc.load !== 'function') return O.setErr('这个源没有分类浏览');
     var gen = O.S.flowGen || 0;
     var cur0 = O.S.cur;
- /*：没有 param 的分类要传 **null**，不能传空串。
-       哔咔的分类是纯字符串（`categories: ["純愛", …]`，没有 target.param），
-       源里写的是 `let type = param ?? 'c'` —— 空串不是 nullish，`??` 不会兜底，
-       于是拼出 `/comics?page=1&=純愛&s=dd`（参数名是空的），源站直接回 400。
-        截图：「分类打不开：Invalid status code: 400」。 */
+    // 无 param 时传 null，兼容源脚本里的 `param ?? defaultVal`
     var prm = param ? param : null;
-    O.S.loading = true; O.S.catOpen = false; O.S.favOpen = false; O.setErr(''); O.renderHome();
-    settled(cc.load(cat, prm, O.optionsFrom(cc.optionList), page || 1)).then(function (r) {
+    var chosen = Array.isArray(opts) ? opts : O.optionsFrom(cc.optionList);
+    var pg = page || 1;
+    O.S.loading = true; O.S.catOpen = false; O.S.favOpen = false; O.S.histOpen = false;
+    O.setErr(''); O.renderHome();
+    settled(cc.load(cat, prm, chosen, pg)).then(function (r) {
       if (flowStale(gen, cur0)) return;
       O.S.loading = false;
-      O.S.view = { kind: 'grid', comics: decorate(r && r.comics), page: page || 1,
-                 maxPage: (r && r.maxPage) || 1, title: cat, mode: 'cat',
-                 cat: cat, param: prm };
+      O.S.view = {
+        kind: 'grid', mode: 'cat', comics: decorate(r && r.comics),
+        page: pg, maxPage: (r && r.maxPage) || 1,
+        title: cat, cat: cat, param: prm, opts: chosen
+      };
       O.S.countText = countOf(O.S.view);
-      O.renderHome();
+      O.renderHome({ axis: 'y', dir: 1, dist: 8, ms: 180, from: .25 });
     }).catch(function (err) {
       if (flowStale(gen, cur0)) return;
       O.S.loading = false; O.renderHome();
-      O.setErr('分类打不开：' + (err && err.message ? err.message : err));
+      reportErr('分类打不开：', err);
     });
   }
 
-  function doSearch(kw) {
+  function doSearch(kw, opts, page) {
     kw = String(kw || '').trim();
-    if (!kw) return O.setErr('先打几个字');
+    if (!kw) return O.setErr('先输入搜索词');
     if (!O.S.cur) return O.setErr('先选一个源');
     var gen = O.S.flowGen || 0;
     var cur0 = O.S.cur;
+    var pg = page || 1;
+    var chosen = Array.isArray(opts) ? opts : null;
     O.setErr('');
     O.S.q = kw;
-    /* 从详情页点标签进来时必须先把详情清掉：renderHome 一看到 S.detail 就重画详情页，
- 搜索结果根本露不出来。 */
     O.S.detail = null;
-    O.S.loading = true; O.S.catOpen = false; O.S.favOpen = false; O.S.countText = ''; O.renderHome();
+    O.S.loading = true; O.S.catOpen = false; O.S.favOpen = false; O.S.histOpen = false;
+    O.S.countText = ''; O.renderHome();
     O.loadInst(O.S.cur).then(function (inst) {
-      return O.runSearch(inst, kw);
+      if (!chosen) chosen = O.optionsFrom(inst && inst.search && inst.search.optionList);
+      return O.runSearch(inst, kw, chosen, pg);
     }).then(function (res) {
       if (flowStale(gen, cur0)) return;
       O.S.loading = false;
-      O.S.view = { kind: 'grid', comics: decorate(res && res.comics),
-                 page: 1, maxPage: (res && res.maxPage) || 1,
-                 next: (res && res.next) || null, cursor: !!(res && res.next && !res.maxPage),
-                 title: '「' + kw + '」的结果' };
+      O.S.view = {
+        kind: 'grid', mode: 'search', q: kw, opts: chosen,
+        comics: decorate(res && res.comics),
+        page: pg, maxPage: (res && res.maxPage) || 1,
+        next: (res && res.next) || null,
+        cursor: !!(res && res.next && !res.maxPage),
+        title: '「' + kw + '」的结果'
+      };
       O.S.countText = countOf(O.S.view);
-      O.renderHome();
-      if (!O.S.view.comics.length) O.setErr('这个源没搜到东西（也可能它当前被限流/要登录）');
+      O.renderHome({ axis: 'y', dir: 1, dist: 8, ms: 180, from: .25 });
+      if (!O.S.view.comics.length) O.setErr('这个源没搜到内容（也可能被限流或需登录）');
     }).catch(function (e) {
       if (flowStale(gen, cur0)) return;
       O.S.loading = false;
       O.renderHome();
-      O.setErr('搜索失败：' + (e && e.message ? e.message : e));
+      reportErr('搜索失败：', e);
     });
   }
 
-  // ---------------- 详情 ----------------
-  /* 打开详情。`read` = 用户直接点了卡片上的「阅读」：单卷本一步到位，
-     分话本先落到详情页让他挑章。 */
   function openComic(id, read) {
     if (!O.S.inst) return;
     var gen = O.S.flowGen || 0;
@@ -226,25 +272,19 @@ window.MHONLINE_FLOW = function (O) {
       O.S.detail.single = !O.S.detail.chList.length &&
         typeof O.S.inst.comic.loadEp === 'function';
       O.S.detail.coverUrl = '';
-      /* 卡片上的「阅读」= 直接开读：单卷本读全本，分话本读第 1 话。
-         想看章节列表就点卡片本体（走详情）。 */
+      O.S.chFilter = '';
+      O.S.descOpen = false;
       if (read) {
         O.readChapter(O.S.detail.single ? null : (O.S.detail.chList[0] || {}).id);
         return;
       }
-      O.renderDetail();       /* 封面由 renderDetail 自己喂，见 paintDetailCover */
+      O.renderDetail();
     }).catch(function (e) {
       if (flowStale(gen, cur0)) return;
-      O.setErr('详情取不回来：' + (e && e.message ? e.message : e));
+      reportErr('详情取不回来：', e);
     });
   }
 
- /* 详情页的标签行。：标签要能点着搜，所以这里得先把「不是标签的东西」滤掉，
-     否则会出现一颗写着 "12843" 的 chip，点了去搜浏览量。
-     · 值是纯数字的 key（jm 的 `View` 浏览数、页数）→ 丢；
-     · 数组形式的 tags（ehentai 给的是数组，不是 map）→ 归到一行「Tags」，
-       不然 key 会变成 "0"/"1"/"2"，界面上就显示成一行行数字；
-     · 已知的非标签字段 → 黑名单。 */
   var TAG_SKIP = /^(view|views|likes|like_count|likescount|pages?|maxpage|updatetime|update_time|read|comm?ents?)$/i;
 
   function tagRows(tags) {
@@ -267,12 +307,25 @@ window.MHONLINE_FLOW = function (O) {
     return out;
   }
 
-  /* 详情页 → 首页：返回按钮和 Esc 走同一条，别一边清 detail 一边不清
-     （不清的话下次 renderHome 之后再点 Esc 会对着旧 detail 又跑一遍）。 */
   function backHome() {
     O.S.detail = null;
-    O.renderHome();
+    O.S.chFilter = '';
+    O.S.descOpen = false;
+    if (typeof O.closeDetail === 'function') O.closeDetail();
   }
 
-  return { TAG_SKIP: TAG_SKIP, backHome: backHome, countOf: countOf, decorate: decorate, decorateSections: decorateSections, doSearch: doSearch, loadCat: loadCat, loadExplore: loadExplore, openComic: openComic, pageTo: pageTo, settled: settled, tagRows: tagRows };
+  return {
+    TAG_SKIP: TAG_SKIP,
+    backHome: backHome,
+    countOf: countOf,
+    decorate: decorate,
+    decorateSections: decorateSections,
+    doSearch: doSearch,
+    loadCat: loadCat,
+    loadExplore: loadExplore,
+    openComic: openComic,
+    pageTo: pageTo,
+    settled: settled,
+    tagRows: tagRows
+  };
 };

@@ -338,6 +338,60 @@ window.MHVAPI_ROUTES_G2 = function (C) {
       return jsonResp(await getOnlineSourcesList());
     }
 
+    if (pathname === '/api/online/seed') {
+      var seedDoc = await C.loadSeedIndex();
+      var seedArr = Array.isArray(seedDoc) ? seedDoc : ((seedDoc && seedDoc.sources) || []);
+      var rmSet = new Set((await MHWEB.idb.get('kv', 'online_removed')) || []);
+      var customMap0 = (await MHWEB.idb.get('kv', 'online_sources')) || {};
+      var seedItems = seedArr.filter(function (s) { return s && s.key && s.fileName; }).map(function (s) {
+        var cRec = customMap0[s.key];
+        var installed = !!cRec || !rmSet.has(s.key);
+        var haveVer = cRec ? (cRec.version || '') : (installed ? (s.version || '') : '');
+        return {
+          key: s.key,
+          name: s.name || s.key,
+          version: s.version || '',
+          fileName: s.fileName,
+          description: s.description || '',
+          installed: installed,
+          installedVersion: haveVer,
+          updatable: installed && C.verGt(s.version || '', haveVer),
+        };
+      });
+      return jsonResp({ ok: true, items: seedItems });
+    }
+
+    if (pathname === '/api/online/install_seed') {
+      var isBody = await parseJsonBody(rawBody);
+      var seedDoc2 = await C.loadSeedIndex();
+      var seedArr2 = Array.isArray(seedDoc2) ? seedDoc2 : ((seedDoc2 && seedDoc2.sources) || []);
+      var wantAll = !!isBody.all;
+      var wantKeys = new Set(Array.isArray(isBody.keys) ? isBody.keys.map(String) : []);
+      var remCur = new Set((await MHWEB.idb.get('kv', 'online_removed')) || []);
+      var customCur = (await MHWEB.idb.get('kv', 'online_sources')) || {};
+      var added = [];
+      for (var si = 0; si < seedArr2.length; si += 1) {
+        var sItem = seedArr2[si];
+        if (!sItem || !sItem.key) continue;
+        if (!wantAll && !wantKeys.has(String(sItem.key))) continue;
+        remCur.delete(sItem.key);
+        if (customCur[sItem.key]) {
+          delete customCur[sItem.key];
+          onlineJsCache.delete(sItem.key);
+        }
+        added.push({
+          key: sItem.key,
+          name: sItem.name || sItem.key,
+          version: sItem.version || '',
+          description: sItem.description || '',
+          builtin: true,
+        });
+      }
+      await MHWEB.idb.set('kv', 'online_removed', Array.from(remCur));
+      await MHWEB.idb.set('kv', 'online_sources', customCur);
+      return jsonResp({ ok: true, installed: added.length, items: added });
+    }
+
     if (pathname === '/api/online/src') {
       var sk = q.get('key') || '';
       var js = await getOnlineSourceJs(sk);
@@ -347,16 +401,63 @@ window.MHVAPI_ROUTES_G2 = function (C) {
 
     if (pathname === '/api/online/install') {
       var instBody = await parseJsonBody(rawBody);
+      var instUrl = String(instBody.url || '').trim();
       var jsText = String(instBody.text || '');
-      if (!jsText && instBody.url) {
-        var fetched = await MHWEB.onlineBridge.request({ url: instBody.url, method: 'GET' });
+      if (!jsText && instUrl) {
+        var fetched = await MHWEB.onlineBridge.request({ url: instUrl, method: 'GET' });
         if (!fetched.ok) return jsonResp({ ok: false, error: fetched.error || '下载源脚本失败' });
         jsText = fetched.text || '';
       }
-      if (!jsText.trim()) return jsonResp({ ok: false, error: '脚本内容为空' });
+      if (!jsText.trim()) return jsonResp({ ok: false, error: '没有内容：给一个地址，或者把 .js 贴进来' });
+      if (jsText.trimStart().charAt(0) === '[') {
+        var rows;
+        try { rows = JSON.parse(jsText); } catch (e) {
+          return jsonResp({ ok: false, error: '这看着像 JSON 但解析失败：' + ((e && e.message) || e) });
+        }
+        if (!Array.isArray(rows) || !rows.length) {
+          return jsonResp({ ok: false, error: '源仓库索引应该是一个非空数组' });
+        }
+        var prefix = instUrl.lastIndexOf('/') >= 0 ? instUrl.slice(0, instUrl.lastIndexOf('/')) : '';
+        var repoItems = [];
+        for (var ri = 0; ri < rows.length; ri += 1) {
+          var row = rows[ri];
+          if (!row || !row.key) continue;
+          var one = String(row.url || '').trim();
+          var fName = String(row.fileName || '').trim();
+          if (!one && fName && prefix) {
+            one = prefix + '/' + fName.replace(/^\/+/, '');
+          }
+          repoItems.push({
+            name: row.name || row.key,
+            key: String(row.key),
+            version: String(row.version || ''),
+            url: one,
+            description: String(row.description || ''),
+          });
+        }
+        if (!repoItems.length) return jsonResp({ ok: false, error: '索引里没有能用的条目（缺 key）' });
+        if (instUrl) {
+          var savedRepos = (await MHWEB.idb.get('kv', 'online_repos')) || [];
+          if (!savedRepos.some(function (r) { return r && r.url === instUrl; })) {
+            savedRepos.push({ url: instUrl, at: Math.floor(Date.now() / 1000), count: repoItems.length });
+            await MHWEB.idb.set('kv', 'online_repos', savedRepos);
+          }
+        }
+        return jsonResp({ ok: true, repo: true, items: repoItems, count: repoItems.length, url: instUrl });
+      }
       var meta = parseSourceHeader(jsText);
+      if (!meta.key || !/^[A-Za-z0-9_.-]{1,64}$/.test(meta.key)) {
+        return jsonResp({ ok: false, error: '这份脚本里找不到合法的 key（VeneraNext 的源都有 key = "..."）' });
+      }
+      if (!meta.cls) {
+        return jsonResp({ ok: false, error: '这份脚本里没有 class X extends ComicSource，可能不是漫画源' });
+      }
       var customMap = (await MHWEB.idb.get('kv', 'online_sources')) || {};
-      customMap[meta.key] = Object.assign({}, meta, { js: jsText });
+      customMap[meta.key] = Object.assign({}, meta, {
+        description: String(instBody.description || ''),
+        url: instUrl || meta.url || '',
+        js: jsText,
+      });
       await MHWEB.idb.set('kv', 'online_sources', customMap);
       onlineJsCache.set(meta.key, jsText);
       var remList = ((await MHWEB.idb.get('kv', 'online_removed')) || []).filter(function (x) { return x !== meta.key; });
@@ -386,6 +487,18 @@ window.MHVAPI_ROUTES_G2 = function (C) {
         var sec = Number(reqSpec.timeout);
         if (Number.isFinite(sec) && sec > 0) reqSpec.timeoutMs = Math.min(60000, Math.round(sec * 1000));
       }
+      if (reqSpec.bytes && typeof MHWEB.onlineBridge.fetchBlob === 'function') {
+        try {
+          var bl = await MHWEB.onlineBridge.fetchBlob(reqSpec.url, reqSpec.headers || {});
+          var ab = await bl.arrayBuffer();
+          var u8 = new Uint8Array(ab);
+          var bin = '';
+          for (var bi = 0; bi < u8.length; bi += 1) bin += String.fromCharCode(u8[bi]);
+          return jsonResp({ ok: true, status: 200, headers: {}, body: '', body_b64: btoa(bin), bytes: u8.length, url: reqSpec.url || '' });
+        } catch (be) {
+          return jsonResp({ ok: false, error: String((be && be.message) || be) });
+        }
+      }
       var res = await MHWEB.onlineBridge.request(reqSpec);
       if (res && Number(res.status) > 0) {
         return jsonResp({
@@ -398,6 +511,28 @@ window.MHVAPI_ROUTES_G2 = function (C) {
         });
       }
       return jsonResp(res);
+    }
+
+    if (pathname === '/api/online/cookies/clear') {
+      return jsonResp({ ok: true });
+    }
+
+    if (pathname === '/api/online/probe') {
+      var prBody = await parseJsonBody(rawBody);
+      var pItems = Array.isArray(prBody.items) ? prBody.items.slice(0, 40) : [];
+      var pRes = {};
+      await Promise.all(pItems.map(async function (it) {
+        if (!it || !it.key || !it.url) return;
+        var t0 = Date.now();
+        try {
+          var r = await MHWEB.onlineBridge.request({ url: it.url, method: 'GET', timeoutMs: 6000 });
+          var st = Number(r && r.status) || 0;
+          pRes[it.key] = { ok: st > 0 && st < 500 && st !== 403, status: st, ms: Date.now() - t0, via: 'web', reason: st === 401 ? 'login' : (st === 403 ? 'deny' : '') };
+        } catch (e) {
+          pRes[it.key] = { ok: false, ms: Date.now() - t0, reason: 'net', error: String((e && e.message) || e) };
+        }
+      }));
+      return jsonResp({ ok: true, results: pRes });
     }
 
     if (pathname === '/api/online/data') {

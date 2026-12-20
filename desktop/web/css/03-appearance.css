@@ -114,9 +114,9 @@ details.exp.group>summary{font-size:13px;color:var(--text)}
 details.exp .hint{margin-top:4px}
 details.exp .section-title{margin-top:12px}
 
-.tagpill{display:inline-block;font-size:10.5px;font-weight:600;padding:1px 7px;
-  margin-left:6px;border-radius:999px;background:var(--hover);
-  border:1px solid var(--line);color:var(--sub);vertical-align:middle}
+.tagpill{display:inline-block;font-size:10.5px;font-weight:600;padding:1px 6px;
+  margin-left:6px;border-radius:var(--radius-xs);background:var(--pill-bg);
+  border:1px solid var(--hair);color:var(--ink-2);vertical-align:middle}
 
 body.android #viewSw{display:none}
 
@@ -133,13 +133,17 @@ body.android #viewSw{display:none}
 
 .modal{position:fixed;inset:0;z-index:90;background:rgba(6,9,14,.62);
   display:flex;align-items:center;justify-content:center;padding:12px;
-  
+  overflow:hidden;overscroll-behavior:contain;
   backdrop-filter:none;
   -webkit-backdrop-filter:none}
 .modal[hidden]{display:none}
-.modalbox{width:min(680px,96vw);max-height:86vh;display:flex;flex-direction:column;
+.modalbox{width:min(680px,96vw);max-height:var(--modal-max-h);display:flex;flex-direction:column;
   background:transparent;
   overflow:hidden}
+.modalbox > .mhead,
+.modalbox > .mfoot{flex:0 0 auto}
+.modalbox > .mbody{flex:1 1 auto;min-height:0;overscroll-behavior:contain}
+#dirPicker .modalbox{width:var(--modal-w-lg);height:var(--modal-h-lg)}
 .modalbox .mhead{display:flex;align-items:center;justify-content:space-between;
   gap:var(--sp-2);padding:var(--sp-3) 14px;border-bottom:1px solid transparent;box-shadow:inset 0 -1px 0 var(--line)}
 .modalbox .mbody{padding:14px;overflow:auto;line-height:1.7;font-size:13.5px}

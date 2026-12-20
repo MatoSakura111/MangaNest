@@ -197,7 +197,9 @@ function initLibrary() {
     if (LIB.cloudMode) cloudSetMode(false);
     LIB.setStoreFilter(got.key || '');
     SEL.clear();
-    renderLibrary();
+    var lc = document.getElementById('libContent');
+    if (lc && window.ANIM && ANIM.viewSwap) ANIM.viewSwap(lc, function () { renderLibrary(); });
+    else renderLibrary();
     syncStoreBtn();
   }
   /* ---------------- 漫画根目录确认----------------

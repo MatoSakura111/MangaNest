@@ -151,7 +151,7 @@ function renderQueue(q) {
   _lastQueueSig = sig;
   box.style.display = 'block';
   const state = {
-    pending: ['⏳', '待跑'], running: ['▶', '进行中'], done: ['✅', '完成'],
+    pending: ['·', '待跑'], running: ['▶', '进行中'], done: ['✓', '完成'],
     error: ['✗', '失败'], skipped: ['–', '跳过'],
   };
   const rows = q.items.map(it => {

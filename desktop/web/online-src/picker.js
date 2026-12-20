@@ -1,480 +1,717 @@
-/** 在线源子模块：picker.js（从 online-src.js 拆分）：在线源选择面板 / 账号设置 / 登录 / 源重载。 */
+/** 在线源子模块：picker.js — 原生风格在线源弹层（已装 / 源库 / 导入 + 并行连通探测）。 */
 window.MHONLINE_PICKER = function (O) {
   'use strict';
-  /* 选源面板：用选库那套 .storepick / .storecard。
-     勾选框的语义是**要删的**：东西已经装进软件里了，勾选 = 挑出来删掉，
-     不勾 = 留着。 */
- /* ---- 在线源界面状态--------------------------------------------
-      的四条要求里，三条要"记住"：
-       ① 更新与重启保持上次进去的那个源；
-       ④ 可以勾一个「默认」源（进在线源时优先用它）；
-       ② 源可以拖动排序，顺序也要记住。
-     存在后端小账本（key `__mh_ui`）—— 它和 token 一样会备份到用户目录，
-     所以换包也不会丢。localStorage 在 private_mode 下每次启动都是空的，不能用。 */
-  var UI_KEY = '__mh_ui';
-  var uiRow = null;          // {cur, def, order:[key...]}
-  var uiLoading = null;
 
-  function uiLoad() {
-    if (uiRow) return Promise.resolve(uiRow);
-    if (uiLoading) return uiLoading;
-    uiLoading = api('/api/online/data?key=' + encodeURIComponent(UI_KEY)).then(function (r) {
-      var d = (r && r.data) || {};
-      uiRow = { cur: d.cur || '', def: d.def || '',
-                order: Array.isArray(d.order) ? d.order : [] };
-      uiLoading = null;
-      return uiRow;
-    }).catch(function () {
-      /* 读不到就按空的来：这一轮照常用，别把界面卡在"等状态"上 */
-      uiRow = { cur: '', def: '', order: [] };
-      uiLoading = null;
-      return uiRow;
-    });
-    return uiLoading;
+  var CLOSE_SVG = '<svg class="ico" width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">'
+    + '<path d="M4 4l8 8M12 4l-8 8"/></svg>';
+
+  function isMobileBody() {
+    return !!(document.body && document.body.classList.contains('mh-mobile'));
   }
 
-  function uiSave(patch) {
-    var base = uiRow || { cur: '', def: '', order: [] };
-    uiRow = { cur: base.cur || '', def: base.def || '',
-              order: base.order || [] };
-    Object.keys(patch || {}).forEach(function (k) { uiRow[k] = patch[k]; });
-    post('/api/online/data', { key: UI_KEY, data: uiRow }).catch(function () {
-      /* 存不下就只留在内存：这一次照用，下次启动要重来 */
-    });
-    return uiRow;
+  function nameOf(k) {
+    var row = O.S.sources.filter(function (x) { return x.key === k; })[0];
+    return row ? row.name : k;
   }
 
-  /* 按记住的顺序排；没在顺序表里的（新装的源）接在后面 */
-  function uiOrdered(list) {
-    var order = (uiRow && uiRow.order) || [];
-    if (!order.length) return list;
-    var idx = {};
-    order.forEach(function (k, i) { idx[k] = i; });
-    return list.slice().sort(function (a, b) {
-      var ia = idx[a.key], ib = idx[b.key];
-      if (ia == null && ib == null) return 0;
-      if (ia == null) return 1;
-      if (ib == null) return -1;
-      return ia - ib;
-    });
+  function svgIcon(kind) {
+    if (kind === 'star') {
+      return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.4l2.36 4.8 5.29.77-3.83 3.73.9 5.27L12 16.48l-4.72 2.49.9-5.27L4.35 9.97l5.29-.77z"/></svg>';
+    }
+    if (kind === 'gear') {
+      return '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/>'
+        + '<path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1.02 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>';
+    }
+    if (kind === 'grip') {
+      return '<svg viewBox="0 0 16 16" aria-hidden="true">'
+        + '<circle cx="5.5" cy="3.5" r="1.2"/><circle cx="10.5" cy="3.5" r="1.2"/>'
+        + '<circle cx="5.5" cy="8" r="1.2"/><circle cx="10.5" cy="8" r="1.2"/>'
+        + '<circle cx="5.5" cy="12.5" r="1.2"/><circle cx="10.5" cy="12.5" r="1.2"/></svg>';
+    }
+    if (kind === 'search') {
+      return '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7.1" cy="7.1" r="4.5"/>'
+        + '<path d="M10.5 10.5 14 14"/></svg>';
+    }
+    return '';
   }
 
- /* 选源 / 删源（重做，换掉「默认」药丸）
-     ---------------------------------------------------------------------------
-     
-       · 「这些选项放在最上面的空间，放下面费劲」→ 全选 / 全不选 / 添加源 /
-         账号设置 / 删除，整条挪到列表**上面**；
-       · 「源的排序顺序可自行拖动，别给我做垃圾的那种」→ 用包里自带的
-         SortableJS（web/Sortable.min.js，MIT），不自己写一套假的拖拽；
-       · 「可自行勾选进入在线源界面的默认使用源」→ 每张卡一颗星标。
-     
-       · 「默认选项设计太丑太简陋，我一直极力禁止大量的胶囊型设计 ui」→
-         右下角那个「默认」药丸删掉，改成标题左侧 16px 星标（无底无边）；
-         默认时星标实心 + 卡片左侧一道 accent 竖线，不再有任何胶囊形状；
-       · 「拖到最上面无法自动向上滚动」→ 自己跑一条 rAF 边缘滚动（Sortable 的
-         scroll 关掉，免得两套叠加）。指针停在**标题/操作条那块空白**上也算向上，
-         因为那里已经出了 .mbody 的可视区，按"到边的距离"算出来会直接顶格；
-       · 「完成位置更改会有 1 秒左右卡顿」→ onEnd 里原来会 renderHome() 重画整个
-         在线源首页（书卡 + 封面），而那时用户还停在弹层里。顺序只影响这个面板，
-         存下来就够了，不再重画。 */
-  function pickSourceModal() {
-    var del = {};
+  function probeBadgeHtml(key, cat) {
+    var map = O.S.probe || {};
+    var p = map[key];
+    if (!p) {
+      if (cat === 'selfhost') return '<span class="onhub-ping muted"><i></i>需配置</span>';
+      return '';
+    }
+    if (p.ok) {
+      var ms = Number(p.ms) || 0;
+      var cls = ms > 2500 ? 'slow' : 'up';
+      return '<span class="onhub-ping ' + cls + '" title="状态 ' + (p.status || 200)
+        + (p.via ? (' · ' + O.esc0(p.via)) : '') + '"><i></i>' + ms + 'ms</span>';
+    }
+    if (p.reason === 'login') return '<span class="onhub-ping slow" title="需要登录账号"><i></i>需登录</span>';
+    if (p.reason === 'cf' || p.reason === 'deny') return '<span class="onhub-ping slow" title="源站限制或人机验证"><i></i>受限</span>';
+    if (p.reason === 'limit') return '<span class="onhub-ping slow" title="触发源站限流"><i></i>限流</span>';
+    return '<span class="onhub-ping down" title="' + O.esc0(p.error || '当前网络无法连通') + '"><i></i>不可达</span>';
+  }
+
+  function openSourceHub(initialTab, initialSub) {
+    O.S.probe = O.S.probe || {};
+    var tab0 = initialTab || (O.S.sources.length ? 'installed' : 'store');
+    if (tab0 === 'store' && initialSub === 'import') tab0 = 'import';
+
+    var st = {
+      tab: tab0,
+      q: '',
+      cat: 'all',
+      manage: false,
+      del: {},
+      focusIdx: -1,
+      probing: false,
+      seedItems: null,
+      seedCat: 'rec',
+      seedQ: '',
+      seedBusy: false,
+      seedErr: '',
+      repo: null,
+      repoQ: '',
+      repoBusy: false,
+      repoErr: '',
+      impUrl: '',
+      impBusy: false,
+      impErr: '',
+      installing: {}
+    };
+
     var wrap = document.createElement('div');
-    wrap.className = 'modal';
-    var dragEndAt = 0;         /* 刚拖完的那一下，不要当成"点卡片切源" */
-
-    function nameOf(k) {
-      var row = O.S.sources.filter(function (x) { return x.key === k; })[0];
-      return row ? row.name : k;
-    }
-
-    function paint() {
-      var n = Object.keys(del).filter(function (k) { return del[k]; }).length;
-      var btn = wrap.querySelector('#onDelGo');
-      if (btn) {
-        btn.textContent = n ? '删除勾选的 ' + n + ' 个' : '删除勾选的';
-        btn.disabled = n === 0;
-      }
-      var def = (uiRow && uiRow.def) || '';
-      Array.prototype.forEach.call(wrap.querySelectorAll('.storecard.onpick'), function (card) {
-        var on = card.getAttribute('data-k') === def;
-        card.classList.toggle('def', on);
-        var star = card.querySelector('.onstar');
-        if (star) {
-          star.classList.toggle('on', on);
-          star.setAttribute('aria-pressed', on ? 'true' : 'false');
-          star.title = on ? '当前默认源（点别的星的改）' : '进在线源时默认打开它';
-        }
-      });
-    }
-
-    wrap.innerHTML = '<div class="modalbox storebox" style="width:min(760px,94vw)">'
-      + '<div class="mhead"><b>选源 / 删哪些</b>'
-      + '<button class="ghost small" type="button" data-v="no">取消</button></div>'
-      + '<div class="mbody">'
-      + '<div class="onkeepbar">'
-      + '<button class="ghost small" type="button" id="onSelAll">全选</button>'
-      + '<button class="ghost small" type="button" id="onSelNone">全不选</button>'
-      + '<button class="ghost small" type="button" data-v="add">＋ 添加源</button>'
-      + '<button class="ghost small" type="button" data-v="menu">账号 / 设置</button>'
-      + '<button class="primary small" type="button" id="onDelGo" disabled>删除勾选的</button>'
-      + '</div>'
-      + '<p class="on-tip">点卡片 = 切到这个源；<b>拖卡片 = 排顺序</b>；'
-      + '勾选框 = 要删掉（不勾的留着，删的是脚本本身）；<b>☆ = 进在线源时默认打开哪个</b>。</p>'
-      + '<div class="storepick onsrcpick">' + uiOrdered(O.S.sources).map(function (s) {
-        return '<div class="storecard onpick' + (s.key === O.S.cur ? ' on' : '') + '"'
-          + ' data-k="' + O.esc0(s.key) + '" title="点一下切过去，按住可以拖">'
-          + '<div class="onhead">'
-          + '<button class="onstar" type="button" data-def="' + O.esc0(s.key) + '"'
-          + ' aria-pressed="false" aria-label="设为默认源" title="进在线源时默认打开它">'
-          + '<svg viewBox="0 0 24 24" aria-hidden="true">'
-          + '<path d="M12 4.4l2.36 4.8 5.29.77-3.83 3.73.9 5.27L12 16.48l-4.72 2.49.9-5.27L4.35 9.97l5.29-.77z"/>'
-          + '</svg></button>'
-          + '<b>' + O.esc0(s.name) + '</b>'
-          + '<label class="onchk" title="勾上=删掉这个源">'
-          + '<input type="checkbox" data-ck="' + O.esc0(s.key) + '"></label>'
-          + '</div>'
-          + '<span class="onmeta">' + (s.builtin ? '内置' : '自装')
-          + (s.version ? ' · v' + O.esc0(s.version) : '') + '</span>'
-          + '<em class="onkey">' + O.esc0(s.key) + '</em>'
-          + '</div>';
-      }).join('') + '</div>'
-      + '</div></div>';
+    wrap.className = 'modal onhub';
+    var escPop = null, sortable = null, dragY = null, rafScroll = 0, dragEndAt = 0;
+    var scrollHost = null, changedSources = false;
     document.body.appendChild(wrap);
 
-    var escPop = null;
-    function close() {
-      if (escPop) { escPop(); escPop = null; }
-      stopAutoScroll();
-      if (wrap.parentNode) wrap.parentNode.removeChild(wrap);
-    }
-    escPop = window.MHESC ? window.MHESC.push(close, { modal: true }) : null;
-
-    wrap.querySelectorAll('[data-ck]').forEach(function (cb) {
-      cb.onclick = function (ev) {
-        ev.stopPropagation();
-        del[cb.getAttribute('data-ck')] = cb.checked;
-        paint();
-      };
-    });
-    wrap.querySelectorAll('.onstar').forEach(function (b) {
-      b.onclick = function (ev) {
-        ev.stopPropagation();      /* 别把"设默认"当成"切过去" */
-        var k = b.getAttribute('data-def');
-        uiSave({ def: k });
-        paint();
-        toast('默认源：' + nameOf(k), 2600);
-      };
-    });
-    wrap.querySelectorAll('.onpick').forEach(function (el) {
-      el.onclick = function () {
-        if (Date.now() - dragEndAt < 250) return;    /* 刚拖完，不算点击 */
-        var k = el.getAttribute('data-k');
-        close();
-        if (k !== O.S.cur) O.pickSource(k);
-      };
-    });
-
-    /* 拖到边缘自动滚：Sortable 自己的 scroll 关掉，这里每帧按"指针离可视区上/下边多远"
-       滚固定步长。指针停在弹层标题上方（已经出了 .mbody）时距离是负的，
-       夹到 0 → 顶格速度，正好是要的"拖到最上面继续向上滚"。 */
-    var mbody = wrap.querySelector('.mbody');
-    var dragY = 0, rafScroll = 0;
- /*：区放大到 110px、步长提到 26px/帧。原来的 72/18
-       「响应太慢、位置太反人类」—— 现在进到弹层下半部的边带就开始走，
-       指针到列表外面（标题、遮罩上方）直接顶格。 */
-    var EDGE = 110, STEP = 22;
     function stopAutoScroll() {
       dragY = null;
       if (rafScroll) { cancelAnimationFrame(rafScroll); rafScroll = 0; }
     }
+
     function autoScrollTick() {
       rafScroll = 0;
-      if (dragY == null || !mbody) return;
-      var r = mbody.getBoundingClientRect();
-      var dy = 0;
+      if (dragY == null || !scrollHost) return;
+      var r = scrollHost.getBoundingClientRect();
+      var EDGE = 84, STEP = 18, dy = 0;
       if (dragY < r.top + EDGE) dy = -STEP * Math.min(1, (r.top + EDGE - dragY) / EDGE);
       else if (dragY > r.bottom - EDGE) dy = STEP * Math.min(1, (dragY - r.bottom + EDGE) / EDGE);
-      if (dy) {
-        var before = mbody.scrollTop;
-        mbody.scrollTop = before + dy;
-        if (mbody.scrollTop !== before) {
-          rafScroll = requestAnimationFrame(autoScrollTick);
-          return;                   /* 到底了就停：下一帧不再排队 */
-        }
-      }
-      rafScroll = requestAnimationFrame(autoScrollTick);
-    }
-    function startAutoScroll() {
-      if (rafScroll) return;
+      if (dy) scrollHost.scrollTop += dy;
       rafScroll = requestAnimationFrame(autoScrollTick);
     }
 
-    /* 拖动排序：用 SortableJS（跟着包走，离线可用）。落定后立刻存顺序。 */
-    if (window.Sortable) {
-      window.Sortable.create(wrap.querySelector('.onsrcpick'), {
-        animation: 140,
-        draggable: '.storecard',
-        filter: '.onchk, .onstar',
-        preventOnFilter: false,
-        ghostClass: 'onpickghost',
- /*：走 Sortable 的 pointer 拖拽，不用浏览器的原生 HTML5 drag。
-           原生 DnD 在 WebView2 里松手时要把系统拖影收回来，实测会顿一下；
-           fallback 全程是我们的 pointermove，顺带让 rAF 滚动的坐标也是每帧刷新的
-           （原生 dragover 只有几 Hz，滚起来一顿一顿）。 */
-        forceFallback: true,
-        fallbackClass: 'onpickdrag',
-        fallbackOnBody: true,
-        scroll: false,             /* 用上面那条 rAF 滚动；两套一起跑会快一倍 */
-        onStart: function (evt) {
-          var ghost = document.querySelector('body > .onpickdrag');
-          if (ghost) ghost.style.position = 'fixed';
-          dragEndAt = Date.now();
-          dragY = evt && typeof evt.clientY === 'number' ? evt.clientY : dragY;
-          startAutoScroll();
-        },
-        onMove: function (evt) {
-          if (evt && typeof evt.clientY === 'number') dragY = evt.clientY;
-        },
-        onEnd: function () {
-          dragEndAt = Date.now();
-          stopAutoScroll();
-          var order = Array.prototype.map.call(
-            wrap.querySelectorAll('.onsrcpick .storecard'),
-            function (el) { return el.getAttribute('data-k'); });
-          uiSave({ order: order });
-          /* 不 renderHome：顺序只对这个面板有意义，重画首页是本末倒置
-             （「完成位置更改会有 1 秒左右的直接卡顿」）。 */
-          O.S.sources = uiOrdered(O.S.sources);
+    function destroySortable() {
+      stopAutoScroll();
+      if (sortable && typeof sortable.destroy === 'function') {
+        try { sortable.destroy(); } catch (e) {}
+      }
+      sortable = null;
+    }
+
+    function close() {
+      destroySortable();
+      if (escPop) { escPop(); escPop = null; }
+      if (window.MHMOTION && MHMOTION.leave) MHMOTION.leave(wrap);
+      else if (wrap.parentNode) wrap.parentNode.removeChild(wrap);
+      if (changedSources && !O.S.cur && O.S.sources.length) O.pickSource(O.S.sources[0].key);
+      else if (changedSources) O.renderHome();
+    }
+    escPop = window.MHESC ? window.MHESC.push(close, { modal: true }) : null;
+
+    function filteredInstalled() {
+      var list = O.uiOrdered(O.S.sources);
+      var q = st.q.trim().toLowerCase();
+      return list.filter(function (s) {
+        var meta = O.metaForSource(s);
+        if (!st.manage && st.cat === 'rec' && !meta.rec) return false;
+        if (!st.manage && st.cat !== 'all' && st.cat !== 'rec' && meta.cat !== st.cat) return false;
+        if (!q) return true;
+        return (s.name || '').toLowerCase().indexOf(q) >= 0
+          || (s.key || '').toLowerCase().indexOf(q) >= 0
+          || (meta.desc || '').toLowerCase().indexOf(q) >= 0
+          || (meta.catLabel || '').toLowerCase().indexOf(q) >= 0;
+      });
+    }
+
+    function runProbe() {
+      if (st.probing) return;
+      var items = [];
+      O.S.sources.forEach(function (s) {
+        var meta = O.metaForSource(s);
+        if (meta.probe) items.push({ key: s.key, url: meta.probe });
+      });
+      if (!items.length) { toast('没有可探测的公开源', 2200); return; }
+      st.probing = true;
+      paint();
+      post('/api/online/probe', { items: items }).then(function (r) {
+        st.probing = false;
+        if (!wrap.parentNode) return;
+        if (!r || r.ok === false) { toast((r && r.error) || '连通性检测失败', 3200); paint(); return; }
+        var res = r.results || {};
+        var okN = 0;
+        Object.keys(res).forEach(function (k) {
+          O.S.probe[k] = res[k];
+          if (res[k] && res[k].ok) okN++;
+        });
+        toast('检测完成：' + okN + ' / ' + items.length + ' 个源可直连', 2600);
+        paint();
+      }).catch(function (e) {
+        st.probing = false;
+        if (!wrap.parentNode) return;
+        toast('连通性检测失败：' + ((e && e.message) || e), 3200);
+        paint();
+      });
+    }
+
+    function loadSeed(force) {
+      if (st.seedBusy || (st.seedItems && !force)) return;
+      st.seedBusy = true; st.seedErr = '';
+      paint();
+      api('/api/online/seed').then(function (r) {
+        st.seedBusy = false;
+        if (!wrap.parentNode) return;
+        if (!r || r.ok === false) st.seedErr = (r && r.error) || '读不到内置源库';
+        else st.seedItems = r.items || [];
+        paint();
+      }).catch(function (e) {
+        st.seedBusy = false;
+        if (!wrap.parentNode) return;
+        st.seedErr = '读不到内置源库：' + ((e && e.message) || e);
+        paint();
+      });
+    }
+
+    function installSeedKeys(keys, all) {
+      var label = all ? 'all' : keys.join(',');
+      if (st.installing[label]) return;
+      st.installing[label] = 1;
+      paint();
+      post('/api/online/install_seed', { keys: keys, all: !!all }).then(function (r) {
+        delete st.installing[label];
+        if (!r || r.ok === false) { toast((r && r.error) || '安装失败', 3600); paint(); return; }
+        changedSources = true;
+        toast('已安装 ' + (r.installed || 0) + ' 个源', 2400);
+        O.refresh().then(function () { st.seedItems = null; loadSeed(true); });
+      }).catch(function (e) {
+        delete st.installing[label];
+        toast('安装失败：' + ((e && e.message) || e), 3600);
+        paint();
+      });
+    }
+
+    function loadRepo(url) {
+      if (!url || st.repoBusy) return;
+      st.repoBusy = true; st.repoErr = '';
+      paint();
+      post('/api/online/install', { url: url }).then(function (r) {
+        st.repoBusy = false;
+        if (!wrap.parentNode) return;
+        if (!r || r.ok === false) { st.repoErr = (r && r.error) || '仓库拉取失败'; paint(); return; }
+        if (r.repo) {
+          st.repo = r; st.repoQ = '';
+          if (url && !O.S.repos.some(function (x) { return x && x.url === url; })) {
+            O.S.repos.push({ url: url, count: r.count || (r.items || []).length });
+          }
+          paint();
+          return;
+        }
+        changedSources = true;
+        toast('已安装：' + ((r.item && r.item.name) || ''), 2600);
+        O.refresh().then(paint);
+      }).catch(function (e) {
+        st.repoBusy = false;
+        if (!wrap.parentNode) return;
+        st.repoErr = '仓库拉取失败：' + ((e && e.message) || e);
+        paint();
+      });
+    }
+
+    function installSingle(payload, tagKey) {
+      if (st.installing[tagKey]) return;
+      st.installing[tagKey] = 1;
+      paint();
+      post('/api/online/install', payload).then(function (r) {
+        delete st.installing[tagKey];
+        if (!wrap.parentNode) return;
+        if (!r || r.ok === false) {
+          st.impErr = (r && r.error) || '导入失败';
+          toast(st.impErr, 3600); paint(); return;
+        }
+        if (r.repo) { st.tab = 'store'; st.repo = r; st.repoQ = ''; st.impErr = ''; paint(); return; }
+        changedSources = true;
+        st.impErr = ''; st.impUrl = '';
+        toast('已安装：' + ((r.item && r.item.name) || ''), 2600);
+        O.refresh().then(function () {
+          if (!O.S.cur && r.item && r.item.key) { close(); O.pickSource(r.item.key); return; }
+          paint();
+        });
+      }).catch(function (e) {
+        delete st.installing[tagKey];
+        st.impErr = '导入失败：' + ((e && e.message) || e);
+        toast(st.impErr, 3600); paint();
+      });
+    }
+
+    function installedCatChipsHtml() {
+      if (st.manage || O.S.sources.length < 4) return '';
+      var has = {};
+      var hasRec = false;
+      O.S.sources.forEach(function (s) {
+        var m = O.metaForSource(s);
+        has[m.cat] = 1;
+        if (m.rec) hasRec = true;
+      });
+      var cats = ['all'];
+      if (hasRec) cats.push('rec');
+      ['main', 'official', 'selfhost', 'nsfw'].forEach(function (c) {
+        if (has[c]) cats.push(c);
+      });
+      if (cats.length <= 2) return '';
+      return '<div class="onhub-cats">' + cats.map(function (c) {
+        return '<button class="afwchip' + (st.cat === c ? ' on' : '') + '" type="button" data-icat="' + c + '">'
+          + O.esc0(O.catLabel(c)) + '</button>';
+      }).join('') + '</div>';
+    }
+
+    function installedHtml() {
+      var list = filteredInstalled();
+      var defKey = (O.uiRow && O.uiRow.def) || '';
+      var selCount = Object.keys(st.del).filter(function (k) { return st.del[k]; }).length;
+      if (!O.S.sources.length) {
+        return '<div class="onhub-empty"><b>还没有已装源</b>'
+          + '<p>切到上方「源库」，一键启用内置推荐源即可开始浏览。</p>'
+          + '<button class="primary small" type="button" data-go-tab="store">浏览内置源库</button></div>';
+      }
+      var top = '<div class="onhub-tools">'
+        + '<div class="rtsearch onhub-search">' + svgIcon('search')
+        + '<input id="onHubQ" type="search" placeholder="筛选已装源"'
+        + ' value="' + O.esc0(st.q) + '" autocomplete="off"></div>'
+        + (!st.manage
+          ? '<button class="ghost small" type="button" id="onHubProbe"' + (st.probing ? ' disabled' : '') + '>'
+            + (st.probing ? '检测中…' : '检测连通') + '</button>' : '')
+        + '<button class="ghost small' + (st.manage ? ' on' : '') + '" type="button" id="onHubManage">'
+        + (st.manage ? '完成' : '管理') + '</button></div>';
+
+      if (st.manage) {
+        var batch = '<div class="onhub-batch"><span class="on-sub">拖动左侧把手调整顺序，勾选后可批量删除</span>'
+          + '<span class="sp"></span>'
+          + '<button class="ghost small" type="button" id="onSelAll">全选</button>'
+          + '<button class="ghost small" type="button" id="onSelNone">全不选</button>'
+          + '<button class="danger small" type="button" id="onDelGo"' + (selCount ? '' : ' disabled') + '>'
+          + (selCount ? ('删除选中 ' + selCount) : '删除选中') + '</button></div>';
+        var mrows = list.map(function (s) {
+          var meta = O.metaForSource(s);
+          return '<div class="onhub-mrow" data-k="' + O.esc0(s.key) + '">'
+            + '<span class="onhub-grip" title="按住拖动排序">' + svgIcon('grip') + '</span>'
+            + '<div class="onhub-info"><div class="onhub-line"><b>' + O.esc0(s.name) + '</b>'
+            + '<span class="onhub-ver">' + O.esc0(meta.catLabel) + (s.version ? (' · v' + O.esc0(s.version)) : '') + '</span></div>'
+            + (meta.desc ? '<p class="onhub-desc">' + O.esc0(meta.desc) + '</p>' : '') + '</div>'
+            + '<label class="onhub-ck" title="勾选以删除"><input type="checkbox" data-ck="' + O.esc0(s.key) + '"'
+            + (st.del[s.key] ? ' checked' : '') + '></label></div>';
+        }).join('');
+        return top + batch + '<div class="onhub-scroll"><div class="onhub-mlist" id="onHubList">'
+          + (mrows || '<div class="onhub-empty"><p>没有匹配的源。</p></div>') + '</div></div>';
+      }
+
+      var cards = list.length ? list.map(function (s, i) {
+        var meta = O.metaForSource(s);
+        var isCur = s.key === O.S.cur, isDef = s.key === defKey;
+        var cls = 'storecard onhub-card' + (isCur ? ' on' : '') + (i === st.focusIdx ? ' focus' : '');
+        return '<div class="' + cls + '" data-k="' + O.esc0(s.key) + '" role="button" tabindex="0"'
+          + (isCur ? ' aria-current="true"' : '') + '>'
+          + '<div class="onhub-ctop">'
+          + '<b class="onhub-cname">' + O.esc0(s.name) + '</b>'
+          + '<div class="onhub-cacts">'
+          + '<button class="onhub-ico' + (isDef ? ' on' : '') + '" type="button" data-def="' + O.esc0(s.key) + '"'
+          + ' title="' + (isDef ? '默认源' : '设为默认源') + '" aria-label="设为默认源"'
+          + ' aria-pressed="' + (isDef ? 'true' : 'false') + '">' + svgIcon('star') + '</button>'
+          + '<button class="onhub-ico" type="button" data-set-k="' + O.esc0(s.key) + '"'
+          + ' title="该源的账号与设置" aria-label="账号与设置">' + svgIcon('gear') + '</button>'
+          + '</div></div>'
+          + (meta.desc ? '<p class="onhub-desc">' + O.esc0(meta.desc) + '</p>' : '')
+          + '<div class="onhub-cmeta">'
+          + '<span>' + O.esc0(meta.catLabel) + (s.version ? (' · v' + O.esc0(s.version)) : '') + '</span>'
+          + probeBadgeHtml(s.key, meta.cat)
+          + '</div></div>';
+      }).join('') : '<div class="onhub-empty"><b>没找到匹配的源</b><p>试试别的关键词，或切到「源库」安装更多。</p></div>';
+
+      return top + installedCatChipsHtml()
+        + '<div class="onhub-scroll"><div class="onhub-grid" id="onHubList">' + cards + '</div></div>';
+    }
+
+    function storeHtml() {
+      if (st.repo) {
+        var rItems = st.repo.items || [], rq = st.repoQ.trim().toLowerCase();
+        var rShown = rq ? rItems.filter(function (it) {
+          return (it.name || '').toLowerCase().indexOf(rq) >= 0
+            || (it.key || '').toLowerCase().indexOf(rq) >= 0
+            || (it.description || '').toLowerCase().indexOf(rq) >= 0;
+        }) : rItems;
+        return '<div class="onhub-tools"><button class="ghost small" type="button" id="onRepoBack">← 返回源库</button>'
+          + '<div class="rtsearch onhub-search">' + svgIcon('search')
+          + '<input id="onRepoQ" type="search" placeholder="筛选仓库中的 ' + rItems.length + ' 个源…"'
+          + ' value="' + O.esc0(st.repoQ) + '" autocomplete="off"></div></div>'
+          + '<div class="onhub-scroll"><div class="onhub-grid">' + rShown.map(function (it) {
+            var has = O.S.sources.some(function (s) { return s.key === it.key; });
+            var busy = !!st.installing[it.url];
+            return '<div class="storecard onhub-card static">'
+              + '<div class="onhub-ctop"><b class="onhub-cname">' + O.esc0(it.name) + '</b>'
+              + (has ? '<span class="onhub-done">已装</span>'
+                : '<button class="ghost small" type="button" data-rinst="' + O.esc0(it.url) + '"' + (busy ? ' disabled' : '') + '>'
+                  + (busy ? '安装中…' : '安装') + '</button>') + '</div>'
+              + (it.description ? '<p class="onhub-desc">' + O.esc0(it.description) + '</p>' : '')
+              + '<div class="onhub-cmeta"><span>' + (it.version ? ('v' + O.esc0(it.version)) : '社区源') + '</span></div></div>';
+          }).join('') + '</div></div>';
+      }
+
+      var cats = ['rec', 'all', 'main', 'official', 'selfhost', 'nsfw'];
+      var items = st.seedItems || [], q = st.seedQ.trim().toLowerCase();
+      var shown = items.filter(function (it) {
+        var meta = O.metaForSource(it);
+        if (st.seedCat === 'rec' && !meta.rec) return false;
+        if (st.seedCat !== 'rec' && st.seedCat !== 'all' && meta.cat !== st.seedCat) return false;
+        if (!q) return true;
+        return (it.name || '').toLowerCase().indexOf(q) >= 0
+          || (it.key || '').toLowerCase().indexOf(q) >= 0
+          || (meta.desc || '').toLowerCase().indexOf(q) >= 0;
+      });
+      var recMissing = O.RECOMMENDED_KEYS.filter(function (k) {
+        return !O.S.sources.some(function (s) { return s.key === k; });
+      });
+      var anyMissing = items.some(function (it) { return !it.installed; });
+      var head = '<p class="onhub-note">内置源库随软件自带，离线也能安装；下方可从社区仓库拉取更多源。</p>'
+        + '<div class="onhub-tools">'
+        + '<div class="rtsearch onhub-search">' + svgIcon('search')
+        + '<input id="onSeedQ" type="search" placeholder="筛选内置源…" value="' + O.esc0(st.seedQ) + '" autocomplete="off"></div>'
+        + (recMissing.length
+          ? '<button class="primary small" type="button" id="onSeedRecBtn">启用常用 (' + recMissing.length + ')</button>'
+          : '<button class="ghost small" type="button" id="onSeedRecBtn" disabled>常用已装</button>')
+        + (anyMissing
+          ? '<button class="ghost small" type="button" id="onSeedAllBtn"' + (st.installing.all ? ' disabled' : '') + '>'
+            + (st.installing.all ? '安装中…' : '装全部') + '</button>' : '')
+        + '</div>'
+        + '<div class="onhub-cats">' + cats.map(function (c) {
+          return '<button class="afwchip' + (st.seedCat === c ? ' on' : '') + '" type="button" data-scat="' + c + '">'
+            + O.esc0(O.catLabel(c)) + '</button>';
+        }).join('') + '</div>';
+
+      var seedBody = '';
+      if (st.seedBusy && !items.length) seedBody = '<div class="onhub-empty"><em>正在读取内置源库…</em></div>';
+      else if (st.seedErr) seedBody = '<div class="onhub-empty"><b>读取失败</b><p>' + O.esc0(st.seedErr) + '</p></div>';
+      else if (!shown.length) seedBody = '<div class="onhub-empty"><p>这个分类下没有匹配的源。</p></div>';
+      else {
+        seedBody = '<div class="onhub-grid">' + shown.map(function (it) {
+          var meta = O.metaForSource(it), busy = !!st.installing[it.key];
+          var act = it.updatable
+            ? '<button class="primary small" type="button" data-sinst="' + O.esc0(it.key) + '"' + (busy ? ' disabled' : '') + '>'
+              + (busy ? '更新中…' : '更新') + '</button>'
+            : (it.installed ? '<span class="onhub-done">已装</span>'
+              : '<button class="ghost small" type="button" data-sinst="' + O.esc0(it.key) + '"' + (busy ? ' disabled' : '') + '>'
+                + (busy ? '安装中…' : '安装') + '</button>');
+          return '<div class="storecard onhub-card static">'
+            + '<div class="onhub-ctop"><b class="onhub-cname">' + O.esc0(it.name) + '</b>' + act + '</div>'
+            + (meta.desc ? '<p class="onhub-desc">' + O.esc0(meta.desc) + '</p>' : '')
+            + '<div class="onhub-cmeta"><span>' + O.esc0(meta.catLabel)
+            + (it.version ? (' · v' + O.esc0(it.version)) : '') + '</span></div></div>';
+        }).join('') + '</div>';
+      }
+
+      var allRepos = O.PRESET_REPOS.slice();
+      (O.S.repos || []).forEach(function (r) {
+        if (r && r.url && !allRepos.some(function (x) { return x.url === r.url; })) {
+          allRepos.push({ name: '已保存仓库', desc: r.url, url: r.url });
         }
       });
-    } else {
-      /* 包里没带 Sortable 才会走到这里：说清楚，别让拖动"看起来能用其实没用" */
-      console.warn('[online] 没有 Sortable，源列表暂时不能拖');
+      var repoSec = '<div class="shelfcap onhub-sep"><b>社区仓库</b><i></i></div>'
+        + (st.repoErr ? '<p class="on-tip onhub-err">' + O.esc0(st.repoErr) + '</p>' : '')
+        + '<div class="onhub-grid">' + allRepos.map(function (rp) {
+          return '<div class="storecard onhub-card static">'
+            + '<div class="onhub-ctop"><b class="onhub-cname">' + O.esc0(rp.name) + '</b>'
+            + '<button class="ghost small" type="button" data-rpull="' + O.esc0(rp.url) + '"'
+            + (st.repoBusy ? ' disabled' : '') + '>' + (st.repoBusy ? '拉取中…' : '浏览源') + '</button></div>'
+            + '<p class="onhub-desc">' + O.esc0(rp.desc || rp.url) + '</p></div>';
+        }).join('') + '</div>';
+
+      return head + '<div class="onhub-scroll">' + seedBody + repoSec + '</div>';
     }
 
-    wrap.querySelector('#onSelAll').onclick = function () {
-      O.S.sources.forEach(function (s) { del[s.key] = true; });
-      wrap.querySelectorAll('[data-ck]').forEach(function (cb) { cb.checked = true; });
-      paint();
-    };
-    wrap.querySelector('#onSelNone').onclick = function () {
-      del = {};
-      wrap.querySelectorAll('[data-ck]').forEach(function (cb) { cb.checked = false; });
-      paint();
-    };
-    wrap.querySelector('#onDelGo').onclick = function () {
-      var keys = Object.keys(del).filter(function (k) { return del[k]; });
-      if (!keys.length) return;
-      post('/api/online/remove_many', { keys: keys }).then(function (r) {
-        close();
-        if (!r || r.ok === false) { O.setErr((r && r.error) || '没删成'); return; }
-        var gone = r.removed || 0;
-        O.refresh().then(function () {
-          if (O.S.cur && !O.S.sources.some(function (x) { return x.key === O.S.cur; })) {
-            O.S.cur = O.S.sources[0] ? O.S.sources[0].key : null;
-            O.S.inst = null; O.S.view = null; O.S.cache = {};
-          }
-          O.renderHome();
-          toast('删掉 ' + gone + ' 个，还剩 ' + (r.left || 0) + ' 个', 3600);
-          if (O.S.cur && !O.S.view) O.loadInst(O.S.cur).then(function () { O.loadExplore(true); });
+    function importHtml() {
+      return '<p class="onhub-note">粘贴 <b>index.json</b> 源仓库地址或单个 <b>.js</b> 脚本地址，或直接导入本地脚本文件。</p>'
+        + '<div class="onhub-imp"><label class="onfield"><b>仓库 index.json 或单个 .js 地址</b>'
+        + '<input class="onhub-input" id="onImpUrl" type="url" inputmode="url"'
+        + ' placeholder="https://…/index.json 或 https://…/source.js"'
+        + ' value="' + O.esc0(st.impUrl) + '" autocomplete="off" spellcheck="false"></label>'
+        + '<div class="onhub-acts">'
+        + '<button class="primary small" type="button" id="onImpGo"' + (st.impBusy ? ' disabled' : '') + '>导入链接</button>'
+        + '<label class="ghost small onhub-file">选择本地 .js 文件'
+        + '<input type="file" id="onImpFile" accept=".js,.txt,application/javascript" hidden></label></div>'
+        + (st.impErr ? '<p class="on-tip onhub-err">' + O.esc0(st.impErr) + '</p>' : '')
+        + '<p class="onhub-hint">兼容 VeneraNext（ComicSource）规范，可在 GitHub 搜索 <code>venera-configs</code> 获取社区源。</p></div>';
+    }
+
+    /* 外壳（.modalbox / .mhead / .onhub-seg / 关闭键）只在打开时建一次，之后 paint() 只换
+       #onHubBody 内容并原地更新页签选中态 —— 弹层外框尺寸恒定，.seg-thumb 也能滑动。 */
+    var bodyEl = null;
+    var pendingAnim = null;
+    var TAB_ORDER = { installed: 0, store: 1, import: 2 };
+
+    function ensureShell() {
+      if (bodyEl) return;
+      wrap.innerHTML = '<div class="modalbox onhub-box">'
+        + '<div class="mhead onhub-head"><b>在线源</b>'
+        + '<div class="seg onhub-seg" role="tablist">'
+        + '<span class="seg-thumb" aria-hidden="true"></span>'
+        + '<button type="button" data-tab="installed">已装<em>' + O.S.sources.length + '</em></button>'
+        + '<button type="button" data-tab="store">源库</button>'
+        + '<button type="button" data-tab="import">导入</button>'
+        + '</div>'
+        + '<button class="ghost iconbtn" type="button" data-v="no" aria-label="关闭">' + CLOSE_SVG + '</button></div>'
+        + '<div class="mbody onhub-body" id="onHubBody"></div></div>';
+      bodyEl = wrap.querySelector('#onHubBody');
+    }
+
+    function paint() {
+      ensureShell();
+      destroySortable();
+      /* 先取走本次过场意图：storeHtml() 首次会同步触发 loadSeed→paint 递归，
+         动画必须落在最终那次绘制上，不能被内层调用提前消费掉。 */
+      var anim = pendingAnim;
+      pendingAnim = null;
+      var bodyHtml = '';
+      if (st.tab === 'installed') bodyHtml = installedHtml();
+      else if (st.tab === 'store') {
+        if (!st.seedItems && !st.seedBusy && !st.seedErr) loadSeed(false);
+        bodyHtml = storeHtml();
+      } else bodyHtml = importHtml();
+      bodyEl.innerHTML = bodyHtml;
+      var seg = wrap.querySelector('.onhub-seg');
+      if (seg) {
+        seg.querySelectorAll('[data-tab]').forEach(function (b) {
+          b.classList.toggle('on', b.getAttribute('data-tab') === st.tab);
         });
-      }).catch(function (e) { O.setErr('没删成：' + e.message); });
-    };
-    wrap.querySelector('[data-v="no"]').onclick = close;
-    wrap.querySelector('[data-v="add"]').onclick = function () { close(); O.showAdd(); };
-    wrap.querySelector('[data-v="menu"]').onclick = function () { close(); sourceMenu(); };
-    wrap.onclick = function (ev) { if (ev.target === wrap) close(); };
+        var em = seg.querySelector('[data-tab="installed"] em');
+        if (em) em.textContent = String(O.S.sources.length);
+      }
+      scrollHost = wrap.querySelector('.onhub-scroll') || bodyEl;
+      wire();
+      if (window.SEG && window.SEG.syncIn) window.SEG.syncIn(wrap);
+      else if (typeof O.syncSegs === 'function') O.syncSegs(wrap);
+      if (anim && window.ANIM && ANIM.paneIn) ANIM.paneIn(bodyEl, anim);
+    }
+
+    function refocusSearch(sel, setter) {
+      var el = wrap.querySelector(sel);
+      if (!el) return;
+      var p = el.selectionStart;
+      setter(el.value);
+      paint();
+      var next = wrap.querySelector(sel);
+      if (next) { next.focus(); try { next.setSelectionRange(p, p); } catch (e) {} }
+    }
+
+    function wire() {
+      var no = wrap.querySelector('[data-v="no"]');
+      if (no) no.onclick = close;
+      wrap.onclick = function (ev) { if (ev.target === wrap) close(); };
+      wrap.querySelectorAll('[data-tab]').forEach(function (b) {
+        b.onclick = function () {
+          var next = b.getAttribute('data-tab');
+          if (next === st.tab) return;
+          var from = TAB_ORDER[st.tab] == null ? 0 : TAB_ORDER[st.tab];
+          var to = TAB_ORDER[next] == null ? 0 : TAB_ORDER[next];
+          pendingAnim = { axis: 'x', dir: to >= from ? 1 : -1, dist: 8, ms: 170, from: .3 };
+          st.tab = next;
+          st.manage = false; st.focusIdx = -1;
+          paint();
+        };
+      });
+      var goTab = wrap.querySelector('[data-go-tab]');
+      if (goTab) goTab.onclick = function () {
+        pendingAnim = { axis: 'x', dir: 1, dist: 8, ms: 170, from: .3 };
+        st.tab = goTab.getAttribute('data-go-tab') || 'store';
+        paint();
+      };
+
+      var qInp = wrap.querySelector('#onHubQ');
+      if (qInp) {
+        qInp.oninput = function () { refocusSearch('#onHubQ', function (v) { st.q = v; st.focusIdx = -1; }); };
+        qInp.onkeydown = function (e) {
+          if (e.isComposing) return;
+          var list = filteredInstalled();
+          if (e.key === 'ArrowDown' && list.length) { e.preventDefault(); st.focusIdx = (st.focusIdx + 1) % list.length; paintFocus(); }
+          else if (e.key === 'ArrowUp' && list.length) { e.preventDefault(); st.focusIdx = st.focusIdx <= 0 ? list.length - 1 : st.focusIdx - 1; paintFocus(); }
+          else if (e.key === 'Enter' && list.length && !st.manage) {
+            e.preventDefault();
+            var pick = list[st.focusIdx >= 0 ? st.focusIdx : 0];
+            if (pick) { close(); if (pick.key !== O.S.cur) O.pickSource(pick.key); }
+          }
+        };
+        if (!isMobileBody() && !st.q && !st.manage) {
+          setTimeout(function () { if (wrap.parentNode && document.activeElement !== qInp) qInp.focus(); }, 20);
+        }
+      }
+
+      var prBtn = wrap.querySelector('#onHubProbe');
+      if (prBtn) prBtn.onclick = runProbe;
+      var mgBtn = wrap.querySelector('#onHubManage');
+      if (mgBtn) mgBtn.onclick = function () {
+        st.manage = !st.manage; st.del = {};
+        pendingAnim = { axis: 'y', dir: st.manage ? 1 : -1, dist: 6, ms: 160, from: .3 };
+        paint();
+      };
+      wrap.querySelectorAll('[data-icat]').forEach(function (b) {
+        b.onclick = function () { st.cat = b.getAttribute('data-icat'); st.focusIdx = -1; paint(); };
+      });
+      var selAll = wrap.querySelector('#onSelAll');
+      if (selAll) selAll.onclick = function () { O.S.sources.forEach(function (s) { st.del[s.key] = true; }); paint(); };
+      var selNone = wrap.querySelector('#onSelNone');
+      if (selNone) selNone.onclick = function () { st.del = {}; paint(); };
+      var delGo = wrap.querySelector('#onDelGo');
+      if (delGo) delGo.onclick = function () {
+        var keys = Object.keys(st.del).filter(function (k) { return st.del[k]; });
+        if (!keys.length) return;
+        appConfirm('确定删除选中的 ' + keys.length + ' 个源？\n删除后仍可在「源库」随时重新安装。', {
+          title: '删除在线源', okText: '确认删除', danger: true
+        }).then(function (ok) {
+          if (!ok) return;
+          post('/api/online/remove_many', { keys: keys }).then(function (r) {
+            if (!r || r.ok === false) { toast((r && r.error) || '删除失败', 3200); return; }
+            changedSources = true; st.del = {};
+            O.refresh().then(function () {
+              if (O.S.cur && !O.S.sources.some(function (x) { return x.key === O.S.cur; })) {
+                O.S.cur = O.S.sources[0] ? O.S.sources[0].key : null;
+                O.S.inst = null; O.S.view = null; O.S.cache = {};
+              }
+              toast('已删除 ' + (r.removed || 0) + ' 个源', 2600);
+              paint();
+              if (O.S.cur && !O.S.view) O.loadInst(O.S.cur).then(function () { O.loadExplore(true); });
+            });
+          }).catch(function (e) { toast('删除失败：' + e.message, 3200); });
+        });
+      };
+
+      wrap.querySelectorAll('[data-ck]').forEach(function (cb) {
+        cb.onclick = function (ev) {
+          ev.stopPropagation();
+          st.del[cb.getAttribute('data-ck')] = cb.checked;
+          var n = Object.keys(st.del).filter(function (k) { return st.del[k]; }).length;
+          var db = wrap.querySelector('#onDelGo');
+          if (db) { db.disabled = !n; db.textContent = n ? ('删除选中 ' + n) : '删除选中'; }
+        };
+      });
+      wrap.querySelectorAll('[data-def]').forEach(function (b) {
+        b.onclick = function (ev) {
+          ev.stopPropagation();
+          var k = b.getAttribute('data-def');
+          O.uiSave({ def: k }); toast('默认源已设为：' + nameOf(k), 2400); paint();
+        };
+      });
+      wrap.querySelectorAll('[data-set-k]').forEach(function (b) {
+        b.onclick = function (ev) { ev.stopPropagation(); var k = b.getAttribute('data-set-k'); close(); O.sourceMenu(k); };
+      });
+      wrap.querySelectorAll('.onhub-card[data-k]').forEach(function (card) {
+        var choose = function () {
+          if (st.manage || Date.now() - dragEndAt < 250) return;
+          var k = card.getAttribute('data-k');
+          close();
+          if (k !== O.S.cur) O.pickSource(k);
+        };
+        card.onclick = choose;
+        card.onkeydown = function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); choose(); } };
+      });
+
+      if (st.tab === 'installed' && st.manage && window.Sortable) {
+        var listEl = wrap.querySelector('#onHubList');
+        if (listEl) {
+          sortable = window.Sortable.create(listEl, {
+            animation: 140, handle: '.onhub-grip', draggable: '.onhub-mrow[data-k]',
+            ghostClass: 'onhub-ghost', forceFallback: true, fallbackClass: 'onhub-drag',
+            fallbackOnBody: true, scroll: false,
+            onStart: function (evt) {
+              dragEndAt = Date.now();
+              dragY = evt && typeof evt.clientY === 'number' ? evt.clientY : null;
+              if (!rafScroll) rafScroll = requestAnimationFrame(autoScrollTick);
+            },
+            onMove: function (evt) { if (evt && typeof evt.clientY === 'number') dragY = evt.clientY; },
+            onEnd: function () {
+              dragEndAt = Date.now(); stopAutoScroll();
+              var order = Array.prototype.map.call(
+                listEl.querySelectorAll('.onhub-mrow[data-k]'),
+                function (el) { return el.getAttribute('data-k'); }
+              );
+              O.uiSave({ order: order });
+              O.S.sources = O.uiOrdered(O.S.sources);
+            }
+          });
+        }
+      }
+
+      var sq = wrap.querySelector('#onSeedQ');
+      if (sq) sq.oninput = function () { refocusSearch('#onSeedQ', function (v) { st.seedQ = v; }); };
+      wrap.querySelectorAll('[data-scat]').forEach(function (b) { b.onclick = function () { st.seedCat = b.getAttribute('data-scat'); paint(); }; });
+      var recBtn = wrap.querySelector('#onSeedRecBtn');
+      if (recBtn) recBtn.onclick = function () { installSeedKeys(O.RECOMMENDED_KEYS, false); };
+      var allBtn = wrap.querySelector('#onSeedAllBtn');
+      if (allBtn) allBtn.onclick = function () { installSeedKeys([], true); };
+      wrap.querySelectorAll('[data-sinst]').forEach(function (b) { b.onclick = function () { installSeedKeys([b.getAttribute('data-sinst')], false); }; });
+
+      var rBack = wrap.querySelector('#onRepoBack');
+      if (rBack) rBack.onclick = function () {
+        st.repo = null; st.repoQ = '';
+        pendingAnim = { axis: 'x', dir: -1, dist: 8, ms: 170, from: .3 };
+        paint();
+      };
+      var rq = wrap.querySelector('#onRepoQ');
+      if (rq) rq.oninput = function () { refocusSearch('#onRepoQ', function (v) { st.repoQ = v; }); };
+      wrap.querySelectorAll('[data-rpull]').forEach(function (b) { b.onclick = function () { loadRepo(b.getAttribute('data-rpull')); }; });
+      wrap.querySelectorAll('[data-rinst]').forEach(function (b) {
+        b.onclick = function () { var u = b.getAttribute('data-rinst'); installSingle({ url: u }, u); };
+      });
+
+      var impInp = wrap.querySelector('#onImpUrl');
+      if (impInp) {
+        impInp.oninput = function () { st.impUrl = impInp.value; };
+        impInp.onkeydown = function (e) {
+          if (e.key !== 'Enter' || e.isComposing) return;
+          var u = impInp.value.trim();
+          if (!u) { st.impErr = '先粘贴一个地址'; paint(); return; }
+          installSingle({ url: u }, 'url');
+        };
+      }
+      var impGo = wrap.querySelector('#onImpGo');
+      if (impGo) impGo.onclick = function () {
+        var u = (st.impUrl || '').trim();
+        if (!u) { st.impErr = '先粘贴一个地址'; paint(); return; }
+        installSingle({ url: u }, 'url');
+      };
+      var impFile = wrap.querySelector('#onImpFile');
+      if (impFile) impFile.onchange = function () {
+        var f = impFile.files && impFile.files[0];
+        if (!f) return;
+        var reader = new FileReader();
+        reader.onload = function () { installSingle({ text: String(reader.result || '') }, 'file'); };
+        reader.onerror = function () { st.impErr = '文件读取失败'; paint(); };
+        reader.readAsText(f, 'utf-8');
+      };
+    }
+
+    function paintFocus() {
+      wrap.querySelectorAll('.onhub-card[data-k]').forEach(function (r, idx) {
+        var on = idx === st.focusIdx;
+        r.classList.toggle('focus', on);
+        if (on && typeof r.scrollIntoView === 'function') r.scrollIntoView({ block: 'nearest' });
+      });
+    }
+
     paint();
   }
 
-  /* 账号 / 设置：源自己声明了什么就画什么。
-     - `account.login(user, pwd)`：picacg 这类必须登录才给内容的；
-     - `settings`：wnacg 的域名、拷贝漫画的分流，改完重载实例才生效。 */
-  function sourceMenu() {
-    if (!O.S.inst) { O.setErr('先等源加载完'); return; }
-    var inst = O.S.inst;
-    var acc = inst.account || null;
-    var schema = {};
-    try { schema = inst.settings || {}; } catch (e) { schema = {}; }
-    var keys = Object.keys(schema);
-    var wrap = document.createElement('div');
-    wrap.className = 'modal';
+  function pickSourceModal() { openSourceHub('installed'); }
+  function showAdd(sub) { openSourceHub(sub === 'import' ? 'import' : 'store', sub); }
 
-    function fieldHtml(k) {
-      var d = schema[k] || {};
-      var v = inst.loadSetting(k);
-      var label = '<label class="onfield"><b>' + O.esc0(d.title || k) + '</b>';
-      if (d.type === 'switch') {
-        return label + '<input type="checkbox" data-set="' + O.esc0(k) + '"'
-          + (v ? ' checked' : '') + '></label>';
-      }
-      if (d.type === 'select') {
-        return label + '<select data-set="' + O.esc0(k) + '">'
-          + (d.options || []).map(function (o) {
-            var val = (o && typeof o === 'object') ? o.value : o;
-            var txt = (o && typeof o === 'object') ? (o.title || o.value) : o;
-            return '<option value="' + O.esc0(val) + '"'
-              + (String(val) === String(v) ? ' selected' : '') + '>' + O.esc0(txt) + '</option>';
-          }).join('') + '</select></label>';
-      }
-      return label + '<input type="text" data-set="' + O.esc0(k) + '" value="'
-        + O.esc0(v == null ? '' : v) + '"></label>';
-    }
-
-    wrap.innerHTML = '<div class="modalbox storebox" style="width:min(560px,94vw)">'
-      + '<div class="mhead"><b>' + O.esc0(O.curSource() ? O.curSource().name : '源') + ' · 账号 / 设置</b>'
-      + '<button class="ghost small" type="button" data-v="no">关闭</button></div>'
-      + '<div class="mbody">'
-      + (acc && typeof acc.login === 'function'
-        ? '<div class="onacc"><b>账号</b>'
-          + '<p class="on-tip">' + (inst.isLogged ? '已登录' : '未登录（这个源要先登录才有内容）') + '</p>'
-          + '<div class="onaddacts">'
-          + (inst.isLogged
-            ? '<button class="ghost small" type="button" id="onLogout">退出登录</button>'
-            : '<button class="primary small" type="button" id="onLogin">登录</button>')
-          + (acc.registerWebsite
-            ? '<button class="ghost small" type="button" id="onReg">去注册</button>' : '')
-          + '</div></div>'
-        : '')
-      + (keys.length
-        ? '<div class="onset"><b>设置</b>' + keys.map(fieldHtml).join('') + '</div>'
-        : '<p class="on-tip">这个源没有可改的设置。</p>')
-      + (keys.length ? '<div class="onaddacts"><button class="primary small" type="button"'
-        + ' id="onSaveSet">保存并重载</button></div>' : '')
-      + '</div></div>';
-    document.body.appendChild(wrap);
-
-    var escPop = null;
-    function close() {
-      if (escPop) { escPop(); escPop = null; }
-      if (wrap.parentNode) wrap.parentNode.removeChild(wrap);
-    }
-    escPop = window.MHESC ? window.MHESC.push(close, { modal: true }) : null;
-    wrap.querySelector('[data-v="no"]').onclick = close;
-    wrap.onclick = function (ev) { if (ev.target === wrap) close(); };
-
-    var reg = wrap.querySelector('#onReg');
-    if (reg) reg.onclick = function () { openExternal(acc.registerWebsite); };
-
-    var lo = wrap.querySelector('#onLogout');
-    if (lo) lo.onclick = function () {
-      try { acc.logout(); } catch (e) { /* 源自己没写 logout 就当清空 token */ }
-      inst.deleteData('token');
-      inst.deleteData('__loggedIn');     //：登录标记跟着一起清
-      close();
-      flushAndReload(inst).then(function () { toast('已退出登录', 2400); });
-    };
-
-    var li = wrap.querySelector('#onLogin');
-    if (li) li.onclick = function () {
-      close();
-      loginDialog(acc);
-    };
-
-    var save = wrap.querySelector('#onSaveSet');
-    if (save) save.onclick = function () {
-      wrap.querySelectorAll('[data-set]').forEach(function (el) {
-        var k = el.getAttribute('data-set');
-        var v = el.type === 'checkbox' ? el.checked : el.value;
-        inst.saveSetting(k, v);
-      });
-      close();
-      flushAndReload(inst).then(function () {
-        toast('设置已保存，源已重载', 2600);
-        O.S.cache = {};
-        O.loadExplore(true);
-      });
-    };
-  }
-
-  function loginDialog(acc) {
-    var wrap = document.createElement('div');
-    wrap.className = 'modal';
-    wrap.innerHTML = '<div class="modalbox" style="width:min(420px,92vw)">'
-      + '<div class="mhead"><b>登录</b>'
-      + '<button class="ghost small" type="button" data-v="no">取消</button></div>'
-      + '<div class="mbody onlogin">'
-      + '<label class="onfield"><b>账号 / 邮箱</b><input type="text" id="onUser" autocomplete="username"></label>'
-      + '<label class="onfield"><b>密码</b><input type="password" id="onPwd" autocomplete="current-password"></label>'
-      + '<p class="on-tip" id="onLoginTip">凭据只发给源站，本机只保存源返回的 token。</p>'
-      + '<div class="onaddacts"><button class="primary small" type="button" id="onLoginGo">登录</button></div>'
-      + '</div></div>';
-    document.body.appendChild(wrap);
-    function close() { if (wrap.parentNode) wrap.parentNode.removeChild(wrap); }
-    wrap.querySelector('[data-v="no"]').onclick = close;
-    wrap.onclick = function (ev) { if (ev.target === wrap) close(); };
-    var tip = wrap.querySelector('#onLoginTip');
-    wrap.querySelector('#onLoginGo').onclick = function () {
-      var u = wrap.querySelector('#onUser').value.trim();
-      var p = wrap.querySelector('#onPwd').value;
-      if (!u) { tip.textContent = '先把账号填上'; return; }
-      tip.textContent = '正在登录…';
- /*：登录请求必须自己带超时。源站被墙 / 代理没开时 fetch 会挂好几分钟，
-         界面上就一直是「正在登录…」—— 用户以为账号错了，其实请求根本没回来
-         （2026-11-02 picacg 实测：手机端能登，这里卡住）。 */
-      Promise.race([
-        Promise.resolve(acc.login(u, p)),
-        new Promise(function (_, rej) {
-          setTimeout(function () {
-            rej(new Error('源站 12 秒没回话 —— 可能被墙 / 代理没开 / 域名换了，'
-              + '先在浏览器打开一次源站确认'));
-          }, 12000);
-        })
-      ]).then(function () {
- /*：先把 token 落盘，再重建实例。
-           `saveData` 是**防抖异步**写的（scheduleSave），而 reloadInst 立刻
-           `loadInst` 会重新读 data.json —— 读到的还是没有 token 的旧数据。
-：再记一个 `__loggedIn`，给"只塞 cookie、不存 token"的源兜底
-           （isLogged 由 ComicSource 的 getter 判，见上面那段注释）。 */
-        var inst0 = O.S.inst;
-        try {
-          if (inst0) inst0.saveData('__loggedIn', true);
-        } catch (e) { /* 写盘失败会在下次保存时重试 */ }
-        close();
-        /* ⚠ 顺序：先等 POST 真的写完，再重建实例。以前这里是「发出去就不管」，
-           于是 reloadInst 的 GET 常常抢在 POST 前面，拿回没有 token 的旧数据 ——
-           实例被建成了"未登录"，界面上就是"登录成功还让我登录"。 */
-        flushAndReload(inst0).then(function () {
-          toast('登录成功', 2600);
-          O.S.cache = {};
-          O.loadExplore(true);
-        });
-      }).catch(function (e) {
-        tip.textContent = '登录失败：' + ((e && e.message) || e);
-      });
-    };
-  }
-
-  /* 先把源的小账本写进后端，**等写完**再重建实例。
-     反过来的话 GET 会抢在 POST 前面：后端明明已经存了 token，新建出来的实例
-     却是空的（实测：BACKEND tokenlen=335，INST tokenlen=0），界面就永远"未登录"。
-     `inst.__flush()` 现在会返回那个 POST 的 Promise（见 flushStore）。 */
-  function flushAndReload(inst) {
-    var p = null;
-    try { p = (inst && inst.__flush) ? inst.__flush() : null; } catch (e) { p = null; }
-    return Promise.resolve(p).then(reloadInst, reloadInst);
-  }
-
-  function reloadInst() {
-    O.S.inst = null;
-    O.S.view = null;
-    return O.loadInst(O.S.cur);
-  }
-
-  // ---------------- 加载 ----------------
-  function sectionsFromArray(arr) {
-    return (arr || []).map(function (x) {
-      return { title: x && x.title, comics: (x && x.comics) || [] };
-    }).filter(function (s) { return s.comics.length; });
-  }
-
-  function sectionsFromObject(obj) {
-    // singlePageWithMultiPart：{分区名: Comic[]}
-    return Object.keys(obj || {}).map(function (k) {
-      return { title: k, comics: obj[k] || [] };
-    }).filter(function (s) { return s.comics.length; });
-  }
-
-  return { UI_KEY: UI_KEY, flushAndReload: flushAndReload, loginDialog: loginDialog, pickSourceModal: pickSourceModal, reloadInst: reloadInst, sectionsFromArray: sectionsFromArray, sectionsFromObject: sectionsFromObject, sourceMenu: sourceMenu, uiLoad: uiLoad, uiOrdered: uiOrdered, uiRow: uiRow, uiSave: uiSave };
+  return { openSourceHub: openSourceHub, pickSourceModal: pickSourceModal, showAdd: showAdd };
 };

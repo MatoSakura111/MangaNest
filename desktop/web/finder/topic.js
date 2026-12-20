@@ -171,6 +171,7 @@ window.MHFINDER_TOPIC = function (C) {
         }
 
         function setDay(i) {
+          var prevDay = wheelDay;
           wheelDay = Math.max(0, Math.min(days.length - 1, i));
           draw(wheelDay);
           var d = days[wheelDay];
@@ -178,6 +179,9 @@ window.MHFINDER_TOPIC = function (C) {
             + '<span>' + ((d.items || []).length) + ' 部</span>'
             + (SEASON.at ? '<em>更新于 ' + esc(SEASON.at) + '</em>' : '');
           bodyEl.innerHTML = cardGrid(d.items, '这一天没有放送记录。');
+          if (prevDay !== wheelDay && window.ANIM && ANIM.paneIn) {
+            ANIM.paneIn(bodyEl, { axis: 'x', dir: wheelDay > prevDay ? 1 : -1, dist: 8, ms: 160, from: .3 });
+          }
         }
 
         /* 拖动：1:1 跟手（除以 gap，不乘任何系数），松手 round 吸附。 */

@@ -24,8 +24,13 @@ var APP_VER = '0.1.2';
    ⚠ 状态不藏在 JS 里：谁切换就改 `.on`，然后调一次 SEG.sync —— 单一真源。
    ============================================================================ */
 var SEG = (function () {
-  function sync(root) {
+  function reduced() {
+    try { return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); }
+    catch (e) { return false; }
+  }
+  function sync(root, opts) {
     if (!root) return;
+    watch(root);
     var thumb = root.querySelector('.seg-thumb');
     var on = root.querySelector('button.on');
     if (!thumb || !on) return;
@@ -37,13 +42,29 @@ var SEG = (function () {
     if (!w) return;
     /* 滑块自带 `left:2px`（.seg 的 padding），按钮的 offsetLeft 也含那 2px ——
        直接用 offsetLeft 会整体右移 2px，压在两颗选项的分界线上。 */
+    /* 首帧落位 / 显式 instant / 减少动效：先关掉过渡写完终态再恢复。
+       否则新插入的 .seg-thumb（width:0; transform:none）在 transition 已生效时被赋值，
+       会从轨道最左端「射」到目标位 —— 分段控件遮罩瞬移的根因。 */
+    var instant = !thumb.__segReady || (opts && opts.instant) || reduced();
+    var prev = thumb.style.transition;
+    if (instant) thumb.style.transition = 'none';
     thumb.style.width = w + 'px';
     thumb.style.transform = 'translateX(' + (on.offsetLeft - thumb.offsetLeft) + 'px)';
     thumb.style.opacity = '1';
+    if (instant) {
+      void thumb.offsetWidth;
+      thumb.style.transition = prev;
+      thumb.__segReady = 1;
+    }
   }
-  function syncAll() {
+  /* 对容器内所有 .seg 同步一次（动态渲染完内容后调用；首帧自动无过渡落位）。 */
+  function syncIn(root, opts) {
+    if (!root) return;
+    Array.prototype.forEach.call(root.querySelectorAll('.seg'), function (el) { sync(el, opts); });
+  }
+  function syncAll(opts) {
     Array.prototype.forEach.call(document.querySelectorAll('.seg'), function (el) {
-      watch(el); sync(el);
+      watch(el); sync(el, opts);
     });
   }
   window.addEventListener('resize', syncAll);
@@ -78,7 +99,7 @@ var SEG = (function () {
     segRO.observe(el);
   }
   syncAll();          /* 首帧就挂上观察者：之后尺寸怎么变都有人管 */
-  return { sync: sync, all: syncAll };
+  return { sync: sync, syncIn: syncIn, all: syncAll };
 })();
 
 /* 归档后缀 —— 与后端 `media.ARCH_SUFFIX` **同一套**。

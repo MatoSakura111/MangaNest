@@ -70,6 +70,7 @@ var LIBMETA = (function () {
         + escText(now.summary) + '</textarea></label>'
         + '<p class="hint">手填的会一直留着，压过 ComicInfo.xml 和文件名里的猜测。</p>'
         + '</div>';
+      if (window.ANIM && ANIM.paneIn) ANIM.paneIn(body, { axis: 'x', dir: 1, dist: 10, ms: 170, from: .25 });
       foot.innerHTML = '<button class="ghost" type="button" data-a="cancel">取消</button>'
         + '<button class="primary" type="button" data-a="save">保存</button>';
       foot.querySelector('[data-a="cancel"]').onclick = function () { close(); };

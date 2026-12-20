@@ -1,4 +1,13 @@
 :root{
+  /* 全站弹层几何契约：外框按视口固定，内部独立滚动；多页签/可筛选弹层一律引用这组 token。 */
+  --modal-max-h: 86vh;
+  --modal-w-sm: min(480px,92vw);
+  --modal-w-md: min(580px,94vw);
+  --modal-w-lg: min(740px,94vw);
+  --modal-h-sm: min(460px,var(--modal-max-h));
+  --modal-h-md: min(560px,var(--modal-max-h));
+  --modal-h-lg: min(640px,var(--modal-max-h));
+
   --bg: #eef1f6;
   --glass-tint: 255,255,255;
   --glass-alpha: .34;
@@ -10,7 +19,6 @@
   --accent-h: #2258c9;
   --accent-rgb: 47,111,237;
   --accent-soft: rgba(47,111,237,.12);
-
   --qd-w: 348px;
   --ok: #12a150;
   --warn: #a15c00;
@@ -94,6 +102,7 @@
   --veil-card: linear-gradient(180deg, rgba(8,10,16,.40) 0%, rgba(8,10,16,.56) 54%, rgba(8,10,16,.72) 100%);
   --focus-ring: 0 0 0 2px color-mix(in srgb, var(--accent) 44%, transparent);
 }
+@supports (height:1dvh){:root{--modal-max-h:86dvh}}
 
 body.dark{
   --bg: #0d1524;

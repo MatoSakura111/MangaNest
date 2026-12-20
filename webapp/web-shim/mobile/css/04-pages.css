@@ -19,7 +19,7 @@ body.mh-web.mh-mobile .onbar .onsrc {
   display: none;
 }
 
-body.mh-web.mh-mobile .onbar .onfind {
+body.mh-web.mh-mobile .onbar .onsearch {
   order: -1;
   flex: 1 1 100%;
   width: 100%;
@@ -32,20 +32,18 @@ body.mh-web.mh-mobile .onbar .onfind {
   border: 1px solid var(--m-border);
 }
 
-body.mh-web.mh-mobile .onbar .onfind input {
+body.mh-web.mh-mobile .onbar .onsearch > svg {
+  left: 14px;
+  width: 16px;
+  height: 16px;
+}
+
+body.mh-web.mh-mobile .onbar .onsearch input {
   height: 42px;
   padding-left: 40px;
   font-size: 16px;
   background: transparent;
   border: 0;
-}
-
-body.mh-web.mh-mobile .onbar .onfind .onfindgo {
-  flex: 0 0 36px;
-  width: 36px;
-  height: 36px;
-  min-height: 36px;
-  border-radius: 999px;
 }
 
 body.mh-web.mh-mobile .onbar button.ghost.small {

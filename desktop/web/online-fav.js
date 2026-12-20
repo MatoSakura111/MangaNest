@@ -74,18 +74,21 @@ window.ONLINE_FAV = function (deps) {
  /*：收藏**按源独立**（「收藏居然是所有漫画源的，我要求每个源独立收藏」）。
      工具条上的数字、收藏页的列表都只算当前源；换源就换一套收藏。
      ⚠ 存储仍是同一份 kv（key 里带源），别按源拆文件 —— 换源不该丢数据。 */
-  function favCount() {
-    return Object.keys(favAll()).filter(function (k) {
-      var f = favAll()[k];
-      return f && f.id != null && String(f.s) === String(S.cur);
+  function favCount(allSources) {
+    var all = favAll();
+    return Object.keys(all).filter(function (k) {
+      var f = all[k];
+      if (!f || f.id == null) return false;
+      return allSources ? true : (String(f.s) === String(S.cur));
     }).length;
   }
 
-  function favList() {
+  function favList(allSources) {
     var all = favAll();
     return Object.keys(all).map(function (k) { return all[k]; })
       .filter(function (f) {
-        return f && f.id != null && String(f.s) === String(S.cur);
+        if (!f || f.id == null) return false;
+        return allSources ? true : (String(f.s) === String(S.cur));
       })
       .sort(function (a, b) { return (b.at || 0) - (a.at || 0); });
   }

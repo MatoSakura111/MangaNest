@@ -106,7 +106,7 @@ window.MHPD_MENU_UI = function (C) {
       var sr = !!(S.st && S.st.superRes);
       var b = (m !== 'off' ? C.modeLabel(m) : '') + (m !== 'off' && sr ? ' + ' : '')
         + (sr ? String((S.st && S.st.tier) || 'm').toUpperCase() : '');
-      return { icon: ICON.spark, title: '画质增强', badge: b || '默认', on: m !== 'off' || sr };
+      return { icon: ICON.spark, title: '画质增强', badge: b, on: m !== 'off' || sr };
     }
     if (kind === 'queue') {
       var qb = C.queueHas() ? ((S.queue.index + 1) + ' / ' + S.queue.items.length) : '';
@@ -117,7 +117,7 @@ window.MHPD_MENU_UI = function (C) {
       return { icon: ICON.globe, title: '在线源', badge: cn ? (cn + ' 站') : '', on: false };
     }
     if (kind === 'info') {
-      return { icon: ICON.info, title: '媒体信息', badge: '实时', on: true };
+      return { icon: ICON.info, title: '媒体信息', badge: '', on: true };
     }
     return { icon: '', title: '', badge: '', on: false };
   }
@@ -129,6 +129,7 @@ window.MHPD_MENU_UI = function (C) {
     var kind = S.menu;
     var prevScroll = box.querySelector('.pdmscroll');
     var sameKind = !!(kind && S.menuRenderedKind === kind);
+    var prevKind = S.menuRenderedKind || '';
     var keepTop = (sameKind && prevScroll) ? prevScroll.scrollTop : 0;
     S.menuRenderedKind = kind || '';
     box.innerHTML = '';
@@ -168,6 +169,10 @@ window.MHPD_MENU_UI = function (C) {
     if (sameKind && keepTop > 0) {
       scroll.scrollTop = keepTop;
       requestAnimationFrame(function () { scroll.scrollTop = keepTop; });
+    }
+    /* 抽屉已开着切换类目：只让列表区轻落，不整块重播抽屉入场；同 kind 刷新（如媒体信息轮询）不播。 */
+    if (prevKind && kind && prevKind !== kind && box.offsetParent && window.ANIM && ANIM.paneIn) {
+      ANIM.paneIn(scroll, { axis: 'y', dir: 1, dist: 6, ms: 150, from: .3 });
     }
     bindDrawerScrollMask(scroll);
   }
@@ -267,6 +272,13 @@ window.MHPD_MENU_UI = function (C) {
       ch.className = 'pdnav';
       ch.innerHTML = ICON.chev;
       b.appendChild(ch);
+    } else {
+      /* 选中态勾号占一个恒定尾槽（不可见占位），避免选中行把格式徽章向左挤偏。 */
+      var ph = document.createElement('span');
+      ph.className = 'pdchk pdchk-ph';
+      ph.setAttribute('aria-hidden', 'true');
+      ph.innerHTML = ICON.check;
+      b.appendChild(ph);
     }
     b.onclick = function () { try { act && act(); } catch (e) { } };
     parent.appendChild(b);

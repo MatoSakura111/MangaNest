@@ -126,21 +126,26 @@ function readerAtFirstScreen() {
   return readerScreenOf(readerState.cur) <= 0;
 }
 
-/** 换卷：关掉这本、打开另一本（页码按方向给：向后=第一页，向前=最后一页）。 */
+/** 换卷/换话：本地合集重开目标卷；在线漫画回调 onSwitch。 */
 function readerSwitchVolume(delta) {
   var c = readerSetCtx;
   if (!c) return false;
+  var unit = c.unit || "卷";
   var t = c.idx + delta;
   while (t >= 0 && t < c.members.length && !c.members[t].id) t += delta;   // 跳过失联的卷
   if (t < 0 || t >= c.members.length) {
     readerVolTipHide();
-    toast(delta > 0 ? "已经是最后一卷了" : "这已经是第一卷了");
+    toast(delta > 0 ? ("已经是最后一" + unit + "了") : ("这已经是第一" + unit + "了"));
     return false;
   }
   var m = c.members[t];
-  readerVolPending = { dir: delta, name: m.title || ("卷 " + (t + 1)) };
+  readerVolPending = { dir: delta, name: m.title || (unit + " " + (t + 1)) };
   readerForcePage = (delta > 0) ? 0 : "last";
   readerVolTipHide();
+  if (c.remote && typeof c.onSwitch === "function") {
+    c.onSwitch(t, delta, readerForcePage);
+    return true;
+  }
   readerOpen(m.id);
   return true;
 }
@@ -160,10 +165,11 @@ function readerVolTipShow() {
   if (!c || !readerVolHas(1)) { readerVolTipHide(); return; }
   var nx = c.idx + 1;
   var nm = c.members[nx] || {};
+  var unit = c.unit || "卷";
   var t = readerEl("readerVolTipText");
-  if (t) t.textContent = nm.title || ("卷 " + (nx + 1));
+  if (t) t.textContent = nm.title || (unit + " " + (nx + 1));
   var lead = readerEl("readerVolTipLead");
-  if (lead) lead.textContent = "下一卷 · " + (nx + 1) + "/" + c.members.length;
+  if (lead) lead.textContent = "下一" + unit + " · " + (nx + 1) + "/" + c.members.length;
   /* 下一卷封面：与漫画库/上传页同一套口径（libCoverUrl）——
      以前这里按 archive 二分 thumbfile / thumbdir，云库的书（path 是虚拟路径
      `cloud:/…`）永远 403，那张小卡片就是一块空白。 */
@@ -206,9 +212,10 @@ function readerSyncVolUI() {
     return;
   }
   if (btn) {
+    var unit = c.unit || "卷";
     btn.hidden = false;
-    btn.textContent = "卷 " + (c.idx + 1) + "/" + c.members.length;
-    btn.title = c.set.name + " · 跳到这一套的其他卷";
+    btn.textContent = unit + " " + (c.idx + 1) + "/" + c.members.length;
+    btn.title = c.set.name + " · 跳到这一套的其他" + unit;
   }
   /* 卷尾浮条：**只在真的最后一屏**出现（"首页就提示已读完"就修在这里）；
      「留在这」按过之后本次不再弹。 */
@@ -236,8 +243,9 @@ function readerVolPopBuild() {
   var pop = readerVolPopNode();
   var c = readerSetCtx;
   if (!pop || !c) return;
+  var unit = c.unit || "卷";
   var head = '<div class="rvp-head"><b>' + escText(c.set.name) + '</b>'
-    + '<span>' + c.members.length + ' 卷</span>'
+    + '<span>' + c.members.length + ' ' + unit + '</span>'
     + '<button class="rvp-x" type="button" title="关闭（Esc）" aria-label="关闭">'
     + ICON.svg('close', 13) + '</button></div>';
   var rows = c.members.map(function (m, i) {
@@ -282,16 +290,21 @@ function readerVolPopShow(force) {
   if (btn) btn.classList.toggle("on", want);
 }
 
-/** 跳到第 i 卷（i 是合集内的下标）。 */
+/** 跳到第 i 卷/话（i 是合集/章节列表下标）。 */
 function readerVolGoto(i) {
   var c = readerSetCtx;
   if (!c) return;
   if (!(i >= 0) || i >= c.members.length || i === c.idx) return;
+  var unit = c.unit || "卷";
   var m = c.members[i];
-  if (!m.id) { toast("这一卷不在当前库里（可能被删/改名了）"); return; }
-  readerVolPending = { dir: i > c.idx ? 1 : -1, name: m.title || ("卷 " + (i + 1)) };
-  readerForcePage = 0;              // 主动跳卷：从第一页看起
+  if (!m.id) { toast("这一" + unit + "不在当前库里（可能被删/改名了）"); return; }
+  readerVolPending = { dir: i > c.idx ? 1 : -1, name: m.title || (unit + " " + (i + 1)) };
+  readerForcePage = 0;              // 主动跳卷/话：从第一页看起
   readerVolTipHide();
+  if (c.remote && typeof c.onSwitch === "function") {
+    c.onSwitch(i, i > c.idx ? 1 : -1, 0);
+    return;
+  }
   readerOpen(m.id);
 }
 
@@ -327,7 +340,8 @@ function readerVolPlayAnim() {
   /* 顶部闪一条卷名：让人明确"换章了"（横滑/上浮都配这一条） */
   var flash = readerEl("readerVolFlash");
   if (flash) {
-    flash.textContent = p.name + "　·　" + (readerSetCtx ? ("卷 " + (readerSetCtx.idx + 1) + "/" + readerSetCtx.members.length) : "");
+    var fUnit = (readerSetCtx && readerSetCtx.unit) || "卷";
+    flash.textContent = p.name + "　·　" + (readerSetCtx ? (fUnit + " " + (readerSetCtx.idx + 1) + "/" + readerSetCtx.members.length) : "");
     flash.hidden = false;
     flash.classList.add("show");
     setTimeout(function () {

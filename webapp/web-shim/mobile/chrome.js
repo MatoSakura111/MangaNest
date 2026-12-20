@@ -264,10 +264,7 @@
       right.appendChild(makeTopBtn('刷新', M.icon('refresh'), function () { M.clickById('onReload'); }));
       right.appendChild(makeTopBtn('搜索在线漫画', M.icon('search'), function () {
         var q = document.getElementById('onQ');
-        if (q) {
-          try { q.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) { }
-          q.focus();
-        }
+        if (q) { try { q.focus(); q.select(); } catch (e) { } }
       }));
       return;
     }

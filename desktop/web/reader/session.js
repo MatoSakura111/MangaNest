@@ -164,12 +164,28 @@ var readerCloseSeq = 0;
    ⚠ 不写 /api/progress：那是本地书库的账本，塞进去会让书架的「继续阅读」冒出
      一堆不存在的书。在线源的进度只存 localStorage，按 key 分开记。 */
 var readerOnlineClose = null;
+var readerOnlineProgress = null;
 
 async function readerOpenRemote(opts) {
   opts = opts || {};
   var pages = (opts.pages || []).slice();
   var key = String(opts.key || ("online:" + (opts.title || "")));
-  readerSetCtx = null;
+  var ch = opts.chapters;
+  if (ch && Array.isArray(ch.items) && ch.items.length > 1) {
+    readerSetCtx = {
+      remote: true,
+      unit: ch.unit || "话",
+      set: { id: key, name: ch.title || opts.title || "" },
+      keys: ch.items.map(function (it) { return String(it.id); }),
+      members: ch.items.map(function (it) {
+        return { id: it.id, key: String(it.id), title: it.title || "", book: null };
+      }),
+      idx: (typeof ch.idx === "number" && ch.idx >= 0) ? ch.idx : 0,
+      onSwitch: (typeof ch.onSwitch === "function") ? ch.onSwitch : null
+    };
+  } else {
+    readerSetCtx = null;
+  }
   readerVolTipHide();
   if (typeof readerVolPopShow === "function") readerVolPopShow(false);
   readerPreRemote = true;
@@ -183,6 +199,7 @@ async function readerOpenRemote(opts) {
     loading: !!pages.length, online: true, serial: !!opts.serial
   };
   readerOnlineClose = (typeof opts.onClose === "function") ? opts.onClose : null;
+  readerOnlineProgress = (typeof opts.onProgress === "function") ? opts.onProgress : null;
   /* 在线源也是阅读器会话：同样报告 + 续租（否则看书时会被当成"没人用"回收） */
   try { post("/api/mem/reader", { on: true }); } catch (e) { }
   readerLeaseStart();
@@ -195,11 +212,23 @@ async function readerOpenRemote(opts) {
   readerState.total = pages.length;
   readerState.note = opts.note || "";
   readerState.loading = pages.length > 0;
-  /* 上次读到第几页：只认同一个 key，换源 / 换一话就是从头 */
+  /* 起始页优先消费换章方向 readerForcePage，其次用历史 initialPage，最后回退 localStorage */
   var pg = 0;
-  try { pg = parseInt(localStorage.getItem("readerOnlinePage:" + key), 10) || 0; } catch (e) { pg = 0; }
+  if (readerForcePage === "last") {
+    pg = Math.max(0, pages.length - 1);
+    readerForcePage = null;
+  } else if (typeof readerForcePage === "number") {
+    pg = Math.max(0, Math.min(pages.length - 1, readerForcePage));
+    readerForcePage = null;
+  } else if (typeof opts.initialPage === "number" && opts.initialPage > 0) {
+    pg = opts.initialPage;
+  } else {
+    try { pg = parseInt(localStorage.getItem("readerOnlinePage:" + key), 10) || 0; } catch (e) { pg = 0; }
+  }
   if (pg > 0 && pg < pages.length) readerState.cur = pg;
   readerRender();                       /* ② 回填内容，不重播进场 */
+  readerSyncVolUI();
+  readerVolPlayAnim();
   readerSaveProgress();
   readerPrefetchStart();
 }
@@ -240,6 +269,7 @@ function readerClose() {
  /*：左栏「继续阅读」得跟着这本变 —— 等 POST 回来再刷。
      失败也刷（后端挂了至少把能拿到的显示出来，不是留着旧的装没事）。 */
   var rrSaved = readerSaveProgress();
+  readerOnlineProgress = null;
   var finishReaderClose = function () {
     if (window.MHRESUME) MHRESUME.reload();
     if (window.MHSYNC && typeof window.MHSYNC.flushSync === 'function') window.MHSYNC.flushSync();

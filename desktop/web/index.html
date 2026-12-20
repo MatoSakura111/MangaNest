@@ -448,6 +448,7 @@
       <div id="recatGuide" class="recatguide" hidden></div>
       <div id="libContent"></div>
       <div id="onlinePane" hidden>
+        <div class="onbar" id="onHead"></div>
         <div class="onerr" id="onErr" hidden></div>
         <div class="onbody" id="onBody"></div>
       </div>
@@ -855,7 +856,7 @@
                         <div class="ws-ctxhead">
                           <b>漫画卡片右键</b>
                           <span class="hint" id="ctxPickNote" style="margin:0"></span>
-                          <button class="ghost small" id="ctxPickAll" type="button">全部显示（恢复默认）</button>
+                          <button class="ghost small" id="ctxPickAll" type="button">全部显示</button>
                         </div>
                         <div id="ctxPick" class="ctxpick"></div>
                       </div>
@@ -863,7 +864,7 @@
                         <div class="ws-ctxhead">
                           <b>动画卡片右键</b>
                           <span class="hint" id="aniCtxPickNote" style="margin:0"></span>
-                          <button class="ghost small" id="aniCtxPickAll" type="button">全部显示（恢复默认）</button>
+                          <button class="ghost small" id="aniCtxPickAll" type="button">全部显示</button>
                         </div>
                         <div id="aniCtxPick" class="ctxpick"></div>
                       </div>
@@ -966,7 +967,7 @@
                     <label class="check"><input type="checkbox" id="wsBtSuperRes"><span>启用</span></label>
                     <select id="wsBtTier">
                       <option value="s">S · 最省 GPU</option>
-                      <option value="m">M · 默认</option>
+                      <option value="m">M · 均衡</option>
                       <option value="l">L · 更清晰</option>
                       <option value="vl">VL · 很吃 GPU</option>
                       <option value="ul">UL · 最吃 GPU</option>
@@ -1264,7 +1265,7 @@
                 <div class="ws-row">
                   <div class="ws-row-info">
                     <div class="ws-row-t">上传后校验图片可访问</div>
-                    <div class="ws-row-d">推荐开启，避免出现失效图链</div>
+                    <div class="ws-row-d">自动检查图片是否可访问，避免出现失效图链</div>
                   </div>
                   <div class="ws-row-ctl">
                     <label class="check"><input type="checkbox" id="verifyUploads"><span>开启</span></label>
@@ -1497,6 +1498,15 @@
     <button class="primary small" data-libop="batchQueue"
             title="把勾选的这几本加入上传队列并开始">上传</button>
     <button class="ghost small" id="libClearSel" title="取消选择">✕</button>
+</div>
+  <div id="onBatchActs" class="dock libdock ondock" hidden>
+    <button id="onSelAll" class="ghost small"
+            title="选中当前显示的全部；已全选时再点=全不选">全选 / 全不选</button>
+    <span class="dockn">已选 <b id="onSelCount">0</b> 本</span>
+    <span class="sp"></span>
+    <button class="danger small" id="onFavRemoveSel"
+            title="取消收藏选中的漫画（只删本机收藏记录）">取消收藏</button>
+    <button class="ghost small" id="onFavClearSel" title="取消选择">✕</button>
 </div>
 
 <button class="qball" id="qball" type="button" aria-label="批量队列">
@@ -1731,7 +1741,9 @@
 <script src="/online-engine.js"></script>
 <script src="/online-utils.js"></script>
 <script src="/online-fav.js"></script>
+<script src="/online-src/catalog.js"></script>
 <script src="/online-src/ui.js"></script>
+<script src="/online-src/settings.js"></script>
 <script src="/online-src/picker.js"></script>
 <script src="/online-src/flow.js"></script>
 <script src="/online-src/detail.js"></script>

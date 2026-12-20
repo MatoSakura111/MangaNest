@@ -79,8 +79,8 @@ function gotoTab(name, opts) {
   }
   const aniCtx = $('aniCtx');
   if (aniCtx && aniCtx.classList.contains('show')) {
-    aniCtx.classList.remove('show');
-    aniCtx.hidden = true;
+    if (window.MHMOTION && MHMOTION.hideMenu) MHMOTION.hideMenu(aniCtx);
+    else { aniCtx.classList.remove('show'); aniCtx.hidden = true; }
   }
   if (prev && prev !== name && main) {
     _tabScroll[prev] = main.scrollTop;

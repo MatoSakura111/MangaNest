@@ -381,7 +381,9 @@ function bindCloudOps(box) {
       var k = el.dataset.cloudlib || '';
       if (k === _cloudLib) return;
       _cloudLib = k;
-      drawCloud(mustGet('libContent'));   /* 有缓存就不重新拉网络 */
+      var lc0 = mustGet('libContent');
+      drawCloud(lc0);   /* 有缓存就不重新拉网络 */
+      if (lc0 && window.ANIM && ANIM.paneIn) ANIM.paneIn(lc0, { axis: 'none', ms: 150, from: .35 });
     };
   });
 }
@@ -410,7 +412,10 @@ function cloudSetMode(on) {
     rt.title = on ? '云端视图按「库」分组，不按分类筛选' : '';
   }
   syncCloudChrome();
-  renderLibrary();               /* 云端态 → renderCloudList；本机态 → 正常书架 */
+  /* 本机 ↔ 云端：与本地/在线源切换同一条公式（整块淡出换内容再淡入）。 */
+  var lc1 = get('libContent');
+  if (lc1 && window.ANIM && ANIM.viewSwap) ANIM.viewSwap(lc1, function () { renderLibrary(); });
+  else renderLibrary();          /* 云端态 → renderCloudList；本机态 → 正常书架 */
 }
 
 function cloudBackToLocal() { cloudSetMode(false); }

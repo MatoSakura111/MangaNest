@@ -138,26 +138,33 @@ var WIZARD = (function () {
       from.style.transition = '';
     }
     to.classList.add('on');
-    /* 起终点都写死：起点=当前位置（无过渡地摆过去），下一拍再解到终点。
-       ⚠ 用 setTimeout 而不是 rAF：后台标签页/无头环境里 rAF 可能不触发，
-         那一帧就永远停在 opacity:0（实测整张卡片空白）。最后再兜一次
-         清掉内联样式，保证任何情况下都不会"卡在透明"。 */
-    to.style.transition = 'none';
-    to.style.opacity = '1';
-    to.style.transform = 'none';
-    if (dir) {
-      to.style.opacity = '0';
-      to.style.transform = 'translateX(' + (dir > 0 ? 14 : -14) + 'px)';
-      setTimeout(function () {
-        to.style.transition = 'opacity .24s cubic-bezier(.22,.61,.36,1),transform .24s cubic-bezier(.22,.61,.36,1)';
-        to.style.opacity = '1';
-        to.style.transform = 'translateX(0)';
-      }, 16);
-      setTimeout(function () {
-        to.style.opacity = '';
-        to.style.transform = '';
-        to.style.transition = '';
-      }, 420);
+    /* 优先走全站统一的 rAF 单相入场（ANIM.paneIn）：与设置页签 / 在线源同一套缓动与令牌，
+       连点不会叠补间；没有 ANIM 时退回原 CSS transition 兜底。 */
+    if (window.ANIM && ANIM.paneIn) {
+      ANIM.paneIn(to, dir ? { axis: 'x', dir: dir, dist: 14, ms: 200, from: .25 }
+        : { axis: 'none', ms: 160, from: .4 });
+    } else {
+      /* 起终点都写死：起点=当前位置（无过渡地摆过去），下一拍再解到终点。
+         ⚠ 用 setTimeout 而不是 rAF：后台标签页/无头环境里 rAF 可能不触发，
+           那一帧就永远停在 opacity:0（实测整张卡片空白）。最后再兜一次
+           清掉内联样式，保证任何情况下都不会"卡在透明"。 */
+      to.style.transition = 'none';
+      to.style.opacity = '1';
+      to.style.transform = 'none';
+      if (dir) {
+        to.style.opacity = '0';
+        to.style.transform = 'translateX(' + (dir > 0 ? 14 : -14) + 'px)';
+        setTimeout(function () {
+          to.style.transition = 'opacity .24s cubic-bezier(.22,.61,.36,1),transform .24s cubic-bezier(.22,.61,.36,1)';
+          to.style.opacity = '1';
+          to.style.transform = 'translateX(0)';
+        }, 16);
+        setTimeout(function () {
+          to.style.opacity = '';
+          to.style.transform = '';
+          to.style.transition = '';
+        }, 420);
+      }
     }
     S.step = key;
     rail();
@@ -213,6 +220,9 @@ var WIZARD = (function () {
        现在出现与上浮都排在 afterBoot 之后，中间不留空窗、也不重叠。 */
     box.hidden = true;
     box.classList.remove('in');
+    box.__wzHideTok = (box.__wzHideTok || 0) + 1;
+    box.style.opacity = '';
+    box.style.pointerEvents = '';
     S.cfg = S.cfg || {};
     if (typeof loadDrafts === 'function') loadDrafts(S.cfg);   // 草稿回填（重走向导也生效）
     prefillCfg();                        // 配置里已经有的值补进空格子（三条导入路都过这一屏）
@@ -222,6 +232,9 @@ var WIZARD = (function () {
     // 先让启动动画自己播完（它要 4 秒兜底），再出现 + 上浮 —— 不再盖在过场上面
     afterBoot(function () {
       if (S.closed) return;
+      box.__wzHideTok = (box.__wzHideTok || 0) + 1;
+      box.style.opacity = '';
+      box.style.pointerEvents = '';
       box.hidden = false;
       document.body.classList.add('wiz-on');
       /* 强推一帧：.wz-wrap 的起点（translateY(10px)）必须在挂 .in 之前已经落定，
@@ -245,8 +258,25 @@ var WIZARD = (function () {
     S.closed = true;
     stopPoll();
     var box = $id('wizard');
-    if (box) { box.classList.remove('in'); box.hidden = true; }
     document.body.classList.remove('wiz-on');
+    if (!box) return;
+    box.classList.remove('in');
+    var tok = (box.__wzHideTok = (box.__wzHideTok || 0) + 1);
+    var put = function () {
+      if (tok !== box.__wzHideTok) return;
+      box.hidden = true;
+      box.style.opacity = '';
+      box.style.pointerEvents = '';
+    };
+    /* 关向导补一个 180ms 淡出，避免整屏遮罩硬切；无 ANIM / 减少动效时立即隐藏。 */
+    if (window.ANIM && ANIM.tween && !box.hidden) {
+      box.style.pointerEvents = 'none';
+      ANIM.tween(180, function (e) {
+        if (tok === box.__wzHideTok) box.style.opacity = String(1 - e);
+      }, put, ANIM.easeOutCubic);
+    } else {
+      put();
+    }
   }
 
   /** 用户主动关向导（X / 跳过 / Esc）—— 写入 wizardDone 不再反复弹窗。 */
@@ -362,7 +392,7 @@ var WIZARD = (function () {
       var root = ($id('wzRoot').value || '').trim();
       S.closed = true;
       hide();
-      try { gotoTab('lib'); } catch (e) { }
+      try { gotoTab('lib', { animate: true }); } catch (e) { }
       try {
         if (root) await cfgSet({ mangaRoot: root });
         await cfgSet({ wizardDone: 'yes', wizardStep: 'done' });
@@ -435,7 +465,7 @@ var WIZARD = (function () {
       try { cfgSet({ wizardDone: 'yes', wizardStep: 'done' }); } catch (e) { }
       if (S.cfg) { S.cfg.wizardDone = 'yes'; S.cfg.wizardStep = 'done'; }
       hide();
-      try { gotoTab('anime'); } catch (e) { }
+      try { gotoTab('anime', { animate: true }); } catch (e) { }
       toast('选择动画文件夹即可扫描番剧。', 4200);
       setTimeout(function () {
         if (typeof browseFolder === 'function') browseFolder();
@@ -445,7 +475,7 @@ var WIZARD = (function () {
       try { cfgSet({ wizardDone: 'yes', wizardStep: 'done' }); } catch (e) { }
       if (S.cfg) { S.cfg.wizardDone = 'yes'; S.cfg.wizardStep = 'done'; }
       hide();
-      try { gotoTab('set'); } catch (e) { }
+      try { gotoTab('set', { animate: true }); } catch (e) { }
       setTimeout(function () {
         var rTab = document.querySelector('.ws-tab[data-ws-tab="remote"]');
         if (rTab) rTab.click();
@@ -457,7 +487,7 @@ var WIZARD = (function () {
       try { cfgSet({ wizardDone: 'yes', wizardStep: 'done' }); } catch (e) { }
       if (S.cfg) { S.cfg.wizardDone = 'yes'; S.cfg.wizardStep = 'done'; }
       hide();
-      try { gotoTab('anime'); } catch (e) { }
+      try { gotoTab('anime', { animate: true }); } catch (e) { }
       setTimeout(function () {
         var findBtn = $id('aniFind');
         if (findBtn) findBtn.click();
@@ -478,7 +508,7 @@ var WIZARD = (function () {
     try { await cfgSet({ wizardDone: 'yes', wizardStep: 'done' }); } catch (e) { }
     if (S.cfg) { S.cfg.wizardDone = 'yes'; S.cfg.wizardStep = 'done'; }
     hide();
-    try { gotoTab('lib'); } catch (e) { }
+    try { gotoTab('lib', { animate: true }); } catch (e) { }
     toast(msg, 5200);
     if (guide) setTimeout(guideOnline, 700);
   }
@@ -579,7 +609,7 @@ var WIZARD = (function () {
    *  向导不关，填完回来接着验证；所以这里只是切页 + 滚动 + 聚焦。 */
   function jumpProxy() {
     try { hide(); } catch (e) { }
-    try { gotoTab('set'); } catch (e) { }
+    try { gotoTab('set', { animate: true }); } catch (e) { }
     setTimeout(function () {
       var cloudBtn = document.querySelector('[data-ws-pane="cloud"], [data-ws-target="cloud"]');
       if (cloudBtn && typeof cloudBtn.click === 'function') {

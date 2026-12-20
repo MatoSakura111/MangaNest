@@ -93,6 +93,8 @@
                 state.setSubLabel = lbl;
                 syncSettingsDrilldown();
                 enhanceMobileSettingsRows();
+                var wsP = document.querySelector('#tab-set .ws-pane.on') || wsShell;
+                if (wsP && window.ANIM && ANIM.paneIn) ANIM.paneIn(wsP, { axis: 'x', dir: 1, dist: 14, ms: 190, from: .25 });
                 if (M.enhanceMobileSliders) M.enhanceMobileSliders();
                 if (M.syncTopBar) M.syncTopBar();
                 if (M.syncCapsuleBar) M.syncCapsuleBar();

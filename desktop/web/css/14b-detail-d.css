@@ -220,8 +220,8 @@ body.dark .modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-cardoff):not(.p
 .anosrcp .osepssec .shelfcap{align-items:baseline;gap:var(--sp-2)}
 
 .modal.tagpick .modalbox{
-  width:min(740px,94vw);max-height:86vh;display:flex;flex-direction:column;
-  min-height:200px;
+  width:var(--modal-w-lg);height:var(--modal-h-lg);max-height:var(--modal-max-h);
+  display:flex;flex-direction:column;
 }
 
 .modal.tagpick.pd-split{gap:var(--pd-gap)}

@@ -270,6 +270,7 @@ window.MHANIME_DETAIL = function (ctx) {
         if (window.SEG) SEG.sync(andetSeg);
       }
       function detRestore() {
+        var wasOnline = OSON;
         OSON = false;
         detSegOn(false);
         var host = wrap.querySelector('[data-osh]');
@@ -301,6 +302,10 @@ window.MHANIME_DETAIL = function (ctx) {
         var mb = detScrollBox();
         if (mb) mb.scrollTop = 0;
         select.paintLocalEps(true);
+        /* 从「在线看」手动切回「剧集」：列表沿横向轴轻入，与滑块方向一致（首次打开不播）。 */
+        if (wasOnline && listEl && window.ANIM && ANIM.paneIn) {
+          ANIM.paneIn(listEl, { axis: 'x', dir: -1, dist: 8, ms: 180, from: .25 });
+        }
       }
       /* 滚动容器随布局变：双栏时是右栏 .dlrightbody；播放器打开后卡片折成
          一列，滚动的是整个 .mbody。别写死一个，否则切页/切集滚不动。 */
@@ -367,6 +372,9 @@ window.MHANIME_DETAIL = function (ctx) {
         }
         if (listEl) listEl.hidden = true;
         if (fillBox) fillBox.hidden = true;
+        if (!first && window.ANIM && ANIM.paneIn) {
+          ANIM.paneIn(host, { axis: 'x', dir: 1, dist: 8, ms: 180, from: .25 });
+        }
         /* ★ 「在线看你跳出这个剧集才有的搜索源干啥？」
            `.andgo`（这部还没下载 → 去搜索挑一个源）说的是**本地那一页**的事，
            在线看页里不该出现。它和 eplist 同住 .dlrightbody，所以要单独收。 */

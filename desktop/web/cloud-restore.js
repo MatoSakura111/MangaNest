@@ -120,7 +120,7 @@ var CLOUDRESTORE = (function () {
       found = items.length;
       if (!(await ask(items.length))) return;
       await put(items);
-      try { if (typeof gotoTab === 'function') gotoTab('lib'); } catch (e) { }
+      try { if (typeof gotoTab === 'function') gotoTab('lib', { animate: true }); } catch (e) { }
     } finally {
       asking = false;
     }

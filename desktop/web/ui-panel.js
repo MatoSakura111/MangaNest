@@ -42,7 +42,7 @@ var PANEL = (function () {
    *  因为它俩的显隐一头是 hidden 属性、一头是 display:none（页签隔离），
    *  单看 hidden 会漏。 */
   function dockTop() {
-    var sel = ['#libBatchActs', '#batchBar'];
+    var sel = ['#libBatchActs', '#onBatchActs', '#batchBar'];
     var top = 0;
     for (var i = 0; i < sel.length; i++) {
       var el = document.querySelector(sel[i]);
@@ -204,6 +204,7 @@ var PANEL = (function () {
     build();
     opts = opts || {};
     var same = (cur === id) && !opts.force;
+    var wasOpen = isOpen();
 
     /* 同一时刻只开一个：队列抽屉正开着就先收起来（它是另一套 DOM，但必须让位） */
     if (typeof window.closeDrawer === 'function') {
@@ -225,6 +226,10 @@ var PANEL = (function () {
 
     if (typeof opts.onMount === 'function') {
       try { opts.onMount(bodyEl); } catch (e) { /* 单个面板挂载失败不该拖死整个抽屉 */ }
+    }
+    /* 抽屉已开着又切到另一类面板：只让主体区轻入场，抽屉外框不重放滑出。 */
+    if (wasOpen && !same && window.ANIM && ANIM.paneIn) {
+      ANIM.paneIn(bodyEl, { axis: 'y', dir: 1, dist: 6, ms: 160, from: .3 });
     }
 
     wrap.setAttribute('aria-hidden', 'false');

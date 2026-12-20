@@ -112,6 +112,9 @@ robocopy (Join-Path $DistClean "web") (Join-Path $Payload "web") /E /XD covers d
 if ($LASTEXITCODE -ge 8) { throw "复制 web 载荷失败（exit=$LASTEXITCODE）" }
 robocopy (Join-Path $DistClean "vendor") (Join-Path $Payload "vendor") /E /NFL /NDL /NJH /NJS /NP | Out-Null
 if ($LASTEXITCODE -ge 8) { throw "复制 vendor 载荷失败（exit=$LASTEXITCODE）" }
+robocopy (Join-Path $DistClean "online_seed") (Join-Path $Payload "online_seed") /E /XF *.bak* /NFL /NDL /NJH /NJS /NP | Out-Null
+if ($LASTEXITCODE -ge 8) { throw "复制 online_seed 载荷失败（exit=$LASTEXITCODE）" }
+if (-not (Test-Path (Join-Path $Payload "online_seed\index.json"))) { throw "载荷缺 online_seed\index.json" }
 $webMB = ((Get-ChildItem (Join-Path $Payload "web") -Recurse -File | Measure-Object Length -Sum).Sum) / 1MB
 Write-Host ("  载荷：web {0:N1} MB（榜单 JSON + 标签预烤，封面/弹幕走远程）+ vendor" -f $webMB)
 
@@ -148,6 +151,7 @@ $overlay = @{
     bundle = @{
         resources = @{
             (& $esc (Join-Path $Payload "web")) = "web/"
+            (& $esc (Join-Path $Payload "online_seed")) = "online_seed/"
             (& $esc (Join-Path $Payload "vendor\libmpv")) = "vendor/libmpv/"
             (& $esc (Join-Path $Payload "vendor\anime4k")) = "vendor/anime4k/"
         }
@@ -232,6 +236,7 @@ try {
     if ($unpacked -lt 70) { throw ("展开只有 {0:N1} MB，载荷没进包" -f $unpacked) }
     if ($dlls -lt 30) { throw "libmpv 依赖只有 $dlls 个 DLL（应 >= 30）" }
     if (-not (Test-Path (Join-Path $probe "web\index.html"))) { throw "包里没有 web\index.html" }
+    if (-not (Test-Path (Join-Path $probe "online_seed\index.json"))) { throw "包里没有 online_seed\index.json" }
     if ($a4k -lt 5) { throw "包里没有 anime4k shader（$a4k 个）" }
     if (-not (Test-Path (Join-Path $probe "uninstall.exe"))) { throw "包里没有 uninstall.exe" }
     # 首屏三个榜单区块的数据源与封面：缺了就是「装了和没装一样」。

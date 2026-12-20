@@ -89,7 +89,7 @@ window.__mhDropDone = async function (r) {
       if (r.paths && r.paths.length && typeof MHIDDEN !== 'undefined' && MHIDDEN.forget) {
         try { await MHIDDEN.forget(r.paths); } catch (e) { }
       }
-      try { gotoTab('lib'); } catch (e) { }
+      try { gotoTab('lib', { animate: true }); } catch (e) { }
       /* 先把"已经收下了"画出来（虚线占位卡），再等真正的书单回来 ——
          否则从松手到卡片出现的那一两秒，界面看起来像什么都没发生。 */
       try { if (typeof libOptimisticAdd === 'function') libOptimisticAdd(r.paths); } catch (e) { }
@@ -236,7 +236,7 @@ async function _mhOfferCopyInner(list) {
         try { await bridge.mh_source_remove(r.pairs[i][0]); } catch (e) { }
       }
     }
-    try { gotoTab('lib'); } catch (e) { }
+    try { gotoTab('lib', { animate: true }); } catch (e) { }
     try { loadLibrary(true); } catch (e) { }
   }
 }

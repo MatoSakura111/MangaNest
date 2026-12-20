@@ -9,6 +9,8 @@
 //! | 路由 | 方法 | 说明 |
 //! |---|---|---|
 //! | `/api/online/sources` | GET | 源清单 + 仓库 + 目录 |
+//! | `/api/online/seed` | GET | 内置源库目录与安装状态 |
+//! | `/api/online/install_seed` | POST | 从内置源库离线安装/更新 |
 //! | `/api/online/src` | GET | 脚本文本（前端拿去执行） |
 //! | `/api/online/install` | POST | 装源（给 url 或贴 text） |
 //! | `/api/online/remove` | POST | 删一个 |
@@ -101,6 +103,31 @@ pub async fn get_sources(State(state): State<Arc<AppState>>) -> Response {
     axum::Json(out).into_response()
 }
 
+/// `GET /api/online/seed` → `{ok, items}`（内置源库目录 + 安装/可更新状态）。
+pub async fn get_seed(State(state): State<Arc<AppState>>) -> Response {
+    axum::Json(state.online.seed_catalog()).into_response()
+}
+
+/// `POST /api/online/install_seed` —— `{keys?: string[], all?: bool}` 离线安装/更新内置源。
+pub async fn post_install_seed(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
+    let b = match parse_object(&body) {
+        Ok(m) => m,
+        Err(r) => return r,
+    };
+    let all = b.get("all").and_then(Value::as_bool).unwrap_or(false);
+    let keys: Vec<String> = b
+        .get("keys")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .map(|v| s(Some(v)))
+                .filter(|k| !k.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    axum::Json(state.online.install_seed(&keys, all)).into_response()
+}
+
 /// `GET /api/online/src?key=` —— 前端要拿到脚本文本才能执行它。
 pub async fn get_src(
     State(state): State<Arc<AppState>>,
@@ -166,6 +193,44 @@ pub async fn post_fetch(State(state): State<Arc<AppState>>, body: Bytes) -> Resp
     };
     let cfg = state.config();
     axum::Json(state.online.fetch(&cfg, &spec).await).into_response()
+}
+
+/// `POST /api/online/probe` —— `{items: [{key, url}]}` 并发探测源站连通性与延迟。
+pub async fn post_probe(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
+    let b = match parse_object(&body) {
+        Ok(m) => m,
+        Err(r) => return r,
+    };
+    let items: Vec<(String, String)> = b
+        .get("items")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| {
+                    let obj = v.as_object()?;
+                    let key = s(obj.get("key"));
+                    let url = s(obj.get("url"));
+                    if key.is_empty() || url.is_empty() {
+                        None
+                    } else {
+                        Some((key, url))
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let cfg = state.config();
+    axum::Json(state.online.probe(&cfg, items).await).into_response()
+}
+
+/// `POST /api/online/cookies/clear` —— `{key}` 清空该源的服务端 Cookie 罐（退出登录时调用）。
+pub async fn post_clear_cookies(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
+    let b = match parse_object(&body) {
+        Ok(m) => m,
+        Err(r) => return r,
+    };
+    state.online.clear_cookies(&s(b.get("key")));
+    axum::Json(json!({"ok": true})).into_response()
 }
 
 // ---------------------------------------------------------------- 源的小账本
@@ -505,6 +570,45 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[tokio::test]
+    async fn seed_routes_list_and_reinstall() {
+        let dir = tmp("seed_routes");
+        let st = state(&dir);
+        let (st_rm, _) = json_call(
+            st.clone(),
+            "POST",
+            "/api/online/remove",
+            Some(json!({"key": "copy_manga"})),
+        )
+        .await;
+        assert_eq!(st_rm, 200);
+
+        let (st12, v) = json_call(st.clone(), "GET", "/api/online/seed", None).await;
+        assert_eq!(st12, 200);
+        assert_eq!(v["ok"], true);
+        let seed_items = v["items"].as_array().unwrap();
+        assert!(seed_items.len() >= 30);
+        let cm = seed_items
+            .iter()
+            .find(|r| r["key"] == "copy_manga")
+            .unwrap();
+        assert_eq!(cm["installed"], false, "前面已删除 copy_manga");
+
+        let (st13, v) = json_call(
+            st.clone(),
+            "POST",
+            "/api/online/install_seed",
+            Some(json!({"keys": ["copy_manga", "baozi"]})),
+        )
+        .await;
+        assert_eq!(st13, 200);
+        assert_eq!(v["ok"], true, "{v}");
+        assert_eq!(v["installed"], 2);
+        let (_, v) = json_call(st.clone(), "GET", "/api/online/src?key=copy_manga", None).await;
+        assert_eq!(v["ok"], true);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// 坏请求体要回一句人话，不许静默当 `{}` 继续跑。
     #[tokio::test]
     async fn bad_json_body_is_rejected() {
@@ -584,6 +688,33 @@ mod tests {
         ] {
             let _ = std::fs::remove_dir_all(&d);
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn probe_and_clear_cookies_routes_respond() {
+        let dir = tmp("probeclear");
+        let st = state(&dir);
+        let (s1, v1) = json_call(
+            st.clone(),
+            "POST",
+            "/api/online/cookies/clear",
+            Some(json!({"key": "copy_manga"})),
+        )
+        .await;
+        assert_eq!(s1, 200);
+        assert_eq!(v1["ok"], true);
+
+        let (s2, v2) = json_call(
+            st.clone(),
+            "POST",
+            "/api/online/probe",
+            Some(json!({"items": []})),
+        )
+        .await;
+        assert_eq!(s2, 200);
+        assert_eq!(v2["ok"], true);
+        assert!(v2["results"].is_object());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

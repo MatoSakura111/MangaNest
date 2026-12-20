@@ -327,6 +327,11 @@ fn tool_routes(r: Router<Arc<AppState>>) -> Router<Arc<AppState>> {
         .route("/api/scan-one", post(library_actions::post_scan_one))
         // ---- 在线漫画源：只搬运，不执行 JS ----
         .route("/api/online/sources", get(online_api::get_sources))
+        .route("/api/online/seed", get(online_api::get_seed))
+        .route(
+            "/api/online/install_seed",
+            post(online_api::post_install_seed),
+        )
         .route("/api/online/src", get(online_api::get_src))
         .route("/api/online/install", post(online_api::post_install))
         .route("/api/online/remove", post(online_api::post_remove))
@@ -335,6 +340,11 @@ fn tool_routes(r: Router<Arc<AppState>>) -> Router<Arc<AppState>> {
             post(online_api::post_remove_many),
         )
         .route("/api/online/fetch", post(online_api::post_fetch))
+        .route("/api/online/probe", post(online_api::post_probe))
+        .route(
+            "/api/online/cookies/clear",
+            post(online_api::post_clear_cookies),
+        )
         .route(
             "/api/online/data",
             get(online_api::get_data).post(online_api::post_data),

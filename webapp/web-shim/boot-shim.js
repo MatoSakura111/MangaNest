@@ -308,7 +308,7 @@
       btn.className = 'primary small';
       btn.type = 'button';
       btn.id = 'mhPermBarBtn';
-      btn.textContent = '一键恢复授权';
+      btn.textContent = '恢复授权';
       var closeBtn = document.createElement('button');
       closeBtn.className = 'ghost small';
       closeBtn.type = 'button';

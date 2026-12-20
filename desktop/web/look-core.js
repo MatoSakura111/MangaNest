@@ -29,7 +29,7 @@ const LOOK_DEF = {
 };
 
 const GLASS_PRESETS = [
-  { name: '暗夜釉色', desc: '深蓝釉 · 浅字 · 出厂默认',
+  { name: '暗夜釉色', desc: '深蓝釉 · 浅字',
     look: { tone: 'dark', darkMode: true, bg: '#0d1524', glassTint: '#13233c',
             cardAlpha: 0.14, maskRatio: 0.54, radius: 16, accent: '#4fc3f7',
             bgSat: 100, bgBri: 100, bgCont: 100,

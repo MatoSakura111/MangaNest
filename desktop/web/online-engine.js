@@ -205,6 +205,19 @@ window.ONLINE_ENGINE = (function () {
 
   function jarOf(key) { return jar[key] || (jar[key] = []); }
 
+  function exportCookies(key) {
+    return jarOf(key).map(function (c) {
+      return { name: c.name, value: c.value, domain: c.domain || '' };
+    });
+  }
+
+  function importCookies(key, list) {
+    if (!Array.isArray(list)) return;
+    jar[key] = list.filter(function (c) { return c && c.name; }).map(function (c) {
+      return { name: String(c.name), value: String(c.value == null ? '' : c.value), domain: String(c.domain || '') };
+    });
+  }
+
   function cookieHeader(key, url) {
     var rows = jarOf(key);
     if (!rows.length) return '';
@@ -225,18 +238,58 @@ window.ONLINE_ENGINE = (function () {
     net: '连不上源站（已经自动重试过一次）'
   };
 
+  function parseSetCookies(srcKey, url, rawHdr, onCookiesChange) {
+    if (!rawHdr) return;
+    var rows = jarOf(srcKey);
+    var host = '';
+    try { host = new URL(url).hostname; } catch (e) {}
+    var lines = String(rawHdr).split('\n');
+    var changed = false;
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i].trim();
+      if (!line) continue;
+      var parts = line.split(';');
+      var kv = parts[0].trim();
+      var eq = kv.indexOf('=');
+      if (eq <= 0) continue;
+      var name = kv.slice(0, eq).trim();
+      var val = kv.slice(eq + 1).trim();
+      if (!name || /^(path|expires|domain|max-age)$/i.test(name)) continue;
+      var dom = host;
+      var remove = !val;
+      for (var j = 1; j < parts.length; j++) {
+        var p = parts[j].trim();
+        var peq = p.indexOf('=');
+        if (peq <= 0) continue;
+        var ak = p.slice(0, peq).trim().toLowerCase();
+        var av = p.slice(peq + 1).trim();
+        if (ak === 'domain' && av) dom = av.replace(/^\./, '').toLowerCase();
+        else if (ak === 'max-age' && Number(av) <= 0) remove = true;
+      }
+      var idx = rows.findIndex(function (r) { return r.name === name && r.domain === dom; });
+      if (remove) {
+        if (idx >= 0) { rows.splice(idx, 1); changed = true; }
+      } else {
+        var item = { name: name, value: val, domain: dom };
+        if (idx >= 0) rows[idx] = item;
+        else rows.push(item);
+        changed = true;
+      }
+    }
+    if (changed && typeof onCookiesChange === 'function') onCookiesChange(exportCookies(srcKey));
+  }
+
   // ================= 宿主 API（注入给源脚本） =================
-  function makeNetwork(srcKey) {
-    function send(method, url, headers, data) {
+  function makeNetwork(srcKey, onCookiesChange) {
+    var netObj = null;
+    function send(method, url, headers, data, opts) {
+      opts = opts || {};
       var h = {};
-      Object.keys(headers || {}).forEach(function (k) { h[k] = String(headers[k]); });
+      Object.keys(headers || {}).forEach(function (k) {
+        if (headers[k] != null) h[k] = String(headers[k]);
+      });
       var ck = cookieHeader(srcKey, url);
       if (ck && !h.Cookie && !h.cookie) h.Cookie = ck;
-      /* 源的 body 三种形态：字符串、对象、字节。对象必须在这里 JSON.stringify ——
-         ehentai 的 `Network.post(url, {'Content-Type':'application/json'}, {...})`
-         直接把对象递进来；以前原样塞给后端，urllib 收到 dict 抛 TypeError，
-         表现是"连不上 api.e-hentai.org"，看起来像墙，其实是自己拼歪了。
-         官方是 Dio，遇到 Map + application/json 会自动编码，这里补上同一条。 */
       var body = data;
       if (body !== undefined && body !== null && typeof body !== 'string') {
         if (body instanceof Uint8Array || body instanceof ArrayBuffer) {
@@ -251,16 +304,31 @@ window.ONLINE_ENGINE = (function () {
       return post('/api/online/fetch', {
         url: url, method: method, headers: h, src: srcKey,
         timeout: fast ? 5 : null,
+        bytes: !!opts.bytes,
         body: (body === undefined || body === null) ? null : body
       }).then(function (r) {
-        if (!r || r.ok === false) throw new Error((r && r.error) || '请求失败');
-        /* 后端认出来是哪一类拦（cf 盾 / 要登录 / 被拒 / 限流），这里翻成人话。
-           不翻的话源只会抛 "Invalid status code: 403"，用户完全看不出该干什么。 */
-        if (r.reason && WHY[r.reason]) throw new Error(WHY[r.reason]);
-        return { status: r.status, headers: r.headers || {}, body: r.body || '' };
+        if (!r || r.ok === false) {
+          var netErr = new Error((r && r.error) || '请求失败');
+          netErr.onlineReason = 'net';
+          if (netObj) netObj.__lastFail = { status: 0, reason: 'net', url: url, at: Date.now() };
+          throw netErr;
+        }
+        var respHeaders = r.headers || {};
+        if (respHeaders['set-cookie']) {
+          parseSetCookies(srcKey, r.final || url, respHeaders['set-cookie'], onCookiesChange);
+        }
+        if (r.reason && netObj) {
+          netObj.__lastFail = { status: r.status, reason: r.reason, url: url, at: Date.now() };
+        }
+        if (opts.bytes) {
+          var rawBytes = r.body_b64 ? b64decode(r.body_b64) : utf8(r.body || '');
+          return { status: r.status, headers: respHeaders, body: rawBytes };
+        }
+        return { status: r.status, headers: respHeaders, body: r.body || '' };
       });
     }
-    return {
+    netObj = {
+      __lastFail: null,
       get: function (u, h) { return send('GET', u, h); },
       post: function (u, h, d) { return send('POST', u, h, d); },
       put: function (u, h, d) { return send('PUT', u, h, d); },
@@ -268,16 +336,22 @@ window.ONLINE_ENGINE = (function () {
       delete: function (u, h) { return send('DELETE', u, h); },
       sendRequest: function (m, u, h, d) { return send(String(m).toUpperCase(), u, h, d); },
       fetchBytes: function (m, u, h, d) {
-        return send(String(m || 'GET').toUpperCase(), u, h, d).then(function (r) {
-          return { status: r.status, headers: r.headers, body: utf8(r.body) };
-        });
+        return send(String(m || 'GET').toUpperCase(), u, h, d, { bytes: true });
       },
       setCookies: function (url, list) {
         var rows = jarOf(srcKey);
+        var host = '';
+        try { host = new URL(url).hostname; } catch (e) {}
         (list || []).forEach(function (c) {
           if (!c || !c.name) return;
-          rows.push({ name: c.name, value: c.value, domain: c.domain || '' });
+          var dom = String(c.domain || host || '').replace(/^\./, '').toLowerCase();
+          var name = String(c.name);
+          var existing = rows.findIndex(function (r) { return r.name === name && r.domain === dom; });
+          var item = { name: name, value: String(c.value == null ? '' : c.value), domain: dom };
+          if (existing >= 0) rows[existing] = item;
+          else rows.push(item);
         });
+        if (typeof onCookiesChange === 'function') onCookiesChange(exportCookies(srcKey));
       },
       getCookies: function (url) {
         var ck = cookieHeader(srcKey, url);
@@ -287,8 +361,15 @@ window.ONLINE_ENGINE = (function () {
           return { name: kv.slice(0, i), value: kv.slice(i + 1) };
         });
       },
-      deleteCookies: function () { jar[srcKey] = []; }
+      deleteCookies: function () {
+        jar[srcKey] = [];
+        if (typeof onCookiesChange === 'function') onCookiesChange([]);
+        if (typeof post === 'function') {
+          post('/api/online/cookies/clear', { key: srcKey }).catch(function () {});
+        }
+      }
     };
+    return netObj;
   }
 
   /* HtmlDocument：拿浏览器原生 DOMParser 实现 VeneraNext 那一套口径。
@@ -581,11 +662,12 @@ window.ONLINE_ENGINE = (function () {
   function setFast(v) { fast = !!v; }
 
   return {
+    WHY: WHY,
     makeNetwork: makeNetwork, HtmlDocument: HtmlDocument, Cookie: Cookie,
     Convert: Convert, sha256: sha256, sha512: sha512, hmacSha256: hmacSha256,
     md5: md5, hexOf: hexOf, aesEcbDecrypt: aesEcbDecrypt,
     aesCbcDecrypt: aesCbcDecrypt, utf8: utf8, toBytes: toBytes,
     decodeUtf8: decodeUtf8, b64encode: b64encode, b64decode: b64decode,
-    setFast: setFast
+    setFast: setFast, exportCookies: exportCookies, importCookies: importCookies
   };
 })();

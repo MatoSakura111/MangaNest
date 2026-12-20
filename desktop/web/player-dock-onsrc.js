@@ -43,6 +43,12 @@ window.MHPD_ONSRC = function (deps) {
         ck.className = 'pdchk';
         ck.innerHTML = checkSvg;
         b.appendChild(ck);
+      } else {
+        var ph = document.createElement('span');
+        ph.className = 'pdchk pdchk-ph';
+        ph.setAttribute('aria-hidden', 'true');
+        ph.innerHTML = checkSvg;
+        b.appendChild(ph);
       }
       b.onclick = function () {
         if (S.srcPending || typeof ctx.pick !== 'function') return;

@@ -87,18 +87,29 @@
     var loadedRemote = false;
     var loadedAnime = false;
     var dataHealthRefresh = byId('dataHealthRefresh');
+    var lastWsTab = '';
+    var wsOrder = tabBtns.map(function (b) { return b.getAttribute('data-ws-tab'); });
     function activateTab(key) {
+      var prevTab = lastWsTab;
+      lastWsTab = key;
       tabBtns.forEach(function (b) {
         var on = b.getAttribute('data-ws-tab') === key;
         b.classList.toggle('on', on);
         b.setAttribute('aria-selected', on ? 'true' : 'false');
       });
+      var shownPane = null;
       panes.forEach(function (p) {
         var on = p.getAttribute('data-ws-pane') === key;
         p.classList.toggle('on', on);
         p.hidden = !on;
+        if (on) shownPane = p;
       });
       try { if (nav && root.SEG && root.SEG.sync) root.SEG.sync(nav); } catch (e) { }
+      /* 面板与滑块同向：向右切页签内容从右侧轻入，向左反之；首次激活不播。 */
+      if (shownPane && prevTab && prevTab !== key && root.ANIM && root.ANIM.paneIn) {
+        var a = wsOrder.indexOf(prevTab), b2 = wsOrder.indexOf(key);
+        root.ANIM.paneIn(shownPane, { axis: 'x', dir: b2 >= a ? 1 : -1, dist: 10, ms: 180, from: .25 });
+      }
       if (key === 'anime' && !loadedAnime) {
         loadedAnime = true;
         try { if (root.MHANIME_SETTINGS && root.MHANIME_SETTINGS.load) root.MHANIME_SETTINGS.load(); } catch (e) { }

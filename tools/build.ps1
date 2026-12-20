@@ -124,6 +124,17 @@ $wvItem.Attributes = $wvItem.Attributes -bor [System.IO.FileAttributes]::Hidden
 robocopy (Join-Path $DesktopRoot "web") (Join-Path $OutDir "web") /E /XF *.bak* AGENTS.md /NFL /NDL /NJH /NJS /NP | Out-Null
 if ($LASTEXITCODE -ge 8) { throw "robocopy 复制 web 失败（exit=$LASTEXITCODE）" }
 
+# 内置在线漫画源种子目录：Rust 端按 web_root.parent()/online_seed 定位（state.rs）
+$seedSrc = Join-Path $DesktopRoot "online_seed"
+$seedDst = Join-Path $OutDir "online_seed"
+if (-not (Test-Path (Join-Path $seedSrc "index.json"))) { throw "缺 desktop\online_seed\index.json（在线源内置源库）" }
+robocopy $seedSrc $seedDst /E /XF *.bak* /NFL /NDL /NJH /NJS /NP | Out-Null
+if ($LASTEXITCODE -ge 8) { throw "robocopy 复制 online_seed 失败（exit=$LASTEXITCODE）" }
+$seedJson = Get-Content (Join-Path $seedDst "index.json") -Raw -Encoding UTF8 | ConvertFrom-Json
+$seedCount = if ($seedJson -is [System.Array]) { $seedJson.Count } elseif ($seedJson) { 1 } else { 0 }
+$onlineSeedState = "online_seed ($seedCount sources)"
+Write-Host "  已带内置在线源：$seedCount 个"
+
 # 开源许可：发布包根目录放 LICENSE / THIRD_PARTY_NOTICES.md / LICENSES/（便携 zip 直接可见）；
 # 同时放进 web\licenses\ —— 安装包只带 web/ 与 vendor/ 资源，web 内一份让安装版也带上。
 $licDir = Join-Path $OutDir "web\licenses"
@@ -321,6 +332,7 @@ shell=tauri
 webview2=WebView2Loader.dll
 mpv=libmpv in-process (LGPL)
 libmpv=$libmpvState
+online_seed=$onlineSeedState
 anime4k=$anime4kState
 vapoursynth=$vsState
 enhance=download (extras/enhance/current)

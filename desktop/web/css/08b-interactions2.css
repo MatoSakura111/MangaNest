@@ -195,6 +195,7 @@ nav button[data-tab="recycle"].has-any .nico{stroke:var(--ink);}
   opacity:0;z-index:0;pointer-events:none;
   transition:transform var(--t-mid) cubic-bezier(.22,.61,.36,1),width var(--t-mid) cubic-bezier(.22,.61,.36,1);
 }
+@media (prefers-reduced-motion:reduce){.seg .seg-thumb{transition:none}}
 
 .seg button{
   position:relative;z-index:1;flex:0 0 auto;white-space:nowrap;
@@ -261,107 +262,48 @@ body.dark .rtonlybtn{background:var(--ctl-bg)}
 
 .mhtip b{white-space:normal;overflow-wrap:anywhere}
 
-.ondtags{display:flex;flex-direction:column;gap:7px;flex-wrap:nowrap}
-.ondtag{display:flex;align-items:flex-start;gap:7px;font-size:11.5px;color:var(--sub);
-  border:0;background:none;border-radius:0;padding:0;margin:0;
-  max-width:none;overflow:visible;text-overflow:clip;white-space:normal}
-.ondtag i{flex:0 0 auto;font-style:normal;color:var(--text);opacity:.68;
-  line-height:24px;margin:0}
-.ondtagvs{display:flex;flex-wrap:wrap;gap:5px;min-width:0}
-.ondtagv{height:24px;padding:0 8px;font-size:11.5px;line-height:22px;
-  border:1px solid var(--line);border-radius:var(--radius-xs);
-  background:var(--input);color:var(--text);cursor:pointer;
-  max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
-  transition:border-color var(--t-fast),background var(--t-fast),color var(--t-fast)}
-
-.ondtagv:hover{border-color:var(--accent);color:var(--accent);background:var(--accent-soft)}
-.ondtagv:active{transform:translateY(1px)}
-
-.ontagmore{color:var(--sub);background:transparent;border-style:dashed}
-.ontagmore:hover{color:var(--accent);border-style:solid}
-
 #railTip b, .mhtip b{font-size:12.5px;font-weight:600}
 #railTip i, .mhtip i{font-size:11.5px}
 .spitem b{font-size:12.5px;font-weight:600}
 .spitem span{font-size:11.5px}
 
-.onfind,
 .rtsearch{
   position:relative;display:flex;align-items:center;
   height:32px;border:1px solid var(--line);border-radius:var(--radius-sm);
   background:var(--input);
-  
+  flex:0 0 auto;width:100%;padding:0 3px 0 0;
   transition:border-color var(--t-mid),box-shadow var(--t-mid),background-color var(--t-mid);
 }
-.onfind{flex:1 1 260px;min-width:180px;max-width:420px;padding:0 3px 0 0}
-.rtsearch{flex:0 0 auto;width:100%;padding:0 3px 0 0}
-.onfind:hover,.rtsearch:hover{border-color:var(--line-strong)}
-.onfind:focus-within,.rtsearch:focus-within{
+.rtsearch:hover{border-color:var(--line-strong)}
+.rtsearch:focus-within{
   border-color:var(--accent);background:var(--btn);
   box-shadow:0 0 0 3px var(--accent-soft)}
-.onfindico,
 .rtsearch>svg{
   position:absolute;left:10px;top:50%;transform:translateY(-50%);
   width:13px;height:13px;margin:0;pointer-events:none;
   fill:none;stroke:var(--sub);stroke-width:1.6;
   stroke-linecap:round;stroke-linejoin:round;transition:stroke var(--t-mid);
 }
-.onfind:focus-within .onfindico,
 .rtsearch:focus-within>svg{stroke:var(--accent)}
-.onfind input,
 .rtsearch input{
-  flex:1 1 auto;min-width:0;height:100%;padding:0 2px 0 30px;
+  flex:1 1 auto;min-width:0;height:100%;padding:0 26px 0 30px;
   border:0;border-radius:0;background:none;box-shadow:none;
   color:var(--text);font:inherit;font-size:12.5px;outline:none;
   appearance:none;-webkit-appearance:none;
 }
-
-.rtsearch input{padding-right:26px}
-.onfind input::-webkit-search-cancel-button,
-.onfind input::-webkit-search-decoration{-webkit-appearance:none;display:none}
-.onfind input::placeholder,
 .rtsearch input::placeholder{color:var(--sub);opacity:.95}
-
-.onbar .onfind .onfindgo,
 .rtsearch .rtclear{
   flex:0 0 24px;width:24px;height:24px;min-height:24px;padding:0;
   display:grid;place-items:center;border:0;
   border-radius:calc(var(--radius-sm) - 2px);background:transparent;color:var(--sub);
+  position:absolute;right:4px;top:50%;transform:translateY(-50%);
 }
-.rtsearch .rtclear{position:absolute;right:4px;top:50%;transform:translateY(-50%)}
-.onbar .onfind .onfindgo:hover,
 .rtsearch .rtclear:hover{background:var(--hover);color:var(--ink)}
-
-.onfind input:focus,
-.onfind input:focus-visible,
 .rtsearch input:focus,
 .rtsearch input:focus-visible{
   border:0;box-shadow:none;outline:none;background:none;
 }
 
-.onbar .storetab,
-.onbar .onsrc,
-.onbar button.ghost.small{height:32px;min-height:32px;line-height:30px}
-.onbar button.ghost,
-.onbar .onsrc{
-  background:var(--ctl-bg);
-  -webkit-backdrop-filter:blur(var(--glass-blur,0px)) saturate(1.1);
-  backdrop-filter:blur(var(--glass-blur,0px)) saturate(1.1);
-  border:1px solid var(--ctl-edge);
-  box-shadow:var(--ctl-drop);
-}
-.onbar button.ghost:hover,
-.onbar .onsrc:hover{
-  background:var(--hover);
-  border-color:var(--line-strong);
-}
-
-.onbar button.ghost.on,
-.onbar .storetab.on{
-  background:var(--nav-active-bg);color:var(--ink);
-  border-color:var(--nav-active-edge);
-  box-shadow:var(--nav-active-shadow);
-}
 .libhead .storetab.on,
 .libhead .cloudtab.on{
   background:var(--nav-active-bg);color:var(--ink);
@@ -408,6 +350,9 @@ a.tclinkdot svg{width:11px;height:11px;fill:none;stroke:currentColor;stroke-widt
   stroke-linecap:round;stroke-linejoin:round}
 a.tclinkdot:hover{color:var(--accent);opacity:1}
 
+.batchmeta .modalbox{width:var(--modal-w-lg);height:var(--modal-h-lg)}
+.setpick .modalbox{width:var(--modal-w-md);height:var(--modal-h-sm)}
+.setpick [data-note]{min-height:2.8em}
 .bmrow{display:flex;align-items:center;gap:10px;margin:0 0 10px}
 .bmrow.bmcol{flex-direction:column;align-items:stretch;gap:6px}
 .bmcheck{display:flex;align-items:center;gap:6px;flex:0 0 76px;

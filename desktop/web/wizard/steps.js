@@ -139,7 +139,7 @@ window.MHWIZ_STEPS = function (W) {
       if (c && c.state === 'ok') {
         W.S.ok.bot = true;
         W.S.botName = pickAt(c.detail);
-        note(box, 'ok', '✅ ' + esc(W.S.botName || '已连通') + '　<span class="wz-sub">'
+        note(box, 'ok', '✓ ' + esc(W.S.botName || '已连通') + '　<span class="wz-sub">'
           + esc(String(c.detail || '')) + '</span>');
         W.rail();
         setTimeout(function () { W.show('chan', 1); }, 420);
@@ -380,7 +380,7 @@ window.MHWIZ_STEPS = function (W) {
         return false;
       }
       var n = ((d && d.books) || []).length;
-      note(box, n ? 'ok' : 'warn', (n ? '✅ ' : '') + esc(p) + '<span class="wz-sub">　'
+      note(box, n ? 'ok' : 'warn', esc(p) + '<span class="wz-sub">　'
         + (n ? ('读到 ' + n + ' 本') : '这个目录下一本书都没有（空目录也能用，先确认路径对不对）')
         + '</span>');
       W.S.ok.root = true;
@@ -406,7 +406,7 @@ window.MHWIZ_STEPS = function (W) {
     if (!W.S.forced) return;
     if (W.S.cfg && W.S.cfg.cloudOfferShown === 'yes') return;
     /* 先落到"该干活的地方"，再问云端 —— 顺序反了会先弹面板、背后的页面还是空的。 */
-    try { gotoTab('lib'); } catch (e) { }
+    try { gotoTab('lib', { animate: true }); } catch (e) { }
  /*：问一次「云端还有 N 本，要不要放进书库」。
         的纯净版实测：「关闭后，没有针对已有漫画是否去云端查看的提示，
        因为此时的上传页和漫画依旧是空无一物」—— 有客户端密码却看到空库，
@@ -438,7 +438,7 @@ window.MHWIZ_STEPS = function (W) {
       if (root) await cfgSet({ mangaRoot: root });
       await cfgSet({ wizardDone: 'yes', wizardStep: 'done' });
       W.hide();
-      try { gotoTab('lib'); } catch (e) { }
+      try { gotoTab('lib', { animate: true }); } catch (e) { }
       toast('配好了。选一本书 → 加入队列 → 开跑。', 5200);
  /* .24 → 2026-11-25：向导跑完不再弹教程，只落到漫画库 + 问一次云端。 */
       afterWizard();

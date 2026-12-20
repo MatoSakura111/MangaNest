@@ -34,8 +34,8 @@ body.mh-web.mh-mobile {
   --m-card-bg: rgba(var(--glass-tint, 255, 255, 255), calc(var(--glass-alpha, .14) * .55));
   --m-card-bg-2: rgba(var(--glass-tint, 255, 255, 255), calc(var(--glass-alpha, .14) * .85));
   --m-drawer-bg: rgba(var(--glass-tint, 250, 252, 255), min(.96, calc(var(--glass-alpha, .14) * .42 + .86)));
-  --m-pill-bg: rgba(var(--accent-rgb, 47, 111, 237), .14);
-  --m-pill-border: rgba(var(--accent-rgb, 47, 111, 237), .34);
+  --m-pill-bg: rgba(var(--accent-rgb, 47, 111, 237), .10);
+  --m-pill-border: rgba(var(--accent-rgb, 47, 111, 237), .28);
   --m-border: var(--line);
   --m-border-strong: var(--line-strong);
   --m-scrim: rgba(6, 10, 18, .42);
@@ -60,8 +60,8 @@ body.dark.mh-web.mh-mobile {
   --m-card-bg: rgba(var(--glass-tint, 19, 35, 60), calc(var(--glass-alpha, .14) * .55));
   --m-card-bg-2: rgba(var(--glass-tint, 19, 35, 60), calc(var(--glass-alpha, .14) * .85));
   --m-drawer-bg: rgba(var(--glass-tint, 15, 18, 24), min(.97, calc(var(--glass-alpha, .14) * .35 + .90)));
-  --m-pill-bg: rgba(var(--accent-rgb, 79, 195, 247), .18);
-  --m-pill-border: rgba(var(--accent-rgb, 79, 195, 247), .38);
+  --m-pill-bg: rgba(var(--accent-rgb, 79, 195, 247), .12);
+  --m-pill-border: rgba(var(--accent-rgb, 79, 195, 247), .30);
   --m-border: var(--line);
   --m-border-strong: var(--line-strong);
   --m-scrim: rgba(0, 0, 0, .54);

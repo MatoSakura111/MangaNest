@@ -103,7 +103,7 @@ function libShowInfo(b) {
 
   var wrap = document.createElement('div');
   wrap.className = 'modal infobox';
-  wrap.innerHTML = '<div class="modalbox" style="width:min(560px,94vw)">'
+  wrap.innerHTML = '<div class="modalbox">'
     + '<div class="mhead"><b>详情 / 属性</b></div>'
     + '<div class="mbody"><dl class="infolist">' + rows.join('') + '</dl></div>'
     + '<div class="mfoot">'
@@ -251,8 +251,8 @@ function pickSetMembers(set) {
         + '<em>' + escText(sub || '没有页面信息') + '</em></span></label>';
     }).join('');
     var wrap = document.createElement('div');
-    wrap.className = 'modal';
-    wrap.innerHTML = '<div class="modalbox" style="width:min(600px,94vw)">'
+    wrap.className = 'modal setpick';
+    wrap.innerHTML = '<div class="modalbox">'
       + '<div class="mhead"><b>从《' + escText(set.name) + '》里移出哪几卷？</b>'
       + '<button class="ghost small" type="button" data-v="no">取消</button></div>'
       + '<div class="mbody"><div class="linkpick">' + rows + '</div>'

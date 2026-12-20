@@ -110,7 +110,6 @@ function chanRowHtml(c) {
     + ' placeholder="显示名（如 R2 图床）">'
     + '<select class="chan-prov" title="这个库用什么存图">' + chanProvOptions(c.provider) + '</select>'
     + '<select class="chan-kind">' + chanKindOptions(c.kind) + '</select>'
-    + (isMain ? '<span class="chan-badge">默认</span>' : '')
     + '<button type="button" class="ghost small chan-del"' + (isMain
       ? ' disabled title="main 是没配规则时的兜底库，不能删除"' : '') + '>删除</button>'
     + '</div>'

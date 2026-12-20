@@ -96,7 +96,7 @@
        也就永远不会把「偏好」那组推上推下。 */
     var tab = (document.body.dataset && document.body.dataset.tab) || '';
     if (tab !== 'lib' && tab !== 'run') {
-      try { if (window.gotoTab) gotoTab('lib'); } catch (e) { }
+      try { if (window.gotoTab) gotoTab('lib', { animate: true }); } catch (e) { }
       setTimeout(openFly, 90);      // 等切页把 section 摆好再量位置
       return;
     }

@@ -6,6 +6,8 @@
 .modal.tagpick .mbody,
 .modal.anifinder .aflist,
 .modal.anifinder .mbody > .anosrchost,
+.modal.onhub .onhub-scroll,
+.modal.ondetail-dlg .ondet-chs,
 .anosrcp.osslim .oslist,
 .pdmscroll,
 .rrscroll,
@@ -16,7 +18,20 @@
 #readerBody.vertical,
 #readerVolPop .rvp-list,
 .guard-list,
-#importList{scrollbar-gutter:stable}
+#importList,
+.tplist,
+.filllist,
+.bmplanlist,
+.dlm-vols,
+.rrep-grid,
+.setdlg .setorder,
+.wz-card,
+.csel-pop,
+.afsug,
+.catpanel,
+.epjump-grid,
+.infosum,
+.chanaudit .audit-list{scrollbar-gutter:stable}
 
 header{margin-bottom:24px}
 .brand{display:flex;align-items:center;gap:10px}

@@ -285,8 +285,8 @@ window.MHRAILTAGS_CATS = function (RC) {
         + '<span class="rtgtn">新建分类</span><span class="rtgtc">建完就搬</span></button>';
 
       var wrap = document.createElement('div');
-      wrap.className = 'modal';
-      wrap.innerHTML = '<div class="modalbox" style="width:min(560px,94vw)">'
+      wrap.className = 'modal rtcatdlg';
+      wrap.innerHTML = '<div class="modalbox">'
         + '<div class="mhead"><b>' + (del ? '删除「' : '搬走「') + escText(RC.shortName(name))
         + '」</b>' + (window.ICON ? ICON.btn('close', '关闭（Esc）', 'data-v="no"') : '<button class="ghost small" type="button" data-v="no">关闭</button>') + '</div>'
         + '<div class="mbody rtdel">'

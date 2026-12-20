@@ -283,18 +283,22 @@ window.MHFINDER_RESULTS = function (C) {
         if (wasHidden) C.topic.afPageIn(listEl);
       }
 
+  function softPaint() {
+    paint();
+    if (listEl && window.ANIM && ANIM.paneIn) ANIM.paneIn(listEl, { axis: 'y', dir: 1, dist: 6, ms: 150, from: .3 });
+  }
   function gotoPage(n) {
     PAGE = n;
-    paint();
+    softPaint();
   }
   function setWork(w) {
     WORK = w;
     PAGE = 1;
-    paint();
+    softPaint();
   }
   function setFilter(k, v) {
     f[k] = v;
-    paint();
+    softPaint();
   }
 
   return {

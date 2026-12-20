@@ -429,7 +429,7 @@ window.MH_ONSRC_DOM = function (OS) {
           .trim();
         if (_tail === _lab) _tail = '';
         var nm = _tail || st.title || '在线播放';
-        if (!own) nm += ' · 这条线路没有，自动换线';
+        if (!own) nm += ' · 换线';
         return head
           + '<span class="eplab">' + (st.movie ? '正片' : ('第 ' + ep.no + ' 集')) + '</span>'
           + '<span class="epname">' + esc(nm) + '</span>'

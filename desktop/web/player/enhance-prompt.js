@@ -273,7 +273,7 @@ window.MHPD_ENH_PROMPT = function (C) {
               dl.dataset.ob = 'intelpack';
               dl.className = 'ghost small';
               dl.style.marginRight = 'auto';   /* 推到行首，确定/跳过仍在右侧 */
-              dl.textContent = '下载 Intel 加速包（推荐）';
+              dl.textContent = '下载 Intel 加速包';
               var packPaint = function (r) {
                 var j = (r && r.job) || {};
                 if (j.running) {

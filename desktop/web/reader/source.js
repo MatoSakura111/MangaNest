@@ -311,7 +311,11 @@ function readerByteLoad(p) {
     var run = readerState.serial ? readerSerialRun(fetchOne) : fetchOne();
     return run.catch(function (e) {
       if (left <= 0 || !readerState.online) throw e;
-      return new Promise(function (res) { setTimeout(res, 600); })
+      var prep = (typeof p.onFallback === "function")
+        ? Promise.resolve().then(function () { return p.onFallback(); }).catch(function () {})
+        : Promise.resolve();
+      return prep
+        .then(function () { return new Promise(function (res) { setTimeout(res, 600); }); })
         .then(function () { return attempt(left - 1); });
     });
   };

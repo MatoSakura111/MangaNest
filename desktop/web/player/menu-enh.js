@@ -103,7 +103,7 @@ window.MHPD_ENH = function (C) {
       var dl = document.createElement('button');
       dl.type = 'button';
       dl.className = 'pdopt';
-      dl.textContent = !p.rifeReady ? '下载插帧包' : '下载 Intel 加速包（推荐）';
+      dl.textContent = !p.rifeReady ? '下载插帧包' : '下载 Intel 加速包';
       var dtip = document.createElement('div');
       dtip.className = 'pdnote';
       s1.appendChild(dl);

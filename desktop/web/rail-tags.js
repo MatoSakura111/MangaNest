@@ -55,7 +55,10 @@
       if (!b) return;
       PREF.setLibSort(b.getAttribute('data-sort'));
       paintSort();
-      if (typeof renderLibrary === 'function') renderLibrary();
+      /* 与动画库排序切换同一套两相过场（淡出→换列表→淡入），不再硬切。 */
+      var lc = $('libContent');
+      if (lc && window.ANIM && ANIM.viewSwap) ANIM.viewSwap(lc, function () { renderLibrary(); });
+      else if (typeof renderLibrary === 'function') renderLibrary();
     };
     paintSort();
     window.__paintSort = paintSort;      /* 设置改回来时同步高亮 */
@@ -81,6 +84,9 @@
       paintOnly();
       if (typeof SEL !== 'undefined' && SEL.clear) SEL.clear();
       if (typeof renderLibrary === 'function') renderLibrary();
+      /* 浏览型筛选：单相轻落（不拖慢连续点击）。 */
+      var lc = $('libContent');
+      if (lc && window.ANIM && ANIM.paneIn) ANIM.paneIn(lc, { axis: 'y', dir: 1, dist: 6, ms: 150, from: .35 });
     };
     paintOnly();
     window.__paintOnly = paintOnly;
@@ -181,6 +187,8 @@
         LIB.setCategory(name);
         renderLibCats();
         if (typeof renderLibrary === 'function') renderLibrary();
+        var lc = $('libContent');
+        if (lc && window.ANIM && ANIM.paneIn) ANIM.paneIn(lc, { axis: 'y', dir: 1, dist: 6, ms: 150, from: .35 });
       }
       return;
     }
@@ -262,7 +270,8 @@
 
     // 「全部」永远在第一行（和顶部分类条同构）
     var html = '<button class="rtchip all' + (cur ? '' : ' on') + '" data-cat="">'
-      + '<span class="rtname">全部</span><span class="rtn">' + total + '</span></button>';
+      + '<span class="rtname">全部</span><span class="rtn">' + total + '</span>'
+      + '<span class="rtpin" aria-hidden="true"></span></button>';
     html += all.map(function (c) {
       var nm = shortName(c.name);
       return '<button class="rtchip' + (cur === c.name ? ' on' : '') + (pinSet[c.name] ? ' pin' : '') + '"'

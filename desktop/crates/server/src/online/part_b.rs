@@ -190,7 +190,7 @@ impl Online {
         headers: &Map<String, Value>,
     ) -> (Option<String>, Option<Vec<u8>>) {
         let url = url.trim();
-        if !is_http(url) || !crate::anime_onsrc_auto::is_safe_http_url(url).await {
+        if !is_http(url) {
             return (None, None);
         }
         let mut keep = thumb;
@@ -208,12 +208,28 @@ impl Online {
         let key = img_key(url, referer, &extra);
         let fp = self.img_dir.join(&key);
         if keep {
-            if let Ok(raw) = std::fs::read(&fp) {
-                if !raw.is_empty() {
+            if let Ok(raw) = tokio::fs::read(&fp).await {
+                if !raw.is_empty() && is_image_bytes(&raw) {
                     return (Some(sniff_mime(&raw).to_string()), Some(raw));
                 }
             }
+            if let Some(waiter) = self.img_waiter(&key) {
+                let _ = tokio::time::timeout(Duration::from_secs(12), waiter.notified()).await;
+                if let Ok(raw) = tokio::fs::read(&fp).await {
+                    if !raw.is_empty() && is_image_bytes(&raw) {
+                        return (Some(sniff_mime(&raw).to_string()), Some(raw));
+                    }
+                }
+            }
         }
+        let route = crate::cloud::proxy::resolve(&s_of(cfg.get("httpProxy"))).await;
+        if !self.url_allowed(url, src, !route.proxy.is_empty()).await {
+            return (None, None);
+        }
+        let _inflight = keep.then(|| self.img_begin(&key));
+        let Ok(_permit) = self.img_sem.acquire().await else {
+            return (None, None);
+        };
         let mut hdr: Vec<(String, String)> = vec![("Accept".into(), "image/*,*/*;q=0.8".into())];
         for (k, v) in &extra {
             hdr.push((k.clone(), v.clone()));
@@ -221,25 +237,45 @@ impl Online {
         if !referer.is_empty() && !hdr.iter().any(|(k, _)| k.eq_ignore_ascii_case("referer")) {
             hdr.push(("Referer".into(), referer.to_string()));
         }
-        let out = match self.outbound(cfg, "GET", url, hdr, None, 25, src).await {
+        let out = match self
+            .outbound_with_proxy(&route.proxy, "GET", url, hdr, None, 20, src)
+            .await
+        {
             Ok(o) if o.status < 400 => o,
             _ => return (None, None),
         };
         let raw = out.body;
-        if keep && raw.len() > 512 {
-            if std::fs::write(&fp, &raw).is_ok() {
-                let should_prune = {
-                    let mut n = self.img_n.lock().unwrap_or_else(|e| e.into_inner());
-                    *n += 1;
-                    *n % 200 == 0
-                };
-                if should_prune {
-                    let dir = self.img_dir.clone();
-                    tokio::task::spawn_blocking(move || Self::prune_dir(&dir));
-                }
+        if raw.is_empty() || !is_image_bytes(&raw) {
+            return (None, None);
+        }
+        if keep && raw.len() > 256 && tokio::fs::write(&fp, &raw).await.is_ok() {
+            let should_prune = {
+                let mut n = self.img_n.lock().unwrap_or_else(|e| e.into_inner());
+                *n += 1;
+                *n % 200 == 0
+            };
+            if should_prune {
+                let dir = self.img_dir.clone();
+                tokio::task::spawn_blocking(move || Self::prune_dir(&dir));
             }
         }
         (Some(sniff_mime(&raw).to_string()), Some(raw))
+    }
+    fn img_waiter(&self, key: &str) -> Option<Arc<Notify>> {
+        let g = self.img_inflight.lock().unwrap_or_else(|e| e.into_inner());
+        g.get(key).cloned()
+    }
+    fn img_begin(&self, key: &str) -> InflightGuard<'_> {
+        let notify = Arc::new(Notify::new());
+        {
+            let mut g = self.img_inflight.lock().unwrap_or_else(|e| e.into_inner());
+            g.insert(key.to_string(), Arc::clone(&notify));
+        }
+        InflightGuard {
+            map: &self.img_inflight,
+            key: key.to_string(),
+            notify,
+        }
     }
     /// 缓存到上限就按最旧删。慢慢来：200 张才查一次目录。
     #[allow(dead_code)]
@@ -279,28 +315,23 @@ impl Online {
         if !is_http(&url) {
             return json!({"ok": false, "error": "地址必须是 http / https"});
         }
-        if !crate::anime_onsrc_auto::is_safe_http_url(&url).await {
+        let src = s_of(spec.get("src"));
+        let route = crate::cloud::proxy::resolve(&s_of(cfg.get("httpProxy"))).await;
+        if !self.url_allowed(&url, &src, !route.proxy.is_empty()).await {
             return json!({"ok": false, "error": "禁止访问内网或本机地址"});
         }
         let method = {
             let m = s_of(spec.get("method")).to_uppercase();
-            if m.is_empty() {
-                "GET".to_string()
-            } else {
-                m
-            }
+            if m.is_empty() { "GET".to_string() } else { m }
         };
         let mut headers: Vec<(String, String)> = Vec::new();
         if let Some(h) = spec.get("headers").and_then(Value::as_object) {
             for (k, v) in h {
-                if v.is_null() {
-                    continue;
+                if !v.is_null() {
+                    headers.push((k.to_string(), s_of(Some(v))));
                 }
-                headers.push((k.to_string(), s_of(Some(v))));
             }
         }
-        // 默认头必须**大小写不敏感**地判断：picacg 自带小写 `accept`，再补一个大写
-        // `Accept`，站方收到两个直接回 1001（"format of accept header is invalid"）。
         if !has_hdr(&headers, "accept") {
             headers.push(("Accept".into(), "*/*".into()));
         }
@@ -312,37 +343,33 @@ impl Online {
             Some(Value::Null) | None => None,
             Some(other) => Some(other.to_string().into_bytes()),
         };
-        let tmo = spec
-            .get("timeout")
-            .and_then(Value::as_i64)
-            .unwrap_or(25)
-            .clamp(3, 60);
+        let tmo = spec.get("timeout").and_then(Value::as_i64).unwrap_or(25).clamp(3, 60);
+        let want_bytes = spec.get("bytes").and_then(Value::as_bool).unwrap_or(false);
         let t0 = Instant::now();
-        let src = s_of(spec.get("src"));
         let out = match self
-            .outbound(cfg, &method, &url, headers, body, tmo as u64, &src)
+            .outbound_with_proxy(&route.proxy, &method, &url, headers, body, tmo as u64, &src)
             .await
         {
             Ok(o) => o,
             Err(e) => {
-                let host = url
-                    .split("//")
-                    .nth(1)
-                    .and_then(|r| r.split('/').next())
-                    .unwrap_or(&url)
-                    .to_string();
-                tracing::warn!(error = %e, url = %&url[..url.len().min(300)], "在线源请求失败");
+                let host = host_of(&url);
+                let host = if host.is_empty() { url.clone() } else { host };
+                let short_url: String = url.chars().take(300).collect();
+                tracing::warn!(error = %e, url = %short_url, "在线源请求失败");
                 return json!({"ok": false, "url": url, "error": format!("连不上 {host}（{e}）")});
             }
         };
-        // 4xx/5xx 也把 body 交回去 —— 源要自己看 status 决定说什么人话
-        let text = String::from_utf8_lossy(&out.body[..out.body.len().min(MAX_BYTES)]).to_string();
-        let reason = why(out.status, &text);
-        let mut hm = Map::new();
-        for (k, v) in &out.headers {
-            hm.insert(k.clone(), json!(v));
-        }
-        json!({
+        let slice = &out.body[..out.body.len().min(MAX_BYTES)];
+        let (text, body_b64, reason) = if want_bytes {
+            let b64 = base64::engine::general_purpose::STANDARD.encode(slice);
+            (String::new(), Some(b64), why(out.status, ""))
+        } else {
+            let t = String::from_utf8_lossy(slice).to_string();
+            let r = why(out.status, &t);
+            (t, None, r)
+        };
+        let hm = fold_headers(&out.headers);
+        let mut resp = json!({
             "ok": true,
             "status": out.status,
             "headers": Value::Object(hm),
@@ -352,7 +379,94 @@ impl Online {
             "final": out.final_url,
             "reason": reason,
             "ms": t0.elapsed().as_millis() as u64,
-        })
+        });
+        if let (Some(b64), Some(o)) = (body_b64, resp.as_object_mut()) {
+            o.insert("body_b64".into(), json!(b64));
+        }
+        resp
     }
+    /// 并发探测多个源站连通性与耗时（单源 6s 超时，最多 8 并发），供选源弹层展示实时可用状态。
+    pub async fn probe(
+        self: &Arc<Self>,
+        cfg: &Map<String, Value>,
+        items: Vec<(String, String)>,
+    ) -> Value {
+        let route = crate::cloud::proxy::resolve(&s_of(cfg.get("httpProxy"))).await;
+        let proxy = Arc::new(route.proxy);
+        let sem = Arc::new(Semaphore::new(16));
+        let mut set = tokio::task::JoinSet::new();
+        for (key, url) in items.into_iter().take(40) {
+            let me = Arc::clone(self);
+            let px = Arc::clone(&proxy);
+            let gate = Arc::clone(&sem);
+            set.spawn(async move {
+                let Ok(_p) = gate.acquire().await else {
+                    return (key, json!({"ok": false, "error": "cancelled"}));
+                };
+                if !is_http(&url) || !me.url_allowed(&url, &key, !px.is_empty()).await {
+                    return (key, json!({"ok": false, "reason": "deny", "error": "地址不可探测"}));
+                }
+                let t0 = Instant::now();
+                let hdr = vec![
+                    ("Accept".into(), "*/*".into()),
+                    ("User-Agent".into(), UA.into()),
+                ];
+                let res = me.outbound_once(&px, "GET", &url, hdr, 4, &key).await;
+                let ms = t0.elapsed().as_millis() as u64;
+                match res {
+                    Ok(o) => {
+                        let sample = String::from_utf8_lossy(&o.body[..o.body.len().min(4096)]);
+                        let reason = why(o.status, &sample);
+                        let reachable = o.status < 500 && reason != "cf" && reason != "deny";
+                        (key, json!({
+                            "ok": reachable,
+                            "status": o.status,
+                            "ms": ms,
+                            "via": o.via,
+                            "reason": reason,
+                        }))
+                    }
+                    Err(e) => (key, json!({"ok": false, "ms": ms, "reason": "net", "error": e})),
+                }
+            });
+        }
+        let mut results = Map::new();
+        while let Some(joined) = set.join_next().await {
+            if let Ok((k, v)) = joined {
+                results.insert(k, v);
+            }
+        }
+        json!({"ok": true, "results": Value::Object(results)})
+    }
+}
+
+struct InflightGuard<'a> {
+    map: &'a Mutex<HashMap<String, Arc<Notify>>>,
+    key: String,
+    notify: Arc<Notify>,
+}
+
+impl Drop for InflightGuard<'_> {
+    fn drop(&mut self) {
+        let mut g = self.map.lock().unwrap_or_else(|e| e.into_inner());
+        g.remove(&self.key);
+        self.notify.notify_waiters();
+    }
+}
+
+fn fold_headers(headers: &[(String, String)]) -> Map<String, Value> {
+    let mut hm = Map::new();
+    for (k, v) in headers {
+        let lk = k.to_lowercase();
+        match hm.get(&lk).and_then(Value::as_str) {
+            Some(prev) if !prev.is_empty() => {
+                hm.insert(lk, json!(format!("{prev}\n{v}")));
+            }
+            _ => {
+                hm.insert(lk, json!(v));
+            }
+        }
+    }
+    hm
 }
 

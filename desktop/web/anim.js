@@ -137,21 +137,71 @@
   ANIM.viewSwap = function (box, swap) {
     if (!box || typeof swap !== 'function') { if (swap) { try { swap(); } catch (e) { } } return; }
     if (reduced()) { try { swap(); } catch (e) { } return; }
+    var tok = (box.__swapTok = (box.__swapTok || 0) + 1);
     box.style.willChange = 'opacity, transform';
     tween(120, function (e) {
+      if (tok !== box.__swapTok) return;
       box.style.opacity = String(1 - 0.92 * e);
       box.style.transform = 'scale(' + (1 - 0.008 * e).toFixed(4) + ')';
     }, function () {
+      if (tok !== box.__swapTok) return;
       try { swap(); } catch (e) { }
       tween(160, function (e) {
+        if (tok !== box.__swapTok) return;
         box.style.opacity = String(0.08 + 0.92 * e);
         box.style.transform = 'scale(' + (0.992 + 0.008 * e).toFixed(4) + ')';
       }, function () {
+        if (tok !== box.__swapTok) return;
         box.style.opacity = '';
         box.style.transform = '';
         box.style.willChange = '';
       });
     });
+  };
+
+  /* ---------------------------------------------- 2c. 子视图 / 内容区切换（paneIn）
+     与 viewSwap 的分工：viewSwap 是「同一块区域原地换列表形态」（先淡出再淡入，两相）；
+     paneIn 是「切页签 / 切模式 / 换源 / 异步内容到达」的单相入场 —— 新内容直接以
+     from 透明度 + 极小位移起手，第一帧就有响应，不出现空白帧，也不阻塞输入。
+     参数：{ axis: 'x'|'y'|'none', dir: 1|-1, dist: 8, ms: 180, from: 0.25 }
+     - x：横向切页（设置页签 / 在线源模式 / 面板换类目），dir 与页面方向一致；
+     - y：纵向换内容（进/出在线源 / 向导步骤 / 异步结果到达）；
+     - none：只淡化（阅读器模式切换等不能碰 transform 的场景）。
+     令牌 __floatTok 与 floatIn 共用：快速连点时后一次直接接管，旧补间自动停写。 */
+  ANIM.paneIn = function (el, opts) {
+    if (!el || !el.style) return;
+    var o = opts || {};
+    var axis = (o.axis === 'x' || o.axis === 'y') ? o.axis : 'none';
+    var dir = o.dir < 0 ? -1 : 1;
+    var dist = o.dist == null ? 8 : Number(o.dist);
+    var ms = o.ms > 0 ? Number(o.ms) : 180;
+    var from = o.from == null ? 0.25 : Math.max(0, Math.min(1, Number(o.from)));
+    var tok = (el.__floatTok = (el.__floatTok || 0) + 1);
+    if (reduced() || !(ms > 0)) {
+      el.style.opacity = '';
+      if (axis !== 'none') el.style.transform = '';
+      el.style.willChange = '';
+      return;
+    }
+    var shift = axis === 'x' ? dir * dist : (axis === 'y' ? dir * dist : 0);
+    var fmt = function (e) {
+      return 'translate' + (axis === 'x' ? 'X' : 'Y') + '(' + ((1 - e) * shift).toFixed(2) + 'px)';
+    };
+    /* 同步写初始态：rAF 第一帧之前就位，避免先闪一帧全不透明。
+       axis:'none' 绝不碰 transform（阅读器缩放 / 平移就写在同一层上）。 */
+    el.style.willChange = 'opacity, transform';
+    el.style.opacity = String(from);
+    if (axis !== 'none') el.style.transform = fmt(0);
+    tween(ms, function (e) {
+      if (tok !== el.__floatTok) return;
+      el.style.opacity = String(from + (1 - from) * e);
+      if (axis !== 'none') el.style.transform = fmt(e);
+    }, function () {
+      if (tok !== el.__floatTok) return;
+      el.style.opacity = '';
+      if (axis !== 'none') el.style.transform = '';
+      el.style.willChange = '';
+    }, easeOutCubic);
   };
 
 
@@ -457,7 +507,7 @@
 
   ANIM.watchModals = function () {
     if (!window.MutationObserver) return;
-    var ids = ["confirmBox", "colorBox", "dirPicker", "importBox"];
+    var ids = ["confirmBox", "colorBox", "dirPicker", "importBox", "shortcutModal"];
     var obs = new MutationObserver(function (recs) {
       for (var i = 0; i < recs.length; i++) {
         var el = recs[i].target;

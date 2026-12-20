@@ -33,8 +33,8 @@ var LIBBATCHMETA = (function () {
     if (!paths.length) { toast('先勾选要改的书'); return; }
 
     var wrap = document.createElement('div');
-    wrap.className = 'modal';
-    wrap.innerHTML = '<div class="modalbox" style="width:min(700px,96vw)">'
+    wrap.className = 'modal batchmeta';
+    wrap.innerHTML = '<div class="modalbox">'
       + '<div class="mhead"><b>批量元数据</b>'
       + '<span class="hint">已选 ' + paths.length + ' 本</span></div>'
       + '<div class="mbody">'

@@ -226,6 +226,8 @@ pub async fn guard(
             .get(axum::http::header::ORIGIN)
             .and_then(|v| v.to_str().ok())
         {
+            // 写操作刻意用 host_api::is_main_origin 钉死 MAIN_PORT（MAIN_PORT==0 时 fail closed），
+            // 与 lib.rs::is_allowed_origin 的宽口径回环/Tauri 白名单分层，不合并以免削弱防跨站约束。
             if !crate::host_api::is_main_origin(origin) {
                 return (
                     StatusCode::FORBIDDEN,

@@ -22,27 +22,64 @@ pub const THUMB_QUALITY: u8 = 82;
 /// 内存热点封面缓存上限（条数 / 约 16 MiB），命中零磁盘 IO。
 const MEM_CACHE_MAX_ITEMS: usize = 512;
 const MEM_CACHE_MAX_BYTES: usize = 16 * 1024 * 1024;
+/// 单张解码尺寸与分配上限，防止畸形大图 OOM。
+const MAX_DECODE_DIM: u32 = 16_384;
+const MAX_DECODE_ALLOC_BYTES: u64 = 256 * 1024 * 1024;
 
-#[derive(Default)]
+/// 内存 LRU：内部以 `Arc<[u8]>` 共享字节，命中时提升至队尾。
 struct MemThumbLru {
-    map: HashMap<String, Vec<u8>>,
+    map: HashMap<String, Arc<[u8]>>,
     order: VecDeque<String>,
     bytes: usize,
+    max_items: usize,
+    max_bytes: usize,
+}
+
+impl Default for MemThumbLru {
+    fn default() -> Self {
+        Self::with_limits(MEM_CACHE_MAX_ITEMS, MEM_CACHE_MAX_BYTES)
+    }
 }
 
 impl MemThumbLru {
-    fn get(&self, key: &str) -> Option<Vec<u8>> {
-        self.map.get(key).cloned()
+    fn with_limits(max_items: usize, max_bytes: usize) -> Self {
+        Self {
+            map: HashMap::new(),
+            order: VecDeque::new(),
+            bytes: 0,
+            max_items,
+            max_bytes,
+        }
     }
 
-    fn put(&mut self, key: String, val: Vec<u8>) {
+    fn promote(&mut self, key: &str) {
+        if self.order.back().map(String::as_str) == Some(key) {
+            return;
+        }
+        if let Some(pos) = self.order.iter().position(|k| k == key) {
+            if let Some(k) = self.order.remove(pos) {
+                self.order.push_back(k);
+            }
+        }
+    }
+
+    fn get(&mut self, key: &str) -> Option<Arc<[u8]>> {
+        let val = self.map.get(key).cloned()?;
+        self.promote(key);
+        Some(val)
+    }
+
+    fn put(&mut self, key: String, val: Arc<[u8]>) {
         if val.is_empty() || val.len() > 512 * 1024 {
             return;
         }
         if let Some(old) = self.map.remove(&key) {
             self.bytes = self.bytes.saturating_sub(old.len());
+            if let Some(pos) = self.order.iter().position(|k| k == &key) {
+                self.order.remove(pos);
+            }
         }
-        while self.map.len() >= MEM_CACHE_MAX_ITEMS || self.bytes + val.len() > MEM_CACHE_MAX_BYTES {
+        while self.map.len() >= self.max_items || self.bytes + val.len() > self.max_bytes {
             let Some(k) = self.order.pop_front() else {
                 break;
             };
@@ -132,7 +169,7 @@ impl ThumbCache {
                 // 先写 tmp 再 rename：并发请求同一张时不会读到半截文件
                 self.write_raw(&p, &out);
                 if let Ok(mut g) = self.mem.lock() {
-                    g.put(key.to_string(), out.clone());
+                    g.put(key.to_string(), Arc::from(out.as_slice()));
                 }
                 (out, false)
             }
@@ -146,24 +183,23 @@ impl ThumbCache {
             return false;
         }
         if let Ok(mut g) = self.mem.lock() {
-            g.put(key.to_string(), bytes.to_vec());
+            g.put(key.to_string(), Arc::from(bytes));
         }
         self.write_raw(&self.path_of(key), bytes)
     }
 
     /// 只看缓存，不生产（先查内存 LRU，再查磁盘缓存）。
     pub fn get_cached(&self, key: &str) -> Option<Vec<u8>> {
-        if let Ok(g) = self.mem.lock() {
-            if let Some(hit) = g.get(key) {
-                return Some(hit);
-            }
+        let hit = self.mem.lock().ok().and_then(|mut g| g.get(key));
+        if let Some(hit) = hit {
+            return Some(hit.to_vec());
         }
         let bytes = std::fs::read(self.path_of(key)).ok()?;
         if bytes.is_empty() {
             None
         } else {
             if let Ok(mut g) = self.mem.lock() {
-                g.put(key.to_string(), bytes.clone());
+                g.put(key.to_string(), Arc::from(bytes.as_slice()));
             }
             Some(bytes)
         }
@@ -268,7 +304,16 @@ pub fn thumb_bytes(data: &[u8], size: u32, quality: u8) -> Option<Vec<u8>> {
     if data.is_empty() {
         return None;
     }
-    let img = image::load_from_memory(data).ok()?;
+    // 限制解码宽高与内存分配，避免畸形图像炸弹导致 OOM。
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(data))
+        .with_guessed_format()
+        .ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_DECODE_DIM);
+    limits.max_image_height = Some(MAX_DECODE_DIM);
+    limits.max_alloc = Some(MAX_DECODE_ALLOC_BYTES);
+    reader.limits(limits);
+    let img = reader.decode().ok()?;
     let thumb = if img.width() > size || img.height() > size {
         img.thumbnail(size, size)
     } else {
@@ -391,6 +436,62 @@ mod tests {
         assert!(out.starts_with(&[0xFF, 0xD8, 0xFF]), "RGBA PNG 必须成功编码为 JPEG");
         assert!(c.get_cached("rgba_k").is_some(), "缓存必须落盘");
         let _ = fs_ok(&dir);
+    }
+
+    #[test]
+    fn mem_lru_promotes_on_get_and_evicts_oldest() {
+        let mut lru = MemThumbLru::with_limits(2, 1024);
+        lru.put("a".into(), Arc::from([1u8; 4].as_slice()));
+        lru.put("b".into(), Arc::from([2u8; 4].as_slice()));
+        // 访问 a 使其升为 MRU，淘汰时应先踢掉最久未用的 b。
+        assert_eq!(lru.get("a").as_deref(), Some(&[1u8; 4][..]));
+        lru.put("c".into(), Arc::from([3u8; 4].as_slice()));
+        assert!(lru.get("b").is_none());
+        assert_eq!(lru.get("a").as_deref(), Some(&[1u8; 4][..]));
+        assert_eq!(lru.get("c").as_deref(), Some(&[3u8; 4][..]));
+    }
+
+    #[test]
+    fn mem_lru_reinsert_updates_bytes_and_order() {
+        let mut lru = MemThumbLru::with_limits(2, 10);
+        lru.put("a".into(), Arc::from([1u8; 4].as_slice()));
+        lru.put("b".into(), Arc::from([2u8; 4].as_slice()));
+        lru.put("a".into(), Arc::from([9u8; 5].as_slice()));
+        assert_eq!(lru.bytes, 9);
+        lru.put("c".into(), Arc::from([3u8; 4].as_slice()));
+        assert!(lru.get("b").is_none());
+        assert_eq!(lru.get("a").as_deref(), Some(&[9u8; 5][..]));
+        assert_eq!(lru.bytes, 9);
+    }
+
+    #[test]
+    fn decode_rejects_oversized_and_corrupt_inputs() {
+        assert!(thumb_bytes(&[], 420, 82).is_none());
+        assert!(thumb_bytes(b"\x89PNG\r\n\x1a\nbad", 420, 82).is_none());
+
+        // 构造合法 PNG 签名 + 超限宽高 IHDR（16385x1），验证 Limits 拦截且不分配大图缓冲。
+        let mut bomb = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+        let mut ihdr = Vec::from(*b"IHDR");
+        ihdr.extend_from_slice(&(MAX_DECODE_DIM + 1).to_be_bytes());
+        ihdr.extend_from_slice(&1u32.to_be_bytes());
+        ihdr.extend_from_slice(&[8, 2, 0, 0, 0]);
+        let crc = crc32_ieee(&ihdr);
+        bomb.extend_from_slice(&13u32.to_be_bytes());
+        bomb.extend_from_slice(&ihdr);
+        bomb.extend_from_slice(&crc.to_be_bytes());
+        assert!(thumb_bytes(&bomb, 420, 82).is_none());
+    }
+
+    fn crc32_ieee(bytes: &[u8]) -> u32 {
+        let mut crc = !0u32;
+        for &b in bytes {
+            crc ^= u32::from(b);
+            for _ in 0..8 {
+                let mask = (crc & 1).wrapping_neg();
+                crc = (crc >> 1) ^ (0xedb8_8320 & mask);
+            }
+        }
+        !crc
     }
 
     fn fs_ok(p: &Path) -> std::io::Result<()> {

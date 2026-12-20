@@ -49,7 +49,8 @@ async function evalJs(cdp, expression) {
     returnByValue: true,
   });
   if (res.exceptionDetails) {
-    throw new Error(res.exceptionDetails.text || JSON.stringify(res.exceptionDetails));
+    const desc = res.exceptionDetails.exception?.description || res.exceptionDetails.text;
+    throw new Error(desc || JSON.stringify(res.exceptionDetails));
   }
   return res.result ? res.result.value : undefined;
 }
@@ -247,8 +248,117 @@ async function main() {
     const folderFiles = fs.readdirSync(folderPath);
     assert.equal(folderFiles.length, 4, `Merged folder should have 4 pages (2 vols x 2 pages), got ${folderFiles.length}`);
 
-    assert.equal(consoleErrors.length, 0, `Unexpected console errors: ${consoleErrors.join('; ')}`);
     console.log('[e2e] 3. Merged PDF / ZIP / Folder output ok');
+
+    // 4. Manga reader flow: open, turn page, reload, verify persisted progress
+    const targetBook = books.slice().sort((a, b) => a.title.localeCompare(b.title))[0];
+    await evalJs(cdp, `(() => {
+      localStorage.setItem('readerMode', 'single');
+      return readerOpen(${JSON.stringify(targetBook.id)});
+    })()`);
+    await waitFor(() => evalJs(cdp, `(() => {
+      const layer = document.getElementById('readerLayer');
+      const pos = document.getElementById('readerPos');
+      return Boolean(layer && layer.style.display === 'flex' && readerState && readerState.open && !readerState.loading && pos && pos.textContent.trim() === '1 / 2');
+    })()`));
+
+    await evalJs(cdp, `(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+    })()`);
+    await waitFor(() => evalJs(cdp, `(() => {
+      const pos = document.getElementById('readerPos');
+      return Boolean(pos && pos.textContent.trim() === '2 / 2' && readerState.cur === 1);
+    })()`));
+
+    // Wait for debounced /api/progress write before reloading
+    await waitFor(async () => {
+      const prog = await (await fetch(`${baseUrl}/api/progress`)).json();
+      return prog?.progress?.[targetBook.id]?.page === 1;
+    }, 10000);
+
+    await evalJs(cdp, 'document.getElementById("readerClose")?.click()');
+    await waitFor(() => evalJs(cdp, '!(typeof readerState !== "undefined" && readerState && readerState.open)'));
+
+    await evalJs(cdp, 'window.__preReloadSentinel = 1');
+    await cdp('Page.reload', { ignoreCache: true });
+    await waitFor(() => evalJs(cdp, '!window.__preReloadSentinel && typeof readerOpen === "function" && typeof LIB !== "undefined" && Array.isArray(LIB.books) && LIB.books.length === 3'));
+    await evalJs(cdp, `readerOpen(${JSON.stringify(targetBook.id)})`);
+    await waitFor(() => evalJs(cdp, `(() => {
+      const layer = document.getElementById('readerLayer');
+      const pos = document.getElementById('readerPos');
+      return Boolean(layer && layer.style.display === 'flex' && readerState && readerState.open && !readerState.loading && pos && pos.textContent.trim() === '2 / 2');
+    })()`));
+    console.log('[e2e] 4. Manga reader open, turn page, reload & progress persistence ok');
+
+    // 5. Reader Home/End, shortcut modal scope/focus trap, and offline lib health modal
+    await evalJs(cdp, `(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true }));
+    })()`);
+    await waitFor(() => evalJs(cdp, 'document.getElementById("readerPos")?.textContent?.trim() === "1 / 2" && readerState.cur === 0'));
+
+    await evalJs(cdp, `(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }));
+    })()`);
+    await waitFor(() => evalJs(cdp, 'document.getElementById("readerPos")?.textContent?.trim() === "2 / 2" && readerState.cur === 1'));
+
+    const scRes = await evalJs(cdp, `(async () => {
+      const anchor = document.getElementById('readerMenuBtn');
+      anchor.focus();
+      anchor.dispatchEvent(new KeyboardEvent('keydown', { key: '?', bubbles: true, cancelable: true }));
+      await new Promise((r) => setTimeout(r, 80));
+      const modal = document.getElementById('shortcutModal');
+      if (!modal) return { error: 'Missing #shortcutModal' };
+      const stateOpen = {
+        hidden: modal.hidden,
+        role: modal.getAttribute('role'),
+        ariaModal: modal.getAttribute('aria-modal'),
+        readerOn: Boolean(modal.querySelector('.sc-col[data-sc-scope="reader"]')?.classList.contains('on')),
+        libOn: Boolean(modal.querySelector('.sc-col[data-sc-scope="lib"]')?.classList.contains('on')),
+        playerOn: Boolean(modal.querySelector('.sc-col[data-sc-scope="player"]')?.classList.contains('on')),
+        focusInsideModal: modal.contains(document.activeElement),
+      };
+      document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      await new Promise((r) => setTimeout(r, 250));
+      const layer = document.getElementById('readerLayer');
+      return {
+        stateOpen,
+        hiddenAfterEsc: modal.hidden,
+        readerStillOpen: Boolean(layer && layer.style.display === 'flex' && readerState && readerState.open),
+        focusRestored: document.activeElement === anchor,
+      };
+    })()`);
+    assert.equal(scRes.error, undefined, scRes.error || '');
+    assert.equal(scRes.stateOpen.hidden, false, '#shortcutModal should open on ?');
+    assert.equal(scRes.stateOpen.role, 'dialog', '#shortcutModal must have role="dialog"');
+    assert.equal(scRes.stateOpen.ariaModal, 'true', '#shortcutModal must have aria-modal="true"');
+    assert.equal(scRes.stateOpen.readerOn, true, 'Reader shortcut column should be active inside reader');
+    assert.equal(scRes.stateOpen.libOn, false, 'Library shortcut column should not be active inside reader');
+    assert.equal(scRes.stateOpen.playerOn, false, 'Player shortcut column should not be active inside reader');
+    assert.equal(scRes.stateOpen.focusInsideModal, true, 'Focus should move into #shortcutModal when opened');
+    assert.equal(scRes.hiddenAfterEsc, true, 'Esc should close #shortcutModal');
+    assert.equal(scRes.readerStillOpen, true, 'Esc should close #shortcutModal without closing reader');
+    assert.equal(scRes.focusRestored, true, 'Esc should restore focus to the element active before opening #shortcutModal');
+
+    await evalJs(cdp, 'document.getElementById("readerClose")?.click()');
+    await waitFor(() => evalJs(cdp, '!(typeof readerState !== "undefined" && readerState && readerState.open)'));
+
+    const lhRes = await evalJs(cdp, `(async () => {
+      const btn = document.getElementById('libHealthBtn');
+      if (!btn) return { error: 'Missing #libHealthBtn' };
+      btn.click();
+      await new Promise((r) => setTimeout(r, 120));
+      const modal = document.querySelector('.modal.libhealth');
+      if (!modal) return { error: 'Offline library health modal did not open' };
+      const closeBtn = modal.querySelector('button[aria-label="关闭"]');
+      if (!closeBtn) return { error: 'Missing close button in library health modal' };
+      closeBtn.click();
+      return { clicked: true };
+    })()`);
+    assert.equal(lhRes.error, undefined, lhRes.error || '');
+    await waitFor(() => evalJs(cdp, '!document.querySelector(".modal.libhealth")'), 5000);
+    console.log('[e2e] 5. Reader Home/End, shortcut scope/focus trap & libHealthBtn ok');
+
+    assert.equal(consoleErrors.length, 0, `Unexpected console errors: ${consoleErrors.join('; ')}`);
     console.log('[e2e] PASS desktop-fixture.mjs');
   } catch (err) {
     if (edge) {

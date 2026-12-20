@@ -55,8 +55,13 @@ function renderBookList() {
     wrap.dataset.cat = g.cat;                                // 左栏点分类 → 滚到这里
     const head = document.createElement('div');
     head.className = 'bookgrphead';
+    const rawCatColor = String(catColorOf(g.cat) || '').trim();
+    const safeCatColor = /^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(rawCatColor)
+      || /^(?:rgb|hsl)a?\([\d.,\s%\/+-]+\)$/i.test(rawCatColor)
+      || /^var\(--[a-z0-9-]+\)$/i.test(rawCatColor)
+      ? rawCatColor : 'var(--accent)';
     head.innerHTML = (g.cat
-        ? '<b class="catdot" style="background:' + catColorOf(g.cat) + '"></b>' : '')
+        ? '<b class="catdot" style="background:' + escAttr(safeCatColor) + '"></b>' : '')
       + '<b>' + escText(g.cat || '未分类') + '</b>'
       + '<span>' + g.n + ' 本</span>';
     const grid = document.createElement('div');

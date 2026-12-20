@@ -10,6 +10,7 @@ body.mh-web.mh-mobile .onbar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  min-width: 0;
   gap: 8px;
   margin-bottom: 12px;
 }
@@ -23,6 +24,7 @@ body.mh-web.mh-mobile .onbar .onsearch {
   order: -1;
   flex: 1 1 100%;
   width: 100%;
+  min-width: 0;
   max-width: none;
   height: 44px;
   border-radius: 999px;
@@ -39,28 +41,44 @@ body.mh-web.mh-mobile .onbar .onsearch > svg {
 }
 
 body.mh-web.mh-mobile .onbar .onsearch input {
+  width: 100%;
+  min-width: 0;
   height: 42px;
   padding-left: 40px;
+  padding-right: 16px;
   font-size: 16px;
   background: transparent;
   border: 0;
 }
 
 body.mh-web.mh-mobile .onbar button.ghost.small {
-  height: 36px;
-  min-height: 36px;
-  line-height: 34px;
-  padding: 0 13px;
+  height: 40px;
+  min-height: 40px;
+  line-height: 38px;
+  padding: 0 14px;
   font-size: 13.5px;
   border-radius: 999px;
+  border: 1px solid transparent;
+  background: var(--pill-bg, var(--m-card-bg));
+  color: var(--ink);
+  box-shadow: none;
 }
 
 body.mh-web.mh-mobile .onbar .ghost.iconbtn {
-  width: 36px;
-  height: 36px;
-  min-width: 36px;
-  min-height: 36px;
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
+  min-height: 40px;
   border-radius: 999px;
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  box-shadow: none;
+}
+
+body.mh-web.mh-mobile .onbar .ghost.iconbtn:active {
+  background: var(--hover);
+  color: var(--ink);
 }
 
 body.mh-web.mh-mobile .ontabs {
@@ -79,24 +97,24 @@ body.mh-web.mh-mobile .ontabs::-webkit-scrollbar {
 
 body.mh-web.mh-mobile .ontab {
   flex: 0 0 auto;
-  height: 36px;
-  min-height: 36px;
+  height: 40px;
+  min-height: 40px;
   padding: 0 15px;
   font-size: 13.5px;
   border-radius: 999px;
 }
 
 body.mh-web.mh-mobile .onchip {
-  height: 36px;
-  min-height: 36px;
-  padding: 0 13px;
+  height: 40px;
+  min-height: 40px;
+  padding: 0 14px;
   font-size: 13px;
   border-radius: 999px;
 }
 
 body.mh-web.mh-mobile .onpager button {
-  min-height: 42px;
-  height: 42px;
+  min-height: 44px;
+  height: 44px;
   padding: 0 18px;
   font-size: 14px;
   border-radius: 999px;
@@ -106,6 +124,11 @@ body.mh-web.mh-mobile.mh-phone .ondtop {
   flex-direction: row;
   align-items: flex-start;
   gap: 14px;
+  min-width: 0;
+}
+
+body.mh-web.mh-mobile.mh-phone .ondtop > * {
+  min-width: 0;
 }
 
 body.mh-web.mh-mobile.mh-phone .ondcover {
@@ -115,8 +138,8 @@ body.mh-web.mh-mobile.mh-phone .ondcover {
 }
 
 body.mh-web.mh-mobile .ondacts button {
-  min-height: 42px;
-  height: 42px;
+  min-height: 44px;
+  height: 44px;
   padding: 0 16px;
   font-size: 14px;
   border-radius: 999px;
@@ -129,15 +152,30 @@ body.mh-web.mh-mobile.mh-phone .onchs {
 }
 
 body.mh-web.mh-mobile .onch {
+  min-width: 0;
   min-height: 46px;
   padding: 10px 12px;
   font-size: 14px;
   border-radius: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* ============================================================================
    8. Anime Detail & Anime Finder Modals
    ============================================================================ */
+body.mh-web.mh-mobile.mh-phone .modal.anidetail.dl-c:not(.pd-split) > .modalbox,
+body.mh-web.mh-mobile.mh-phone .modal.anifinder:not(.pd-split) > .modalbox {
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  height: var(--m-vh, 100%);
+  height: 100dvh;
+  max-height: none;
+  border: 0;
+  border-radius: 0;
+}
+
 body.mh-web.mh-mobile.mh-phone .modal.anidetail.dl-c:not(.pd-split) > .modalbox > .mhead {
   padding: var(--m-safe-t) var(--m-pad-x) 0;
   min-height: calc(var(--m-top-h) + var(--m-safe-t));
@@ -145,15 +183,28 @@ body.mh-web.mh-mobile.mh-phone .modal.anidetail.dl-c:not(.pd-split) > .modalbox 
 }
 
 body.mh-web.mh-mobile .modal.anidetail.dl-c .mhead b {
+  min-width: 0;
   font-size: 17px;
   font-weight: 600;
+  text-wrap: balance;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 body.mh-web.mh-mobile .modal.anidetail.dl-c .mhead button {
-  min-height: 40px;
-  height: 40px;
-  min-width: 40px;
+  min-height: 44px;
+  height: 44px;
+  min-width: 44px;
+  border: 0;
   border-radius: 999px;
+  background: transparent;
+  color: var(--ink-2);
+  box-shadow: none;
+}
+
+body.mh-web.mh-mobile .modal.anidetail.dl-c .mhead button:active {
+  background: var(--hover);
+  color: var(--ink);
 }
 
 body.mh-web.mh-mobile.mh-phone .modal.anidetail.dl-c:not(.pd-split) > .modalbox > .mbody {
@@ -162,12 +213,14 @@ body.mh-web.mh-mobile.mh-phone .modal.anidetail.dl-c:not(.pd-split) > .modalbox 
   gap: 16px;
   padding: 16px var(--m-pad-x) 20px;
   overflow-y: auto;
+  overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
 }
 
 body.mh-web.mh-mobile.mh-phone .modal.anidetail.dl-c:not(.pd-split) .dlleft,
 body.mh-web.mh-mobile.mh-phone .modal.anidetail.dl-c:not(.pd-split) .dlright,
 body.mh-web.mh-mobile.mh-phone .modal.anidetail.dl-c:not(.pd-split) .dlrightbody {
+  min-width: 0;
   overflow: visible;
   padding-right: 0;
 }
@@ -176,6 +229,11 @@ body.mh-web.mh-mobile.mh-phone .modal.anidetail.dl-c:not(.pd-split) .dlleft .and
   display: flex;
   gap: 14px;
   align-items: flex-start;
+  min-width: 0;
+}
+
+body.mh-web.mh-mobile.mh-phone .modal.anidetail.dl-c:not(.pd-split) .dlleft .andet > * {
+  min-width: 0;
 }
 
 body.mh-web.mh-mobile.mh-phone .modal.anidetail.dl-c:not(.pd-split) .dlleft .andetcov {
@@ -187,11 +245,13 @@ body.mh-web.mh-mobile.mh-phone .modal.anidetail.dl-c:not(.pd-split) .dlleft .and
 body.mh-web.mh-mobile .modal.anidetail.dl-c .cardmain .osname {
   font-size: 19px;
   white-space: normal;
+  text-wrap: balance;
 }
 
 body.mh-web.mh-mobile .modal.anidetail.dl-c .carddesc .osdesc {
   font-size: 14px;
   line-height: 1.65;
+  text-wrap: pretty;
 }
 
 body.mh-web.mh-mobile.mh-phone .modal.anidetail.dl-c:not(.pd-split) > .modalbox > .mfoot {
@@ -232,10 +292,10 @@ body.mh-web.mh-mobile .stripcap {
 }
 
 body.mh-web.mh-mobile .epplay {
-  width: 38px;
-  height: 38px;
-  min-width: 38px;
-  min-height: 38px;
+  width: 42px;
+  height: 42px;
+  min-width: 42px;
+  min-height: 42px;
   border-radius: 999px;
 }
 
@@ -252,16 +312,26 @@ body.mh-web.mh-mobile.mh-phone .modal.anifinder:not(.pd-split) > .modalbox > .mh
 
 body.mh-web.mh-mobile .anifinder .mhead [data-a="close"],
 body.mh-web.mh-mobile .anifinder .mhead [data-a="backhome"] {
-  width: 42px;
-  height: 42px;
-  min-width: 42px;
-  min-height: 42px;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  border: 0;
   border-radius: 999px;
+  background: transparent;
+  color: var(--ink-2);
+  box-shadow: none;
+}
+
+body.mh-web.mh-mobile .anifinder .mhead [data-a="close"]:active,
+body.mh-web.mh-mobile .anifinder .mhead [data-a="backhome"]:active {
+  background: var(--hover);
+  color: var(--ink);
 }
 
 body.mh-web.mh-mobile .anifinder .afmhead {
-  flex: 0 0 42px;
-  width: 42px;
+  flex: 0 0 44px;
+  width: 44px;
 }
 
 body.mh-web.mh-mobile .anifinder .afmhead:not(:has(> button:not([hidden]))) {
@@ -302,9 +372,9 @@ body.mh-web.mh-mobile .anifinder .afmodes {
 }
 
 body.mh-web.mh-mobile .anifinder .afmodes button {
-  min-height: 36px;
-  height: 36px;
-  line-height: 36px;
+  min-height: 40px;
+  height: 40px;
+  line-height: 40px;
   padding: 0 16px;
   font-size: 14px;
 }
@@ -335,9 +405,14 @@ body.mh-web.mh-mobile.mh-phone .anosrcp.osslim > .osbody {
 body.mh-web.mh-mobile.mh-phone .anosrcp.osslim .oshead {
   flex: 0 0 auto;
   width: 100%;
+  min-width: 0;
   flex-direction: row;
   align-items: flex-start;
   gap: 12px;
+}
+
+body.mh-web.mh-mobile.mh-phone .anosrcp.osslim .oshead > * {
+  min-width: 0;
 }
 
 body.mh-web.mh-mobile.mh-phone .anosrcp.osslim .oshead .oscov {
@@ -419,7 +494,8 @@ body.mh-web.mh-mobile.mh-phone .mh-strip-page .stripcell {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  padding-top: 8px;
+  min-height: 28px;
+  padding: 10px 0 4px;
 }
 
 .mh-strip-dot {
@@ -447,10 +523,18 @@ body.mh-web.mh-mobile.mh-phone .seasgrid {
 
 body.mh-web.mh-mobile .afsug {
   width: 100%;
+  max-height: 45dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
   border-radius: 16px;
   background: var(--m-drawer-bg);
   backdrop-filter: var(--m-blur-overlay);
   -webkit-backdrop-filter: var(--m-blur-overlay);
   border-color: var(--m-border-strong);
   box-shadow: var(--m-shadow-drawer);
+}
+
+body.mh-web.mh-mobile .afsug::-webkit-scrollbar {
+  display: none;
 }

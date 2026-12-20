@@ -183,7 +183,7 @@ body.pd-full{--shell-h:0px}
 
 .pdtop{
   position:absolute;left:0;right:0;top:0;
-  z-index:20;
+  z-index:var(--z-float);
   transition:opacity .18s ease,transform .18s cubic-bezier(.2,.7,.3,1);
 }
 .pdtop::before{
@@ -372,11 +372,11 @@ button.pdskip[hidden]{display:none}
   position:absolute;right:var(--pd-inset);
   top:calc(var(--pd-top) + 8px);
   bottom:calc(var(--pd-bar) + 8px);
-  z-index:30;
+  z-index:var(--z-player-panel);
   width:0;overflow:hidden;
   background:var(--p-glass);
-  -webkit-backdrop-filter:blur(32px) saturate(1.8);
-  backdrop-filter:blur(32px) saturate(1.8);
+  -webkit-backdrop-filter:blur(16px) saturate(1.6);
+  backdrop-filter:blur(16px) saturate(1.6);
   border:1px solid var(--p-glass-edge);
   border-radius:var(--radius,14px);
   box-shadow:var(--p-glass-shadow),var(--p-glass-rim);

@@ -5,8 +5,9 @@ window.MHONLINE_DETAIL = function (C) {
       detailCache = C.detailCache, enabledSites = C.enabledSites, firstInt = C.firstInt, joinAbs = C.joinAbs,
       nameKey = C.nameKey, parsePlayerAaaaUrl = C.parsePlayerAaaaUrl, plainText = C.plainText,
       searchOneSite = C.searchOneSite, siteById = C.siteById;
+  var DEFAULT_SOURCE = C.DEFAULT_ONSRC_SOURCE || 'girigiri';
   async function onsrcDetail(sid, source) {
-    var srcId = String(source || 'girigiri');
+    var srcId = String(source || DEFAULT_SOURCE);
     var site = siteById(srcId);
     var cacheKey = srcId + ':' + sid;
     var cached = detailCache.get(cacheKey);
@@ -225,7 +226,9 @@ window.MHONLINE_DETAIL = function (C) {
         while ((mp = rePane.exec(hAge)) !== null) {
           panes.push({ pos: mp.index, key: mp[1] });
         }
-        var vipSet = { xigua: 1, qq: 1, bilibili: 1 };
+        var vipSet = {};
+        var vipList = Array.isArray(site && site.vip_lines) ? site.vip_lines : [];
+        for (var vi = 0; vi < vipList.length; vi += 1) vipSet[vipList[vi]] = 1;
         var ageLines = [];
         for (var pi = 0; pi < panes.length; pi += 1) {
           var end = pi + 1 < panes.length ? panes[pi + 1].pos : hAge.length;
@@ -268,7 +271,7 @@ window.MHONLINE_DETAIL = function (C) {
   }
 
   async function onsrcPlay(sid, line, ep, source) {
-    var srcId = String(source || 'girigiri');
+    var srcId = String(source || DEFAULT_SOURCE);
     var site = siteById(srcId);
     var det = await onsrcDetail(sid, srcId);
     if (!det.ok) return det;

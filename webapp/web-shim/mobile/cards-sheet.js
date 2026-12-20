@@ -130,9 +130,15 @@ window.MHCARDS_SHEET = function (C) {
   function iconForName(name, fallbackSvg) {
     var wrap = document.createElement('span');
     wrap.className = 'mh-csheet-ico';
-    if (root.ICON && typeof root.ICON.svg === 'function' && name) {
-      wrap.innerHTML = root.ICON.svg(name, 18);
-      return wrap;
+    if (root.ICON && typeof root.ICON.svg === 'function' && name && typeof DOMParser !== 'undefined') {
+      try {
+        var doc = new DOMParser().parseFromString(String(root.ICON.svg(name, 18) || ''), 'image/svg+xml');
+        var svg = doc && doc.documentElement;
+        if (svg && svg.nodeName.toLowerCase() === 'svg') {
+          wrap.appendChild(document.importNode(svg, true));
+          return wrap;
+        }
+      } catch (e) { }
     }
     wrap.appendChild(fallbackSvg || M.icon('book'));
     return wrap;

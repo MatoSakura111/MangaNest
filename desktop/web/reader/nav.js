@@ -261,9 +261,16 @@ function readerUpdatePos() {
   var label;
   if (!readerState.pages.length) label = "0 页";
   else if (readerIsDouble()) {
-    var a = readerState.cur + 1;
-    var b = Math.min(total, readerState.cur + 2);
-    label = (a === b ? String(a) : a + "-" + b) + " / " + total;
+    var ps = readerScreenPages(readerScreenOf(readerState.cur));
+    if (ps.length >= 2) {
+      var a = ps[0] + 1;
+      var b = ps[ps.length - 1] + 1;
+      label = (a === b ? String(a) : a + "-" + b) + " / " + total;
+    } else if (ps.length === 1) {
+      label = (ps[0] + 1) + " / " + total;
+    } else {
+      label = (readerState.cur + 1) + " / " + total;
+    }
   } else {
     label = (readerState.cur + 1) + " / " + total;
   }
@@ -297,12 +304,14 @@ function readerUpdateNav() {
   if (prev) {
     var ld = readerLeftDir();
     prev.disabled = !readerCanTurn(ld) && !readerVolCanTurn(ld);
+    prev.setAttribute("aria-label", ld > 0 ? "下一页" : "上一页");
     prev.title = (ld > 0 ? "下一页" : "上一页") + "（←）"
       + (readerVolCanTurn(ld) ? " · 或翻到相邻的一卷" : "");
   }
   if (next) {
     var rd = readerRightDir();
     next.disabled = !readerCanTurn(rd) && !readerVolCanTurn(rd);
+    next.setAttribute("aria-label", rd > 0 ? "下一页" : "上一页");
     next.title = (rd > 0 ? "下一页" : "上一页") + "（→）"
       + (readerVolCanTurn(rd) ? " · 或翻到相邻的一卷" : "");
   }

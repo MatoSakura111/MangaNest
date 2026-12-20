@@ -109,10 +109,19 @@ window.MHPD_DANMAKU_UI = function (C) {
   function syncDmStatusNodes() {
     var sub = $('pdDmStatus');
     var badge = $('pdMenuBadge');
+    var retry = $('pdDmRetry');
+    var showErr = !!(S.dmErr && !S.dmLoading);
     var statusTxt = S.dmLoading ? '正在匹配弹幕…'
       : (S.dm && S.dm.items.length ? (S.dm.items.length + ' 条 · ' + (S.dm.source || '已载入'))
         : (S.dmErr || '未加载弹幕'));
-    if (sub) sub.textContent = statusTxt;
+    if (sub) {
+      sub.textContent = statusTxt;
+      sub.classList.toggle('bad', showErr);
+    }
+    if (retry) {
+      retry.hidden = !showErr;
+      retry.disabled = !!S.dmLoading;
+    }
     if (badge && S.menu === 'dm') {
       badge.textContent = S.dmLoading ? '匹配中…'
         : (S.dm && S.dm.items.length ? (S.dm.items.length + ' 条') : (S.dm && S.dm.cfg.enabled ? '已开' : '已关'));
@@ -264,6 +273,27 @@ window.MHPD_DANMAKU_UI = function (C) {
       subId: 'pdDmStatus',
       subTone: S.dmErr && !S.dmLoading ? 'bad' : ''
     });
+    // 把状态文字与重试按钮放同一行，点击重试时阻止 label 误切弹幕开关。
+    var dmSub = $('pdDmStatus');
+    if (dmSub && dmSub.parentNode) {
+      var dmLine = document.createElement('span');
+      dmLine.className = 'pddm-status';
+      dmSub.parentNode.replaceChild(dmLine, dmSub);
+      dmLine.appendChild(dmSub);
+      var dmRetry = document.createElement('button');
+      dmRetry.type = 'button';
+      dmRetry.id = 'pdDmRetry';
+      dmRetry.className = 'pddm-retry';
+      dmRetry.textContent = '重试';
+      dmRetry.hidden = !(S.dmErr && !S.dmLoading);
+      dmRetry.disabled = !!S.dmLoading;
+      dmRetry.onclick = function (ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (!S.dmLoading) loadDanmaku(true);
+      };
+      dmLine.appendChild(dmRetry);
+    }
 
     /* 默认弹幕源：不同地区源的弹幕观感不同，让用户自己选；改了立刻按新源重拉。 */
     var srcRow = document.createElement('div');

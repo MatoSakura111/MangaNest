@@ -11,6 +11,7 @@ const DANMAKU_CACHE = 'manganest-danmaku-v1';
 const COVER_CACHE = 'manganest-covers-v2';
 const KEEP_CACHES = [CACHE_NAME, DANMAKU_CACHE, COVER_CACHE];
 const DANMAKU_MAX_ENTRIES = 25;
+const COVER_MAX_ENTRIES = 120; // Match boot-images.js COVER_CACHE_MAX so deploys preserve covers.
 
 const PRECACHE_URLS = [
   '/',
@@ -34,15 +35,21 @@ function isHtmlNav(pathname) {
 }
 
 function isStaticAsset(pathname) {
+  if (pathname.startsWith('/prebaked/covers/')) return false;
   return /\.(?:wasm|json|ico|png|jpg|jpeg|webp|svg|woff2?|mjs|js|css)$/i.test(pathname);
 }
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) =>
-      Promise.all(PRECACHE_URLS.map((u) => cache.add(u).catch(() => {})))
-    )
-  );
+  event.waitUntil((async () => {
+    const [appCache, coverCache] = await Promise.all([
+      caches.open(CACHE_NAME),
+      caches.open(COVER_CACHE),
+    ]);
+    await Promise.all(PRECACHE_URLS.map((u) => {
+      const target = (typeof u === 'string' && u.startsWith('/prebaked/covers/')) ? coverCache : appCache;
+      return target.add(u).catch(() => {});
+    }));
+  })());
 });
 
 self.addEventListener('message', (event) => {
@@ -61,11 +68,11 @@ self.addEventListener('activate', (event) => {
   );
 });
 
-async function putBoundedDanmaku(cache, req, res) {
+async function putBoundedCache(cache, req, res, maxEntries) {
   await cache.put(req, res);
   const keys = await cache.keys();
-  if (keys.length > DANMAKU_MAX_ENTRIES) {
-    const excess = keys.length - DANMAKU_MAX_ENTRIES;
+  if (keys.length > maxEntries) {
+    const excess = keys.length - maxEntries;
     for (let i = 0; i < excess; i += 1) {
       await cache.delete(keys[i]);
     }
@@ -111,12 +118,30 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  if (url.pathname.startsWith('/prebaked/covers/')) {
+    event.respondWith(
+      caches.open(COVER_CACHE).then(async (cache) => {
+        const cached = await cache.match(event.request);
+        const netPromise = fetch(event.request).then((res) => {
+          if (res && res.ok) putBoundedCache(cache, event.request, res.clone(), COVER_MAX_ENTRIES).catch(() => {});
+          return res;
+        }).catch(() => cached);
+        if (cached) {
+          event.waitUntil(netPromise);
+          return cached;
+        }
+        return netPromise;
+      })
+    );
+    return;
+  }
+
   if (url.pathname.startsWith('/prebaked/danmaku/') && url.pathname !== '/prebaked/danmaku/index.json') {
     event.respondWith(
       caches.open(DANMAKU_CACHE).then(async (cache) => {
         const cached = await cache.match(event.request);
         const netPromise = fetch(event.request).then((res) => {
-          if (res && res.ok) putBoundedDanmaku(cache, event.request, res.clone()).catch(() => {});
+          if (res && res.ok) putBoundedCache(cache, event.request, res.clone(), DANMAKU_MAX_ENTRIES).catch(() => {});
           return res;
         }).catch(() => cached);
         if (cached) {

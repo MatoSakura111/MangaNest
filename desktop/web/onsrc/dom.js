@@ -83,10 +83,16 @@ window.MH_ONSRC_DOM = function (OS) {
       var delta = head.getBoundingClientRect().top - box.getBoundingClientRect().top;
       onsrcTweenScroll(box, box.scrollTop + delta - 8, 300);
     }
+    function safeImgUrl(u) {
+      var s = String(u == null ? '' : u).trim();
+      return /^(?:https?:\/\/|data:image\/|\/(?!\/))/i.test(s) ? s : '';
+    }
     /** 源站封面走本机 /api/anime/pic 代理（直连会被防盗链挡）。 */
     function onsrcCover(u) {
-      if (!u) return '';
-      return '<img class="cvimg" src="' + mhAnimeCoverSrc(u, 240) + '" alt=""'
+      var raw = safeImgUrl(u);
+      var src = raw ? safeImgUrl(mhAnimeCoverSrc(raw, 240)) : '';
+      if (!src) return '';
+      return '<img class="cvimg" src="' + escAttr(src) + '" decoding="async" alt=""'
         + ' onload="this.classList.add(\'ok\');this.parentElement&&this.parentElement.classList.add(\'ok\')"'
         + ' onerror="aniCoverRetry(this)">';
     }
@@ -147,8 +153,9 @@ window.MH_ONSRC_DOM = function (OS) {
       if (ui.epN) ui.epN.textContent = '';
       if (ui.epEl) ui.epEl.innerHTML = osDots(true);
       if (ui.msgEl) ui.msgEl.textContent = o.note || '正在打开在线看…';
-      if (o.coverSrc && ui.covEl) {
-        ui.covEl.innerHTML = '<img class="cvimg" src="' + escAttr(o.coverSrc) + '" alt=""'
+      var skelCover = safeImgUrl(o.coverSrc);
+      if (skelCover && ui.covEl) {
+        ui.covEl.innerHTML = '<img class="cvimg" src="' + escAttr(skelCover) + '" decoding="async" alt=""'
           + ' onload="this.classList.add(\'ok\');this.parentElement&&this.parentElement.classList.add(\'ok\')"'
           + ' onerror="aniCoverRetry(this)">';
       }
@@ -418,8 +425,8 @@ window.MH_ONSRC_DOM = function (OS) {
             var x = st.lines.filter(function (y) { return y.line === ln; })[0];
             return x ? x.label : '';
           }).join(' / ') || '别的线路') + '」');
-        var head = '<button class="' + cls + '" type="button" data-ep="' + ep.no + '"'
-          + (own ? '' : ' data-oline="' + who[0] + '"')
+        var head = '<button class="' + cls + '" type="button" data-ep="' + escAttr(ep.no) + '"'
+          + (own ? '' : ' data-oline="' + escAttr(who[0]) + '"')
           + (title ? ' title="' + escAttr(title) + '"' : '') + '>';
         var _lab = String(ep.label || '').trim();
         var _tail = _lab
@@ -434,7 +441,7 @@ window.MH_ONSRC_DOM = function (OS) {
           + '<span class="eplab">' + (st.movie ? '正片' : ('第 ' + ep.no + ' 集')) + '</span>'
           + '<span class="epname">' + esc(nm) + '</span>'
           + badge
-          + '<span class="epplay" data-ospage="' + ep.no + '" title="播放" aria-label="播放">'
+          + '<span class="epplay" data-ospage="' + escAttr(ep.no) + '" title="播放" aria-label="播放">'
           + ICON.svg('play', 14) + '</span></button>';
       }
       if (window.MHEPLIST) {

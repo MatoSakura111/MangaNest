@@ -1,20 +1,24 @@
 """统计 Rust 里 unwrap()/expect()/panic! 的位置，并把 `#[cfg(test)]` 段排除。
 
-用法：python tools/rs_panic_audit.py [--list]
+用法：python tools/rs_panic_audit.py [--list] [--strict] [--max N]
 默认只打印每个文件的条数与"非测试"条数；--list 会逐条打出位置，
 供判断哪些落在请求路径上（要改成 ?/ok_or，而不是一次性全仓替换）。
+--strict：非测试数超过 --max（未传则读 tools/rules_baseline.json 的 rs_panic_outside_test，缺省 0）时返回 1。
 
 判定规则：
   · `#[cfg(test)]` 后面的 item（通常是 `mod tests {`）整段算出测试；
   · 行内 `#[cfg(test)]` 与 `#[test]` 之后 40 行内也算测试用例体（够用且不会漏太多）；
   · `unwrap_or` / `unwrap_or_else` / `unwrap_or_default` 不算（它们不 panic）。
 """
+import argparse
 import io
+import json
 import os
 import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BASELINE = os.path.join(ROOT, "tools", "rules_baseline.json")
 SKIP_DIRS = {"target", ".git", "vendor", "node_modules", "examples"}
 PAT = re.compile(r"\.unwrap\(\)|\.expect\(|panic!\(")
 
@@ -89,8 +93,24 @@ def test_lines(lines):
     return mark
 
 
+def baseline_limit(key, default=0):
+    if not os.path.isfile(BASELINE):
+        return default
+    try:
+        data = json.loads(io.open(BASELINE, encoding="utf-8", errors="replace").read())
+    except (OSError, ValueError):
+        return default
+    val = data.get(key)
+    return int(val) if isinstance(val, int) and not isinstance(val, bool) else default
+
+
 def main():
-    listing = "--list" in sys.argv
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--list", action="store_true", help="逐条打印非测试命中行号")
+    ap.add_argument("--strict", action="store_true", help="非测试命中数超过上限时返回非零退出码")
+    ap.add_argument("--max", dest="max_count", type=int, default=None, help="允许的最大非测试命中数（默认读 rules_baseline.json 或 0）")
+    args = ap.parse_args()
+    listing = args.list
     total = test = outside = 0
     rows = []
     test_files = cfg_test_module_files()
@@ -122,6 +142,11 @@ def main():
         if listing and hits:
             print("       行：" + ", ".join(str(x) for x in hits[:40]) + (" …" if len(hits) > 40 else ""))
     print(f"\n合计 {total} 处：非测试 {outside}，测试内 {test}")
+    if args.strict:
+        limit = args.max_count if args.max_count is not None else baseline_limit("rs_panic_outside_test", 0)
+        if outside > limit:
+            print(f"[rs_panic] 回归：非测试 {outside} > 基线 {limit}", file=sys.stderr)
+            return 1
     return 0
 
 

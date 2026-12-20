@@ -151,6 +151,10 @@
     if (open && !state.readerWasOpen && M.isMobileNow()) {
       setReaderChrome(layer, true, 2400);
     } else if (!open && state.readerWasOpen && layer) {
+      if (state.readerTapTimer) {
+        clearTimeout(state.readerTapTimer);
+        state.readerTapTimer = 0;
+      }
       setReaderChrome(layer, false, 0);
     }
     state.readerWasOpen = open;

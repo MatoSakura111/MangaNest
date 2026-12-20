@@ -67,6 +67,12 @@
     var state = M.state;
     if (!state.adjustEl || !state.adjustOpen) return;
     state.adjustOpen = false;
+    if (Array.isArray(state.adjustStopTimers) && state.adjustStopTimers.length) {
+      for (var i = 0; i < state.adjustStopTimers.length; i += 1) {
+        try { state.adjustStopTimers[i](); } catch (e) { }
+      }
+      state.adjustStopTimers = [];
+    }
     var target = state.adjustTarget;
     state.adjustTarget = null;
     if (target && target.input) {
@@ -77,7 +83,7 @@
     setTimeout(function () {
       if (!state.adjustOpen && state.adjustEl) state.adjustEl.hidden = true;
     }, 220);
-    if (M.scheduleSync) M.scheduleSync();
+    if (M.scheduleSync) M.scheduleSync(['look', 'lookPreview', 'settings', 'history']);
   }
 
   function applyRangeValue(input, nextVal, commit) {
@@ -102,6 +108,12 @@
     var state = M.state;
     var wrap = ensureAdjustSheet();
     var panel = state.adjustPanelEl;
+    if (Array.isArray(state.adjustStopTimers) && state.adjustStopTimers.length) {
+      for (var ti = 0; ti < state.adjustStopTimers.length; ti += 1) {
+        try { state.adjustStopTimers[ti](); } catch (e) { }
+      }
+      state.adjustStopTimers = [];
+    }
     panel.textContent = '';
 
     var min = parseFloat(input.min);
@@ -212,6 +224,8 @@
         if (holdTimer) { clearTimeout(holdTimer); holdTimer = 0; }
         if (repeatTimer) { clearInterval(repeatTimer); repeatTimer = 0; }
       }
+      if (!Array.isArray(state.adjustStopTimers)) state.adjustStopTimers = [];
+      state.adjustStopTimers.push(stop);
       btn.addEventListener('pointerdown', function (ev) {
         ev.preventDefault();
         firedHold = false;
@@ -412,7 +426,8 @@
           };
           var goToPage = function (idx) {
             var next = Math.max(0, Math.min(total - 1, idx));
-            var w = st.clientWidth || 1;
+            var w = st.clientWidth;
+            if (!w || w <= 0) return;
             try { st.scrollTo({ left: next * w, behavior: 'smooth' }); }
             catch (e) { st.scrollLeft = next * w; }
             syncPageUI(next);
@@ -436,7 +451,8 @@
             if (scrollRaf) return;
             scrollRaf = requestAnimationFrame(function () {
               scrollRaf = 0;
-              var w = st.clientWidth || 1;
+              var w = st.clientWidth;
+              if (!w || w <= 0) return;
               syncPageUI(Math.round(st.scrollLeft / w));
             });
           }, { passive: true });

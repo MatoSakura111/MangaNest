@@ -53,7 +53,7 @@
   box-shadow: inset -1px 0 0 var(--hair);
   display: flex;
   flex-direction: column;
-  z-index: 70;
+  z-index: var(--z-rail);
   overflow-y: auto;
   overscroll-behavior: contain;
   
@@ -402,7 +402,7 @@ button.danger:active:not(:disabled){
 }
 
 .dock{
-  position: fixed; z-index: 80;
+  position: fixed; z-index: var(--z-dock);
   left: calc(var(--rail-w, 220px) + 24px); right: 24px;
   bottom: calc(var(--sb-h) + 12px);
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
@@ -436,7 +436,7 @@ button.danger.small{
 button.danger.small:hover:not(:disabled){background: var(--danger); border-color: var(--danger); color: #fff}
 .dock button.danger.small{height: 30px; padding: 0 13px}
 
-.qball{position: fixed; right: 24px; bottom: calc(var(--sb-h) + 20px); width: 54px; height: 54px; padding: 0; display: grid; place-items: center; border-radius: 50%; border: 1px solid var(--line-strong); background: var(--surface-3); backdrop-filter: blur(18px) saturate(1.5); -webkit-backdrop-filter: blur(18px) saturate(1.5); box-shadow: var(--shadow-float); z-index: 85; cursor: pointer; transition: right var(--t-slow) cubic-bezier(0.16, 1, 0.3, 1), transform var(--t-mid), box-shadow var(--t-mid), border-color var(--t-mid), background var(--t-fast)}
+.qball{position: fixed; right: 24px; bottom: calc(var(--sb-h) + 20px); width: 54px; height: 54px; padding: 0; display: grid; place-items: center; border-radius: 50%; border: 1px solid var(--line-strong); background: var(--surface-3); backdrop-filter: blur(18px) saturate(1.5); -webkit-backdrop-filter: blur(18px) saturate(1.5); box-shadow: var(--shadow-float); z-index: var(--z-fab); cursor: pointer; transition: right var(--t-slow) cubic-bezier(0.16, 1, 0.3, 1), transform var(--t-mid), box-shadow var(--t-mid), border-color var(--t-mid), background var(--t-fast)}
 
 button.qball:hover{transform: translateY(-2px) scale(1.02); border-color: var(--line-strong); box-shadow: var(--shadow-float), var(--glass-rim)}
 button.qball:active{transform: translateY(0) scale(0.98)}
@@ -447,10 +447,10 @@ button.qball:active{transform: translateY(0) scale(0.98)}
 .qball-in b{font-size: 13.5px; font-weight: 700; color: var(--ink); font-variant-numeric: tabular-nums}
 .qball-in i{font-style: normal; font-size: 10px; letter-spacing: .02em; color: var(--ink-2); font-weight: 600}
 
-.qdrawer{ position: fixed; top: 10px; right: 10px; bottom: calc(10px + var(--dock-rise, 0px)); width: 0; overflow: hidden; z-index: 95; border-radius: var(--radius); transition: width var(--t-slow) cubic-bezier(0.16, 1, 0.3, 1)}
+.qdrawer{ position: fixed; top: 10px; right: 10px; bottom: calc(10px + var(--dock-rise, 0px)); width: 0; overflow: hidden; z-index: var(--z-qdrawer); border-radius: var(--radius); transition: width var(--t-slow) cubic-bezier(0.16, 1, 0.3, 1)}
 .qdrawer.open{width: var(--qd-w)}
 
-.qdrawer .qdrawer-in{width: var(--qd-w); height: 100%; margin: 0; display: flex; flex-direction: column; gap: 12px; padding: 18px 20px; border-radius: var(--radius); background: color-mix(in srgb, var(--surface) 48%, transparent); background-clip: padding-box; overflow: hidden; backdrop-filter: blur(24px) saturate(1.45); -webkit-backdrop-filter: blur(24px) saturate(1.45); border: 1px solid var(--glass-sheet-edge); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .14), 0 18px 48px rgba(0, 0, 0, .30)}
+.qdrawer .qdrawer-in{width: var(--qd-w); height: 100%; margin: 0; display: flex; flex-direction: column; gap: 12px; padding: 18px 20px; border-radius: var(--radius); background: color-mix(in srgb, var(--surface) 48%, transparent); background-clip: padding-box; overflow: hidden; backdrop-filter: blur(16px) saturate(1.4); -webkit-backdrop-filter: blur(16px) saturate(1.4); border: 1px solid var(--glass-sheet-edge); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .14), 0 18px 48px rgba(0, 0, 0, .30)}
 body:not(.has-bg) .qdrawer .qdrawer-in{background: var(--surface-3); backdrop-filter: none; -webkit-backdrop-filter: none}
 
 .qdrawer:not(.open) .qdrawer-in{visibility: hidden; opacity: 0}
@@ -475,7 +475,7 @@ main.anim-host > section.anim-out{position: absolute; z-index: 2; will-change: o
 .tabveil{position: fixed; z-index: 4; pointer-events: none; overflow: hidden; will-change: opacity}
 .tabveil > i{position: absolute; inset: 0; display: block}
 
-.modal.page{background:transparent;z-index:89;}
+.modal.page{background:transparent;z-index:var(--z-modal-page);}
 .modal.page .modalbox{
   -webkit-backdrop-filter:none;
   backdrop-filter:none;
@@ -539,6 +539,8 @@ body:not(.dark) .rail{border-right-color:var(--hair);}
   height:30px;padding:0 11px;margin:0;border-radius:999px;
   font-size:12px;font-weight:600;line-height:1;white-space:nowrap;
 }
+.ws-topacts .savenote[hidden],
+.ws-topacts .savenote.show[hidden],
 .ws-topacts .savenote:not(.show),
 .ws-topacts .savenote:empty{display:none}
 .ws-topacts .savenote svg{flex:none;display:block}
@@ -553,6 +555,7 @@ body:not(.dark) .rail{border-right-color:var(--hair);}
 .ws-slbox{display:flex;align-items:center;gap:10px;min-width:210px}
 .ws-slbox input[type="range"]{flex:1 1 auto}
 .ws-meta{font-size:12px;color:var(--sub,inherit);white-space:nowrap}
+.ws-row-ctl .ws-meta{align-self:center}
 .ws-actbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .ws-fold-sum{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:13px 16px;
   cursor:pointer;list-style:none;user-select:none}
@@ -569,6 +572,7 @@ body:not(.dark) .rail{border-right-color:var(--hair);}
 .ws-ctxsec{display:flex;flex-direction:column;gap:8px}
 .ws-ctxhead{display:flex;align-items:center;gap:8px;font-size:12.5px}
 .ws-ctxhead>b{margin-right:auto}
+.ws-ctxhead>.hint{margin:0}
 .ws-paramgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px 12px}
 .ws-ifield{display:flex;flex-direction:column;gap:4px;min-width:0}
 .ws-ilbl{font-size:11.5px;font-weight:600;color:var(--sub,inherit)}

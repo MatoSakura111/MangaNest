@@ -5,12 +5,13 @@
 提交 / 发版 / CI 都跑这一条。
 
 用法：
-  python tools/verify.py           # 全部 9 项（并行加速，提交/发版前必跑）
-  python tools/verify.py --fast    # 日常快检：只检 git 改动涉及的 JS/RS + 廉价结构检查
-  python tools/verify.py --js      # 前端：manifest + css_dead + freevar + rules + node-check + node-test
-  python tools/verify.py --rs      # Rust：cargo check + rs_size + rs_panic
-  python tools/verify.py --e2e     # 只跑本地 E2E（Edge CDP，不连外网）
-  python tools/verify.py --quiet   # 只输出失败项与总结果
+  python tools/verify.py                 # 全部检查（独立步骤并行，提交/发版前必跑）
+  python tools/verify.py --fast          # 日常快检：只检 git 改动涉及的 JS/MJS/RS + 廉价结构检查
+  python tools/verify.py --js            # 前端：manifest + css_dead(--strict) + freevar + rules + node-check + node-test
+  python tools/verify.py --rs            # Rust：cargo check + rs_size + rs_panic(--strict)
+  python tools/verify.py --e2e           # 只跑本地 E2E（Edge CDP，不连外网，串行）
+  python tools/verify.py --allow-missing # 缺少外部工具时跳过而非失败
+  python tools/verify.py --quiet         # 只输出失败项与总结果
 
 退出码：0 全过；1 有失败。
 """
@@ -76,7 +77,9 @@ def cargo_check(cwd: Path, env: dict[str, str]) -> tuple[bool, str]:
     return True, "cargo check 通过（库/二进制 + 测试/示例）"
 
 
-def run(name: str, cmd: list[str], cwd: Path, env: dict[str, str]) -> tuple[bool, str]:
+def run(
+    name: str, cmd: list[str], cwd: Path, env: dict[str, str], allow_missing: bool = False
+) -> tuple[bool, str]:
     # 伪命令走自定义校验，其余照常。
     if cmd[0] == "node-check-each":
         return node_check_all(cmd[1:])
@@ -88,7 +91,9 @@ def run(name: str, cmd: list[str], cwd: Path, env: dict[str, str]) -> tuple[bool
             text=True, encoding="utf-8", errors="replace",
         )
     except FileNotFoundError:
-        return True, "%s: 未安装，跳过" % name
+        if allow_missing:
+            return True, "%s: 未安装（%s），已跳过" % (name, cmd[0])
+        return False, "%s: 命令未找到（%s）；如需跳过请显式传 --allow-missing" % (name, cmd[0])
     out = ((p.stdout or "") + (p.stderr or "")).strip()
     return p.returncode == 0, out
 
@@ -97,10 +102,17 @@ def py(script: str, *args: str) -> list[str]:
     return [sys.executable, str(ROOT / "tools" / script), *args]
 
 
-def js_steps() -> list[tuple[str, list[str], Path]]:
+def meta_steps() -> list[tuple[str, list[str], Path]]:
+    return [
+        ("agents_md", py("agents_md_check.py"), ROOT),
+        ("repo_map", py("repo_map.py", "--check"), ROOT),
+    ]
+
+
+def js_steps(allow_missing: bool = False) -> list[tuple[str, list[str], Path]]:
     steps: list[tuple[str, list[str], Path]] = []
     steps.append(("manifest", py("web_manifest_check.py"), ROOT))
-    steps.append(("css_dead", py("css_dead_check.py"), ROOT))
+    steps.append(("css_dead", py("css_dead_check.py", "--strict"), ROOT))
     # 拆过 IIFE 闭包（player/ reader/ anime/）后，裸引用只有运行时才炸：
     # node --check 是语法检查，拦不住 ReferenceError。
     steps.append(("freevar", py("freevar_check.py"), ROOT))
@@ -122,14 +134,24 @@ def js_steps() -> list[tuple[str, list[str], Path]]:
         files.append(str(sw_file))
     # node --check 只校验第一个文件，多余参数被当脚本参数静默忽略 ——
     # 必须逐个调用，否则第 2 个文件之后语法错误全部漏检。
-    if files and shutil.which("node"):
-        steps.append(("node-check", ["node-check-each", *files], ROOT))
+    has_node = bool(shutil.which("node"))
+    if files:
+        if has_node:
+            steps.append(("node-check", ["node-check-each", *files], ROOT))
+        elif not allow_missing:
+            steps.append(("node-check", ["node", "--version"], ROOT))
     # 单测也是提交/发版前必跑项：验证全过但单测已红的情况不能再漏。
     test_files: list[str] = []
-    for pat in ("webapp/tests/*.test.mjs", "desktop/web/*.test.js"):
-        test_files += [str(p) for p in sorted(ROOT.glob(pat))]
-    if test_files and shutil.which("node"):
-        steps.append(("node-test", ["node", "--test", *test_files], ROOT))
+    for pat in ("webapp/tests/*.test.mjs", "desktop/web/**/*.test.js"):
+        for p in sorted(ROOT.glob(pat)):
+            if any(part in ("vendor", "dist", "node_modules") for part in p.parts):
+                continue
+            test_files.append(str(p))
+    if test_files:
+        if has_node:
+            steps.append(("node-test", ["node", "--test", *test_files], ROOT))
+        elif not allow_missing:
+            steps.append(("node-test", ["node", "--version"], ROOT))
     return steps
 
 
@@ -182,8 +204,8 @@ def changed_files() -> list[Path]:
     return out
 
 
-def fast_steps() -> list[tuple[str, list[str], Path]]:
-    """日常快检：只跑廉价结构检查 + 改动涉及的 JS/RS 检查（提交前仍需全量）。"""
+def fast_steps(allow_missing: bool = False) -> list[tuple[str, list[str], Path]]:
+    """日常快检：只跑廉价结构检查 + 改动涉及的 JS/MJS/RS 检查（提交前仍需全量）。"""
     changed = changed_files()
     steps: list[tuple[str, list[str], Path]] = [
         ("manifest", py("web_manifest_check.py"), ROOT),
@@ -192,31 +214,39 @@ def fast_steps() -> list[tuple[str, list[str], Path]]:
     ]
     js_changed = [
         str(p) for p in changed
-        if p.suffix == ".js" and "vendor" not in p.parts and "dist" not in p.parts
+        if p.suffix in (".js", ".mjs") and "vendor" not in p.parts and "dist" not in p.parts
     ]
-    if js_changed and shutil.which("node"):
-        steps.append(("node-check", ["node-check-each", *js_changed], ROOT))
+    if js_changed:
+        if shutil.which("node"):
+            steps.append(("node-check", ["node-check-each", *js_changed], ROOT))
+        elif not allow_missing:
+            steps.append(("node-check", ["node", "--version"], ROOT))
     rs_touched = any(
         p.suffix == ".rs" or p.name in ("Cargo.toml", "Cargo.lock")
         for p in changed
     )
     if rs_touched:
-        steps.extend(rs_steps())
+        steps.extend(rs_steps(allow_missing=allow_missing))
     return steps
 
 
-def rs_steps() -> list[tuple[str, list[str], Path]]:
+def rs_steps(allow_missing: bool = False) -> list[tuple[str, list[str], Path]]:
     steps: list[tuple[str, list[str], Path]] = []
     desktop = ROOT / "desktop"
-    if shutil.which("cargo") or (mingw_bin() and (mingw_bin() / "cargo.exe").exists()):
+    has_cargo = bool(shutil.which("cargo") or (mingw_bin() and (mingw_bin() / "cargo.exe").exists()))
+    if has_cargo:
         steps.append(("cargo-check", ["cargo-check-split"], desktop))
+    elif not allow_missing:
+        steps.append(("cargo-check", ["cargo", "--version"], desktop))
     steps.append(("rs_size", py("rs_size_check.py"), ROOT))
-    steps.append(("rs_panic", py("rs_panic_audit.py"), ROOT))
+    steps.append(("rs_panic", py("rs_panic_audit.py", "--strict"), ROOT))
     return steps
 
 
-def e2e_steps() -> list[tuple[str, list[str], Path]]:
+def e2e_steps(allow_missing: bool = False) -> list[tuple[str, list[str], Path]]:
     if not shutil.which("node"):
+        if allow_missing:
+            return []
         return [("e2e", ["node", "--version"], ROOT)]
     return [
         ("e2e-web", ["node", str(ROOT / "tools" / "e2e" / "web-smoke.mjs")], ROOT),
@@ -227,28 +257,35 @@ def e2e_steps() -> list[tuple[str, list[str], Path]]:
 def main() -> int:
     ap = argparse.ArgumentParser()
     g = ap.add_mutually_exclusive_group()
-    g.add_argument("--fast", action="store_true", help="日常快检：只查改动涉及的 JS/RS + 廉价结构检查")
+    g.add_argument("--fast", action="store_true", help="日常快检：只查改动涉及的 JS/MJS/RS + 廉价结构检查")
     g.add_argument("--js", action="store_true", help="只跑前端相关")
     g.add_argument("--rs", action="store_true", help="只跑 Rust 相关")
     g.add_argument("--e2e", action="store_true", help="跑本地 Edge CDP 端到端测试")
+    ap.add_argument("--allow-missing", action="store_true", help="外部命令缺失时跳过而非失败")
     ap.add_argument("--quiet", action="store_true", help="只输出失败项")
     args = ap.parse_args()
 
     if args.fast:
-        steps = fast_steps()
+        steps = fast_steps(allow_missing=args.allow_missing)
     elif args.js:
-        steps = js_steps()
+        steps = js_steps(allow_missing=args.allow_missing)
     elif args.rs:
-        steps = rs_steps()
+        steps = rs_steps(allow_missing=args.allow_missing)
     elif args.e2e:
-        steps = e2e_steps()
+        steps = e2e_steps(allow_missing=args.allow_missing)
     else:
-        steps = js_steps() + rs_steps()
+        steps = js_steps(allow_missing=args.allow_missing) + meta_steps() + rs_steps(allow_missing=args.allow_missing)
 
     env = env_with_mingw()
+    if args.e2e or len(steps) <= 1:
+        results = [run(name, cmd, cwd, env, allow_missing=args.allow_missing) for name, cmd, cwd in steps]
+    else:
+        workers = min(4, len(steps))
+        with ThreadPoolExecutor(max_workers=workers) as ex:
+            results = list(ex.map(lambda s: run(s[0], s[1], s[2], env, allow_missing=args.allow_missing), steps))
+
     failed: list[tuple[str, str]] = []
-    for name, cmd, cwd in steps:
-        ok, out = run(name, cmd, cwd, env)
+    for (name, _cmd, _cwd), (ok, out) in zip(steps, results):
         if not ok:
             failed.append((name, out))
             print("[FAIL] %s" % name)

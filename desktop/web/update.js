@@ -93,7 +93,7 @@ var UPD = (function () {
 
   /** 下载 + 轮询进度。进度到 done 才允许安装。 */
   async function startDownload(asset, ver) {
-    var r = await post('/api/update/download', { url: asset.url, version: ver });
+    var r = await post('/api/update/download', { url: asset.url, version: ver, sha256: asset.sha256 || '' });
     if (!r || !r.ok) throw new Error((r && r.error) || '下载没能开始');
     var path = await waitDownload();
     var ok = await appConfirm(

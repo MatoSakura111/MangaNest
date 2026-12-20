@@ -178,6 +178,7 @@ window.MHESC = (function () {
       ev.preventDefault();
       ev.stopImmediatePropagation();
       MHMOTION.hide(imp);
+      if (window.MHFOCUS) window.MHFOCUS.leave(imp);
       return true;
     }
     if (window.MHWEB && window.MHWEB.mobile
@@ -248,8 +249,10 @@ var _shortcutEscPop = null;
 function _mhShortcutScope() {
   var pl = window.MHPLAYER;
   if (pl && typeof pl.isOpen === 'function' && pl.isOpen()) return 'player';
+  if (typeof readerState !== 'undefined' && readerState && readerState.open) return 'reader';
   var rl = document.getElementById('readerLayer');
-  if (rl && !rl.hidden && rl.classList.contains('on')) return 'reader';
+  if (rl && !rl.hidden && rl.style.display === 'flex'
+      && (typeof readerState === 'undefined' || !readerState)) return 'reader';
   return 'lib';
 }
 function _mhCloseShortcuts() {
@@ -258,6 +261,7 @@ function _mhCloseShortcuts() {
   if (!m || m.hidden) return false;
   if (window.MHMOTION && MHMOTION.hide) MHMOTION.hide(m);
   else m.hidden = true;
+  if (window.MHFOCUS) window.MHFOCUS.leave(m);
   return true;
 }
 function _mhOpenShortcuts() {
@@ -277,27 +281,30 @@ function _mhOpenShortcuts() {
   _shortcutEscPop = window.MHESC.push(_mhCloseShortcuts, { modal: true });
   if (window.MHMOTION && MHMOTION.enter) MHMOTION.enter(m);
   else m.hidden = false;
+  if (window.MHFOCUS) window.MHFOCUS.enter(m);
 }
 window.MHSHORTCUTS = { open: _mhOpenShortcuts, close: _mhCloseShortcuts };
 
-/* 全局非 Esc 快捷键分发（? 帮助、/ 与 Ctrl+K 快捷搜索）。Esc 已统一由 MHESC 捕获处理。 */
+/* 全局非 Esc 快捷键分发（弹窗 Tab 焦点锁、撤销、? 帮助、/ 与 Ctrl+K 快捷搜索）。 */
 document.addEventListener('keydown', function (ev) {
   var k = ev.key;
   if (k === 'Escape' || k === 'Esc' || k === 27) return;
   if (ev.isComposing || ev.defaultPrevented) return;
+  if (k === 'Tab' && !ev.ctrlKey && !ev.metaKey && !ev.altKey
+      && window.MHFOCUS && typeof window.MHFOCUS.trapTab === 'function'
+      && window.MHFOCUS.trapTab(ev)) {
+    return;
+  }
   var tgt = ev.target;
   var tag = tgt && tgt.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (tgt && tgt.isContentEditable)) return;
 
-  /* 撤销 Toast（动画库批量标已看完 / 取消隐藏）：Ctrl+Z 只在动画页签生效。 */
+  /* 全局撤销（Ctrl+Z）：任意页签存在可撤销项且焦点不在可编辑控件内即可触发。 */
   if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey && !ev.altKey
       && String(k || '').toLowerCase() === 'z' && window.MHUNDO && window.MHUNDO.has()) {
-    var aniTab = document.getElementById('tab-anime');
-    if (aniTab && aniTab.classList.contains('on')) {
-      ev.preventDefault();
-      window.MHUNDO.undoLatest();
-      return;
-    }
+    ev.preventDefault();
+    window.MHUNDO.undoLatest();
+    return;
   }
 
   if (k === '?' && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
@@ -386,6 +393,8 @@ async function api(path, opts) {
   try {
     r = await fetch(path, opts || {});
   } catch (e) {
+    /* 主动中止的请求（快速搜索取消等）不记入错误日志，原样向上抛 */
+    if (e && e.name === 'AbortError') throw e;
     /* 连不上（后端没起 / 端口被占 / 断网）—— 这是最常见的一类"界面空白" */
     mhErr(path, '连不上：' + ((e && e.message) || e));
     throw e;

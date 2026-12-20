@@ -170,7 +170,7 @@ window.MH_ONSRC_PLAY = function (OS) {
               post('/api/anime/progress', oPayload).then(function (pr) {
                 var detail = Object.assign({}, oPayload, pr || {});
                 try { window.dispatchEvent(new CustomEvent('mh:anime-progress', { detail: detail })); } catch (e) { }
-                onsrcPaintLines(ui, st);
+                if (!(st && st.halted)) onsrcPaintLines(ui, st);
               }).catch(function () { });
             }
             onsrcPaintLines(ui, st);
@@ -242,7 +242,11 @@ window.MH_ONSRC_PLAY = function (OS) {
       post('/api/anime/onsrc/play', { sid: s.o.sid, line: L.line, ep: next, source: s.st.src || '' })
         .then(function (r) {
           if (!r || r.ok === false || !r.token) return;
-          PREFETCH[key] = { token: r.token, line: L.line, ads: r.ads || null, at: Date.now() };
+          var now = Date.now(), keys = Object.keys(PREFETCH);
+          keys.forEach(function (k) { if (now - PREFETCH[k].at >= 8 * 60 * 1000) delete PREFETCH[k]; });
+          keys = Object.keys(PREFETCH);
+          if (keys.length >= 12) delete PREFETCH[keys[0]];
+          PREFETCH[key] = { token: r.token, line: L.line, ads: r.ads || null, at: now };
         })
         .catch(function () { });
     }

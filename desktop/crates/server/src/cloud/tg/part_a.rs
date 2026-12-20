@@ -285,15 +285,11 @@ impl TgClient {
         Ok(resp.body)
     }
 
-    /// 下载到磁盘：先写 `.part` 再改名 —— 断在半路不会留下半个文件被当成好的。
+    /// 下载到磁盘：走原子落盘（唯一临时文件 + sync_all + rename），断在半路不会留下半个文件。
     pub async fn save_to(&self, file_id: &str, dest: &Path) -> DResult<u64> {
         let data = self.fetch(file_id).await?;
-        if let Some(dir) = dest.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        let tmp = format!("{}.part", dest.display());
-        std::fs::write(&tmp, &data).map_err(|e| format!("写 {tmp} 失败：{e}"))?;
-        std::fs::rename(&tmp, dest).map_err(|e| format!("改名到 {} 失败：{e}", dest.display()))?;
+        mh_core::atomic::atomic_bytes(dest, &data)
+            .map_err(|e| format!("写入 {} 失败：{e}", dest.display()))?;
         Ok(data.len() as u64)
     }
 }

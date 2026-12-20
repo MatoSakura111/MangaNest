@@ -169,37 +169,13 @@ try {
     if (Test-Path $overlayPath) { Remove-Item $overlayPath -Force }
 }
 
-# Tauri 的 installMode="currentUser" 会生成 RequestExecutionLevel user（asInvoker），
-# 部分 Windows 环境下非管理员双击安装器会因无法写临时目录报 NSIS Error。
-# 这里保留 currentUser 的安装目录（%LOCALAPPDATA%\MangaNest）与 HKCU 注册表口径，
-# 仅把生成的 installer.nsi 提权为 RequestExecutionLevel admin 后重编，避免改动官方模板。
-$nsiDir = Join-Path $rel "nsis\x64"
-$nsiFile = Join-Path $nsiDir "installer.nsi"
+# 校验 Tauri installMode="currentUser" 保持非提权安装（RequestExecutionLevel user）。
+$nsiFile = Join-Path $rel "nsis\x64\installer.nsi"
 if (-not (Test-Path $nsiFile)) { throw "找不到生成的 NSIS 脚本：$nsiFile" }
 $nsiText = [System.IO.File]::ReadAllText($nsiFile, [System.Text.Encoding]::UTF8)
 if ($nsiText -notmatch '(?m)^\s*RequestExecutionLevel\s+user\s*$') {
-    throw "installer.nsi 里未找到 RequestExecutionLevel user，无法改写为 admin"
+    throw "installer.nsi 未保持 RequestExecutionLevel user：$nsiFile"
 }
-$nsiText = [regex]::Replace($nsiText, '(?m)^(\s*)RequestExecutionLevel\s+user\s*$', '${1}RequestExecutionLevel admin')
-[System.IO.File]::WriteAllText($nsiFile, $nsiText, (New-Object System.Text.UTF8Encoding $false))
-
-$makensis = Get-ChildItem (Join-Path $env:LOCALAPPDATA "tauri") -Filter "makensis.exe" -Recurse -ErrorAction SilentlyContinue |
-    Select-Object -First 1 -ExpandProperty FullName
-if (-not $makensis) {
-    $cmd = Get-Command "makensis.exe" -ErrorAction SilentlyContinue
-    if ($cmd) { $makensis = $cmd.Source }
-}
-if (-not $makensis) { throw "找不到 makensis.exe（$env:LOCALAPPDATA\tauri\NSIS-* 或 PATH）" }
-
-& $makensis /V2 $nsiFile
-if ($LASTEXITCODE -ne 0) { throw "makensis 重编安装包失败（exit=$LASTEXITCODE）" }
-$rebuilt = Join-Path $nsiDir "nsis-output.exe"
-if (-not (Test-Path $rebuilt)) { throw "makensis 未产出 $rebuilt" }
-
-$setupTarget = Get-ChildItem (Join-Path $rel "bundle\nsis") -Filter "*_x64-setup.exe" -ErrorAction SilentlyContinue |
-    Sort-Object LastWriteTime -Descending | Select-Object -First 1
-if (-not $setupTarget) { throw "找不到 tauri bundle 产出的 *_x64-setup.exe" }
-Move-Item -LiteralPath $rebuilt -Destination $setupTarget.FullName -Force
 
 Write-Host "== 5. 产物断言 ==" -ForegroundColor Cyan
 $setup = Get-ChildItem (Join-Path $rel "bundle\nsis") -Filter "*_x64-setup.exe" -ErrorAction SilentlyContinue |
@@ -207,11 +183,6 @@ $setup = Get-ChildItem (Join-Path $rel "bundle\nsis") -Filter "*_x64-setup.exe" 
 if (-not $setup) { throw "没有找到安装包（target\...\bundle\nsis\*_x64-setup.exe）" }
 if ($setup.Name -notmatch [regex]::Escape($AppVer)) {
     throw "安装包版本与源码不一致：$($setup.Name) 不含 $AppVer"
-}
-$setupBytes = [System.IO.File]::ReadAllBytes($setup.FullName)
-$setupAscii = [System.Text.Encoding]::ASCII.GetString($setupBytes)
-if ($setupAscii -notmatch 'level="requireAdministrator"') {
-    throw "安装包清单未包含 requireAdministrator：$($setup.Name)"
 }
 $sizeMB = $setup.Length / 1MB
 # LZMA 对 47MB 的 libmpv DLL 压得很狠，安装包只有 ~22MB；

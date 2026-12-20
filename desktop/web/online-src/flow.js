@@ -12,6 +12,8 @@ window.MHONLINE_FLOW = function (O) {
 
   function settled(p) { return Promise.resolve(p); }
 
+  var openSeq = 0;
+
   function flowStale(gen, cur, tab) {
     if ((O.S.flowGen || 0) !== gen) return true;
     if (cur !== undefined && O.S.cur !== cur) return true;
@@ -44,7 +46,7 @@ window.MHONLINE_FLOW = function (O) {
     var inst = O.S.inst;
     var ex = (inst && inst.explore) || [];
     var i = O.S.tab || 0;
-    var gen = O.S.flowGen || 0;
+    var gen = O.S.flowGen = (O.S.flowGen || 0) + 1;
     var cur0 = O.S.cur;
     var key = O.S.cur + '#' + i;
     var stay = !!keepView && (O.S.favOpen || O.S.histOpen);
@@ -126,7 +128,7 @@ window.MHONLINE_FLOW = function (O) {
   function pageTo(page) {
     var v = O.S.view || {};
     if (!O.S.inst || !page) return;
-    var gen = O.S.flowGen || 0;
+    var gen = O.S.flowGen = (O.S.flowGen || 0) + 1;
     var cur0 = O.S.cur;
     var e = ((O.S.inst.explore || [])[O.S.tab || 0]) || null;
     var cc = O.S.inst.categoryComics;
@@ -195,7 +197,7 @@ window.MHONLINE_FLOW = function (O) {
   function loadCat(cat, param, page, opts) {
     var cc = O.S.inst && O.S.inst.categoryComics;
     if (!cc || typeof cc.load !== 'function') return O.setErr('这个源没有分类浏览');
-    var gen = O.S.flowGen || 0;
+    var gen = O.S.flowGen = (O.S.flowGen || 0) + 1;
     var cur0 = O.S.cur;
     // 无 param 时传 null，兼容源脚本里的 `param ?? defaultVal`
     var prm = param ? param : null;
@@ -224,7 +226,7 @@ window.MHONLINE_FLOW = function (O) {
     kw = String(kw || '').trim();
     if (!kw) return O.setErr('先输入搜索词');
     if (!O.S.cur) return O.setErr('先选一个源');
-    var gen = O.S.flowGen || 0;
+    var gen = O.S.flowGen = (O.S.flowGen || 0) + 1;
     var cur0 = O.S.cur;
     var pg = page || 1;
     var chosen = Array.isArray(opts) ? opts : null;
@@ -262,10 +264,11 @@ window.MHONLINE_FLOW = function (O) {
     if (!O.S.inst) return;
     var gen = O.S.flowGen || 0;
     var cur0 = O.S.cur;
+    var myOpen = ++openSeq;
     O.setErr('');
     toast('正在取详情…', 1200);
     Promise.resolve(O.S.inst.comic.loadInfo(id)).then(function (info) {
-      if (flowStale(gen, cur0)) return;
+      if (myOpen !== openSeq || flowStale(gen, cur0)) return;
       O.S.detail = info || {};
       if (O.S.detail.id === undefined) O.S.detail.__id = id;
       O.S.detail.chList = O.flatChapters(O.S.detail.chapters);
@@ -280,7 +283,7 @@ window.MHONLINE_FLOW = function (O) {
       }
       O.renderDetail();
     }).catch(function (e) {
-      if (flowStale(gen, cur0)) return;
+      if (myOpen !== openSeq || flowStale(gen, cur0)) return;
       reportErr('详情取不回来：', e);
     });
   }

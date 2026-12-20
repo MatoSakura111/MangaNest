@@ -26,10 +26,10 @@ function readerRender() {
       '<div id="readerMeta"><span id="readerTitle"></span><span id="readerPos"></span></div>',
       '<div id="readerTopRight">',
  /* .9 合集：只有这套确实有多卷时才显示（readerSyncVolUI 里控制） */
-        '<button id="readerVolBtn" class="ricon rvolbtn" title="跳到这一套的其他卷" hidden>卷<span class="rvolcaret">▾</span></button>',
+        '<button id="readerVolBtn" class="ricon rvolbtn" title="跳到这一套的其他卷" aria-label="选择卷" hidden>卷<span class="rvolcaret">▾</span></button>',
         /* 按钮 = 真全屏 / 退出全屏（F）：桌面端与网页版同一套宿主桥 */
-        '<button id="readerFull" class="ricon" title="窗口铺满屏幕（F）">⛶</button>',
-        '<button id="readerMenuBtn" class="ricon" title="阅读设置（M）">☰</button>',
+        '<button id="readerFull" class="ricon" title="窗口铺满屏幕（F）" aria-label="全屏阅读">⛶</button>',
+        '<button id="readerMenuBtn" class="ricon" title="阅读设置（M）" aria-label="阅读设置">☰</button>',
         '<button id="readerClose" class="ricon" title="退出阅读（Esc）" aria-label="退出阅读">'
           + ICON.svg('close', 17) + '</button>',
       '</div>',
@@ -49,8 +49,8 @@ function readerRender() {
          卷/套信息本来就在顶栏「卷 N/M ▾」按钮里，不需要再糊一块在半透明页面上。 */
       /* 卷名闪条：翻卷时顶部闪一下，让人明确"换章了" */
       '<div id="readerVolFlash" hidden></div>',
-      '<button id="readerPrev" class="rnav" title="上一页（←）">‹</button>',
-      '<button id="readerNext" class="rnav" title="下一页（→）">›</button>',
+      '<button id="readerPrev" class="rnav" title="上一页（←）" aria-label="上一页">‹</button>',
+      '<button id="readerNext" class="rnav" title="下一页（→）" aria-label="下一页">›</button>',
       /* 读完一卷的提示。
          不点它就一直在，绝不自动跳、也没有倒计时。 */
       '<div id="readerVolTip" hidden>',
@@ -59,8 +59,8 @@ function readerRender() {
           '<u id="readerVolTipLead">下一卷</u>',
           '<em id="readerVolTipText"></em>',
         '</div>',
-        '<button id="readerVolGo" class="rvt-go" title="读下一卷">›</button>',
-        '<button id="readerVolStay" class="rvt-x" title="留在这（本次不再提示）">'
+        '<button id="readerVolGo" class="rvt-go" title="读下一卷" aria-label="读下一卷">›</button>',
+        '<button id="readerVolStay" class="rvt-x" title="留在这（本次不再提示）" aria-label="留在当前卷">'
           + ICON.svg('close', 13) + '</button>',
       '</div>',
     '</div>',
@@ -351,9 +351,11 @@ function readerLazyFill(body) {
     readerByteLoad(p).then(function (u) {
       if (tok !== readerLazyTok || !im.parentNode) return;
       if (u) { im.dataset.blobRetry = ""; im.src = u; return; }
-      /* 取不回来：撤掉骨架，换成带说明的占位图，别留一个裂图图标 */
+      /* 取不回来：撤掉骨架，换成带说明的占位图，点击可重试 */
       im.classList.remove("rpending");
       im.classList.add("rfail");
+      im.title = "点击重试";
+      im.style.cursor = "pointer";
       im.src = readerFailSrc();
     });
   };

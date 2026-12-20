@@ -26,7 +26,9 @@ param(
     # tauri_build::build() 每次链接都会产出不同二进制（资源段），
     # 两次 cargo build 会让自用版/纯净版的 exe 哈希不一致 —— 两版本该
     # 是同一份程序。用法：build -Full 之后 build -Clean -SkipBuild。
-    [switch]$SkipBuild
+    [switch]$SkipBuild,
+    # 可选：用 esbuild 把暂存目录 dist*\web 的 JS 与 CSS @import 打成单文件（省略 dev-qa-hud.js）。
+    [switch]$BundleWeb
 )
 
 $ErrorActionPreference = "Stop"
@@ -152,23 +154,129 @@ if (Test-Path $rootLic) {
     Copy-Item (Join-Path $rootLic "*") (Join-Path $licDir "LICENSES") -Recurse -Force
 }
 
-# 发布包 web 优化：展平 style.css 的 @import 为单文件，减少冷启 CSS 串联请求
-$distStyle = Join-Path $OutDir "web\style.css"
-if (Test-Path $distStyle) {
-    $distCssDir = Join-Path $OutDir "web"
-    $flatCss = [regex]::Replace((Get-Content $distStyle -Raw -Encoding UTF8), '@import\s+url\([''"]?([^''")]+)[''"]?\)\s*;?', {
-        param($m)
-        $sub = Join-Path $distCssDir ($m.Groups[1].Value.TrimStart('/'))
-        if (Test-Path $sub) { return (Get-Content $sub -Raw -Encoding UTF8) }
-        return $m.Value
-    })
-    [System.IO.File]::WriteAllText($distStyle, $flatCss, [System.Text.UTF8Encoding]::new($false))
-}
-$distIndex = Join-Path $OutDir "web\index.html"
-if (Test-Path $distIndex) {
-    $html = Get-Content $distIndex -Raw -Encoding UTF8
-    $html = $html -replace '<script src="/(Sortable\.min\.js|pinyin\.js)"></script>', '<script defer src="/$1"></script>'
-    [System.IO.File]::WriteAllText($distIndex, $html, [System.Text.UTF8Encoding]::new($false))
+# 发布包 web 优化：默认保持未打包原样；传 -BundleWeb 时仅在暂存 dist*\web 内用 esbuild 打包。
+$utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+$distWeb = Join-Path $OutDir "web"
+$distStyle = Join-Path $distWeb "style.css"
+$distIndex = Join-Path $distWeb "index.html"
+$webBundleState = "raw"
+if ($BundleWeb) {
+    Write-Host "== 打包暂存 web（-BundleWeb / esbuild）==" -ForegroundColor Cyan
+    function Get-BundleShortHash([string]$FilePath) {
+        $sha = [System.Security.Cryptography.SHA256]::Create()
+        try {
+            $bytes = [System.IO.File]::ReadAllBytes($FilePath)
+            $hash = $sha.ComputeHash($bytes)
+            return ([System.BitConverter]::ToString($hash).Replace("-", "").ToLowerInvariant()).Substring(0, 10)
+        } finally {
+            $sha.Dispose()
+        }
+    }
+
+    $cssCount = 0
+    $cssHash = ""
+    if (Test-Path $distStyle) {
+        $cssParts = New-Object System.Text.StringBuilder
+        $styleLines = [System.IO.File]::ReadAllLines($distStyle, [System.Text.Encoding]::UTF8)
+        foreach ($line in $styleLines) {
+            if ($line -match '^\s*@import\s+(?:url\(\s*)?[''"]?([^''")]+)[''"]?\s*\)?\s*;') {
+                $rel = $Matches[1].TrimStart('/')
+                $impPath = Join-Path $distWeb ($rel.Replace('/', '\'))
+                if (-not (Test-Path $impPath)) { throw "缺失 CSS @import：$impPath" }
+                [void]$cssParts.AppendLine("/* === $rel === */")
+                [void]$cssParts.AppendLine([System.IO.File]::ReadAllText($impPath, [System.Text.Encoding]::UTF8))
+                $cssCount++
+            } elseif ($line.Trim() -ne "") {
+                [void]$cssParts.AppendLine($line)
+            }
+        }
+        $cssBundlePath = Join-Path $distWeb "style.bundle.css"
+        [System.IO.File]::WriteAllText($cssBundlePath, $cssParts.ToString(), $utf8NoBom)
+        npx --yes esbuild $cssBundlePath --minify --outfile=$cssBundlePath --allow-overwrite
+        if ($LASTEXITCODE -ne 0) { throw "esbuild 压缩 style.bundle.css 失败（exit=$LASTEXITCODE）" }
+        $cssHash = Get-BundleShortHash $cssBundlePath
+    }
+
+    $jsCount = 0
+    $jsHash = ""
+    $bundledRel = New-Object System.Collections.Generic.List[string]
+    if (Test-Path $distIndex) {
+        $html = [System.IO.File]::ReadAllText($distIndex, [System.Text.Encoding]::UTF8)
+        $scriptMatches = [regex]::Matches($html, '<script\s+src="/([^"]+)"\s*></script>')
+        $appParts = New-Object System.Text.StringBuilder
+        $removeTags = New-Object System.Collections.Generic.List[string]
+        foreach ($m in $scriptMatches) {
+            $rel = $m.Groups[1].Value
+            # veil.js 必须在 #bootVeil 内联脚本之前同步执行，保留原位。
+            if ($rel -eq "veil.js") { continue }
+            $removeTags.Add($m.Value)
+            if ($rel -eq "dev-qa-hud.js") { continue }
+            $fp = Join-Path $distWeb ($rel.Replace('/', '\'))
+            if (-not (Test-Path $fp)) { throw "index.html 引用的暂存脚本不存在：$fp" }
+            [void]$appParts.AppendLine("/* === $rel === */")
+            [void]$appParts.AppendLine([System.IO.File]::ReadAllText($fp, [System.Text.Encoding]::UTF8))
+            [void]$appParts.AppendLine(";")
+            $bundledRel.Add($rel)
+            $jsCount++
+        }
+        $jsBundlePath = Join-Path $distWeb "app.bundle.js"
+        [System.IO.File]::WriteAllText($jsBundlePath, $appParts.ToString(), $utf8NoBom)
+        npx --yes esbuild $jsBundlePath --minify --target=es2020 --outfile=$jsBundlePath --allow-overwrite
+        if ($LASTEXITCODE -ne 0) { throw "esbuild 压缩 app.bundle.js 失败（exit=$LASTEXITCODE）" }
+        node --check $jsBundlePath
+        if ($LASTEXITCODE -ne 0) { throw "app.bundle.js 语法检查失败（exit=$LASTEXITCODE）" }
+        $jsHash = Get-BundleShortHash $jsBundlePath
+
+        if ($cssHash) {
+            $html = $html.Replace('<link rel="stylesheet" href="/style.css">', "<link rel=`"stylesheet`" href=`"/style.bundle.css?v=$cssHash`">")
+        }
+        foreach ($tag in $removeTags) {
+            $html = $html.Replace($tag, "")
+        }
+        $html = [regex]::Replace($html, "(?:\r?\n[ \t]*){2,}(?=</body>)", "`n")
+        if ($html -notmatch '</body>') { throw "暂存 index.html 缺少 </body>" }
+        $html = $html -replace '</body>', "<script src=`"/app.bundle.js?v=$jsHash`"></script>`n</body>"
+        [System.IO.File]::WriteAllText($distIndex, $html, $utf8NoBom)
+
+        # 清理暂存目录中已并入 bundle 的零散源码与 dev-qa-hud.js（绝不动源目录 desktop/web）。
+        if ($cssHash) {
+            if (Test-Path $distStyle) { Remove-Item -Force $distStyle }
+            $distCssSub = Join-Path $distWeb "css"
+            if (Test-Path $distCssSub) { [System.IO.Directory]::Delete($distCssSub, $true) }
+        }
+        foreach ($rel in $bundledRel) {
+            $fp = Join-Path $distWeb ($rel.Replace('/', '\'))
+            if (Test-Path $fp) { Remove-Item -Force $fp }
+        }
+        $hudPath = Join-Path $distWeb "dev-qa-hud.js"
+        if (Test-Path $hudPath) { Remove-Item -Force $hudPath }
+        Get-ChildItem -Path $distWeb -Directory -Recurse | Sort-Object { $_.FullName.Length } -Descending | ForEach-Object {
+            if (@(Get-ChildItem -Path $_.FullName -Force).Count -eq 0) {
+                [System.IO.Directory]::Delete($_.FullName, $false)
+            }
+        }
+    }
+
+    $jsKB = if (Test-Path (Join-Path $distWeb "app.bundle.js")) { [math]::Round((Get-Item (Join-Path $distWeb "app.bundle.js")).Length / 1KB, 1) } else { 0 }
+    $cssKB = if (Test-Path (Join-Path $distWeb "style.bundle.css")) { [math]::Round((Get-Item (Join-Path $distWeb "style.bundle.css")).Length / 1KB, 1) } else { 0 }
+    $webBundleState = "esbuild (app.bundle.js?v=$jsHash, style.bundle.css?v=$cssHash)"
+    Write-Host "  已打包：app.bundle.js?v=$jsHash（$jsCount 脚本，${jsKB}KB，已剔除 dev-qa-hud.js）、style.bundle.css?v=$cssHash（$cssCount @import，${cssKB}KB）" -ForegroundColor Green
+} else {
+    # 发布包 web 优化：展平 style.css 的 @import 为单文件，减少冷启 CSS 串联请求
+    if (Test-Path $distStyle) {
+        $flatCss = [regex]::Replace((Get-Content $distStyle -Raw -Encoding UTF8), '@import\s+url\([''"]?([^''")]+)[''"]?\)\s*;?', {
+            param($m)
+            $sub = Join-Path $distWeb ($m.Groups[1].Value.TrimStart('/'))
+            if (Test-Path $sub) { return (Get-Content $sub -Raw -Encoding UTF8) }
+            return $m.Value
+        })
+        [System.IO.File]::WriteAllText($distStyle, $flatCss, $utf8NoBom)
+    }
+    if (Test-Path $distIndex) {
+        $html = Get-Content $distIndex -Raw -Encoding UTF8
+        $html = $html -replace '<script src="/(Sortable\.min\.js|pinyin\.js)"></script>', '<script defer src="/$1"></script>'
+        [System.IO.File]::WriteAllText($distIndex, $html, $utf8NoBom)
+    }
 }
 
 # 预烘焙 Bangumi 季度表与三榜（0ms 首屏兜底；离线构包时静默跳过，不阻塞构建）
@@ -337,6 +445,7 @@ anime4k=$anime4kState
 vapoursynth=$vsState
 enhance=download (extras/enhance/current)
 data=$dataKind
+web_bundle=$webBundleState
 edition=$(if ($mode -eq 'full') { '自用版' } else { '纯净版' })
 "@
 Set-Content -Path (Join-Path $OutDir "BUILD.txt") -Value $build -Encoding UTF8

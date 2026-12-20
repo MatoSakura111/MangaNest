@@ -14,13 +14,25 @@
   var BGM_API = 'https://api.bgm.tv';
   var WEEK_CN = ['星期一', '星期二', '星期三', '星期四', '星期五', '星期六', '星期日'];
 
-  var ONSRC_SITES = [
-    { id: 'girigiri', label: 'GiriGiri', icon: '/icons/onsrc/girigiri.png', tier: 0, base: 'https://ani.girigirilove.com', api: 'https://m3u8.girigirilove.com' },
-    { id: 'anime7', label: 'Anime7', icon: '/icons/onsrc/anime7.png', tier: 1, base: 'https://anime7.top', api: '' },
-    { id: 'age', label: 'AGE', icon: '/icons/onsrc/age.ico', tier: 1, base: 'https://www.agedm.io', api: '' },
-    { id: 'mxdm', label: 'MX动漫', icon: '/icons/onsrc/mxdm.ico', tier: 2, base: 'https://www.dcc3.com', api: '' },
-    { id: 'akianime', label: 'AkiAnime', icon: '/icons/onsrc/akianime.png', tier: 3, base: 'https://www.akianime.cc', api: '' },
-  ];
+  // Build-time SSOT injected by tools/build_web.ps1 from desktop/online_seed/onsrc_sites.json;
+  // inline fallback keeps raw VM tests (e.g. engine.test.mjs) synchronous with zero fetch race.
+  var ONSRC_SITES_FALLBACK = {
+    default_source: 'girigiri',
+    sites: [
+      { id: 'girigiri', label: 'GiriGiri', icon: '/icons/onsrc/girigiri.png', tier: 0, order: 0, base: 'https://ani.girigirilove.com', api: 'https://m3u8.girigirilove.com', vip_lines: [] },
+      { id: 'akianime', label: 'AkiAnime', icon: '/icons/onsrc/akianime.png', tier: 3, order: 1, base: 'https://www.akianime.cc', api: '', vip_lines: [] },
+      { id: 'anime7', label: 'Anime7', icon: '/icons/onsrc/anime7.png', tier: 1, order: 2, base: 'https://anime7.top', api: '', vip_lines: [] },
+      { id: 'mxdm', label: 'MX动漫', icon: '/icons/onsrc/mxdm.ico', tier: 2, order: 3, base: 'https://www.dcc3.com', api: '', vip_lines: [] },
+      { id: 'age', label: 'AGE', icon: '/icons/onsrc/age.ico', tier: 1, order: 4, base: 'https://www.agedm.io', api: '', vip_lines: ['xigua', 'qq', 'bilibili'] },
+    ],
+  };
+  var ONSRC_CFG = (root.__MH_ONSRC_SITES && Array.isArray(root.__MH_ONSRC_SITES.sites) && root.__MH_ONSRC_SITES.sites.length)
+    ? root.__MH_ONSRC_SITES
+    : ONSRC_SITES_FALLBACK;
+  var ONSRC_SITES = ONSRC_CFG.sites.slice().sort(function (a, b) {
+    return (Number(a.order) || 0) - (Number(b.order) || 0);
+  });
+  var DEFAULT_ONSRC_SOURCE = String(ONSRC_CFG.default_source || (ONSRC_SITES[0] && ONSRC_SITES[0].id) || 'girigiri');
 
   var seasonCache = null;
   var shelfCache = null;
@@ -414,7 +426,7 @@
       suggestTitles = C_SEARCH.suggestTitles, getTitlePool = C_SEARCH.getTitlePool;
 
   /* 在线源站点配置 / 搜索与选集解析 已拆到 online-onsrc.js，经共享上下文 C_ONSRC 挂回。 */
-  var C_ONSRC = { MHWEB: MHWEB, BGM_API: BGM_API, WEEK_CN: WEEK_CN, ONSRC_SITES: ONSRC_SITES, seasonCache: seasonCache,
+  var C_ONSRC = { MHWEB: MHWEB, BGM_API: BGM_API, WEEK_CN: WEEK_CN, ONSRC_SITES: ONSRC_SITES, DEFAULT_ONSRC_SOURCE: DEFAULT_ONSRC_SOURCE, seasonCache: seasonCache,
       shelfCache: shelfCache, seasonInflight: seasonInflight, shelfInflight: shelfInflight,
       subjectCache: subjectCache, playTokens: playTokens, CACHE_MAX: CACHE_MAX, lruSet: lruSet, tokenSeq: tokenSeq,
       CACHE_FRESH_MS: CACHE_FRESH_MS, CACHE_STALE_MS: CACHE_STALE_MS, mdHm: mdHm, bgmJson: bgmJson,
@@ -433,7 +445,7 @@
 
 
   /* 在线源详情 / 播放 / 切换与预热 已拆到 online-detail.js，经共享上下文 C_DETAIL 挂回。 */
-  var C_DETAIL = { MHWEB: MHWEB, BGM_API: BGM_API, WEEK_CN: WEEK_CN, ONSRC_SITES: ONSRC_SITES, seasonCache: seasonCache,
+  var C_DETAIL = { MHWEB: MHWEB, BGM_API: BGM_API, WEEK_CN: WEEK_CN, ONSRC_SITES: ONSRC_SITES, DEFAULT_ONSRC_SOURCE: DEFAULT_ONSRC_SOURCE, seasonCache: seasonCache,
       shelfCache: shelfCache, seasonInflight: seasonInflight, shelfInflight: shelfInflight,
       subjectCache: subjectCache, playTokens: playTokens, CACHE_MAX: CACHE_MAX, lruSet: lruSet,
       get tokenSeq() { return tokenSeq; }, set tokenSeq(v) { tokenSeq = v; }, CACHE_FRESH_MS: CACHE_FRESH_MS,

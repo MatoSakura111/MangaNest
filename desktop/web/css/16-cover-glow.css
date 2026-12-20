@@ -1,0 +1,67 @@
+/* Cover-derived oklch() ambient glow on comic/anime detail modals (8%-12% tint). */
+@property --cover-glow-a{
+  syntax:'<percentage>';
+  inherits:true;
+  initial-value:0%;
+}
+
+.modal.anidetail,
+.modal.ondetail-dlg,
+.modal.infobox{
+  --cover-glow-a:0%;
+  --cover-glow-l:0.72;
+  --cover-glow-edge-l:0.68;
+  --cover-glow-c:0.08;
+  --cover-glow-h:240deg;
+  --cover-glow-tint:color-mix(in oklch, oklch(var(--cover-glow-l) var(--cover-glow-c) var(--cover-glow-h)) var(--cover-glow-a), transparent);
+  --cover-glow-edge:color-mix(in oklch, oklch(var(--cover-glow-edge-l) var(--cover-glow-c) var(--cover-glow-h)) calc(var(--cover-glow-a) * 0.8), transparent);
+  transition:--cover-glow-a 220ms ease;
+}
+
+body.dark .modal.anidetail,
+body.dark .modal.ondetail-dlg,
+body.dark .modal.infobox{
+  --cover-glow-l:0.58;
+  --cover-glow-edge-l:0.52;
+}
+
+.modal.anidetail[data-cover-glow="1"],
+.modal.ondetail-dlg[data-cover-glow="1"],
+.modal.infobox[data-cover-glow="1"]{
+  --cover-glow-a:10%;
+  background-image:radial-gradient(ellipse 75% 70% at 32% 28%, var(--cover-glow-edge), transparent 72%);
+}
+
+body.dark .modal.anidetail[data-cover-glow="1"],
+body.dark .modal.ondetail-dlg[data-cover-glow="1"],
+body.dark .modal.infobox[data-cover-glow="1"]{
+  --cover-glow-a:12%;
+}
+
+.modal.anidetail .modalbox,
+.modal.ondetail-dlg .modalbox,
+.modal.infobox .modalbox{
+  transition:--cover-glow-a 220ms ease, background-color var(--t-mid, 180ms) ease;
+}
+
+.modal.anidetail[data-cover-glow="1"] .modalbox,
+.modal.ondetail-dlg[data-cover-glow="1"] .modalbox,
+.modal.infobox[data-cover-glow="1"] .modalbox,
+.modal.anidetail.dl-c:not(.pd-split):not(.pd-full)[data-cover-glow="1"] > .modalbox,
+.modal.anidetail.dl-c.pd-split:not(.pd-cardoff):not(.pd-full)[data-cover-glow="1"] .modalbox,
+body:not(.has-bg) .modal.anidetail.dl-c.pd-split:not(.pd-cardoff):not(.pd-full)[data-cover-glow="1"] .modalbox{
+  background-image:
+    radial-gradient(circle at 16% 18%, var(--cover-glow-tint), transparent 58%),
+    radial-gradient(circle at 86% 88%, color-mix(in oklch, var(--cover-glow-tint) 65%, transparent), transparent 62%);
+}
+
+@media (prefers-reduced-motion:reduce){
+  .modal.anidetail,
+  .modal.ondetail-dlg,
+  .modal.infobox,
+  .modal.anidetail .modalbox,
+  .modal.ondetail-dlg .modalbox,
+  .modal.infobox .modalbox{
+    transition:none;
+  }
+}

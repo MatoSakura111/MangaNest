@@ -117,7 +117,8 @@ pub(crate) async fn refresh_subscription(state: Arc<AppState>) {
         return;
     }
     if !patch.is_empty() {
-        let _ = state.store.save_config(&patch);
+        // save_config 返回 Map<String, Value>，内部写盘失败已 tracing::error!。
+        state.store.save_config(&patch);
     }
     status(state.as_ref(), Some(true), "ok", "", &host, applied);
 }

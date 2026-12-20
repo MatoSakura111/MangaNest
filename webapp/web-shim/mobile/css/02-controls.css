@@ -26,6 +26,7 @@
 .mh-nav-group {
   display: flex;
   flex-direction: column;
+  min-width: 0;
   border-radius: var(--radius, 16px);
   border: 1px solid var(--m-border);
   background: var(--m-card-bg);
@@ -36,6 +37,7 @@
 
 .mh-nav-row {
   width: 100%;
+  min-width: 0;
   min-height: 58px;
   height: auto;
   padding: 12px 14px;
@@ -105,6 +107,9 @@
   font-weight: 600;
   color: inherit;
   line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .mh-nav-body i {
@@ -265,7 +270,10 @@ body.mh-web.mh-mobile #tab-set .ws-slbox.mh-sl-tap {
   z-index: 1;
   width: 100%;
   max-width: 540px;
-  padding: 16px 18px max(22px, var(--m-safe-b));
+  max-height: 82dvh;
+  overflow-y: auto;
+  scrollbar-width: none;
+  padding: 16px max(18px, var(--m-safe-r)) max(22px, var(--m-safe-b)) max(18px, var(--m-safe-l));
   border-radius: 24px 24px 0 0;
   border-top: 1px solid var(--m-border-strong);
   background: var(--m-drawer-bg);
@@ -279,6 +287,10 @@ body.mh-web.mh-mobile #tab-set .ws-slbox.mh-sl-tap {
   transition: transform 220ms var(--m-ease);
 }
 
+.mh-adjust-panel::-webkit-scrollbar {
+  display: none;
+}
+
 .mh-adjust.open .mh-adjust-panel {
   transform: translateY(0);
 }
@@ -287,15 +299,21 @@ body.mh-web.mh-mobile #tab-set .ws-slbox.mh-sl-tap {
   display: flex;
   align-items: center;
   gap: 10px;
+  min-width: 0;
 }
 
 .mh-adj-head b {
+  min-width: 0;
   font-size: 16.5px;
   font-weight: 700;
   color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .mh-adj-val {
+  flex: none;
   padding: 3px 10px;
   border-radius: 999px;
   background: var(--m-pill-bg);
@@ -306,21 +324,18 @@ body.mh-web.mh-mobile #tab-set .ws-slbox.mh-sl-tap {
 }
 
 .mh-adj-done {
+  flex: none;
   margin-left: auto;
-  height: 36px;
-  min-height: 36px;
-  padding: 0 16px;
+  height: 44px;
+  min-height: 44px;
+  padding: 0 18px;
   border-radius: 999px;
-  border: 0;
-  background: var(--accent);
-  color: #fff;
+  border: 1px solid var(--pri-edge, var(--accent));
+  background: var(--pri-bg, var(--accent));
+  color: var(--pri-ink, #fff);
   font-size: 14px;
   font-weight: 600;
-  box-shadow: none;
-}
-
-body.dark.mh-web.mh-mobile .mh-adj-done {
-  color: #0b1422;
+  box-shadow: var(--pri-shadow, none);
 }
 
 .mh-adj-ctrl {
@@ -399,6 +414,7 @@ body.dark.mh-web.mh-mobile .mh-adj-done {
   flex-wrap: nowrap;
   gap: 8px;
   overflow-x: auto;
+  overscroll-behavior-x: contain;
   scrollbar-width: none;
   padding-bottom: 2px;
 }
@@ -409,9 +425,9 @@ body.dark.mh-web.mh-mobile .mh-adj-done {
 
 .mh-adj-chip {
   flex: 0 0 auto;
-  height: 36px;
-  min-height: 36px;
-  padding: 0 14px;
+  height: 40px;
+  min-height: 40px;
+  padding: 0 15px;
   border-radius: var(--radius-sm, 10px);
   border: 1px solid var(--m-border);
   background: var(--seg-track, var(--m-card-bg-2));

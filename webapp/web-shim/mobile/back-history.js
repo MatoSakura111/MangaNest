@@ -195,6 +195,7 @@ window.MHBACK_HISTORY = function (C) {
         state.globalScrimEl.classList.remove('on');
         state.globalScrimEl.hidden = true;
       }
+      syncBodySheetLock();
       return;
     }
     var fly = document.getElementById('rtFly');

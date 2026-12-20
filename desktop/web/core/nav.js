@@ -312,7 +312,7 @@ function peekShow(url, title, meta, ev, interval) {
       // 滚一下就收掉，否则它会固定挂在老地方。
       // **注意别加 capture（第三个参数）** —— 那会连卡片标题自己的滚动
       // 也收到，把浮层误收掉（见 peekOnScroll 的说明）。
-      window.addEventListener('scroll', peekOnScroll);
+      window.addEventListener('scroll', peekOnScroll, { passive: true });
       window.addEventListener('blur', peekHide);
       /* 兜底：窗口尺寸变化 —— 布局在光标底下变了，可能不补 mouseleave。
          误收的代价只是浮层提前消失，比永久钉着好。 */

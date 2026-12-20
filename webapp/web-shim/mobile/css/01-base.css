@@ -9,6 +9,8 @@ html.mh-mobile-root {
   overflow: hidden;
   width: 100%;
   height: 100%;
+  height: var(--m-vh, 100%);
+  height: 100dvh;
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
   touch-action: manipulation;
@@ -46,6 +48,8 @@ body.mh-web.mh-mobile {
   overflow: hidden;
   width: 100%;
   height: 100%;
+  height: var(--m-vh, 100%);
+  height: 100dvh;
   font-size: 15px;
   line-height: 1.5;
   -webkit-tap-highlight-color: transparent;
@@ -62,8 +66,6 @@ body.dark.mh-web.mh-mobile {
   --m-drawer-bg: rgba(var(--glass-tint, 15, 18, 24), min(.97, calc(var(--glass-alpha, .14) * .35 + .90)));
   --m-pill-bg: rgba(var(--accent-rgb, 79, 195, 247), .12);
   --m-pill-border: rgba(var(--accent-rgb, 79, 195, 247), .30);
-  --m-border: var(--line);
-  --m-border-strong: var(--line-strong);
   --m-scrim: rgba(0, 0, 0, .54);
   --m-shadow-drawer: 0 14px 40px rgba(0, 0, 0, .46);
   --m-snack-bg: rgba(235, 241, 250, .95);
@@ -79,8 +81,6 @@ body:not(.has-bg).mh-web.mh-mobile {
   --m-card-bg: var(--surface-1);
   --m-card-bg-2: var(--surface-2);
   --m-drawer-bg: var(--surface-3);
-  --m-border: var(--line);
-  --m-border-strong: var(--line-strong);
 }
 
 /* Form controls >= 16px prevent iOS focus zoom */
@@ -95,6 +95,7 @@ body.mh-web.mh-mobile input[type=search],
 body.mh-web.mh-mobile input[type=password],
 body.mh-web.mh-mobile input[type=number],
 body.mh-web.mh-mobile select {
+  min-width: 0;
   min-height: 44px;
   height: 44px;
   border-radius: 12px;
@@ -168,7 +169,10 @@ body.mh-web.mh-mobile .wrap {
   flex-direction: column;
   width: 100%;
   max-width: 100%;
+  min-width: 0;
   height: 100%;
+  height: var(--m-vh, 100%);
+  height: 100dvh;
   padding: 0;
   overflow: hidden;
 }
@@ -179,9 +183,11 @@ body.mh-web.mh-mobile .stage {
   flex: 1 1 auto;
   width: 100%;
   max-width: 100%;
+  min-width: 0;
   height: 100%;
   min-height: 0;
   overflow: hidden;
+  overflow-x: clip;
 }
 
 /* Top App Bar */
@@ -243,6 +249,7 @@ body.mh-web.mh-mobile.wiz-on .mh-topbar {
 .mh-top-title {
   margin: 0;
   padding-left: 4px;
+  min-width: 0;
   font-size: 20px;
   font-weight: 700;
   letter-spacing: -.02em;
@@ -253,6 +260,7 @@ body.mh-web.mh-mobile.wiz-on .mh-topbar {
 }
 
 .mh-top-count {
+  flex: none;
   font-size: 12.5px;
   font-weight: 500;
   color: var(--ink-2);
@@ -264,8 +272,9 @@ body.mh-web.mh-mobile.wiz-on .mh-topbar {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 36px;
-  min-height: 36px;
+  height: 40px;
+  min-height: 40px;
+  min-width: 0;
   max-width: min(210px, 56vw);
   padding: 0 11px 0 12px;
   border-radius: 999px;
@@ -279,8 +288,8 @@ body.mh-web.mh-mobile.wiz-on .mh-topbar {
 }
 
 .mh-top-switcher.compact {
-  height: 32px;
-  min-height: 32px;
+  height: 36px;
+  min-height: 36px;
   font-size: 13.5px;
   font-weight: 600;
   padding: 0 10px;
@@ -310,8 +319,8 @@ body.mh-web.mh-mobile.wiz-on .mh-topbar {
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  height: 38px;
-  min-height: 38px;
+  height: 44px;
+  min-height: 44px;
   padding: 0 10px 0 4px;
   margin-left: -4px;
   border: 0;
@@ -341,6 +350,7 @@ body.mh-web.mh-mobile.wiz-on .mh-topbar {
 
 .mh-top-sub-title {
   margin: 0;
+  min-width: 0;
   font-size: 16.5px;
   font-weight: 700;
   color: var(--ink);
@@ -351,10 +361,10 @@ body.mh-web.mh-mobile.wiz-on .mh-topbar {
 
 .mh-top-btn {
   position: relative;
-  width: 40px;
-  height: 40px;
-  min-width: 40px;
-  min-height: 40px;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
   padding: 0;
   border: 0;
   border-radius: 999px;
@@ -385,8 +395,8 @@ body.mh-web.mh-mobile.wiz-on .mh-topbar {
 .mh-top-btn.has-dot::after {
   content: '';
   position: absolute;
-  top: 7px;
-  right: 7px;
+  top: 9px;
+  right: 9px;
   width: 7px;
   height: 7px;
   border-radius: 50%;
@@ -394,8 +404,8 @@ body.mh-web.mh-mobile.wiz-on .mh-topbar {
 }
 
 .mh-top-txt {
-  height: 36px;
-  min-height: 36px;
+  height: 44px;
+  min-height: 44px;
   padding: 0 12px;
   border: 0;
   border-radius: 999px;
@@ -419,8 +429,8 @@ body.mh-web.mh-mobile.wiz-on .mh-topbar {
   gap: 8px;
   flex: 1 1 auto;
   min-width: 0;
-  height: 38px;
-  padding: 0 10px 0 12px;
+  height: 40px;
+  padding: 0 6px 0 12px;
   border-radius: 999px;
   border: 1px solid var(--m-border-strong);
   background: var(--m-card-bg-2);
@@ -441,14 +451,14 @@ body.mh-web.mh-mobile.wiz-on .mh-topbar {
 body.mh-web.mh-mobile .mh-top-sbox .mh-top-sin {
   flex: 1 1 auto;
   min-width: 0;
-  height: 36px;
-  min-height: 36px;
+  height: 38px;
+  min-height: 38px;
   padding: 0;
   border: 0;
   border-radius: 0;
   background: transparent;
   color: var(--ink);
-  font-size: 15.5px;
+  font-size: 16px;
   box-shadow: none;
 }
 
@@ -459,14 +469,14 @@ body.mh-web.mh-mobile .mh-top-sbox .mh-top-sin:focus {
 }
 
 .mh-top-sclr {
-  width: 28px;
-  height: 28px;
-  min-width: 28px;
-  min-height: 28px;
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  min-height: 32px;
   padding: 0;
   border: 0;
   border-radius: 999px;
-  background: var(--m-border);
+  background: var(--hover, var(--m-border));
   color: var(--ink-2);
   display: inline-flex;
   align-items: center;
@@ -481,13 +491,13 @@ body.mh-web.mh-mobile .mh-top-sbox .mh-top-sin:focus {
 
 body.mh-web.mh-mobile .mh-thumbbar {
   position: fixed;
-  left: var(--m-pad-x);
-  right: var(--m-pad-x);
+  left: max(12px, var(--m-safe-l));
+  right: max(12px, var(--m-safe-r));
   bottom: calc(var(--m-nav-h) + var(--m-safe-b) + 12px);
   z-index: 80;
   max-width: 440px;
   margin: 0 auto;
-  min-height: 48px;
+  min-height: 54px;
   padding: 6px 8px 6px 16px;
   display: flex;
   align-items: center;
@@ -513,11 +523,15 @@ body.mh-web.mh-mobile.pd-open .mh-thumbbar,
 body.mh-web.mh-mobile.pd-full .mh-thumbbar,
 body.mh-web.mh-mobile.wiz-on .mh-thumbbar,
 body.mh-web.mh-mobile.mh-kb-open .mh-thumbbar,
-body.mh-web.mh-mobile.has-selbar .mh-thumbbar,
+body.mh-web.mh-mobile.has-selbar:not(.mh-cap-lib) .mh-thumbbar,
 body.mh-web.mh-mobile.has-anisel .mh-thumbbar {
   transform: translateY(140%);
   opacity: 0;
   pointer-events: none;
+}
+
+body.mh-web.mh-mobile.mh-cap-lib #libBatchActs {
+  display: none;
 }
 
 .mh-cap-txt {
@@ -525,6 +539,7 @@ body.mh-web.mh-mobile.has-anisel .mh-thumbbar {
   min-width: 0;
   font-size: 13.5px;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
   color: var(--ink);
   white-space: nowrap;
   overflow: hidden;
@@ -536,20 +551,59 @@ body.mh-web.mh-mobile.has-anisel .mh-thumbbar {
   align-items: center;
   gap: 6px;
   flex: none;
+  max-width: 72%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.mh-cap-acts::-webkit-scrollbar {
+  display: none;
 }
 
 .mh-cap-btn {
-  height: 36px;
-  min-height: 36px;
+  flex: 0 0 auto;
+  height: 40px;
+  min-height: 40px;
   padding: 0 14px;
   border-radius: 999px;
-  border: 1px solid var(--m-border-strong);
-  background: var(--m-card-bg-2);
+  border: 1px solid transparent;
+  background: var(--pill-bg, var(--m-card-bg-2));
   color: var(--ink);
   font-size: 13.5px;
   font-weight: 600;
   box-shadow: none;
   white-space: nowrap;
+}
+
+.mh-cap-btn:active {
+  background: var(--pill-hover, var(--m-pill-bg));
+  transform: none;
+}
+
+.mh-cap-btn.ghost {
+  border-color: transparent;
+  background: transparent;
+  color: var(--ink-2);
+}
+
+.mh-cap-btn.ghost:active {
+  background: var(--hover, var(--m-pill-bg));
+  color: var(--ink);
+}
+
+.mh-cap-btn.ghost.icon {
+  width: 40px;
+  min-width: 40px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.mh-cap-btn.ghost.icon svg {
+  width: 18px;
+  height: 18px;
+  display: block;
 }
 
 .mh-cap-btn.pri {

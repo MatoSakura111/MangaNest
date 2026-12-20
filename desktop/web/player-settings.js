@@ -60,11 +60,9 @@
       if (!save) return;
       clearTimeout(saveT);
       saveT = setTimeout(function () {
-        fetch('/api/config', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ pdBarAlpha: pct / 100, pdBarTone: tone })
-        }).catch(function () { });
+        post('/api/config', { pdBarAlpha: pct / 100, pdBarTone: tone }).catch(function (e) {
+          if (window.toast) toast('保存播放器栏外观失败：' + ((e && e.message) || e));
+        });
       }, 240);
     }
 
@@ -78,15 +76,17 @@
       push(true);
     });
 
-    (window.MHCFG ? MHCFG.get().then(function (d) { return { ok: true, json: function () { return Promise.resolve(d); } }; }) : fetch('/api/config', { cache: 'no-store' }))
-      .then(function (r) { return r.json(); })
+    (window.MHCFG ? MHCFG.get() : api('/api/config', { cache: 'no-store' }))
       .then(function (r) {
         var c = (r && r.config) || {};
         tone = toneOf(c.pdBarTone);
         a.value = Math.round(clampNum(c.pdBarAlpha, 0, 1, GLASS_DEF.a / 100) * 100);
         push(false);
       })
-      .catch(function () { paint(); });
+      .catch(function (e) {
+        if (window.console && console.warn) console.warn('[player-settings] load pdBar failed:', e);
+        paint();
+      });
   })();
 
   /* ------------------------------------------------------ 三、片尾连播卡
@@ -98,21 +98,21 @@
     function push(save) {
       document.dispatchEvent(new CustomEvent('mh-pd-nextcard', { detail: { on: !!sw.checked } }));
       if (!save) return;
-      fetch('/api/config', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pdNextCard: !!sw.checked })
-      }).catch(function () { });
+      post('/api/config', { pdNextCard: !!sw.checked }).catch(function (e) {
+        if (window.toast) toast('保存连播卡设置失败：' + ((e && e.message) || e));
+      });
     }
     sw.addEventListener('change', function () { push(true); });
-    (window.MHCFG ? MHCFG.get().then(function (d) { return { ok: true, json: function () { return Promise.resolve(d); } }; }) : fetch('/api/config', { cache: 'no-store' }))
-      .then(function (r) { return r.json(); })
+    (window.MHCFG ? MHCFG.get() : api('/api/config', { cache: 'no-store' }))
       .then(function (r) {
         var c = (r && r.config) || {};
         sw.checked = c.pdNextCard !== false;
         push(false);
       })
-      .catch(function () { sw.checked = true; });
+      .catch(function (e) {
+        if (window.console && console.warn) console.warn('[player-settings] load pdNextCard failed:', e);
+        sw.checked = true;
+      });
   })();
 
   /* -------------------------------------------------------- 二、动画画质 */
@@ -188,12 +188,17 @@
       if (window.MHPLAYER && window.MHPLAYER.isOpen && window.MHPLAYER.isOpen()) {
         window.manganest.api.mh_player_enhance(patch).then(function () {
           if (then) then();
-        }).catch(function () { if (then) then(); });
+        }).catch(function (e) {
+          if (window.console && console.warn) console.warn('[player-settings] enhance failed:', e);
+          if (then) then();
+        });
       } else {
-        fetch('/api/anime/plugins/toggle', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(patch)
-        }).then(function () { if (then) then(); }).catch(function () { if (then) then(); });
+        post('/api/anime/plugins/toggle', patch)
+          .then(function () { if (then) then(); })
+          .catch(function (e) {
+            if (window.toast) toast('切换动画画质失败：' + ((e && e.message) || e));
+            if (then) then();
+          });
       }
     }
 
@@ -227,22 +232,19 @@
       };
       if (!cfg.superRes) { go(); return; }
       /* 第一次开超分：先把该档 shader 装上，装不上就别把开关点亮 */
-      fetch('/api/anime/plugins/superres/install', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ tier: cfg.tier })
-      }).then(function (r) { return r.json(); }).then(function (r) {
-        if (r && r.ok === false) throw new Error(r.error || 'Anime4K 装不上');
-        go();
-      }).catch(function (e) {
-        cfg.superRes = false;
-        paint();
-        if (window.toast) toast('超分打不开：' + ((e && e.message) || e), 5000);
-      });
+      post('/api/anime/plugins/superres/install', { tier: cfg.tier })
+        .then(function (r) {
+          if (r && r.ok === false) throw new Error(r.error || 'Anime4K 装不上');
+          go();
+        }).catch(function (e) {
+          cfg.superRes = false;
+          paint();
+          if (window.toast) toast('超分打不开：' + ((e && e.message) || e), 5000);
+        });
     };
 
     function load() {
-      return fetch('/api/anime/plugins', { cache: 'no-store' })
-        .then(function (r) { return r.json(); })
+      return api('/api/anime/plugins', { cache: 'no-store' })
         .then(function (p) {
           cfg.frameMode = String((p && p.frameMode) || 'off');
           cfg.superRes = !!(p && p.superRes);
@@ -253,7 +255,10 @@
           gpuVendor = Number((p && p.gpuVendor) || 0);
           installed = ((p && p.rifeBackends) || []).slice();
           paint();
-        }).catch(function () { paint(); });
+        }).catch(function (e) {
+          if (window.console && console.warn) console.warn('[player-settings] load plugins failed:', e);
+          paint();
+        });
     }
 
     load();

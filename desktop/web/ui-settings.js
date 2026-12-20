@@ -44,7 +44,7 @@ function showSaveNote(kind, html) {
   if (!el) return;
   el.className = 'savenote show ' + kind;
   el.innerHTML = html;
-  el.style.display = '';
+  el.hidden = false;
 }
 
 async function saveConfig() {

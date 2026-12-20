@@ -88,7 +88,9 @@ impl SyncRuntime {
 
     pub(super) fn save_locked(&self, p: &SyncPersist) {
         if let Ok(v) = serde_json::to_value(p) {
-            let _ = atomic_json(&self.state_path, &v, Some(1));
+            if let Err(e) = atomic_json(&self.state_path, &v, Some(1)) {
+                tracing::warn!(path = %self.state_path.display(), error = %e, "写 sync_state.json 失败");
+            }
         }
     }
 

@@ -424,14 +424,19 @@ function readerLoadMount() {
   var first = readerState.pages[0];
   /* 在线源不拿首图当虚化底：地址是代理接口，多打一次请求；
      nl 链的源（ehentai）还会因此打乱取图顺序。 */
-  var bg = (first && first.url && !readerState.online) ? first.url : "";
+  var rawBg = (first && first.url && !readerState.online) ? String(first.url).trim() : "";
+  var bg = /^(?:https?:\/\/|data:image\/|\/(?!\/))/i.test(rawBg) ? rawBg : "";
   var box = document.createElement("div");
   box.id = "readerLoad";
   if (!bg) box.className = "rl-plain";   /* 本地/云包没有首图可虚化：给一块纯深底 */
-  box.innerHTML = '<div class="rl-bg"' + (bg ? ' style="background-image:url(&quot;' + bg.replace(/"/g, "&quot;") + '&quot;)"' : "") + '></div>'
+  box.innerHTML = '<div class="rl-bg"></div>'
     + '<div class="rl-scrim"></div>'
     + '<div class="rl-wrap"><div class="rl-dots"><i></i><i></i><i></i></div>'
     + '<div class="rl-num">正在加载 0 / ' + (total || "?") + ' 页</div></div>';
+  if (bg) {
+    var bgEl = box.querySelector(".rl-bg");
+    if (bgEl) bgEl.style.backgroundImage = 'url("' + bg.replace(/["\\\r\n]/g, "\\$&") + '")';
+  }
   layer.appendChild(box);
   readerLoadStartAt = Date.now();
   /* 4 张先要到手：条漫模式不显式预热（原理见 readerLoadPreloadReset 上的说明），
@@ -446,7 +451,7 @@ function readerLoadMount() {
   } else if (total && readerPageDeferred(readerState.pages[0])) {
     readerLoadPreloadStart(readerState.online ? 2 : READER_LOAD_PRELOAD);
   }
-  readerLoadTick = setInterval(readerLoadUpdate, 80);
+  readerLoadTick = setInterval(readerLoadUpdate, 250);
   /* 兜底定时器：即使 img 的 load 事件一个都没触发，12s 也必须放行 */
   readerLoadTimer = setTimeout(readerLoadUpdate, READER_LOAD_HARD_MS + 50);
   readerLoadUpdate();

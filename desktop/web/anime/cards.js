@@ -2,6 +2,10 @@
 window.MHANIME_CARDS = function (AC) {
   'use strict';
   var body = AC.body, sum = AC.sum;
+  function safeImgUrl(u) {
+    var s = String(u || '').trim();
+    return /^(?:https?:\/\/|data:image\/|\/(?!\/))/i.test(s) ? s : '';
+  }
 
   /* 封面：本地内嵌/同目录 → Bangumi（后端按需去取，取到落盘）。
      拿不到 = 灰底闪烁骨架，不再摆番名首字（「动画开头的字摆在那贼难看」）。 */
@@ -49,16 +53,16 @@ window.MHANIME_CARDS = function (AC) {
     var badge = scoreBadge(s);
  /*：「只在线上看」的番没有本地视频可抽帧，封面直接用源站那张
        （走 /api/anime/pic 代理，和在线看面板同一张图）。没有就还是灰块。 */
-    var src = s.online
+    var src = safeImgUrl(s.online
       ? (s.cover ? mhAnimeCoverSrc(s.cover, 240) : '')
       : ('/api/anime/cover?dir=' + encodeURIComponent(s.dir)
-         + (first ? ('&path=' + encodeURIComponent(first)) : '') + '&w=400');
+         + (first ? ('&path=' + encodeURIComponent(first)) : '') + '&w=400'));
     if (!src) return '<div class="anicov">' + badge + '</div>';
     /* 图失败了**不要 remove** —— 后台正在一部部补封面（anime.warm_covers），
        隔几秒再试就能拿到。以前一失败就 remove，界面看到的就是永久色块
        （他 2026-11-14 的原话：「无职转生这么热门的动画你都找不到封面？」）。 */
     return '<div class="anicov has-img">'
-      + '<img src="' + src + '" data-src="' + src + '" alt="" loading="lazy"'
+      + '<img src="' + escAttr(src) + '" data-src="' + escAttr(src) + '" alt="" loading="lazy" decoding="async"'
       + ' onload="this.parentNode.classList.add(\'ok\')"'
       + ' onerror="aniCoverRetry(this)">'
 
@@ -170,12 +174,12 @@ window.MHANIME_CARDS = function (AC) {
       这样字号、行高、悬停、选中态全部自动继承，不用写一条新样式。 */
   function rowOf(s) {
     var first = s.eps && s.eps[0] ? s.eps[0].path : '';
-    var thumbSrc = s.online
+    var thumbSrc = safeImgUrl(s.online
       ? (s.cover ? mhAnimeCoverSrc(s.cover, 108) : '')
       : (first ? ('/api/anime/cover?dir=' + encodeURIComponent(s.dir)
-         + '&path=' + encodeURIComponent(first) + '&w=108') : '');
+         + '&path=' + encodeURIComponent(first) + '&w=108') : ''));
     var thumb = thumbSrc
-      ? '<img class="skel" src="' + thumbSrc + '" data-src="' + thumbSrc + '"'
+      ? '<img class="skel" src="' + escAttr(thumbSrc) + '" data-src="' + escAttr(thumbSrc) + '" decoding="async"'
         + ' onload="this.classList.add(\'skeldone\');this.parentNode.classList.add(\'ok\')"'
         + ' onerror="aniCoverRetry(this)" alt="">'
       : '<span class="thumbph"></span>';
@@ -257,7 +261,10 @@ window.MHANIME_CARDS = function (AC) {
       重建、`opacity:0 → .ok` 重播一遍，整页闪成呼吸灯。
       现在同 `data-dir` 的节点原样留着（`insertBefore` 挪位置不会重载图片），
       只有内容签名变了才替换那一张。 */
+  var _paintSeq = 0;
+
   function paintList(list, dim) {
+    var seq = ++_paintSeq;
     var card = AC.view() === 'card';
     var wrapSel = card ? '.librows' : '.thumbgrid';
     var make = card ? rowOf : cardOf;
@@ -280,19 +287,59 @@ window.MHANIME_CARDS = function (AC) {
     var keep = {};
     list.forEach(function (s) { keep[s.dir] = 1; });
     Object.keys(cur).forEach(function (d) { if (!keep[d]) wrap.removeChild(cur[d]); });
-    list.forEach(function (s, i) {
-      var node = cur[s.dir];
-      var sig = cardSig(s);
-      if (node && node.getAttribute('data-csig') === sig) {
-        if (wrap.children[i] !== node) wrap.insertBefore(node, wrap.children[i] || null);
+    if (!list.length) {
+      wrap.removeAttribute('aria-busy');
+      return;
+    }
+
+    var hasExisting = Object.keys(cur).length > 0;
+    var i = 0;
+    var CHUNK = 150;
+    if (list.length > CHUNK) wrap.setAttribute('aria-busy', 'true');
+
+    function appendChunk() {
+      if (seq !== _paintSeq) return;
+      var end = Math.min(list.length, i + CHUNK);
+      if (!hasExisting) {
+        var buf = [];
+        for (; i < end; i++) buf.push(make(list[i]));
+        var tmp = document.createElement('div');
+        tmp.innerHTML = buf.join('');
+        var frag = document.createDocumentFragment();
+        while (tmp.firstChild) frag.appendChild(tmp.firstChild);
+        wrap.appendChild(frag);
+      } else {
+        for (; i < end; i++) {
+          var s = list[i];
+          var node = cur[s.dir];
+          var sig = cardSig(s);
+          if (node && node.getAttribute('data-csig') === sig) {
+            if (wrap.children[i] !== node) wrap.insertBefore(node, wrap.children[i] || null);
+            continue;
+          }
+          var itemTmp = document.createElement('div');
+          itemTmp.innerHTML = make(s);
+          var fresh = itemTmp.firstElementChild;
+          if (!fresh) continue;
+          if (node) {
+            wrap.replaceChild(fresh, node);
+            if (wrap.children[i] !== fresh) wrap.insertBefore(fresh, wrap.children[i] || null);
+          } else {
+            wrap.insertBefore(fresh, wrap.children[i] || null);
+          }
+        }
+      }
+      if (i < list.length) {
+        if (window.requestIdleCallback) {
+          window.requestIdleCallback(appendChunk, { timeout: 120 });
+        } else {
+          setTimeout(appendChunk, 0);
+        }
         return;
       }
-      var tmp = document.createElement('div');
-      tmp.innerHTML = make(s);
-      var fresh = tmp.firstElementChild;
-      if (node) wrap.replaceChild(fresh, node);
-      else wrap.insertBefore(fresh, wrap.children[i] || null);
-    });
+      wrap.removeAttribute('aria-busy');
+    }
+    appendChunk();
   }
 
   var FIRST_PAINT = false;

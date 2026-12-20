@@ -60,13 +60,29 @@ def strip_tests(text, path):
     return text[: m.start()] if m else text
 
 
+def _strip_comments_and_strings(text):
+    """去掉注释与字符串/字节串/原始字符串字面量（保留换行），避免字面量内花括号干扰统计。"""
+    pat = re.compile(
+        r'//[^\n]*'
+        r'|/\*.*?\*/'
+        r'|b?r(#*)".*?"\1'
+        r'|b?"(?:\\.|[^"\\])*"'
+        r"|b?'(?:\\.|[^'\\])'",
+        re.S,
+    )
+    return pat.sub(lambda m: "\n" * m.group(0).count("\n"), text)
+
+
 def find_functions(lines):
     """粗粒度找函数体：`fn name(` 后第一个 `{` 到括号平衡处。"""
+    clean_lines = _strip_comments_and_strings("\n".join(lines)).splitlines()
+    if len(clean_lines) < len(lines):
+        clean_lines.extend([""] * (len(lines) - len(clean_lines)))
     out = []
     i = 0
     n = len(lines)
     while i < n:
-        line = lines[i]
+        line = clean_lines[i]
         m = re.match(r"\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:const\s+)?fn\s+([A-Za-z0-9_]+)", line)
         if not m:
             i += 1
@@ -74,12 +90,12 @@ def find_functions(lines):
         name = m.group(1)
         # 找到函数体的起始行
         j = i
-        while j < n and "{" not in lines[j]:
-            if ";" in lines[j]:
+        while j < n and "{" not in clean_lines[j]:
+            if ";" in clean_lines[j]:
                 break
             j += 1
         # extern 声明（fn ...;）没有函数体，不能把后面的块算进来
-        if j >= n or "{" not in lines[j]:
+        if j >= n or "{" not in clean_lines[j]:
             i += 1
             continue
         depth = 0
@@ -87,8 +103,8 @@ def find_functions(lines):
         k = j
         end = j
         while k < n:
-            depth += lines[k].count("{") - lines[k].count("}")
-            if "{" in lines[k]:
+            depth += clean_lines[k].count("{") - clean_lines[k].count("}")
+            if "{" in clean_lines[k]:
                 started = True
             if started and depth <= 0:
                 end = k

@@ -239,10 +239,39 @@ function readerFailSrc() {
     + '<text x="400" y="586" text-anchor="middle" fill="#7c8896" font-size="26"'
     + ' font-family="Microsoft YaHei,sans-serif">这张取不回来</text>'
     + '<text x="400" y="626" text-anchor="middle" fill="#4d5763" font-size="17"'
-    + ' font-family="Microsoft YaHei,sans-serif">源站抽风，翻回去再试一次</text>'
+    + ' font-family="Microsoft YaHei,sans-serif">源站抽风，点击重试</text>'
     + '</svg>';
   readerFailImg = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
   return readerFailImg;
+}
+
+// Clears failed state and re-runs readerByteLoad(p) in place for a tapped rfail image.
+function readerRetryPageImg(im, p) {
+  if (!im || !p || im.dataset.retrying === "1") return;
+  im.dataset.retrying = "1";
+  im.dataset.pf = "";
+  im.dataset.blobRetry = "";
+  im.classList.remove("rfail");
+  im.classList.add("rpending");
+  im.removeAttribute("title");
+  im.style.cursor = "";
+  im.dataset.pf = "1";
+  var onFail = function () {
+    im.dataset.retrying = "";
+    if (!im.parentNode) return;
+    im.classList.remove("rpending");
+    im.classList.add("rfail");
+    im.title = "点击重试";
+    im.style.cursor = "pointer";
+    im.src = readerFailSrc();
+  };
+  readerByteLoad(p).then(function (u) {
+    if (!u) { onFail(); return; }
+    im.dataset.retrying = "";
+    if (!im.parentNode) return;
+    im.classList.remove("rpending");
+    im.src = u;
+  }, onFail);
 }
 
 /* 取一页字节：命中返回 blobURL；同 key 并发只发一次 */

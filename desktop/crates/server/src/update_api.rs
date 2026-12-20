@@ -110,18 +110,112 @@ fn is_newer(latest: &str, current: &str) -> bool {
     false
 }
 
+/// 允许的更新安装包来源主机（含 GitHub Release 重定向 CDN）。
+const ALLOWED_RELEASE_HOSTS: [&str; 3] = [
+    "github.com",
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+];
+
+/// 校验更新下载 URL：仅允许无凭据、默认 443 端口、白名单主机的 https 链接。
+fn validate_download_url(raw: &str) -> Result<url::Url, String> {
+    let parsed = url::Url::parse(raw.trim()).map_err(|_| "下载地址格式无效".to_string())?;
+    if parsed.scheme() != "https" {
+        return Err("下载地址必须是 https".into());
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("下载地址不允许包含凭据".into());
+    }
+    if parsed.port().is_some() {
+        return Err("下载地址不允许非默认端口".into());
+    }
+    let Some(url::Host::Domain(host)) = parsed.host() else {
+        return Err("下载地址主机不受信任".into());
+    };
+    if !ALLOWED_RELEASE_HOSTS
+        .iter()
+        .any(|h| host.eq_ignore_ascii_case(h))
+    {
+        return Err("下载地址主机不在白名单中".into());
+    }
+    Ok(parsed)
+}
+
+/// 从 URL 提取并校验安全的 `.exe` 安装包文件名（拒绝路径穿越与非安全字符）。
+fn sanitize_installer_name(raw_url: &str) -> Result<String, String> {
+    let no_frag = raw_url.split('#').next().unwrap_or("");
+    let no_query = no_frag.split('?').next().unwrap_or("");
+    let seg = no_query.rsplit('/').next().unwrap_or("");
+    let decoded = percent_encoding::percent_decode_str(seg).decode_utf8_lossy();
+    let name = decoded.trim();
+    if name.is_empty() || name.len() > 128 || name.starts_with('.') {
+        return Err("安装包文件名无效".into());
+    }
+    if name.contains("..") || name.contains('/') || name.contains('\\') {
+        return Err("安装包文件名包含非法路径字符".into());
+    }
+    if !name
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+    {
+        return Err("安装包文件名包含不支持的字符".into());
+    }
+    if !name.to_ascii_lowercase().ends_with(".exe") {
+        return Err("安装包文件名必须以 .exe 结尾".into());
+    }
+    Ok(name.to_string())
+}
+
+/// 解析 SHA-256 校验值（支持 `sha256:<hex>` 或裸 64 位十六进制）。
+fn parse_sha256(raw: &str) -> Option<String> {
+    let s = raw.trim();
+    let hex = s
+        .strip_prefix("sha256:")
+        .or_else(|| s.strip_prefix("SHA256:"))
+        .unwrap_or(s)
+        .trim();
+    if hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        Some(hex.to_ascii_lowercase())
+    } else {
+        None
+    }
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        use std::fmt::Write;
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
+}
+
 /// 出网客户端：**必须走用户配的代理**。
 ///
 /// GitHub 在国内经常直连不通，而设置页的 `httpProxy` 与自动探测
 /// （`cloud::proxy::resolve`）已经把「这台机器该怎么出网」算清楚了 ——
 /// 这里不自己判，直接复用那条结论，与弹幕 / 在线源 / 云同步同一口径。
-async fn client_for(state: &Arc<AppState>) -> reqwest::Client {
+async fn client_for_with_redirect(
+    state: &Arc<AppState>,
+    restrict_redirects: bool,
+) -> reqwest::Client {
     let cfg = state.config();
     let route = crate::cloud::proxy::resolve(&s(cfg.get("httpProxy"))).await;
     let mut b = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(6))
         .timeout(Duration::from_secs(30))
         .user_agent(concat!("MangaNest/", env!("CARGO_PKG_VERSION")));
+    if restrict_redirects {
+        b = b.redirect(reqwest::redirect::Policy::custom(|attempt| {
+            if attempt.previous().len() >= 5 {
+                return attempt.error("重定向次数过多");
+            }
+            match validate_download_url(attempt.url().as_str()) {
+                Ok(_) => attempt.follow(),
+                Err(e) => attempt.error(e),
+            }
+        }));
+    }
     let p = route.proxy.trim();
     b = if p.is_empty() {
         b.no_proxy()
@@ -132,6 +226,10 @@ async fn client_for(state: &Arc<AppState>) -> reqwest::Client {
         }
     };
     b.build().unwrap_or_else(|_| reqwest::Client::new())
+}
+
+async fn client_for(state: &Arc<AppState>) -> reqwest::Client {
+    client_for_with_redirect(state, false).await
 }
 
 fn job_of(state: &Arc<AppState>) -> JobSlot {
@@ -270,10 +368,16 @@ fn pick_asset(body: &Value) -> Value {
         let low = name.to_lowercase();
         // 只认安装包：附件里可能还有 zip / 便携版，随手取第一个会下错东西。
         if low.ends_with(".exe") && low.contains("setup") {
+            let digest = a
+                .get("digest")
+                .and_then(Value::as_str)
+                .and_then(parse_sha256)
+                .unwrap_or_default();
             return json!({
                 "name": name,
                 "url": a.get("browser_download_url").and_then(Value::as_str).unwrap_or(""),
                 "size": a.get("size").and_then(Value::as_u64).unwrap_or(0),
+                "sha256": digest,
             });
         }
     }
@@ -296,10 +400,33 @@ pub async fn post_download(
     axum::Json(body): axum::Json<serde_json::Map<String, Value>>,
 ) -> Response {
     let url = s(body.get("url"));
-    if !(url.starts_with("https://") || url.starts_with("http://")) {
-        return axum::Json(json!({ "ok": false, "error": "下载地址不是 http/https" }))
-            .into_response();
-    }
+    let parsed_url = match validate_download_url(&url) {
+        Ok(u) => u,
+        Err(e) => return crate::json_err(axum::http::StatusCode::BAD_REQUEST, e),
+    };
+    let name = match sanitize_installer_name(parsed_url.as_str()) {
+        Ok(n) => n,
+        Err(e) => return crate::json_err(axum::http::StatusCode::BAD_REQUEST, e),
+    };
+    let raw_digest = s(body.get("sha256")).trim().to_string();
+    let raw_digest = if raw_digest.is_empty() {
+        s(body.get("digest")).trim().to_string()
+    } else {
+        raw_digest
+    };
+    let expected_sha256 = if raw_digest.is_empty() {
+        None
+    } else {
+        match parse_sha256(&raw_digest) {
+            Some(h) => Some(h),
+            None => {
+                return crate::json_err(
+                    axum::http::StatusCode::BAD_REQUEST,
+                    "sha256 校验值格式无效",
+                );
+            }
+        }
+    };
     let version = s(body.get("version"));
     {
         let slot = job_of(&state);
@@ -325,8 +452,11 @@ pub async fn post_download(
         j.version = version.clone();
     });
     let st = Arc::clone(&state);
+    let url_str = parsed_url.to_string();
     tokio::spawn(async move {
-        if let Err(e) = download_into(&st, &url, &version).await {
+        if let Err(e) =
+            download_into(&st, &url_str, &name, &version, expected_sha256.as_deref()).await
+        {
             set_job(&st, |j| {
                 j.phase = "error".into();
                 j.error = e;
@@ -343,25 +473,53 @@ fn download_dir() -> std::path::PathBuf {
     std::env::temp_dir().join("MangaNest-update")
 }
 
-/// 真下载。失败一律回人话，不把 reqwest 的英文错误直接甩给用户。
+/// 真下载。失败一律清理 `.part` 并回人话，不把 reqwest 的英文错误直接甩给用户。
 async fn download_into(
     state: &Arc<AppState>,
     url: &str,
+    name: &str,
     version: &str,
+    expected_sha256: Option<&str>,
 ) -> Result<(), String> {
-    use tokio::io::AsyncWriteExt;
     let dir = download_dir();
     std::fs::create_dir_all(&dir).map_err(|e| format!("建下载目录失败：{e}"))?;
-    let name = url
-        .rsplit('/')
-        .next()
-        .filter(|s| !s.is_empty())
-        .unwrap_or("MangaNest-setup.exe");
     let final_path = dir.join(name);
     let part = dir.join(format!("{name}.part"));
     let _ = std::fs::remove_file(&part);
 
-    let cli = client_for(state).await;
+    let res = download_stream_to_part(state, url, &part, expected_sha256).await;
+    let size = match res {
+        Ok(sz) => sz,
+        Err(e) => {
+            let _ = std::fs::remove_file(&part);
+            return Err(e);
+        }
+    };
+    // 同目录直接 rename（Windows 上 MoveFileExW 原子覆盖，不预删旧文件）。
+    if let Err(e) = std::fs::rename(&part, &final_path) {
+        let _ = std::fs::remove_file(&part);
+        return Err(format!("改名失败：{e}"));
+    }
+    set_job(state, |j| {
+        j.phase = "done".into();
+        j.received = size;
+        j.total = size;
+        j.path = final_path.to_string_lossy().to_string();
+        j.version = version.to_string();
+    });
+    Ok(())
+}
+
+async fn download_stream_to_part(
+    state: &Arc<AppState>,
+    url: &str,
+    part: &std::path::Path,
+    expected_sha256: Option<&str>,
+) -> Result<u64, String> {
+    use sha2::{Digest, Sha256};
+    use tokio::io::AsyncWriteExt;
+
+    let cli = client_for_with_redirect(state, true).await;
     let mut resp = cli
         .get(url)
         .send()
@@ -373,38 +531,33 @@ async fn download_into(
     let total = resp.content_length().unwrap_or(0);
     set_job(state, |j| j.total = total);
 
-    let mut f = tokio::fs::File::create(&part)
+    let mut f = tokio::fs::File::create(part)
         .await
         .map_err(|e| format!("建下载文件失败：{e}"))?;
+    let mut hasher = Sha256::new();
     let mut got: u64 = 0;
     while let Some(chunk) = resp.chunk().await.map_err(|e| format!("下载中断：{e}"))? {
         f.write_all(&chunk)
             .await
             .map_err(|e| format!("写盘失败：{e}"))?;
+        hasher.update(&chunk);
         got += chunk.len() as u64;
         set_job(state, |j| j.received = got);
     }
     f.flush().await.map_err(|e| format!("落盘失败：{e}"))?;
+    f.sync_all().await.map_err(|e| format!("同步落盘失败：{e}"))?;
     drop(f);
 
-    // 下完才改名：`.part` 存在期间永远不会被拿去执行。
-    if final_path.is_file() {
-        let _ = std::fs::remove_file(&final_path);
-    }
-    std::fs::rename(&part, &final_path).map_err(|e| format!("改名失败：{e}"))?;
-    let size = std::fs::metadata(&final_path).map(|m| m.len()).unwrap_or(got);
-    if size < 1024 * 1024 {
-        let _ = std::fs::remove_file(&final_path);
+    if got < 1024 * 1024 {
         return Err("下载到的文件太小，可能不是安装包".into());
     }
-    set_job(state, |j| {
-        j.phase = "done".into();
-        j.received = size;
-        j.total = size;
-        j.path = final_path.to_string_lossy().to_string();
-        j.version = version.to_string();
-    });
-    Ok(())
+    if let Some(want) = expected_sha256 {
+        let actual = sha256_hex(&hasher.finalize());
+        if actual != want {
+            return Err("安装包 SHA-256 校验失败，已丢弃".into());
+        }
+    }
+    Ok(got)
 }
 #[cfg(test)]
 mod tests {
@@ -429,5 +582,62 @@ mod tests {
         assert!(!is_newer("0.2.0", "0.2.0"));
         assert!(!is_newer("0.1.9", "0.2.0"));
         assert!(!is_newer("", "0.2.0"));
+    }
+
+    #[test]
+    fn download_url_allows_github_https_only() {
+        for ok in [
+            "https://github.com/MatoSakura111/MangaNest/releases/download/v0.1.3/MangaNest_0.1.3_x64-setup.exe",
+            "https://objects.githubusercontent.com/github-production-release-asset/1/MangaNest-setup.exe?sp=r",
+            "https://release-assets.githubusercontent.com/a/b/MangaNest-setup.exe",
+        ] {
+            assert!(validate_download_url(ok).is_ok(), "expected ok: {ok}");
+        }
+        for bad in [
+            "http://github.com/a/b/releases/download/v1/setup.exe",
+            "https://evil.example/setup.exe",
+            "https://github.com.evil.example/setup.exe",
+            "https://user:pass@github.com/a/b/setup.exe",
+            "https://github.com:8443/a/b/setup.exe",
+            "https://127.0.0.1/setup.exe",
+            "file:///C:/Windows/System32/cmd.exe",
+        ] {
+            assert!(validate_download_url(bad).is_err(), "expected err: {bad}");
+        }
+    }
+
+    #[test]
+    fn installer_name_strips_query_and_rejects_traversal() {
+        assert_eq!(
+            sanitize_installer_name(
+                "https://github.com/o/r/releases/download/v1/MangaNest_0.1.3_x64-setup.exe?sig=1#frag"
+            )
+            .as_deref(),
+            Ok("MangaNest_0.1.3_x64-setup.exe")
+        );
+        for bad in [
+            "https://github.com/o/r/releases/download/v1/",
+            "https://github.com/o/r/releases/download/v1/..",
+            "https://github.com/o/r/releases/download/v1/..%2f..%2fevil.exe",
+            "https://github.com/o/r/releases/download/v1/a%5cb.exe",
+            "https://github.com/o/r/releases/download/v1/a..b.exe",
+            "https://github.com/o/r/releases/download/v1/.exe",
+            "https://github.com/o/r/releases/download/v1/setup.msi",
+            "https://github.com/o/r/releases/download/v1/bad%20name.exe",
+        ] {
+            assert!(sanitize_installer_name(bad).is_err(), "expected err: {bad}");
+        }
+    }
+
+    #[test]
+    fn sha256_parser_accepts_prefixed_or_bare_hex() {
+        let h = "a".repeat(64);
+        assert_eq!(parse_sha256(&h).as_deref(), Some(h.as_str()));
+        assert_eq!(
+            parse_sha256(&format!("sha256:{}", "A".repeat(64))).as_deref(),
+            Some(h.as_str())
+        );
+        assert!(parse_sha256("sha256:1234").is_none());
+        assert!(parse_sha256(&"z".repeat(64)).is_none());
     }
 }

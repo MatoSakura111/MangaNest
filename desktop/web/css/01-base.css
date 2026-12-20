@@ -35,12 +35,12 @@
 
 header{margin-bottom:24px}
 .brand{display:flex;align-items:center;gap:10px}
-h1{font-size:24px;font-weight:700;letter-spacing:-.02em}
+h1{font-size:24px;font-weight:700;letter-spacing:-.02em;text-wrap:balance}
 body.has-bg h1{color:#fff;text-shadow:0 2px 14px rgba(0,0,0,.45)}
 .ver{font-size:11.5px;font-weight:600;padding:2px 9px;border-radius:999px;
   border:1px solid var(--line);color:var(--sub);background:var(--btn)}
 body.has-bg .ver{color:#fff;border-color:rgba(255,255,255,.32);background:rgba(0,0,0,.28)}
-.sub{font-size:13px;color:var(--sub);margin-top:6px}
+.sub{font-size:13px;color:var(--sub);margin-top:6px;text-wrap:pretty}
 body.has-bg .sub{color:rgba(255,255,255,.92);text-shadow:0 1px 6px rgba(0,0,0,.42)}
 
 *{-webkit-tap-highlight-color:transparent}
@@ -59,6 +59,7 @@ nav button{border:none;background:transparent;color:var(--sub);font:inherit;font
   white-space:nowrap}
 nav button:hover:not(.active){color:var(--text);background:var(--hover);border-color:transparent}
 nav button.active{background:var(--pri-bg);color:var(--pri-ink);box-shadow:var(--pri-shadow)}
+nav button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 
 .input-row button{flex:none;border-radius:var(--radius-sm)}
 
@@ -110,7 +111,7 @@ label.filebtn:active{transform:translateY(1px)}
 .queue-head .mini{margin-left:0}
 #queueBox table td:last-child{white-space:nowrap}
 
-#dropHint{position:fixed;inset:18px;z-index:9996;border:2.5px dashed var(--sel-edge);
+#dropHint{position:fixed;inset:18px;z-index:var(--z-drop-hint);border:2.5px dashed var(--sel-edge);
   border-radius:var(--radius);background:var(--sel-bg);color:var(--text);
   display:none;align-items:center;justify-content:center;
   font-size:17px;font-weight:700;backdrop-filter:blur(3px);pointer-events:none}

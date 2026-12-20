@@ -27,9 +27,9 @@ fn task_under_series(task: &Value, dir: &str) -> bool {
     if dir.trim().is_empty() || p.trim().is_empty() {
         return false;
     }
-    let k = dir.replace('/', "\\").to_lowercase();
+    let k = dir.replace('/', "\\").trim_end_matches('\\').to_lowercase();
     let q = p.replace('/', "\\").to_lowercase();
-    q == k || q.starts_with(&format!("{k}\\"))
+    !k.is_empty() && (q == k || q.starts_with(&format!("{k}\\")))
 }
 
 /// 未完成的任务？完成的任务不该再挂成「下载中」。
@@ -267,9 +267,12 @@ use mh_core::anime::is_season_dir;
 /// 去掉目录名尾部的 `[bgm-12345]`（只认这一个标记，别把番名里的括号吃掉）。
 pub(crate) fn strip_bgm_tag(name: &str) -> String {
     let t = name.trim_end();
+    if !t.ends_with(']') {
+        return t.to_string();
+    }
     if let Some(i) = t.rfind('[') {
         let tag = &t[i + 1..t.len().saturating_sub(1)];
-        if t.ends_with(']') && tag.to_lowercase().starts_with("bgm-") {
+        if tag.to_lowercase().starts_with("bgm-") {
             return t[..i].trim_end().to_string();
         }
     }
@@ -384,5 +387,379 @@ pub async fn post_open(
                 Err(e) => crate::json_fail(format!("内置播放器线程失败：{e}")),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::host::{HostKind, HostOps, HostResult, NullHost};
+    use std::path::PathBuf;
+    use std::sync::Mutex;
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(tag: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!(
+                "mh-animeapi-{tag}-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(0)
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(dir.join("data")).unwrap();
+            std::fs::create_dir_all(dir.join("home")).unwrap();
+            Self(dir)
+        }
+        fn data(&self) -> PathBuf {
+            self.0.join("data")
+        }
+        fn home(&self) -> PathBuf {
+            self.0.join("home")
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    struct FakeHost {
+        kind: HostKind,
+        reply: Mutex<HostResult>,
+        calls: Mutex<Vec<(String, Vec<Value>)>>,
+    }
+
+    impl FakeHost {
+        fn new(kind: HostKind, reply: HostResult) -> Arc<Self> {
+            Arc::new(Self {
+                kind,
+                reply: Mutex::new(reply),
+                calls: Mutex::new(Vec::new()),
+            })
+        }
+        fn recorded(&self) -> Vec<(String, Vec<Value>)> {
+            self.calls.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        }
+    }
+
+    impl HostOps for FakeHost {
+        fn kind(&self) -> HostKind {
+            self.kind
+        }
+        fn call(&self, method: &str, args: &[Value]) -> HostResult {
+            self.calls
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push((method.to_string(), args.to_vec()));
+            self.reply.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        }
+    }
+
+    fn make_state(tmp: &TempDir, cfg: Value, host: Arc<dyn HostOps>) -> Arc<AppState> {
+        std::fs::write(
+            tmp.data().join("config.json"),
+            serde_json::to_vec(&cfg).unwrap(),
+        )
+        .unwrap();
+        AppState::with_home(
+            tmp.0.join("web"),
+            tmp.data(),
+            host,
+            crate::cloud::Hub::real(),
+            tmp.home(),
+        )
+    }
+
+    async fn body_json(resp: Response) -> Value {
+        let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    #[test]
+    fn task_under_series_matches_case_and_slash_insensitively() {
+        let task_exact = json!({"path": "d:/Anime/Frieren"});
+        assert!(task_under_series(&task_exact, r"D:\anime\frieren"));
+
+        let task_nested = json!({"path": "D:/ANIME/Frieren/Season 01/ep01.mkv"});
+        assert!(task_under_series(&task_nested, r"d:\anime\frieren"));
+    }
+
+    #[test]
+    fn task_under_series_rejects_empty_and_sibling_prefix() {
+        assert!(!task_under_series(&json!({"path": ""}), r"D:\anime\foo"));
+        assert!(!task_under_series(&json!({}), r"D:\anime\foo"));
+        assert!(!task_under_series(&json!({"path": r"D:\anime\foo"}), ""));
+        assert!(!task_under_series(&json!({"path": r"D:\anime\foo"}), "   "));
+        assert!(!task_under_series(
+            &json!({"path": r"D:\anime\foo2\ep01.mkv"}),
+            r"D:\anime\foo"
+        ));
+        assert!(task_under_series(
+            &json!({"path": r"D:\anime\foo\ep01.mkv"}),
+            r"D:\anime\foo\"
+        ));
+        assert!(task_under_series(
+            &json!({"path": r"D:\anime\foo\ep01.mkv"}),
+            "D:/anime/foo/"
+        ));
+        assert!(!task_under_series(&json!({"path": r"D:\anime\foo"}), "/"));
+    }
+
+    #[test]
+    fn task_running_checks_done_flag() {
+        assert!(!task_running(&json!({"done": true})));
+        assert!(task_running(&json!({"done": false})));
+        assert!(task_running(&json!({})));
+        assert!(task_running(&json!({"done": "true"})));
+    }
+
+    #[test]
+    fn strip_bgm_tag_handles_valid_and_edge_cases() {
+        assert_eq!(strip_bgm_tag("葬送的芙莉莲 [bgm-554779]"), "葬送的芙莉莲");
+        assert_eq!(strip_bgm_tag("Frieren [BGM-123]   "), "Frieren");
+        assert_eq!(strip_bgm_tag("某番 [1080p]"), "某番 [1080p]");
+        assert_eq!(strip_bgm_tag("某番 [bgm-123] 特别篇"), "某番 [bgm-123] 特别篇");
+        assert_eq!(strip_bgm_tag("Show [bgm-123] SP"), "Show [bgm-123] SP");
+        assert_eq!(strip_bgm_tag("lone]"), "lone]");
+        assert_eq!(strip_bgm_tag(""), "");
+    }
+
+    #[test]
+    fn display_title_formats_episodes_seasons_and_fallbacks() {
+        assert_eq!(
+            display_title(r"D:\Anime\葬送的芙莉莲 [bgm-554779]\S01E08.mkv"),
+            "葬送的芙莉莲 · S01E08"
+        );
+        assert_eq!(
+            display_title(r"D:\Anime\Frieren [bgm-400602]\Season 01\08.mkv"),
+            "Frieren · 第 8 话"
+        );
+        assert_eq!(
+            display_title(r"D:\Anime\Frieren\S02\PV.mp4"),
+            "Frieren · PV"
+        );
+        assert_eq!(display_title("only_stem.mkv"), "only_stem");
+    }
+
+    #[tokio::test]
+    async fn get_frame_returns_404_for_empty_or_disallowed_path() {
+        let tmp = TempDir::new("frame404");
+        let root = tmp.0.join("anime");
+        std::fs::create_dir_all(&root).unwrap();
+        let outside = tmp.0.join("outside.mp4");
+        std::fs::write(&outside, b"vid").unwrap();
+        let state = make_state(
+            &tmp,
+            json!({"animeSources": [root.to_string_lossy()]}),
+            Arc::new(NullHost),
+        );
+
+        let r1 = get_frame(State(state.clone()), Query(HashMap::new())).await;
+        assert_eq!(r1.status(), StatusCode::NOT_FOUND);
+
+        let mut q = HashMap::new();
+        q.insert("path".into(), outside.to_string_lossy().to_string());
+        let r2 = get_frame(State(state), Query(q)).await;
+        assert_eq!(r2.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn get_frame_serves_cached_jpeg_for_allowed_file() {
+        let tmp = TempDir::new("frameok");
+        let root = tmp.0.join("anime");
+        std::fs::create_dir_all(&root).unwrap();
+        let vid = root.join("ep01.mp4");
+        std::fs::write(&vid, b"fakevideo").unwrap();
+        let md = std::fs::metadata(&vid).unwrap();
+        let mtime = md
+            .modified()
+            .ok()
+            .and_then(|x| x.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let p_str = vid.to_string_lossy().to_string();
+        let mut h = Sha256::new();
+        h.update(
+            format!(
+                "{}|{}|{}|{}",
+                mh_core::anime::norm_key(&p_str),
+                mtime,
+                md.len(),
+                12u64
+            )
+            .as_bytes(),
+        );
+        let hex = format!("{:x}", h.finalize());
+        let thumb_dir = tmp.data().join("cache").join("vthumbs");
+        std::fs::create_dir_all(&thumb_dir).unwrap();
+        let fake_jpg = vec![0xFF, 0xD8, 0xFF, 0xD9];
+        std::fs::write(thumb_dir.join(format!("{}.jpg", &hex[..24])), &fake_jpg).unwrap();
+
+        let state = make_state(
+            &tmp,
+            json!({"animeSources": [root.to_string_lossy()]}),
+            Arc::new(NullHost),
+        );
+        let mut q = HashMap::new();
+        q.insert("path".into(), p_str);
+        q.insert("t".into(), "11.6".into());
+        let resp = get_frame(State(state), Query(q)).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(
+            resp.headers()
+                .get(header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok()),
+            Some("image/jpeg")
+        );
+        assert_eq!(
+            resp.headers()
+                .get(header::CACHE_CONTROL)
+                .and_then(|v| v.to_str().ok()),
+            Some("public, max-age=86400")
+        );
+        let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert_eq!(bytes.as_ref(), fake_jpg.as_slice());
+    }
+
+    #[tokio::test]
+    async fn post_open_rejects_empty_path() {
+        let tmp = TempDir::new("openempty");
+        let state = make_state(&tmp, json!({}), Arc::new(NullHost));
+        let got = body_json(post_open(State(state), axum::Json(Map::new())).await).await;
+        assert_eq!(got.get("ok"), Some(&json!(false)));
+        assert!(got.get("error").and_then(Value::as_str).unwrap_or("").contains("文件路径"));
+    }
+
+    #[tokio::test]
+    async fn post_open_webdav_returns_stream_url_with_and_without_port() {
+        let tmp = TempDir::new("openwd");
+        let wd_path = "webdav://nas/anime/Frieren/ep 01.mkv";
+
+        let state = make_state(&tmp, json!({}), FakeHost::new(HostKind::Web, Ok(json!({}))));
+        let mut body = Map::new();
+        body.insert("path".into(), json!(wd_path));
+        let got = body_json(post_open(State(state.clone()), axum::Json(body.clone())).await).await;
+        assert_eq!(got.get("ok"), Some(&json!(true)));
+        assert_eq!(got.get("web"), Some(&json!(true)));
+        let url = got.get("url").and_then(Value::as_str).unwrap_or("");
+        assert!(url.starts_with("/api/webdav/stream?p="), "{url}");
+        assert!(url.contains("%20"), "space must be percent-encoded: {url}");
+
+        state.port.store(18765, std::sync::atomic::Ordering::Relaxed);
+        let got2 = body_json(post_open(State(state), axum::Json(body)).await).await;
+        let url2 = got2.get("url").and_then(Value::as_str).unwrap_or("");
+        assert!(url2.starts_with("http://127.0.0.1:18765/api/webdav/stream?p="), "{url2}");
+    }
+
+    #[tokio::test]
+    async fn post_open_webdav_desktop_forwards_to_host_and_handles_errors() {
+        let tmp = TempDir::new("openwddesk");
+        let wd_path = "webdav://nas/anime/Frieren/ep01.mkv";
+        let mut body = Map::new();
+        body.insert("path".into(), json!(wd_path));
+        body.insert("start".into(), json!(42.5));
+
+        let host_ok = FakeHost::new(HostKind::Desktop, Ok(json!({"ok": true})));
+        let state = make_state(&tmp, json!({}), host_ok.clone());
+        let got = body_json(post_open(State(state), axum::Json(body.clone())).await).await;
+        assert_eq!(got.get("ok"), Some(&json!(true)));
+        let calls = host_ok.recorded();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0, "mh_player_open");
+        assert_eq!(calls[0].1[0].get("kind"), Some(&json!("url")));
+        assert_eq!(calls[0].1[0].get("start"), Some(&json!(42.5)));
+
+        let host_err = FakeHost::new(HostKind::Desktop, Err("ipc dead".into()));
+        let state_err = make_state(&tmp, json!({}), host_err);
+        let got_err = body_json(post_open(State(state_err), axum::Json(body.clone())).await).await;
+        assert_eq!(got_err.get("ok"), Some(&json!(false)));
+        assert!(got_err.get("error").and_then(Value::as_str).unwrap_or("").contains("ipc dead"));
+
+        let host_false = FakeHost::new(HostKind::Desktop, Ok(json!({"ok": false, "error": "boom"})));
+        let state_false = make_state(&tmp, json!({}), host_false);
+        let got_false = body_json(post_open(State(state_false), axum::Json(body)).await).await;
+        assert_eq!(got_false.get("ok"), Some(&json!(false)));
+        assert_eq!(got_false.get("error"), Some(&json!("boom")));
+    }
+
+    #[tokio::test]
+    async fn post_open_web_checks_allowed_root() {
+        let tmp = TempDir::new("openweb");
+        let root = tmp.0.join("anime");
+        let series = root.join("Frieren");
+        std::fs::create_dir_all(&series).unwrap();
+        let allowed_file = series.join("01.mkv");
+        let outside_file = tmp.0.join("secret.mkv");
+        std::fs::write(&allowed_file, b"v").unwrap();
+        std::fs::write(&outside_file, b"s").unwrap();
+
+        let state = make_state(
+            &tmp,
+            json!({"animeSources": [root.to_string_lossy()]}),
+            FakeHost::new(HostKind::Web, Ok(json!({}))),
+        );
+
+        let mut b_out = Map::new();
+        b_out.insert("path".into(), json!(outside_file.to_string_lossy()));
+        let got_out = body_json(post_open(State(state.clone()), axum::Json(b_out)).await).await;
+        assert_eq!(got_out.get("ok"), Some(&json!(false)));
+
+        let mut b_in = Map::new();
+        b_in.insert("path".into(), json!(allowed_file.to_string_lossy()));
+        let got_in = body_json(post_open(State(state), axum::Json(b_in)).await).await;
+        assert_eq!(got_in.get("ok"), Some(&json!(true)));
+        assert_eq!(got_in.get("web"), Some(&json!(true)));
+        assert_eq!(got_in.get("name"), Some(&json!("Frieren · 第 1 话")));
+        assert!(got_in
+            .get("url")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .starts_with("/api/anime/stream?path="));
+    }
+
+    #[tokio::test]
+    async fn post_open_desktop_checks_root_and_clamps_invalid_start() {
+        let tmp = TempDir::new("opendesk");
+        let root = tmp.0.join("anime");
+        let series = root.join("Frieren");
+        std::fs::create_dir_all(&series).unwrap();
+        let allowed_file = series.join("02.mkv");
+        let outside_file = tmp.0.join("secret.mkv");
+        std::fs::write(&allowed_file, b"v").unwrap();
+        std::fs::write(&outside_file, b"s").unwrap();
+
+        let host = FakeHost::new(HostKind::Desktop, Ok(json!({"ok": true})));
+        let state = make_state(
+            &tmp,
+            json!({"animeSources": [root.to_string_lossy()]}),
+            host.clone(),
+        );
+
+        let mut b_out = Map::new();
+        b_out.insert("path".into(), json!(outside_file.to_string_lossy()));
+        let got_out = body_json(post_open(State(state.clone()), axum::Json(b_out)).await).await;
+        assert_eq!(got_out.get("ok"), Some(&json!(false)));
+        assert!(host.recorded().is_empty());
+
+        let mut b_in = Map::new();
+        b_in.insert("path".into(), json!(allowed_file.to_string_lossy()));
+        b_in.insert("start".into(), json!(-15.0));
+        let got_in = body_json(post_open(State(state), axum::Json(b_in)).await).await;
+        assert_eq!(got_in.get("ok"), Some(&json!(true)));
+        let calls = host.recorded();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0, "mh_player_open");
+        assert_eq!(calls[0].1[0].get("kind"), Some(&json!("file")));
+        assert_eq!(calls[0].1[0].get("start"), Some(&json!(0.0)));
+        assert_eq!(calls[0].1[0].get("title"), Some(&json!("Frieren · 第 2 话")));
     }
 }

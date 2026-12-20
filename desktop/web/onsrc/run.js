@@ -77,7 +77,7 @@ window.MH_ONSRC_RUN = function (OS) {
           if (libHit && libHit.kind === 'online') kept = true;
           paintKeep();
           post('/api/anime/online/state', { name: o.title }).then(function (r) {
-            if (localLib) return;
+            if (done || localLib) return;
             kept = !!(r && r.kept) || !!(libHit && libHit.kind === 'online');
             paintKeep();
           }).catch(function () { /* 查不到就保留本地匹配结果 */ });
@@ -227,7 +227,7 @@ window.MH_ONSRC_RUN = function (OS) {
           if (metaFallbackDone || !o.cardFacts || o.desc || !o.title || st.halted) return;
           metaFallbackDone = true;
           post('/api/anime/onsrc/search', { q: o.title }).then(function (r) {
-            if (st.halted) return;
+            if (done || my !== LOAD_SEQ || st.halted) return;
             var items = (r && r.items) || [];
             var hit = items.filter(function (x) {
               return String(x.sid) === String(o.sid);
@@ -552,7 +552,7 @@ window.MH_ONSRC_RUN = function (OS) {
         };
         if (o.tags) { take(o.tags); draw(); return; }
         post('/api/anime/subject', { name: o.title }).then(function (r) {
-          if (!r || r.ok === false) return;
+          if (done || st.halted || !r || r.ok === false) return;
           if (r.tags) { o.tags = r.tags; take(r.tags); draw(); }
           if (Number(r.score || 0) > 0 && !(Number(o.score || 0) > 0)) {
             o.score = Number(r.score);

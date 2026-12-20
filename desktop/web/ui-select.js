@@ -324,7 +324,7 @@
   document.addEventListener('scroll', function (e) {
     if (pop && pop.contains(e.target)) return;   // 浮层自己滚不算
     closePop();
-  }, true);
+  }, { capture: true, passive: true });
 
   /* ---------------- 自动挂载 ---------------- */
   function scanAll(root) {

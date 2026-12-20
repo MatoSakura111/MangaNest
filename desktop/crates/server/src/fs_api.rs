@@ -441,4 +441,175 @@ mod tests {
         assert_eq!(v["needInternal"], true);
         let _ = std::fs::remove_dir_all(&d);
     }
+
+    #[test]
+    fn dir_kind_distinguishes_missing_empty_and_mixed() {
+        let (_, d) = state("dir-kind");
+        assert_eq!(dir_kind(&d.join("nope")), (-1, -1));
+
+        let empty = d.join("empty");
+        std::fs::create_dir_all(&empty).unwrap();
+        assert_eq!(dir_kind(&empty), (0, 0));
+
+        let mixed = d.join("mixed");
+        std::fs::create_dir_all(mixed.join("sub")).unwrap();
+        touch(&mixed, "01.jpg");
+        touch(&mixed, "02.WEBP");
+        touch(&mixed, "vol1.cbz");
+        touch(&mixed, "readme.txt");
+        assert_eq!(dir_kind(&mixed), (2, 1));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn shortcuts_includes_configured_roots_only_when_present() {
+        let mut cfg = Map::new();
+        let s0 = shortcuts(&cfg);
+        assert!(s0.iter().any(|x| x["name"] == "用户目录"));
+        assert!(!s0.iter().any(|x| x["name"] == "漫画主目录"));
+        assert!(!s0.iter().any(|x| x["name"] == "下载目录"));
+
+        cfg.insert("mangaRoot".into(), json!("D:\\manga"));
+        cfg.insert("downloadRoot".into(), json!("D:\\dl"));
+        let s1 = shortcuts(&cfg);
+        assert!(s1.iter().any(|x| x["name"] == "漫画主目录" && x["path"] == "D:\\manga"));
+        assert!(s1.iter().any(|x| x["name"] == "下载目录" && x["path"] == "D:\\dl"));
+    }
+
+    #[tokio::test]
+    async fn list_dir_handles_missing_dir_natural_sort_and_files_flag() {
+        let (st, d) = state("list-edge");
+        let mut q_missing = HashMap::new();
+        q_missing.insert("path".into(), d.join("no-such-dir").to_string_lossy().into());
+        let vm = body_json(get_list_dir(State(Arc::clone(&st)), Query(q_missing)).await).await;
+        assert!(!vm["error"].as_str().unwrap_or("").is_empty());
+        assert!(vm["dirs"].as_array().unwrap().is_empty());
+        assert!(vm["files"].as_array().unwrap().is_empty());
+
+        let lib = d.join("lib");
+        std::fs::create_dir_all(lib.join("vol10")).unwrap();
+        std::fs::create_dir_all(lib.join("vol2")).unwrap();
+        touch(&lib, "pack.zip");
+        let mut q_no_files = HashMap::new();
+        q_no_files.insert("path".into(), lib.to_string_lossy().into());
+        let vf = body_json(get_list_dir(State(st), Query(q_no_files)).await).await;
+        assert_eq!(vf["error"], "");
+        assert_eq!(vf["archives"], 1);
+        assert!(vf["files"].as_array().unwrap().is_empty(), "files!=1 不返回文件列表");
+        let names: Vec<&str> = vf["dirs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|x| x["name"].as_str())
+            .collect();
+        assert_eq!(names, vec!["vol2", "vol10"], "应按自然序排序");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[tokio::test]
+    async fn mkdir_rejects_bad_parent_invalid_names_and_file_collision() {
+        let (st, d) = state("mkdir-edge");
+        let base = d.join("lib");
+        std::fs::create_dir_all(&base).unwrap();
+        touch(&base, "taken");
+
+        let call = |parent: PathBuf, name: String| {
+            let st = Arc::clone(&st);
+            async move {
+                let mut b = Map::new();
+                b.insert("path".into(), json!(parent.to_string_lossy()));
+                b.insert("name".into(), json!(name));
+                body_json(post_mkdir(State(st), axum::Json(b)).await).await
+            }
+        };
+
+        // 不存在的父目录不得 create_dir_all
+        let missing_parent = d.join("nope").join("nested");
+        assert_eq!(call(missing_parent.clone(), "x".into()).await["ok"], false);
+        assert!(!missing_parent.exists());
+
+        // 各类非法名与路径穿越
+        for bad in [
+            ".",
+            "..",
+            "/../",
+            "///",
+            "a\\b",
+            "C:foo",
+            "a*b",
+            "a?b",
+            "a<b",
+            "a>b",
+            "a\"b",
+            "a|b",
+        ] {
+            let r = call(base.clone(), bad.into()).await;
+            assert_eq!(r["ok"], false, "应当拒绝非法文件夹名 {bad:?}: {r}");
+        }
+        assert_eq!(call(base.clone(), "a".repeat(61)).await["ok"], false);
+
+        // 边界 60 字符合法
+        let len60 = "b".repeat(60);
+        assert_eq!(call(base.clone(), len60.clone()).await["ok"], true);
+        assert!(base.join(&len60).is_dir());
+
+        // 首尾斜杠会剥离后创建
+        assert_eq!(call(base.clone(), "/trimmed/".into()).await["ok"], true);
+        assert!(base.join("trimmed").is_dir());
+
+        // 同名普通文件存在时拒绝且不标记 exists:true
+        let col = call(base.clone(), "taken".into()).await;
+        assert_eq!(col["ok"], false);
+        assert!(col.get("exists").is_none(), "{col}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[tokio::test]
+    async fn reveal_guards_empty_traversal_and_unmanaged_roots() {
+        let (st, d) = state("reveal-guard");
+        let root = d.join("manga");
+        let sibling = d.join("manga2");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&sibling).unwrap();
+        let mut cfg = st.store.config();
+        cfg.insert("mangaRoot".into(), json!(root.to_string_lossy()));
+        st.store.save_config(&cfg);
+
+        let call = |path: String, ensure: bool| {
+            let st = Arc::clone(&st);
+            async move {
+                let mut b = Map::new();
+                b.insert("path".into(), json!(path));
+                b.insert("ensure".into(), json!(ensure));
+                body_json(post_reveal(State(st), axum::Json(b)).await).await
+            }
+        };
+
+        assert_eq!(call(String::new(), false).await["ok"], false);
+        assert_eq!(call(String::new(), true).await["ok"], false);
+
+        // .. 穿越必须拒绝且不能创建目录
+        let trav = root.join("sub").join("..").join("..").join("manga2").join("evil");
+        let r_trav = call(trav.to_string_lossy().into(), true).await;
+        assert_eq!(r_trav["ok"], false, "{r_trav}");
+        assert!(!sibling.join("evil").exists());
+
+        // 同前缀兄弟目录不在 mangaRoot 之下
+        let sib_new = sibling.join("escaped");
+        let r_sib = call(sib_new.to_string_lossy().into(), true).await;
+        assert_eq!(r_sib["ok"], false, "{r_sib}");
+        assert!(!sib_new.exists());
+
+        // 托管目录外的任意目录拒绝创建
+        let outside = d.join("outside").join("dir");
+        let r_out = call(outside.to_string_lossy().into(), true).await;
+        assert_eq!(r_out["ok"], false, "{r_out}");
+        assert!(!outside.exists());
+
+        // 相对路径拒绝创建
+        let r_rel = call("relative\\dir".into(), true).await;
+        assert_eq!(r_rel["ok"], false, "{r_rel}");
+
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }

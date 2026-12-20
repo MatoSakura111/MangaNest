@@ -4,7 +4,7 @@ window.MHFINDER_SEARCH = function (C) {
 
   var S = C.S;
   var esc = C.esc, escAttr = C.escAttr;
-  var post = C.post, toast = C.toast, onsrcByName = C.onsrcByName;
+  var api = C.api, post = C.post, toast = C.toast, onsrcByName = C.onsrcByName;
   var input = C.input, goBtn = C.goBtn;
   var listEl = C.listEl, filtersEl = C.filtersEl, cntEl = C.cntEl;
   var errBox = C.errBox, afsubEl = C.afsubEl, worksEl = C.worksEl, pageBar = C.pageBar;
@@ -26,6 +26,31 @@ window.MHFINDER_SEARCH = function (C) {
   var OSRET = 'home';                /* 在线看收尾回哪一层：'home' | 'topic' | 'results' */
   var osBusy = false;
   var busy = false;
+  var warmCtrl = null;
+  var warmQ = '';
+  var searchCtrl = null;
+
+  function isAbortErr(e) {
+    return !!(e && (e.name === 'AbortError' || e.code === 20));
+  }
+  function abortWarm() {
+    if (warmCtrl) { try { warmCtrl.abort(); } catch (e) { } warmCtrl = null; }
+    warmQ = '';
+  }
+  function abortSearch() {
+    if (searchCtrl) { try { searchCtrl.abort(); } catch (e) { } searchCtrl = null; }
+  }
+  function postWithSignal(path, body, signal) {
+    if (api && signal) {
+      return api(path, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body || {}),
+        signal: signal
+      });
+    }
+    return post(path, body);
+  }
 
   function setMode(m) {
         if (m) S.AFMODE = m;
@@ -67,12 +92,18 @@ window.MHFINDER_SEARCH = function (C) {
         q = String(q || '').trim();
         if (!q) return;
         if (S.RES_Q === q && (S.HAS_RESULT || RES_BUSY)) return;
+        abortWarm();
         var my = ++WARM_SEQ;
         var token = RENDER_TOKEN;
+        var ac = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+        warmCtrl = ac;
+        warmQ = q;
         S.RES_Q = q;                 /* 占位：这时候切去资源下载，ensureResources 不会再发一遍 */
         RES_BUSY = true;
-        post('/api/anime/resources', { q: q }).then(function (r) {
+        postWithSignal('/api/anime/resources', { q: q }, ac ? ac.signal : null).then(function (r) {
           if (my !== WARM_SEQ) return;
+          warmCtrl = null;
+          warmQ = '';
           /* 面板已收 / 词已换 / 渲染代次变了：整份丢掉，晚到的响应不许覆盖新搜索。
              只有 S.RES_Q 还属于这一份时才回收状态，别把新搜索的占位一起清掉。 */
           if (gen !== S.OS_GEN || token !== RENDER_TOKEN || q !== S.SEARCH_Q) {
@@ -85,11 +116,14 @@ window.MHFINDER_SEARCH = function (C) {
           S.rows = (r && r.items) || [];
           S.HAS_RESULT = true;
           if (errBox) { errBox.hidden = true; errBox.innerHTML = ''; }
-        }, function () {
+        }, function (e) {
           if (my !== WARM_SEQ) return;
+          warmCtrl = null;
+          warmQ = '';
           if (S.RES_Q !== q) return;   /* 新搜索已经接管这一格，别替它收尾 */
           RES_BUSY = false;
           S.RES_Q = '';
+          if (isAbortErr(e)) return;
         });
       }
       function ensureResources(q, force) {
@@ -108,6 +142,12 @@ window.MHFINDER_SEARCH = function (C) {
       function syncSearchQuery() {
         var typed = input.value.trim();
         if (typed && typed !== S.SEARCH_Q) {
+          abortWarm();
+          abortSearch();
+          WARM_SEQ++;
+          RES_BUSY = false;
+          busy = false;
+          if (goBtn) goBtn.disabled = false;
           S.SEARCH_Q = typed;
           C.setLast(typed);
           S.RES_Q = '';
@@ -138,6 +178,8 @@ window.MHFINDER_SEARCH = function (C) {
         /* 首页封面 / 联想条目点进来时带上它自己的年份：同名 IP 的总集篇、
            剧场版、不同季度太多，只拿一个裸标题去源站比赛会摸错门。 */
         OS_WANT = want || null;
+        abortSearch();
+        if (warmQ && warmQ !== q) abortWarm();
         /* 新一次搜索先把「资源结果是否已取」标记清掉：在线看不搜 BT，
            用户随后切到资源下载时必须真的发一次，而不是吃上一部的缓存标记。 */
         S.RES_Q = '';
@@ -149,6 +191,10 @@ window.MHFINDER_SEARCH = function (C) {
         /* 上一部没源时自动转资源页的请求可能还在路上；新一次点击先作废它，
            免得它的 render 晚到把新面板/新输入盖回去。 */
         RENDER_TOKEN++;
+        if (warmCtrl && warmQ !== q) abortWarm();
+        RES_BUSY = !!(warmCtrl && warmQ === q);
+        busy = false;
+        if (goBtn) goBtn.disabled = false;
  /* ★ 记下"在线看是从哪一层点开的" —— 收尾要退回原来那一层。
            从发现页点进来的回发现页；从结果列表点进来的才回结果列表。
            以前不分，一律 paintResults + 高亮「资源下载」，用户按 Esc 就莫名回到下载页。 */
@@ -332,22 +378,29 @@ window.MHFINDER_SEARCH = function (C) {
         if (typeof q !== 'string') q = '';       /* 别把 onclick 的 MouseEvent 当搜索词 */
         q = (q || input.value || '').trim();
         if (!q) return;
+        abortSearch();
+        if (warmQ && warmQ !== q) { abortWarm(); WARM_SEQ++; }
         S.SEARCH_Q = q; S.RES_Q = q; C.setLast(q);
         S.TOPIC = 'result'; C.S.VIEW.mode = 'search';
         var my = ++RENDER_TOKEN;
+        var ac = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+        searchCtrl = ac;
         RES_BUSY = true;
         busy = true;
         goBtn.disabled = true;
         C.topic.say('正在搜 ACG.RIP / 漫猫 / 花园 / 蜜柑 / nyaa…', false, true);
-        post('/api/anime/resources', { q: q })
+        postWithSignal('/api/anime/resources', { q: q }, ac ? ac.signal : null)
           .then(function (r) { if (my === RENDER_TOKEN) C.results.render(r); })
           .catch(function (e) {
+            if (isAbortErr(e)) return;
             if (my === RENDER_TOKEN) {
               S.RES_Q = '';
               C.topic.say('搜不了：' + esc((e && e.message) || e), true);
             }
           })
           .then(function () {
+            if (my !== RENDER_TOKEN) return;
+            searchCtrl = null;
             RES_BUSY = false;
             busy = false;
             goBtn.disabled = false;
@@ -406,6 +459,13 @@ window.MHFINDER_SEARCH = function (C) {
 
       input.addEventListener('input', function () {
         if (input.value.trim()) return;
+        abortWarm();
+        abortSearch();
+        WARM_SEQ++;
+        RENDER_TOKEN++;
+        RES_BUSY = false;
+        busy = false;
+        if (goBtn) goBtn.disabled = false;
         filtersEl.hidden = true;
         S.rows = [];
         C.home.showHome();

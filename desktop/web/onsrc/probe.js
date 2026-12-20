@@ -90,6 +90,7 @@ window.MH_ONSRC_PROBE = function (OS) {
       onsrcPaintLines(ui, st);
       return post('/api/anime/onsrc/probe',
         { sid: o.sid, line: L.line, ep: st.ep, key: L.key || '', source: st.src || '' }).then(function (r) {
+        if (st.halted) return false;
         if (r && r.site) {
           st.probe[L.line] = { state: 'todo', reason: r.reason || '站方在限流' };
           st.halted = true;
@@ -113,10 +114,13 @@ window.MH_ONSRC_PROBE = function (OS) {
           var myH = Number(st.probe[L.line].height) || 0;
           if (!st.picked || myH > bestH) { st.picked = true; st.cur = L.line; }
         }
+        var pkeys = Object.keys(OSPROBE);
+        if (pkeys.length >= 100) delete OSPROBE[pkeys[0]];
         OSPROBE[osProbeKey(st.src || o.src, o.sid)] = st.probe;
         onsrcPaintLines(ui, st);
         return ok;
       }, function (e) {
+        if (st.halted) return false;
         st.probe[L.line] = { state: 'bad', reason: '测的时候出错：' + ((e && e.message) || e) };
         onsrcPaintLines(ui, st);
         return false;

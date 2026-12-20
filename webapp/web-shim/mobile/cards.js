@@ -131,7 +131,7 @@
         var id = cell.getAttribute('data-id');
         var book = root.LIB && typeof root.LIB.byId === 'function' ? root.LIB.byId(id) : null;
         if (!book) return;
-        var selCount = (root.SEL && typeof root.SEL.size === 'function') ? root.SEL.size() : 0;
+        var selCount = (root.SEL && typeof root.SEL.size === 'number') ? root.SEL.size : (root.SEL && typeof root.SEL.size === 'function' ? root.SEL.size() : 0);
         if (selCount > 0) {
           ev.preventDefault();
           ev.stopPropagation();
@@ -161,18 +161,25 @@
 
     if (typeof MutationObserver !== 'undefined') {
       var moBusy = false;
+      var moRaf = 0;
       var mo = new MutationObserver(function () {
-        if (moBusy || !M.isMobileNow()) return;
-        moBusy = true;
-        try {
-          decorateContainer(box);
-          if (M.polishMobileEmptyStates) M.polishMobileEmptyStates();
-          if (M.enhanceSearchInputs) M.enhanceSearchInputs();
-          if (M.syncMobileHistoryStack) M.syncMobileHistoryStack();
-        } finally {
-          if (typeof mo.takeRecords === 'function') mo.takeRecords();
-          moBusy = false;
-        }
+        if (moBusy || !M.isMobileNow() || moRaf) return;
+        var run = function () {
+          moRaf = 0;
+          if (moBusy || !M.isMobileNow()) return;
+          moBusy = true;
+          try {
+            decorateContainer(box);
+            if (kind === 'lib' && M.polishMobileEmptyStates) M.polishMobileEmptyStates();
+            if (M.enhanceSearchInputs) M.enhanceSearchInputs();
+            if (M.syncMobileHistoryStack) M.syncMobileHistoryStack();
+          } finally {
+            if (typeof mo.takeRecords === 'function') mo.takeRecords();
+            moBusy = false;
+          }
+        };
+        if (typeof requestAnimationFrame === 'function') moRaf = requestAnimationFrame(run);
+        else run();
       });
       mo.observe(box, { childList: true, subtree: true });
     }

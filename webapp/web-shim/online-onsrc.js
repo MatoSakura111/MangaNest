@@ -2,9 +2,10 @@
 window.MHONLINE_ONSRC = function (C) {
   'use strict';
   var ONSRC_SITES = C.ONSRC_SITES, MHWEB = C.MHWEB, lruSet = C.lruSet;
+  var DEFAULT_SOURCE = C.DEFAULT_ONSRC_SOURCE || (ONSRC_SITES[0] && ONSRC_SITES[0].id) || 'girigiri';
   function getOnsrcSources(cfg) {
     cfg = cfg || {};
-    var cur = cfg.animeOnsrcSource || 'girigiri';
+    var cur = cfg.animeOnsrcSource || DEFAULT_SOURCE;
     var globalOff = cfg.animeOnsrcEnabled === false;
     var srcFlags = (cfg.animeOnsrcSources && typeof cfg.animeOnsrcSources === 'object') ? cfg.animeOnsrcSources : {};
     var disabled = new Set(Array.isArray(cfg.animeOnsrcDisabled) ? cfg.animeOnsrcDisabled : []);
@@ -19,7 +20,7 @@ window.MHONLINE_ONSRC = function (C) {
         label: s.label,
         icon: s.icon,
         enabled: en,
-        order: pos >= 0 ? pos : idx,
+        order: pos >= 0 ? pos : (Number(s.order) >= 0 ? Number(s.order) : idx),
         tier: s.tier,
         base: s.base,
         api: s.api,
@@ -27,7 +28,7 @@ window.MHONLINE_ONSRC = function (C) {
       };
     });
     var ranked = list.slice().sort(function (a, b) { return a.order - b.order; }).map(function (x) { return x.id; });
-    return { ok: true, default: 'girigiri', current: cur, ranked: ranked, sources: list };
+    return { ok: true, default: DEFAULT_SOURCE, current: cur, ranked: ranked, sources: list };
   }
 
   function firstInt(s) {

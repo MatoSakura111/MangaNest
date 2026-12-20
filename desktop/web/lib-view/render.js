@@ -4,7 +4,7 @@
 function libRow(b) {
   var m = libMeta(b);
   var img = m.thumb
-    ? '<img class="skel" src="' + escAttr(m.thumb) + '" loading="lazy" alt="" data-act="img">'
+    ? '<img class="skel" src="' + escAttr(m.thumb) + '" loading="lazy" decoding="async" alt="" data-act="img">'
     : archThumbPh(m, false);
   var warn = m.container
     ? '<div class="librwarn"><b class="bad">整库 / 容器条目</b> —— 这不是一本书，'

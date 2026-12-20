@@ -243,6 +243,7 @@
       if (!M.isMobileNow()) return;
       var t = ev.target;
       if (!isTextControl(t)) return;
+      if (t.closest && (t.closest('#dtWdList') || t.id === 'dtWdName' || t.id === 'dtWdUrl' || t.id === 'dtWdUser' || t.id === 'dtWdPass' || t.id === 'dtWdKind')) return;
       scheduleAutoSave(120, !!t.closest('#chanList, #chanRules'));
     }, true);
   }
@@ -256,7 +257,7 @@
     }
     var valEl = ctl.querySelector('.val, .ws-slv');
     if (valEl && valEl.textContent.trim()) return valEl.textContent.trim();
-    var inp = ctl.querySelector('input[type=text], input[type=password], input[type=number]');
+    var inp = ctl.querySelector('input[type=text], input[type=password], input[type=number], input[type=url], input[type=search]');
     if (inp) {
       var v = (inp.value || '').trim();
       if (!v) return '未设置';
@@ -305,8 +306,8 @@
             r.classList.toggle('mh-open');
             vs.textContent = summarizeSettingRow(r);
           });
-          r.addEventListener('change', function () { vs.textContent = summarizeSettingRow(r); });
-          r.addEventListener('input', function () { vs.textContent = summarizeSettingRow(r); });
+          r.addEventListener('change', function () { if (M.isMobileNow()) vs.textContent = summarizeSettingRow(r); });
+          r.addEventListener('input', function () { if (M.isMobileNow()) vs.textContent = summarizeSettingRow(r); });
         })(row, info, valSpan);
       }
     }

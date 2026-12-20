@@ -146,7 +146,9 @@ pub fn anime_delete(data_dir: &Path, paths: &[Value]) -> Value {
             .into_iter()
             .filter(|f| !gone.contains(&norm_case(&f.path)))
             .collect();
-        let _ = mh_core::anime::save_index(&idx_path, &keep);
+        if let Err(e) = mh_core::anime::save_index(&idx_path, &keep) {
+            tracing::warn!(path = %idx_path.display(), error = %e, "写 anime_index.json 失败");
+        }
     }
     let total_removed = deleted.len() + pruned.len();
     json!({
@@ -214,7 +216,9 @@ pub fn anime_purge(
         .into_iter()
         .filter(|f| !norm_case(&f.path).starts_with(&format!("{key}\\")))
         .collect();
-    let _ = mh_core::anime::save_index(&idx_path, &keep);
+    if let Err(e) = mh_core::anime::save_index(&idx_path, &keep) {
+        tracing::warn!(path = %idx_path.display(), error = %e, "写 anime_index.json 失败");
+    }
 
     // 3) 屏蔽表里的旧记录清掉（它已经真删了，不该再挂在屏蔽表里）
     if in_blocked {

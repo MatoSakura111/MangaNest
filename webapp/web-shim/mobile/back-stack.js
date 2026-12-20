@@ -111,6 +111,7 @@
     if (s.selActive) return 'sel';
     if (s.aniSelActive) return 'aniSel';
     if (s.onlineOn && s.onlineFavOpen) return 'onlineFav';
+    if (s.onlineOn && s.onlineHistOpen) return 'onlineHist';
     if (s.onlineOn && s.onlineDetailOpen) return 'onlineDetail';
     if (s.onlineOn && s.onlineCatOpen) return 'onlineCat';
     if (s.onlineOn) return 'online';
@@ -152,6 +153,7 @@
       n += 1;
       if (s.onlineDetailOpen) n += 1;
       if (s.onlineFavOpen) n += 1;
+      if (s.onlineHistOpen) n += 1;
       if (s.onlineCatOpen) n += 1;
     }
     if ((s.tab === 'look' && s.lookSub) || (s.tab === 'set' && s.setSub) || s.tab === 'recycle') n += 1;
@@ -209,6 +211,7 @@
       aniSelActive: document.body.classList.contains('has-anisel'),
       onlineOn: onlineOn,
       onlineFavOpen: !!(onlineOn && onlSt.favOpen),
+      onlineHistOpen: !!(onlineOn && onlSt.histOpen),
       onlineDetailOpen: !!(onlineOn && onlSt.detail),
       onlineCatOpen: !!(onlineOn && onlSt.catOpen),
       tab: tab,
@@ -393,6 +396,13 @@
     if (action === 'onlineFav') {
       if (root.ONLINE && root.ONLINE.state) {
         root.ONLINE.state.favOpen = false;
+        if (typeof root.ONLINE.render === 'function') root.ONLINE.render();
+      }
+      return true;
+    }
+    if (action === 'onlineHist') {
+      if (root.ONLINE && root.ONLINE.state) {
+        root.ONLINE.state.histOpen = false;
         if (typeof root.ONLINE.render === 'function') root.ONLINE.render();
       }
       return true;

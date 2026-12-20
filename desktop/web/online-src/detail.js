@@ -8,6 +8,11 @@ window.MHONLINE_DETAIL = function (O) {
   var detailWrap = null;
   var detailEsc = null;
 
+  function safeImgUrl(u) {
+    var s = String(u == null ? '' : u).trim();
+    return /^(?:https?:\/\/|data:image\/|\/(?!\/))/i.test(s) ? s : '';
+  }
+
   function comicIdOf(d) {
     return (d.id !== undefined) ? d.id : d.__id;
   }
@@ -129,7 +134,7 @@ window.MHONLINE_DETAIL = function (O) {
       + '</div>'
       + '<div class="mbody">'
       + '<aside class="dlleft">'
-      + '<div class="andetcov"><img id="onDCover" class="skel" alt=""></div>'
+      + '<div class="andetcov"><img id="onDCover" class="skel" decoding="async" alt=""></div>'
       + (src ? '<div class="cardosrc"><em class="ossrc">' + O.esc0(src.name) + '</em></div>' : '')
       + factsHtml + tagsHtml
       + '</aside>'
@@ -226,13 +231,21 @@ window.MHONLINE_DETAIL = function (O) {
     var d = O.S.detail || {};
     var img = detailWrap ? detailWrap.querySelector('#onDCover') : document.getElementById('onDCover');
     if (!img) return;
-    if (d.coverUrl) { img.src = d.coverUrl; return; }
+    if (d.coverUrl) {
+      var cached = safeImgUrl(d.coverUrl);
+      if (cached) { img.src = cached; return; }
+      img.classList.remove('skel');
+      return;
+    }
+    var curDetail = d;
     O.coverUrl({ id: comicIdOf(d), cover: d.cover, thumbnail: d.thumbnail })
       .then(function (u) {
-        if (!u) { img.classList.remove('skel'); return; }
-        d.coverUrl = u;
+        if (O.S.detail !== curDetail) return;
         var el = detailWrap ? detailWrap.querySelector('#onDCover') : document.getElementById('onDCover');
-        if (el) el.src = u;
+        var safe = safeImgUrl(u);
+        if (!safe) { if (el) el.classList.remove('skel'); return; }
+        d.coverUrl = safe;
+        if (el) el.src = safe;
       })
       .catch(function () { img.classList.remove('skel'); });
   }
@@ -273,6 +286,7 @@ window.MHONLINE_DETAIL = function (O) {
     }
     var ch = chIdx >= 0 ? chList[chIdx] : null;
     var srcKey = O.S.cur;
+    var gen = O.S.flowGen || 0;
     O.S.ep = key;
     O.S.readTitle = (d.title || '') + (ch ? ' · ' + ch.title : '');
     var inst = O.S.inst;
@@ -284,6 +298,7 @@ window.MHONLINE_DETAIL = function (O) {
 
     toast('正在加载这一话…', 1200);
     Promise.resolve(inst.comic.loadEp(id, key)).then(function (r) {
+      if ((O.S.flowGen || 0) !== gen || O.S.cur !== srcKey) return;
       var imgs = (r && r.images) || [];
       if (!imgs.length) throw new Error('这一话没有图');
       O.histTouch({
@@ -359,6 +374,7 @@ window.MHONLINE_DETAIL = function (O) {
         onClose: function () { if (O.S.detail && detailWrap) renderDetail(); }
       });
     }).catch(function (e) {
+      if ((O.S.flowGen || 0) !== gen || O.S.cur !== srcKey) return;
       var info = O.enrichErr(e, O.S.inst);
       O.setErr('这一话取不回来：' + info.message, info.reason);
       toast('这一话取不回来：' + info.message, 3600);
@@ -417,7 +433,7 @@ window.MHONLINE_DETAIL = function (O) {
     var keepHist = keepView && !!O.S.histOpen;
     closeDetail();
     O.S.cur = key;
-    O.S.flowGen = (O.S.flowGen || 0) + 1;
+    var gen = O.S.flowGen = (O.S.flowGen || 0) + 1;
     O.uiSave({ cur: key });
     O.S.inst = null;
     O.S.view = null;
@@ -436,10 +452,12 @@ window.MHONLINE_DETAIL = function (O) {
     O.S.loading = true;
     O.renderHome();
     return O.withTimeout(loadInst(key), 20000, '这个源').then(function () {
+      if ((O.S.flowGen || 0) !== gen || O.S.cur !== key) return;
       O.S.loading = false;
       O.renderHome();
       return O.loadExplore(false, keepView);
     }).catch(function (e) {
+      if ((O.S.flowGen || 0) !== gen || O.S.cur !== key) return;
       O.S.loading = false;
       var info = O.enrichErr(e, O.S.inst);
       O.setErr('这个源加载失败：' + info.message, info.reason);

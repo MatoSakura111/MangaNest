@@ -184,6 +184,7 @@
   }
 
   function syncLookPreviews() {
+    if (!M.isMobileNow()) return;
     var previews = document.querySelectorAll('#tab-look .mh-look-preview');
     if (!previews.length) return;
     var bgLayer = document.getElementById('bgLayer');

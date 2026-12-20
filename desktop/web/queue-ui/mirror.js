@@ -145,7 +145,7 @@ window.MHQ_MIRROR = function (C) {
     var all = dlAll();
     var ani = aniAll();
     if (!all.length && !ani.length) {
-      if (last.dl !== '') { last.dl = ''; dlBox.style.display = 'none'; dlBox.innerHTML = ''; }
+      if (last.dl !== '') { last.dl = ''; dlBox.hidden = true; dlBox.innerHTML = ''; }
       return;
     }
     /* 同一份内容不重画：这块每 700ms 被 tick() 喊一次，重画会打断按钮的按下态。
@@ -160,7 +160,7 @@ window.MHQ_MIRROR = function (C) {
       }).join('\u0002');
     if (digest === last.dl) return;
     last.dl = digest;
-    dlBox.style.display = 'block';
+    dlBox.hidden = false;
     var rows = all.map(function (it) {
       var pct = dlPagePct(it);
       var st = DL_TEXT[it.status] || it.status || '';

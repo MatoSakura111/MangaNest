@@ -122,6 +122,65 @@ pub(crate) fn json_fail(msg: impl Into<String>) -> Response {
     json_err(StatusCode::OK, msg)
 }
 
+/// 仅放行本机回环或 Tauri 窗口来源，拦截跨站 CSRF 写操作。
+pub(crate) fn is_allowed_origin(origin: &str) -> bool {
+    let o = origin.trim();
+    if o.eq_ignore_ascii_case("tauri://localhost")
+        || o.eq_ignore_ascii_case("http://tauri.localhost")
+        || o.eq_ignore_ascii_case("https://tauri.localhost")
+    {
+        return true;
+    }
+    let Some((scheme, rest)) = o.split_once("://") else {
+        return false;
+    };
+    if !(scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")) {
+        return false;
+    }
+    let port = if let Some(after) = rest.strip_prefix("[::1]") {
+        if after.is_empty() {
+            None
+        } else if let Some(p) = after.strip_prefix(':') {
+            Some(p)
+        } else {
+            return false;
+        }
+    } else {
+        let (host, p) = match rest.split_once(':') {
+            Some((h, p)) => (h, Some(p)),
+            None => (rest, None),
+        };
+        if !(host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1") {
+            return false;
+        }
+        p
+    };
+    match port {
+        None => true,
+        Some(p) => {
+            !p.is_empty()
+                && p.bytes().all(|b| b.is_ascii_digit())
+                && p.parse::<u16>().is_ok_and(|n| n > 0)
+        }
+    }
+}
+
+/// 主路由 CSRF 守卫：对 `/api/*` 的写请求校验 `Origin`（缺失时放行非浏览器/本机调用）。
+async fn origin_guard(req: Request, next: axum::middleware::Next) -> Response {
+    let mutating = matches!(
+        *req.method(),
+        Method::POST | Method::PUT | Method::DELETE | Method::PATCH
+    );
+    if mutating && req.uri().path().starts_with("/api/") {
+        if let Some(raw) = req.headers().get(axum::http::header::ORIGIN) {
+            if !raw.to_str().ok().is_some_and(is_allowed_origin) {
+                return json_err(StatusCode::FORBIDDEN, "禁止跨站写操作");
+            }
+        }
+    }
+    next.run(req).await
+}
+
 /// 组装中间件与状态；具体接口按业务分组注册。
 pub fn app(state: Arc<AppState>) -> Router {
     diagnostics::init();
@@ -133,6 +192,7 @@ pub fn app(state: Arc<AppState>) -> Router {
             auth::guard,
         ))
         .with_state(state)
+        .layer(axum::middleware::from_fn(origin_guard))
         .layer(axum::middleware::from_fn(diagnostics::track))
         .layer(tower_http::compression::CompressionLayer::new())
 }
@@ -491,3 +551,81 @@ fn spawn_control(state: Arc<AppState>) {
 #[cfg(test)]
 #[path = "lib_parts/tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod origin_tests {
+    use super::*;
+
+    #[test]
+    fn allowed_origin_matches_local_and_tauri_only() {
+        for ok in [
+            "http://tauri.localhost",
+            "https://tauri.localhost",
+            "tauri://localhost",
+            "http://127.0.0.1",
+            "http://127.0.0.1:3200",
+            "https://127.0.0.1:8443",
+            "http://localhost",
+            "http://localhost:3200",
+            "https://LOCALHOST:3200",
+            "http://[::1]",
+            "http://[::1]:3200",
+            "https://[::1]:8443",
+        ] {
+            assert!(is_allowed_origin(ok), "expected allowed: {ok}");
+        }
+        for bad in [
+            "",
+            "null",
+            "https://evil.example",
+            "http://127.0.0.1.evil.example",
+            "http://localhost@evil.example",
+            "http://127.0.0.1:3200/path",
+            "http://[::1]:3200/path",
+            "http://127.0.0.1:0",
+            "http://127.0.0.1:99999",
+            "http://127.0.0.1:",
+            "http://tauri.localhost:3200",
+            "ftp://localhost:3200",
+        ] {
+            assert!(!is_allowed_origin(bad), "expected rejected: {bad}");
+        }
+    }
+
+    #[tokio::test]
+    async fn origin_guard_blocks_cross_origin_mutating_api() {
+        use tower::ServiceExt;
+
+        let dir = std::env::temp_dir().join(format!("mh-csrf-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let state = AppState::with_cloud(
+            std::path::PathBuf::from("web"),
+            dir.clone(),
+            Arc::new(crate::host::NullHost),
+            cloud::Hub::real(),
+        );
+        let router = app(state);
+
+        let evil = Request::builder()
+            .method("POST")
+            .uri("/api/library/move_store")
+            .header("origin", "https://evil.example")
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(r#"{"to":"","ids":[]}"#))
+            .unwrap();
+        let resp = router.clone().oneshot(evil).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+
+        let no_origin = Request::builder()
+            .method("POST")
+            .uri("/api/library/move_store")
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(r#"{"to":"","ids":[]}"#))
+            .unwrap();
+        let resp = router.oneshot(no_origin).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

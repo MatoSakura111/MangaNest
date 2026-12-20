@@ -31,20 +31,24 @@ body.mh-web.mh-mobile #readerLayer.mh-chrome-on .rchrome {
 }
 
 body.mh-web.mh-mobile #readerLayer .ricon {
-  width: 42px;
-  height: 42px;
-  min-width: 42px;
-  min-height: 42px;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
   border-radius: 999px;
 }
 
 body.mh-web.mh-mobile #readerLayer #readerTitle {
+  min-width: 0;
   font-size: 15px;
   font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 body.mh-web.mh-mobile #readerLayer .rslider {
-  height: 38px;
+  height: 44px;
 }
 
 body.mh-web.mh-mobile #readerLayer .rslider-track {
@@ -71,8 +75,16 @@ body.mh-web.mh-mobile #readerVolPop {
   max-width: 560px;
   margin: 0 auto;
   max-height: 76dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
   border-radius: 26px 26px 0 0;
-  padding: 0 16px max(16px, var(--m-safe-b));
+  padding: 0 max(16px, var(--m-safe-r)) max(16px, var(--m-safe-b)) max(16px, var(--m-safe-l));
+}
+
+body.mh-web.mh-mobile #readerMenu::-webkit-scrollbar,
+body.mh-web.mh-mobile #readerVolPop::-webkit-scrollbar {
+  display: none;
 }
 
 body.mh-web.mh-mobile #readerMenu.dragging,
@@ -104,6 +116,9 @@ body.mh-web.mh-mobile:not(.mh-landscape) .modal.tagpick.pd-split:not(.pd-full) {
   flex-direction: column;
   align-items: stretch;
   justify-content: flex-start;
+  height: 100%;
+  height: var(--m-vh, 100%);
+  height: 100dvh;
   padding: var(--m-safe-t) 0 0;
   gap: 0;
 }
@@ -142,7 +157,10 @@ body.mh-web.mh-mobile .modal.pd-full .pdock,
 body.mh-web.mh-mobile .modal.pdstandalone.pd-full .pdock {
   width: 100%;
   height: 100%;
+  height: var(--m-vh, 100%);
+  height: 100dvh;
   max-height: 100%;
+  max-height: 100dvh;
   border: 0;
   border-radius: 0;
 }
@@ -167,28 +185,30 @@ body.mh-web.mh-mobile .pdock:not(.mh-pd-bars):not(.menu-on) .pdbottom {
 }
 
 body.mh-web.mh-mobile .pdock .pdbtn {
-  width: 42px;
-  height: 42px;
-  min-width: 42px;
-  min-height: 42px;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
   border-radius: 999px;
 }
 
 body.mh-web.mh-mobile .pdock #pdPlay {
-  width: 46px;
-  height: 46px;
+  width: 48px;
+  height: 48px;
+  min-width: 48px;
+  min-height: 48px;
 }
 
 body.mh-web.mh-mobile .pdock .pdchip {
-  height: 36px;
-  min-height: 36px;
-  padding: 0 13px;
+  height: 40px;
+  min-height: 40px;
+  padding: 0 14px;
   font-size: 13.5px;
   border-radius: 999px;
 }
 
 body.mh-web.mh-mobile .pdock .pdprog {
-  height: 34px;
+  height: 40px;
 }
 
 body.mh-web.mh-mobile .pdock .pdrange {
@@ -240,8 +260,15 @@ body.mh-web.mh-mobile:not(.mh-landscape) .pdock.menu-on .pdmenu {
 body.mh-web.mh-mobile:not(.mh-landscape) .pdock .pdmwrap {
   width: 100%;
   max-height: 68dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
   transform: none;
-  padding-bottom: max(14px, var(--m-safe-b));
+  padding: 0 var(--m-safe-r) max(14px, var(--m-safe-b)) var(--m-safe-l);
+}
+
+body.mh-web.mh-mobile:not(.mh-landscape) .pdock .pdmwrap::-webkit-scrollbar {
+  display: none;
 }
 
 body.mh-web.mh-mobile .pdock .pdopt {
@@ -252,22 +279,28 @@ body.mh-web.mh-mobile .pdock .pdopt {
 }
 
 body.mh-web.mh-mobile.mh-phone .pdock .pdtop-in {
-  padding: 0 8px 0 12px;
+  padding: 0 max(8px, var(--m-safe-r)) 0 max(12px, var(--m-safe-l));
   gap: 8px;
 }
 
+body.mh-web.mh-mobile.mh-landscape .pdock .pdbottom {
+  padding-left: max(12px, var(--m-safe-l));
+  padding-right: max(12px, var(--m-safe-r));
+  padding-bottom: max(6px, var(--m-safe-b));
+}
+
 body.mh-web.mh-mobile.mh-phone .pdock button.pdskip {
-  right: 12px;
+  right: max(12px, var(--m-safe-r));
   bottom: calc(var(--pd-bar) + 10px);
-  min-height: 36px;
-  height: 36px;
+  min-height: 40px;
+  height: 40px;
   padding: 0 14px;
   font-size: 12.5px;
 }
 
 body.mh-web.mh-mobile.mh-phone .pdock .pdnext {
-  left: 12px;
-  right: 12px;
+  left: max(12px, var(--m-safe-l));
+  right: max(12px, var(--m-safe-r));
   width: auto;
   max-width: 340px;
   margin-left: auto;
@@ -319,7 +352,11 @@ body.mh-web.mh-mobile .mh-pd-osd.top-pill {
   body.mh-web.mh-mobile #toast,
   body.mh-web.mh-mobile .undo-item,
   body.mh-web.mh-mobile #mhSwUpdateBar,
-  body.mh-web.mh-mobile #osSwitchAsk {
+  body.mh-web.mh-mobile #osSwitchAsk,
+  body.mh-web.mh-mobile #readerLayer .rchrome,
+  body.mh-web.mh-mobile .pdock .pdtop,
+  body.mh-web.mh-mobile .pdock .pdbottom,
+  body.mh-web.mh-mobile .pdock .pdmenu {
     transition: none;
   }
 }

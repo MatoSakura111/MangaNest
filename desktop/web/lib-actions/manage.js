@@ -37,7 +37,7 @@ function libDeleteFlow(books, opts) {
    *  · 有上传记录的 → POST /api/library/delete，**不发 revoke**（频道里的图不动，
    *    这是第31轮定的口径，别在这里补）。 */
   async function removeOnly(list) {
-    var hid = [], rec = [], fail = 0;
+    var hid = [], rec = [], fail = 0, addedHidden = [], recDone = 0;
     list.forEach(function (b) {
       var m = libMeta(b);
  /* .1：上传页传进来的是**扫描条目**，没有 id —— 但它对应的上传记录
@@ -50,20 +50,24 @@ function libDeleteFlow(books, opts) {
     });
     if (hid.length) {
       if (typeof MHIDDEN === 'undefined') fail += hid.length;
-      else { try { await MHIDDEN.add(hid); } catch (e) { fail += hid.length; } }
+      else {
+        var fresh = hid.filter(function (p) { return p && !MHIDDEN.has(p); });
+        try { await MHIDDEN.add(hid); addedHidden = fresh; } catch (e) { fail += hid.length; }
+      }
     }
     for (var i = 0; i < rec.length; i++) {
-      try { await post('/api/library/delete', { id: rec[i].id }); }
+      try { await post('/api/library/delete', { id: rec[i].id }); recDone++; }
       catch (e) { fail++; }
       if (rec.length > 3) toast('正在移出 ' + (i + 1) + '/' + rec.length + ' …', 900);
     }
-    return fail;
+    return { fail: fail, addedHidden: addedHidden, recDone: recDone };
   }
 
   async function run(withFiles) {
     _libDelBusy = true;
     PANEL.close();
-    var rmFail = await removeOnly(books);
+    var rm = await removeOnly(books);
+    var rmFail = rm.fail;
     var moved = 0, fileFail = 0, denied = [];
     if (withFiles) {
       for (var i = 0; i < books.length; i++) {
@@ -101,7 +105,30 @@ function libDeleteFlow(books, opts) {
       msg += ' · 《' + denied.slice(0, 2).join('》《') + '》'
         + (denied.length > 2 ? ('等 ' + denied.length + ' 本') : '') + '是分类/根目录，不能删';
     }
-    toast(msg, 7000);
+    /* 仅当全部是可逆屏蔽（未动磁盘文件且未删上传索引记录）时提供撤销。 */
+    var undoHidden = (!withFiles && !rm.recDone && rm.addedHidden && rm.addedHidden.length)
+      ? rm.addedHidden.slice() : null;
+    if (undoHidden && window.MHUNDO) {
+      var undoMsg = '已移出 ' + (books.length - rmFail) + ' 本' + (bad ? (' · 失败 ' + bad + ' 本') : '');
+      MHUNDO.push({
+        label: undoMsg,
+        group: 'lib-hide',
+        count: undoHidden.length,
+        mergeLabel: function (c) { return '已移出 ' + c + ' 本'; },
+        undo: async function () {
+          if (typeof MHIDDEN !== 'undefined' && MHIDDEN.forget) {
+            await MHIDDEN.forget(undoHidden);
+          }
+          try { loadLibrary(true); } catch (e) { }
+          try { if (typeof RECYCLE !== 'undefined' && RECYCLE.syncBadge) RECYCLE.syncBadge(); } catch (e) { }
+          if (fromUpload) {
+            try { if (typeof renderBookList === 'function') renderBookList(); } catch (e) { }
+          }
+        }
+      });
+    } else {
+      toast(msg, 7000);
+    }
     _libDelBusy = false;
   }
 
@@ -229,11 +256,41 @@ var RECYCLE = (function () {
     if (!list.length) return toast('没勾选任何一项');
     var manga = list.filter(function (x) { return x.kind === 'manga'; }).map(function (x) { return x.key; });
     var anime = list.filter(function (x) { return x.kind === 'anime'; }).map(function (x) { return x.key; });
-    if (manga.length) { try { await MHIDDEN.forget(manga); } catch (e) { } }
-    for (var i = 0; i < anime.length; i++) {
-      try { await post('/api/anime/block', { dir: anime[i], on: false }); } catch (e) { }
+    var restoredManga = [], restoredAnime = [];
+    if (manga.length) {
+      try { await MHIDDEN.forget(manga); restoredManga = manga.slice(); } catch (e) { }
     }
-    toast('已放回 ' + list.length + ' 项', 5000);
+    for (var i = 0; i < anime.length; i++) {
+      try {
+        var rr = await post('/api/anime/block', { dir: anime[i], on: false });
+        if (!rr || rr.ok !== false) restoredAnime.push(anime[i]);
+      } catch (e) { }
+    }
+    var restoredN = restoredManga.length + restoredAnime.length;
+    if (window.MHUNDO && restoredN) {
+      MHUNDO.push({
+        label: '已放回 ' + restoredN + ' 项',
+        group: 'recycle-restore',
+        count: restoredN,
+        mergeLabel: function (c) { return '已放回 ' + c + ' 项'; },
+        undo: async function () {
+          if (restoredManga.length && typeof MHIDDEN !== 'undefined') {
+            try { await MHIDDEN.add(restoredManga); } catch (e) { }
+          }
+          for (var j = 0; j < restoredAnime.length; j++) {
+            try { await post('/api/anime/block', { dir: restoredAnime[j], on: true }); } catch (e) { }
+          }
+          syncBadge();
+          render();
+          try { loadLibrary(true); } catch (e) { }
+          if (restoredAnime.length && typeof window.ANI_RELOAD === 'function') {
+            try { window.ANI_RELOAD(); } catch (e) { }
+          }
+        }
+      });
+    } else {
+      toast('已放回 ' + list.length + ' 项', 5000);
+    }
     syncBadge();
     render();
     try { loadLibrary(true); } catch (e) { }

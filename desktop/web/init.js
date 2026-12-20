@@ -69,7 +69,7 @@ if ($('cancelBtn')) {
     /* 先看一眼到底有没有在跑：空跑结束后状态没刷新时，这个按钮会留在屏幕上，
        点了当然"没有用" —— 与其弹确认框再假装取消，不如当场说明。 */
     if (st && st.running === false) {
-      if ($('cancelBtn')) $('cancelBtn').style.display = 'none';
+      if ($('cancelBtn')) $('cancelBtn').hidden = true;
       return toast('现在没有在跑的任务（刚刚已经结束了）', 4500);
     }
     let done = (st && st.done) || 0;
@@ -86,7 +86,7 @@ if ($('cancelBtn')) {
     try { r = await post('/api/cancel', {}); } catch (e) { toast('取消失败：' + e.message, 4000); }
     if (r && r.ok === false) {
       toast('这个任务其实已经结束了（现在没有在跑）', 5000);
-      if (btn) { btn.disabled = false; btn.textContent = '取消'; btn.style.display = 'none'; }
+      if (btn) { btn.disabled = false; btn.textContent = '取消'; btn.hidden = true; }
     } else {
       toast((r && r.message) || '已停止：正在停在下一张图的边界…', 5000);
     }
@@ -124,9 +124,9 @@ function forceStopUI() {
   if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
   try { stopClock(); } catch (e) { }
   const b = $('cancelBtn');
-  if (b) { b.disabled = false; b.textContent = '取消'; b.style.display = 'none'; }
+  if (b) { b.disabled = false; b.textContent = '取消'; b.hidden = true; }
   const p = $('pauseBtn');
-  if (p) p.style.display = 'none';
+  if (p) p.hidden = true;
   const st = $('status');
   if (st) st.textContent = '已请求停止（界面不再跟踪，后台收尾完就结束）';
   const fill = $('barFill');

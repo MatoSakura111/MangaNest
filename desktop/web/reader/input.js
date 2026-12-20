@@ -367,6 +367,15 @@ function readerOnClick(ev) {
     var dy = Math.abs(ev.clientY - readerTapAt.y);
     if (dx > 8 || dy > 8) return;           // 拖动过，不算点击
   }
+  var failImg = ev.target && ev.target.closest && ev.target.closest("img.rpage.rfail");
+  if (failImg) {
+    var fp = readerState.pages[Number(failImg.dataset.idx)];
+    if (fp && typeof readerRetryPageImg === "function") {
+      ev.stopPropagation();
+      readerRetryPageImg(failImg, fp);
+      return;
+    }
+  }
   var mobileMode = !!(window.MHWEB && window.MHWEB.mobile
     && typeof window.MHWEB.mobile.isMobile === 'function'
     && window.MHWEB.mobile.isMobile());
@@ -463,6 +472,14 @@ function readerKeys(ev) {
   /* Space / PageDown / PageUp 表达的是"往后读 / 往回翻"，与左右无关，不随镜像翻转 */
   if (k === "PageDown" || k === " ") { ev.preventDefault(); readerTurn(1); return; }
   if (k === "PageUp") { ev.preventDefault(); readerTurn(-1); return; }
+  if (k === "Home") { ev.preventDefault(); readerGoPage(0); return; }
+  if (k === "End") { ev.preventDefault(); readerGoPage(Math.max(0, readerState.pages.length - 1)); return; }
+  if (k === "?" || (k === "/" && ev.shiftKey)) {
+    ev.preventDefault();
+    if (window.MHSHORTCUTS && typeof window.MHSHORTCUTS.open === "function") window.MHSHORTCUTS.open();
+    else if (typeof _mhOpenShortcuts === "function") _mhOpenShortcuts();
+    return;
+  }
   if (k === "ArrowDown" || k === "ArrowUp") {
     ev.preventDefault();
     readerTurn(k === "ArrowDown" ? 1 : -1); return;

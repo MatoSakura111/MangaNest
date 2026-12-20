@@ -107,7 +107,7 @@ window.MHANIME_DETAIL_TAGPICK = function (D) {
     function cardHtml(it, i) {
       var src = mhAnimeCoverSrc(it.cover, 400);
       var cover = src
-        ? ('<img data-w="400" src="' + escAttr(src) + '" data-src="' + escAttr(src) + '" alt="" loading="lazy"'
+        ? ('<img data-w="400" src="' + escAttr(src) + '" data-src="' + escAttr(src) + '" alt="" loading="lazy" decoding="async"'
           + ' onload="this.parentElement&&this.parentElement.classList.add(\'ok\')"'
           + ' onerror="aniCoverRetry(this)">')
         : '';

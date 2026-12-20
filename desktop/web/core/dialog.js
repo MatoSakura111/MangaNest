@@ -25,12 +25,81 @@ function fmtMsg(msg) {
     .replace(/\n/g, '<br>');
 }
 
+/* 弹窗焦点管理器：记录触发源、进入聚焦首个可交互元素、Tab 环形锁定（由 base.js 全局监听转发）、关闭恢复焦点。 */
+window.MHFOCUS = (function () {
+  var SEL = 'a[href],button:not([disabled]),input:not([disabled]):not([type="hidden"]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
+  var stack = [];
+  function focusSafe(el) {
+    if (!el || typeof el.focus !== 'function') return;
+    try { el.focus({ preventScroll: true }); }
+    catch (e) { try { el.focus(); } catch (_) { } }
+  }
+  function focusables(root) {
+    if (!root) return [];
+    return Array.prototype.filter.call(root.querySelectorAll(SEL), function (el) {
+      if (el.disabled || el.closest('[hidden]')) return false;
+      if (!el.getClientRects().length) return false;
+      try { return window.getComputedStyle(el).visibility !== 'hidden'; } catch (e) { return true; }
+    });
+  }
+  function enter(container, preferred) {
+    if (!container) return;
+    var opener = document.activeElement;
+    for (var i = stack.length - 1; i >= 0; i--) {
+      if (stack[i].container === container) {
+        opener = stack[i].opener;
+        stack.splice(i, 1);
+        break;
+      }
+    }
+    stack.push({ container: container, opener: opener });
+    var list = focusables(container);
+    var target = (preferred && list.indexOf(preferred) >= 0) ? preferred : list[0];
+    if (!target) {
+      if (!container.hasAttribute('tabindex')) container.setAttribute('tabindex', '-1');
+      target = container;
+    }
+    focusSafe(target);
+  }
+  function leave(container) {
+    var idx = -1;
+    for (var i = stack.length - 1; i >= 0; i--) {
+      if (stack[i].container === container) { idx = i; break; }
+    }
+    if (idx < 0) return;
+    var isTop = idx === stack.length - 1;
+    var entry = stack.splice(idx, 1)[0];
+    if (isTop && entry.opener && entry.opener.isConnected) focusSafe(entry.opener);
+  }
+  function trapTab(ev) {
+    while (stack.length) {
+      var top = stack[stack.length - 1];
+      if (!top.container || !top.container.isConnected || top.container.hidden || top.container.style.display === 'none') {
+        stack.pop();
+        continue;
+      }
+      var list = focusables(top.container);
+      if (!list.length) { ev.preventDefault(); focusSafe(top.container); return true; }
+      var first = list[0], last = list[list.length - 1], cur = document.activeElement;
+      if (!top.container.contains(cur)) { ev.preventDefault(); focusSafe(ev.shiftKey ? last : first); return true; }
+      if (ev.shiftKey && cur === first) { ev.preventDefault(); focusSafe(last); return true; }
+      if (!ev.shiftKey && cur === last) { ev.preventDefault(); focusSafe(first); return true; }
+      return false;
+    }
+    return false;
+  }
+  return { enter: enter, leave: leave, trapTab: trapTab };
+})();
+
 let _confirmResolve = null, _confirmEscPop = null, _colorResolve = null, _colorEscPop = null, _colorCur = '#ffffff';
 
 function _closeConfirm(v) {
   if (_confirmEscPop) { _confirmEscPop(); _confirmEscPop = null; }
   const box = $('confirmBox');
-  if (box) MHMOTION.hide(box);
+  if (box) {
+    MHMOTION.hide(box);
+    if (window.MHFOCUS) window.MHFOCUS.leave(box);
+  }
   const f = _confirmResolve;
   _confirmResolve = null;
   if (f) f(!!v);
@@ -49,6 +118,7 @@ function appConfirm(msg) {
     if (_confirmEscPop) { _confirmEscPop(); _confirmEscPop = null; }
     $('confirmMsg').innerHTML = fmtMsg(msg);
     MHMOTION.enter(box);
+    if (window.MHFOCUS) window.MHFOCUS.enter(box);
     _confirmResolve = resolve;
     _confirmEscPop = window.MHESC.push(function () { _closeConfirm(false); }, { modal: true, history: true });
   });
@@ -97,7 +167,10 @@ function _syncColorPreview() {
 function _closeColor(v) {
   if (_colorEscPop) { _colorEscPop(); _colorEscPop = null; }
   const box = $('colorBox');
-  if (box) MHMOTION.hide(box);
+  if (box) {
+    MHMOTION.hide(box);
+    if (window.MHFOCUS) window.MHFOCUS.leave(box);
+  }
   const f = _colorResolve;
   _colorResolve = null;
   if (f) f(v || '');
@@ -113,6 +186,7 @@ function appPickColor(initial) {
     $('hue').value = h; $('sat').value = s; $('lig').value = l;
     _syncColorPreview();
     MHMOTION.enter(box);
+    if (window.MHFOCUS) window.MHFOCUS.enter(box);
     _colorResolve = resolve;
     _colorEscPop = window.MHESC.push(function () { _closeColor(''); }, { modal: true, history: true });
   });
@@ -163,6 +237,7 @@ MHUI.askText = function (opts) {
       if (closed) return;
       closed = true;
       if (escPop) { escPop(); escPop = null; }
+      if (window.MHFOCUS) window.MHFOCUS.leave(wrap);
       MHMOTION.leave(wrap);
       resolve(v);
     }
@@ -181,7 +256,8 @@ MHUI.askText = function (opts) {
         close(b.dataset.v === 'yes' ? (((inp && inp.value) || '').trim() || null) : null);
       };
     });
-    if (inp) { inp.focus(); inp.select(); }
+    if (window.MHFOCUS) window.MHFOCUS.enter(wrap, inp);
+    if (inp) { if (!window.MHFOCUS) inp.focus(); inp.select(); }
   });
 };
 
@@ -224,7 +300,10 @@ function _dirDone(v) {
     _dirKey = null;
   }
   const box = $('dirPicker');
-  if (box) MHMOTION.hide(box);
+  if (box) {
+    MHMOTION.hide(box);
+    if (window.MHFOCUS) window.MHFOCUS.leave(box);
+  }
   const f = _dirResolve;
   _dirResolve = null;
   if (f) f(v);
@@ -318,6 +397,7 @@ async function internalPickFolder(initial, allowFiles) {
   const box = $('dirPicker');
   if (!box) { toast('内置目录浏览器没就绪', 4000); return ''; }
   MHMOTION.enter(box);
+  if (window.MHFOCUS) window.MHFOCUS.enter(box);
   if (_dirKey) { _dirKey(); _dirKey = null; }
   _dirKey = window.MHESC.push(function () {
     if (_dirDrawerOpen()) { _dirDrawer(false); return; }

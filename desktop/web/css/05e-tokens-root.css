@@ -101,6 +101,39 @@
   --glass-rim: inset 0 1px 0 rgba(255,255,255,.72);
   --veil-card: linear-gradient(180deg, rgba(8,10,16,.40) 0%, rgba(8,10,16,.56) 54%, rgba(8,10,16,.72) 100%);
   --focus-ring: 0 0 0 2px color-mix(in srgb, var(--accent) 44%, transparent);
+
+  /* 层叠顺序契约：集中命名浮层/覆盖层 >=20 层级，数值严格保持不变。 */
+  --z-float: 20;
+  --z-player-tip: 25;
+  --z-player-panel: 30;
+  --z-suggest: 60;
+  --z-rail: 70;
+  --z-drawer-scrim: 71;
+  --z-drawer: 72;
+  --z-flyout: 74;
+  --z-rail-resize: 75;
+  --z-dock: 80;
+  --z-fab: 85;
+  --z-modal-page: 89;
+  --z-qdrawer: 95;
+  --z-toast-ask: 9600;
+  --z-drop-hint: 9996;
+  --z-ctx-menu: 9997;
+  --z-toast: 9999;
+  --z-reader: 10000;
+  --z-shell: 10060;
+  --z-reader-shelled: 10070;
+  --z-player-menu: 10075;
+  --z-reader-boot: 10080;
+  --z-shortcut-modal: 10090;
+  --z-modal: 10100;
+  --z-modal-top: 10150;
+  --z-popover: 10200;
+  --z-drag: 12000;
+  --z-drag-over: 12003;
+  --z-confirm: 12100;
+  --z-splash: 99999;
+  --z-window-edge: 2147483000;
 }
 @supports (height:1dvh){:root{--modal-max-h:86dvh}}
 

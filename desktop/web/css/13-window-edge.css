@@ -7,7 +7,7 @@ body::after{
   
   border-radius:8px;
   
-  z-index:2147483000;
+  z-index:var(--z-window-edge);
   pointer-events:none;
 }
 

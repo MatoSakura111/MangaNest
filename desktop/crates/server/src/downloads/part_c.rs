@@ -262,16 +262,24 @@ impl Downloads {
                     self.tick(job_id, job, seq);
                 }
             }
-            zw.finish()
+            let f = zw
+                .finish()
                 .map_err(|e| Stop::Failed(format!("收尾 zip 失败：{e}")))?;
+            f.sync_all()
+                .map_err(|e| Stop::Failed(format!("落盘 zip 失败：{e}")))?;
+            drop(f);
             Ok(())
         })();
         if let Err(e) = res {
             let _ = std::fs::remove_file(&tmp);
             return Err(e);
         }
-        std::fs::rename(&tmp, &out)
-            .map_err(|e| Stop::Failed(format!("收尾 zip 失败：{e}")))?;
+        if let Err(e) = std::fs::rename(&tmp, &out) {
+            if let Err(rm_err) = std::fs::remove_file(&tmp) {
+                tracing::warn!(path = %tmp.display(), error = %rm_err, "清理 zip 临时文件失败");
+            }
+            return Err(Stop::Failed(format!("收尾 zip 失败：{e}")));
+        }
         Ok(())
     }
 
@@ -289,6 +297,9 @@ impl Downloads {
         let res = (|| -> Result<(), Stop> {
             let groups = self.merged_pages(job_id, sources)?;
             let f = std::fs::File::create(&tmp)
+                .map_err(|e| Stop::Failed(format!("建 PDF 失败：{e}")))?;
+            let f_sync = f
+                .try_clone()
                 .map_err(|e| Stop::Failed(format!("建 PDF 失败：{e}")))?;
             let mut w = PdfWriter::new(f).map_err(|e| Stop::Failed(format!("建 PDF 失败：{e}")))?;
             let mut seq = 0usize;
@@ -319,14 +330,22 @@ impl Downloads {
             }
             w.finish()
                 .map_err(|e| Stop::Failed(format!("收尾 PDF 失败：{e}")))?;
+            f_sync
+                .sync_all()
+                .map_err(|e| Stop::Failed(format!("落盘 PDF 失败：{e}")))?;
+            drop(f_sync);
             Ok(())
         })();
         if let Err(e) = res {
             let _ = std::fs::remove_file(&tmp);
             return Err(e);
         }
-        std::fs::rename(&tmp, &out)
-            .map_err(|e| Stop::Failed(format!("收尾 PDF 失败：{e}")))?;
+        if let Err(e) = std::fs::rename(&tmp, &out) {
+            if let Err(rm_err) = std::fs::remove_file(&tmp) {
+                tracing::warn!(path = %tmp.display(), error = %rm_err, "清理 PDF 临时文件失败");
+            }
+            return Err(Stop::Failed(format!("收尾 PDF 失败：{e}")));
+        }
         Ok(())
     }
 }

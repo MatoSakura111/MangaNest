@@ -86,7 +86,7 @@
       dy = delta;
       panel.classList.add('dragging');
       panel.style.transform = 'translateY(' + Math.round(delta) + 'px)';
-      if (delta > 6) ev.preventDefault();
+      if (delta > 6 && ev.cancelable) ev.preventDefault();
     }, { passive: false });
 
     function finish() {
@@ -149,7 +149,7 @@
       dx = side === 'left' ? Math.min(0, rawX) : Math.max(0, rawX);
       panel.classList.add('dragging');
       panel.style.transform = 'translateX(' + Math.round(dx) + 'px)';
-      ev.preventDefault();
+      if (ev.cancelable) ev.preventDefault();
     }, { passive: false });
 
     function finish() {

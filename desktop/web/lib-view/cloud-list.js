@@ -235,7 +235,7 @@ function cloudCard(b, store) {
   var t = cloudTitle(b), src = cloudThumbSrc(b);
   return '<div class="cloudcell' + (b.inLib ? ' inlib' : '') + '">'
     + '<div class="ccimg">'
-    + (src ? '<img class="skel" loading="lazy" alt="" src="' + escAttr(src) + '"'
+    + (src ? '<img class="skel" loading="lazy" decoding="async" alt="" src="' + escAttr(src) + '"'
         + ' onerror="this.style.display=\'none\'">'
       : '<span class="ccph">' + CLOUD_PH + '</span>')
  /* 卡片上**不贴库名**（用户：「我不想继续在漫画库里头搞更多标签了」）——
@@ -251,7 +251,7 @@ function cloudRow(b, store) {
   var t = cloudTitle(b), src = cloudThumbSrc(b);
   return '<div class="cloudrow' + (b.inLib ? ' inlib' : '') + '" data-cid="' + escAttr(b.id) + '">'
     + '<div class="cloudthumbwrap">'
-    + (src ? '<img class="cloudthumb skel" loading="lazy" alt="" src="' + escAttr(src) + '"'
+    + (src ? '<img class="cloudthumb skel" loading="lazy" decoding="async" alt="" src="' + escAttr(src) + '"'
         + ' onerror="this.parentNode.hidden=true">' : '')
     + '</div>'
     + '<div class="cloudmain">'

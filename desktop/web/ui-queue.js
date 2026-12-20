@@ -136,10 +136,19 @@ function archQueueText(it) {
 
 let _lastQueueSig = '';
 
+// Only allow http(s) / same-origin relative URLs in href (blocks javascript:/data:).
+function queueSafeUrl(u) {
+  if (typeof resultSafeUrl === 'function') return resultSafeUrl(u);
+  try {
+    const url = new URL(String(u || ''), window.location.origin);
+    return (url.protocol === 'http:' || url.protocol === 'https:') ? url.href : '';
+  } catch (e) { return ''; }
+}
+
 function renderQueue(q) {
   const box = $('queueBox');
   queueItems = (q && q.items) || [];      // 右键菜单要判断"是否已在队列"
-  if (!q || !q.items || !q.items.length) { box.style.display = 'none'; qSel.clear(); _lastQueueSig = ''; return; }
+  if (!q || !q.items || !q.items.length) { box.hidden = true; qSel.clear(); _lastQueueSig = ''; return; }
   // 已不在队列里的路径要从勾选集合里剔掉（否则计数虚高、删除时白跑一趟）
   const live = new Set(queueItems.map(i => i.path));
   [...qSel].forEach(p => { if (!live.has(p)) qSel.delete(p); });
@@ -147,9 +156,9 @@ function renderQueue(q) {
     !!q.running, !!q.paused, q.error || 0, q.current || '', qSel.size,
     q.items.map(it => [it.path, it.status, it.uploaded || 0, it.count || 0, (it.pages || []).length, it.note || '', it.error || '']),
   ]);
-  if (sig === _lastQueueSig) { box.style.display = 'block'; return; }
+  if (sig === _lastQueueSig) { box.hidden = false; return; }
   _lastQueueSig = sig;
-  box.style.display = 'block';
+  box.hidden = false;
   const state = {
     pending: ['·', '待跑'], running: ['▶', '进行中'], done: ['✓', '完成'],
     error: ['✗', '失败'], skipped: ['–', '跳过'],
@@ -157,7 +166,7 @@ function renderQueue(q) {
   const rows = q.items.map(it => {
     const st = state[it.status] || ['?', it.status];
     const pages = (it.pages || []).length;
-    const first = (it.pages || [])[0] || '';
+    const first = queueSafeUrl((it.pages || [])[0] || '');
     const enc = encodeURIComponent(it.path);
     // 重启后未完成的项：显示"已传 n/m"，这样能看出进度其实被保存了
     // （上传记录每张都落 SQLite，进程被杀也不丢）

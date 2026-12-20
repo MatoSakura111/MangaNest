@@ -185,6 +185,7 @@ test('loadCat preserves chosen opts across pageTo', async () => {
 });
 
 test('online-engine makeNetwork merges set-cookie, does not throw on 403, and decodes lossless fetchBytes', async () => {
+  const cryptoSrc = fs.readFileSync(path.join(ROOT, 'desktop/web/online-engine-crypto.js'), 'utf8');
   const engSrc = fs.readFileSync(path.join(ROOT, 'desktop/web/online-engine.js'), 'utf8');
   const calls = [];
   const savedCookies = [];
@@ -224,6 +225,7 @@ test('online-engine makeNetwork merges set-cookie, does not throw on 403, and de
     },
   };
   vm.createContext(ctx);
+  vm.runInContext(cryptoSrc, ctx);
   vm.runInContext(engSrc, ctx);
   const net = ctx.window.ONLINE_ENGINE.makeNetwork('demo', (cks) => savedCookies.push(cks));
 
@@ -243,9 +245,11 @@ test('online-engine makeNetwork merges set-cookie, does not throw on 403, and de
 });
 
 test('online-src async instantiate extracts empty cls and compute handles multi-statement scripts', async () => {
+  const cryptoSrc = fs.readFileSync(path.join(ROOT, 'desktop/web/online-engine-crypto.js'), 'utf8');
   const engSrc = fs.readFileSync(path.join(ROOT, 'desktop/web/online-engine.js'), 'utf8');
   const utilSrc = fs.readFileSync(path.join(ROOT, 'desktop/web/online-utils.js'), 'utf8');
   const favSrc = fs.readFileSync(path.join(ROOT, 'desktop/web/online-fav.js'), 'utf8');
+  const rtSrc = fs.readFileSync(path.join(ROOT, 'desktop/web/online-src/runtime.js'), 'utf8');
   const mainSrc = fs.readFileSync(path.join(ROOT, 'desktop/web/online-src.js'), 'utf8');
   const ctx = {
     window: {},
@@ -278,9 +282,11 @@ test('online-src async instantiate extracts empty cls and compute handles multi-
   ctx.MHONLINE_FLOW = () => ({});
   ctx.MHONLINE_DETAIL = () => ({ enter: () => {}, leave: () => {} });
   vm.createContext(ctx);
+  vm.runInContext(cryptoSrc, ctx);
   vm.runInContext(engSrc, ctx);
   vm.runInContext(utilSrc, ctx);
   vm.runInContext(favSrc, ctx);
+  vm.runInContext(rtSrc, ctx);
   vm.runInContext(mainSrc, ctx);
 
   const srcJs = `

@@ -133,7 +133,7 @@ function showCtxMenu(x, y, book, rowEl) {
   ];
   m.innerHTML = items.map(it => it.id === 'sep'
     ? '<div class="sep"></div>'
-    : `<button data-id="${it.id}" ${it.disabled ? 'disabled' : ''} title="${it.title || ''}">${it.label}</button>`
+    : `<button data-id="${escAttr(it.id)}" ${it.disabled ? 'disabled' : ''} title="${escAttr(it.title || '')}">${escText(it.label)}</button>`
   ).join('');
 
   // 定位（防止超出窗口）
@@ -209,10 +209,11 @@ async function runCtxAction(id, book, rowEl) {
  *  与自检一样改成右侧抽屉 —— 上传页不该有两种"弹出来的东西"。 */
 async function showPublishedEarly(url) {
   if (typeof PANEL !== 'undefined') {
+    const safeUrl = resultSafeUrl(url);
     const html = `<b>链接已就绪，可以先去看了</b>
       <div class="hint">图片还在后台继续传。页面末尾会显示传输进度，传完自动变成干净的纯图页。</div>
       <div class="earlyurl">
-        <a href="${url}" target="_blank" rel="noreferrer">${url}</a>
+        ${safeUrl ? `<a href="${escAttr(safeUrl)}" target="_blank" rel="noreferrer">${escText(safeUrl)}</a>` : `<span class="muted">${escText(url)}</span>`}
         <button class="ghost mini" id="earlyCopy">复制链接</button>
         <button class="ghost mini" id="earlyOpen">打开看看</button>
       </div>`;
@@ -227,7 +228,7 @@ async function showPublishedEarly(url) {
           toast(ok ? '链接已复制' : '复制失败，请手动选中');
         };
         const op = host.querySelector('#earlyOpen');
-        if (op) op.onclick = () => openExternal(url);
+        if (op) op.onclick = () => { if (safeUrl) openExternal(safeUrl); };
       },
     });
   }
@@ -373,19 +374,19 @@ async function poll() {
 
   // 运行中才显示暂停/取消；暂停时"暂停"变成"继续"
   if ($('pauseBtn')) {
-    $('pauseBtn').style.display = s.running ? '' : 'none';
+    $('pauseBtn').hidden = !s.running;
     $('pauseBtn').textContent = paused ? '继续' : '暂停';
     $('pauseBtn').classList.toggle('primary', paused);
     $('pauseBtn').classList.toggle('ghost', !paused);
   }
-  $('cancelBtn').style.display = s.running ? '' : 'none';
+  $('cancelBtn').hidden = !s.running;
 
   if (!s.running) {
     if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
     stopClock();
     $('runBtn').disabled = false;
-    $('pauseBtn').style.display = 'none';
-    $('cancelBtn').style.display = 'none';
+    $('pauseBtn').hidden = true;
+    $('cancelBtn').hidden = true;
     if (s.stage === 'cancelled') {
       const r = s.result || {};
       $('result').innerHTML = `<b class="result-bad">已取消</b>

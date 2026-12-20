@@ -51,16 +51,15 @@
 .modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-cardoff):not(.pd-full) .modalbox{
   position:fixed;left:0;top:calc(var(--shell-h,40px) + 12px);bottom:12px;
   height:auto;max-height:none;width:var(--pd-drawer-w);margin:0;
-  z-index:20;overflow:hidden;
+  z-index:var(--z-float);overflow:hidden;
   border-radius:var(--radius);
   background:rgba(var(--glass-tint),calc(var(--glass-alpha,.34) * .85 + .12));
-  backdrop-filter:blur(24px) saturate(1.45);
-  -webkit-backdrop-filter:blur(24px) saturate(1.45);
+  backdrop-filter:blur(16px) saturate(1.4);
+  -webkit-backdrop-filter:blur(16px) saturate(1.4);
   border:1px solid var(--glass-sheet-edge);
   box-shadow:inset 0 1px 0 rgba(255,255,255,.14), 12px 0 36px rgba(0,0,0,.34);
   transform:translate3d(10px,0,0);
   transition:transform .32s cubic-bezier(.22,1,.36,1),border-radius .24s ease;
-  will-change:transform;
 }
 body:not(.has-bg) .modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-cardoff):not(.pd-full) .modalbox{
   background:var(--surface-3);backdrop-filter:none;-webkit-backdrop-filter:none;
@@ -98,7 +97,7 @@ body.dark .modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-cardoff):not(.p
   background:rgba(255,255,255,.88);
 }
 .modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-cardoff):not(.pd-full) .modalbox.pd-dragging{
-  transition:none;user-select:none;-webkit-user-select:none;
+  transition:none;user-select:none;-webkit-user-select:none;will-change:transform;
   backdrop-filter:none;-webkit-backdrop-filter:none;
   background:rgba(var(--glass-tint),calc(var(--glass-alpha,.34) * .95 + .36));
 }
@@ -113,7 +112,7 @@ body.dark .modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-cardoff):not(.p
   border-left:0;
 }
 .modal:is(.anidetail.dl-c,.anifinder).pd-split.pd-peek:not(.pd-cardoff):not(.pd-full) .modalbox:not(.pd-dragging):hover{
-  transform:translate3d(calc(-100% + 30px),0,0);
+  transform:translate3d(calc(-100% + 30px),0,0);will-change:transform;
 }
 .modal:is(.anidetail.dl-c,.anifinder).pd-split.pd-peek:not(.pd-cardoff):not(.pd-full) .modalbox:not(.pd-dragging) > :not(.pd-peek-handle){
   opacity:0;pointer-events:none;
@@ -359,14 +358,14 @@ body.dark .modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-cardoff):not(.p
 
 .epjump-pop{
   --pop-pad:6px;
-  position:fixed;z-index:10200;box-sizing:border-box;
+  position:fixed;z-index:var(--z-popover);box-sizing:border-box;
   display:flex;flex-direction:column;gap:4px;
   padding:var(--pop-pad);border-radius:var(--radius);
   background:rgba(var(--glass-tint),calc(var(--glass-alpha,.34) * .80 + .28));
   border:1px solid var(--glass-sheet-edge);
   box-shadow:inset 0 1px 0 rgba(255,255,255,.14),0 18px 48px rgba(0,0,0,.30);
-  -webkit-backdrop-filter:blur(24px) saturate(1.45);
-  backdrop-filter:blur(24px) saturate(1.45);
+  -webkit-backdrop-filter:blur(16px) saturate(1.4);
+  backdrop-filter:blur(16px) saturate(1.4);
   opacity:0;transform:translateY(-6px) scale(.98);transform-origin:top center;
   transition:opacity var(--t-fast) ease,transform var(--t-mid) cubic-bezier(.2,.85,.3,1);
 }

@@ -134,6 +134,10 @@
     globalScrimEl: null,
     resumeHome: null,
     syncRaf: 0,
+    syncFlags: 0,
+    syncBusy: false,
+    observers: [],
+    adjustStopTimers: [],
     pdBarTimer: 0,
     pdTapTimer: 0,
     pdLastTap: 0,
@@ -144,6 +148,7 @@
     readerLastScrollTop: 0,
     readerWasOpen: false,
     readerTapTimer: 0,
+    kbLastW: 0,
     kbBaseH: 0,
     autoSaving: false,
     setAutoSaveTimer: 0,
@@ -182,17 +187,27 @@
     if (document.documentElement) {
       document.documentElement.classList.toggle('mh-mobile-root', d.mobile);
       document.documentElement.style.zoom = scaled ? String(d.uiScale) : '';
+      if (d.mobile) {
+        var vh = (window.visualViewport && window.visualViewport.height) || window.innerHeight || 0;
+        if (vh > 0) document.documentElement.style.setProperty('--m-vh', Math.round(vh) + 'px');
+      } else {
+        document.documentElement.style.removeProperty('--m-vh');
+      }
     }
     if (d.mobile) cl.remove('rail-compact');
     if (prevMobile !== d.mobile) {
+      state.topbarKey = '';
+      state.capsuleKey = '';
       if (!d.mobile) {
         state.lookSub = '';
         state.setSub = '';
         state.libSearchOpen = false;
         state.tabHistory = [];
+        if (state.topbarEl) state.topbarEl.classList.remove('search-mode', 'is-scrolled');
+        if (state.capsuleEl) state.capsuleEl.hidden = true;
         if (M.closeAdjustSheet) M.closeAdjustSheet();
         if (M.closeCardSheet) M.closeCardSheet();
-        cl.remove('mh-kb-open', 'mh-subpage', 'mh-has-capsule', 'mh-sheet-open');
+        cl.remove('mh-kb-open', 'mh-subpage', 'mh-has-capsule', 'mh-cap-lib', 'mh-sheet-open', 'mh-reader-open');
       }
       if (MHWEB.syncPermBanner) {
         try { MHWEB.syncPermBanner(); } catch (e) { }

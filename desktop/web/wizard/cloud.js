@@ -225,7 +225,7 @@ window.MHWIZ_CLOUD = function (W) {
     var where = W.$id('wzS3Where');
     if (v === 'b2') {
       if (acctBox) acctBox.style.display = 'none';
-      if (regBox) regBox.style.display = '';
+      if (regBox) regBox.hidden = false;
       var autoBox = W.$id('wzS3AutoBox');
       if (autoBox) autoBox.style.display = 'none';
       if (W.$id('wzS3AkLabel')) W.$id('wzS3AkLabel').textContent = 'keyID';
@@ -238,7 +238,7 @@ window.MHWIZ_CLOUD = function (W) {
         + '公开地址就是那个桶的 <b>Friendly URL</b>，末尾要带 <code>/</code>。';
     } else {
       if (acctBox) acctBox.style.display = '';
-      if (regBox) regBox.style.display = 'none';
+      if (regBox) regBox.hidden = true;
       var autoBox2 = W.$id('wzS3AutoBox');
       if (autoBox2) autoBox2.style.display = '';
       if (W.$id('wzS3AkLabel')) W.$id('wzS3AkLabel').textContent = 'Access Key ID';

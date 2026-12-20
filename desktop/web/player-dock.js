@@ -532,17 +532,22 @@ host.appendChild(root);
   function showErr(msg, ms) {
     if (S.errTimer) { clearTimeout(S.errTimer); S.errTimer = 0; }
     S.errMsg = String(msg || '');
-    var e = $('pdErr');
-    if (e) {
-      var fallback = (S.st && S.st.alive === false && S.st.error) ? String(S.st.error) : '';
-      var text = S.errMsg || fallback;
-      e.hidden = !text;
-      if (text) e.textContent = text;
+    /* 清掉 errSig 并走 paint() 重绘错误栏，避免 textContent 抹掉操作按钮。 */
+    S.errSig = '';
+    if (S.st) {
+      paint(S.st);
+    } else {
+      var e = $('pdErr');
+      if (e) {
+        e.hidden = !S.errMsg;
+        if (S.errMsg) e.textContent = S.errMsg;
+      }
     }
     if (S.errMsg && ms > 0) {
       S.errTimer = setTimeout(function () {
         S.errTimer = 0;
         S.errMsg = '';
+        S.errSig = '';
         if (S.st) paint(S.st);
         else {
           var e2 = $('pdErr');

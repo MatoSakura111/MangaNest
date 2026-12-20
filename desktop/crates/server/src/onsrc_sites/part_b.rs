@@ -35,6 +35,19 @@ pub(super) fn is_http(u: &str) -> bool {
     l.starts_with("http://") || l.starts_with("https://")
 }
 
+/// 仅接受 m3u8 或 .mp4 直链，与 Web 端 `decodeA7PlayUrl` 口径一致。
+pub(super) fn is_playable_stream(u: &str) -> bool {
+    if !is_http(u) {
+        return false;
+    }
+    let l = u.to_ascii_lowercase();
+    if l.contains("m3u8") {
+        return true;
+    }
+    let path = l.split(['?', '#']).next().unwrap_or("");
+    path.ends_with(".mp4")
+}
+
 pub(super) static RX_A7_CARD: Rx = Rx::new();
 
 pub(super) const PAT_A7_CARD: &str = concat!(
@@ -175,7 +188,11 @@ pub fn a7_decode_play_url(raw: &str) -> String {
         return String::new();
     }
     if is_http(s) {
-        return s.to_string();
+        return if is_playable_stream(s) {
+            s.to_string()
+        } else {
+            String::new()
+        };
     }
     let Some(blob) = b64_decode(s) else {
         return String::new();
@@ -184,10 +201,10 @@ pub fn a7_decode_play_url(raw: &str) -> String {
     let got = percent_encoding::percent_decode_str(&text)
         .decode_utf8_lossy()
         .to_string();
-    /* 只认真的 m3u8：源站改成第三方解析/VIP 源之后，这里会解出
+    /* 只认真的 m3u8 / .mp4：源站改成第三方解析/VIP 源之后，这里会解出
        `https://vip.dytt-cinema.com/20` 这种非播放列表地址，丢给中继只会
        拉回一页 HTML，表现成"能解析但播不了"。 */
-    if is_http(&got) && got.to_ascii_lowercase().contains("m3u8") {
+    if is_playable_stream(&got) {
         got
     } else {
         String::new()

@@ -3,6 +3,26 @@
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.1.3] - 2026-12-20
+
+### 安全与可靠性
+
+- **恢复 `asInvoker`（免管理员启动与安装）**：桌面端 manifest 与 NSIS 安装器回退为 `asInvoker` / `RequestExecutionLevel user`，移除非必要的管理员提权，恢复非提权资源管理器拖拽并缩小提权攻击面。
+- **主路由 Origin/CSRF 防护与更新器加固**：主 HTTP 路由对变更类 `/api/*` 请求校验来源；`/api/update/download` 限定 GitHub HTTPS 域名、清洗文件名并移除预删目标文件的非原子窗口。
+- **XSS、原子写入与错误处理加固**：修复多处 `innerHTML`/属性 URL 拼接与无校验 `fetch()`；收敛 `fs::rename` 到共享原子写入助手并对关键索引/配置写入补充失败日志；`sync_snapshot` 修复 `merge_anime_section` 反向合并缺陷；`anime_api` / `cloud_api` / `download_api` 修复多字节切片 panic、默认仓库回退与单 `id` 契约问题。
+- **播放与崩溃恢复**：`video_surface.rs` 修复 D3D11 设备丢失重试丢句柄与最小化反复重建表面问题；`main.rs` 安装有界 `data/crash-last.log` panic hook；`thumbs.rs` 增加解码尺寸/内存上限并升级为真 LRU 缓存。
+
+### 体验与功能
+
+- **移动端适配重整**：`webapp/web-shim/mobile/` 收敛全局 `MutationObserver` 为按页签作用域 + rAF 防抖，统一在线漫画顶栏内联搜索与 `#mhThumbBar` 批量栏；CSS 适配 `100dvh`、安全区、触控热区与三层按钮质感。
+- **阅读器、播放器与无障碍修复**：阅读器修复快捷键作用域与双页跨页页码显示、支持 `Home`/`End`/`?` 及失败页点击重试并补全 `aria-label`；播放器错误条支持重试/换源/收起，弹幕区支持内联重试；放开全局 `Ctrl+Z` 撤销并接入漫画非破坏性操作；为模态框补充焦点约束与 `role="dialog"`。
+- **在线源与工具链**：统一桌面/Web 在线源清单至 `desktop/online_seed/onsrc_sites.json` 并默认切至 `girigiri`；新增离线库体检与合集建议（`lib-health`）、详情页封面 `oklch()` 环境光（`cover-glow`）及仅 `?qa=1` 启用的视觉 QA HUD（`dev-qa-hud`）；扩展弹窗补齐校验提示、Enter 提交与一键授权/复制链接。
+
+### 工程与测试
+
+- **验证闸门与构建**：强化 `verify.py`（并行、`--allow-missing`、递归 `desktop/web/**/*.test.js`、`--strict` 模式、`agents_md`/`repo_map` 检查）与 `rules_check.py` 基线棘轮；新增 tracked `.githooks/pre-commit`、`update_desktop.ps1`、`backup_repo.ps1`（支持 `_prev-deploy` 回滚槽）、`task_packet.py`、`build.ps1 -BundleWeb` 与 `convert_covers_webp.py`。
+- **模块拆分与测试补全**：拆分 `online-engine.js`、`online-src.js`、`lib-actions/batch.js`、`wizard.js`、`lib-health.js`、`online-src/ui.js`、`online-src/picker.js` 等大文件；补齐 `anime_api`、`queue_api`、`cloud_api`、`download_api` 与在线源一致性测试。
+
 ## [0.1.2] - 2026-12-19
 
 ### 变更

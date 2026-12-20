@@ -33,7 +33,14 @@ pub async fn post_download(
     State(state): State<Arc<AppState>>,
     axum::Json(body): axum::Json<Map<String, Value>>,
 ) -> Response {
-    let ids = ids_of(&body);
+    let mut ids = ids_of(&body);
+    if ids.is_empty() {
+        match body.get("id") {
+            Some(Value::String(x)) if !x.trim().is_empty() => ids.push(x.trim().to_string()),
+            Some(Value::Number(n)) => ids.push(n.to_string()),
+            _ => {}
+        }
+    }
     let fmt = {
         let f = s(body.get("format")).to_lowercase();
         match f.as_str() {
@@ -142,4 +149,183 @@ pub async fn post_cancel(State(state): State<Arc<AppState>>) -> Response {
 pub async fn post_clear(State(state): State<Arc<AppState>>) -> Response {
     state.downloads.clear_finished();
     axum::Json(json!({"ok": true, "download": state.downloads.snapshot()})).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(tag: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!(
+                "mh-dlapi-{tag}-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(0)
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(dir.join("data")).unwrap();
+            std::fs::create_dir_all(dir.join("home")).unwrap();
+            Self(dir)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn make_state(tmp: &TempDir, cfg: Value) -> Arc<AppState> {
+        std::fs::write(
+            tmp.0.join("data").join("config.json"),
+            serde_json::to_vec(&cfg).unwrap(),
+        )
+        .unwrap();
+        AppState::with_home(
+            tmp.0.join("web"),
+            tmp.0.join("data"),
+            Arc::new(crate::host::NullHost),
+            crate::cloud::Hub::real(),
+            tmp.0.join("home"),
+        )
+    }
+
+    async fn body_json(resp: Response) -> Value {
+        let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    #[tokio::test]
+    async fn jerr_returns_ok_false_and_error() {
+        let got = body_json(jerr("bad input")).await;
+        assert_eq!(got, json!({"ok": false, "error": "bad input"}));
+    }
+
+    #[tokio::test]
+    async fn post_download_rejects_empty_dest() {
+        let tmp = TempDir::new("emptydest");
+        let state = make_state(&tmp, json!({}));
+        let got = body_json(post_download(State(state), axum::Json(Map::new())).await).await;
+        assert_eq!(got.get("ok"), Some(&json!(false)));
+        assert!(got.get("error").and_then(Value::as_str).unwrap_or("").contains("落点目录"));
+    }
+
+    #[tokio::test]
+    async fn post_download_rejects_manga_root_as_dest() {
+        let tmp = TempDir::new("rootdest");
+        let root = tmp.0.join("library");
+        std::fs::create_dir_all(&root).unwrap();
+        let state = make_state(&tmp, json!({"mangaRoot": root.to_string_lossy()}));
+
+        let mut body = Map::new();
+        body.insert("dest".into(), json!(root.to_string_lossy().replace('\\', "/")));
+        body.insert("ids".into(), json!(["1"]));
+        let got = body_json(post_download(State(state), axum::Json(body)).await).await;
+        assert_eq!(got.get("ok"), Some(&json!(false)));
+        assert!(got.get("error").and_then(Value::as_str).unwrap_or("").contains("漫画库目录本身"));
+    }
+
+    #[tokio::test]
+    async fn post_download_rejects_file_as_dest() {
+        let tmp = TempDir::new("filedest");
+        let not_a_dir = tmp.0.join("file.txt");
+        std::fs::write(&not_a_dir, b"x").unwrap();
+        let state = make_state(&tmp, json!({}));
+
+        let mut body = Map::new();
+        body.insert("dest".into(), json!(not_a_dir.to_string_lossy()));
+        body.insert("ids".into(), json!(["1"]));
+        let got = body_json(post_download(State(state), axum::Json(body)).await).await;
+        assert_eq!(got.get("ok"), Some(&json!(false)));
+        assert!(got.get("error").and_then(Value::as_str).unwrap_or("").contains("建不出来"));
+    }
+
+    #[tokio::test]
+    async fn post_download_rejects_empty_and_unknown_ids() {
+        let tmp = TempDir::new("ids");
+        let root = tmp.0.join("library");
+        let dest = tmp.0.join("out");
+        std::fs::create_dir_all(&root).unwrap();
+        let state = make_state(&tmp, json!({"mangaRoot": root.to_string_lossy()}));
+
+        let mut b_empty = Map::new();
+        b_empty.insert("dest".into(), json!(dest.to_string_lossy()));
+        let g1 = body_json(post_download(State(state.clone()), axum::Json(b_empty)).await).await;
+        assert_eq!(g1.get("ok"), Some(&json!(false)));
+        assert!(g1.get("error").and_then(Value::as_str).unwrap_or("").contains("没选书"));
+
+        let mut b_miss = Map::new();
+        b_miss.insert("dest".into(), json!(dest.to_string_lossy()));
+        b_miss.insert("ids".into(), json!(["999999"]));
+        let g2 = body_json(post_download(State(state), axum::Json(b_miss)).await).await;
+        assert_eq!(g2.get("ok"), Some(&json!(false)));
+        assert!(g2.get("error").and_then(Value::as_str).unwrap_or("").contains("找不到"));
+    }
+
+    #[tokio::test]
+    async fn post_download_accepts_single_id_and_normalizes_format() {
+        use base64::Engine;
+        let tmp = TempDir::new("singleok");
+        let root = tmp.0.join("library");
+        let book = root.join("SampleBook");
+        let dest = tmp.0.join("out");
+        std::fs::create_dir_all(&book).unwrap();
+        let png = base64::engine::general_purpose::STANDARD
+            .decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
+            .unwrap();
+        std::fs::write(book.join("1.png"), png).unwrap();
+
+        let state = make_state(&tmp, json!({"mangaRoot": root.to_string_lossy()}));
+        let cfg = state.config();
+        let books = shelf(&state, &cfg).await;
+        assert_eq!(books.len(), 1);
+        let id = books[0]
+            .get("id")
+            .and_then(Value::as_u64)
+            .expect("book must have numeric id");
+
+        let mut body = Map::new();
+        body.insert("id".into(), json!(id));
+        body.insert("dest".into(), json!(dest.to_string_lossy()));
+        body.insert("format".into(), json!("RAR"));
+        let got = body_json(post_download(State(state.clone()), axum::Json(body)).await).await;
+        assert_eq!(got.get("ok"), Some(&json!(true)), "{got}");
+        assert_eq!(got.get("format"), Some(&json!("folder")));
+        assert_eq!(got.get("started"), Some(&json!(1)));
+        assert_eq!(got.get("skipped"), Some(&json!(0)));
+        assert_eq!(got.get("missing"), Some(&json!([])));
+        assert_eq!(got.get("merged"), Some(&json!(false)));
+        assert!(got.get("download").and_then(Value::as_object).is_some());
+
+        // 等后台本地复制线程收敛，避免临时目录在线程还在读盘时被删
+        for _ in 0..50 {
+            if state.downloads.snapshot().get("running") == Some(&json!(false)) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn post_cancel_and_post_clear_when_idle_return_snapshot() {
+        let tmp = TempDir::new("idle");
+        let state = make_state(&tmp, json!({}));
+
+        let cancelled = body_json(post_cancel(State(state.clone())).await).await;
+        assert_eq!(cancelled.get("ok"), Some(&json!(false)));
+        assert_eq!(cancelled.get("message"), Some(&json!("现在没有在下载的任务")));
+        assert!(cancelled.get("download").and_then(Value::as_object).is_some());
+
+        let cleared = body_json(post_clear(State(state)).await).await;
+        assert_eq!(cleared.get("ok"), Some(&json!(true)));
+        assert!(cleared.get("download").and_then(Value::as_object).is_some());
+    }
 }

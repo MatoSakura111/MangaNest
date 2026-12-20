@@ -42,7 +42,7 @@
   backdrop-filter: var(--m-blur-overlay);
   -webkit-backdrop-filter: var(--m-blur-overlay);
   box-shadow: var(--m-shadow-drawer);
-  padding-bottom: max(18px, var(--m-safe-b));
+  padding: 0 var(--m-safe-r) max(18px, var(--m-safe-b)) var(--m-safe-l);
   transform: translateY(100%);
   transition: transform 240ms var(--m-ease);
   overflow: hidden;
@@ -135,13 +135,20 @@
 
 .mh-csheet-x {
   flex: none;
-  width: 38px;
-  height: 38px;
-  min-width: 38px;
-  min-height: 38px;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
   border: 0;
   border-radius: 999px;
-  background: var(--m-card-bg);
+  background: transparent;
+  color: var(--ink-2);
+  box-shadow: none;
+}
+
+.mh-csheet-x:active {
+  background: var(--hover);
   color: var(--ink);
 }
 
@@ -151,10 +158,15 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
   padding: 14px 16px 4px;
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+.mh-csheet-body::-webkit-scrollbar {
+  display: none;
 }
 
 .mh-csheet-cta {
@@ -221,6 +233,7 @@
 
 .mh-csheet-row {
   width: 100%;
+  min-width: 0;
   height: 52px;
   min-height: 52px;
   padding: 0 20px;
@@ -233,6 +246,13 @@
   justify-content: flex-start;
   gap: 16px;
   box-shadow: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mh-csheet-row:active,
+.mh-csheet-tile:active {
+  background: var(--hover);
 }
 
 .mh-csheet-row.on {
@@ -259,8 +279,8 @@
 }
 
 .mh-csheet-chip {
-  height: 40px;
-  min-height: 40px;
+  height: 42px;
+  min-height: 42px;
   padding: 0 16px;
   border-radius: var(--radius-sm, 10px);
   border: 1px solid var(--m-border);
@@ -293,7 +313,8 @@ body.mh-web.mh-mobile #rrCtx {
   max-height: min(76dvh, 620px);
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 0 14px max(16px, var(--m-safe-b));
+  scrollbar-width: none;
+  padding: 0 max(14px, var(--m-safe-r)) max(16px, var(--m-safe-b)) max(14px, var(--m-safe-l));
   border-radius: 26px 26px 0 0;
   border: 0;
   border-top: 1px solid var(--m-border-strong);
@@ -303,10 +324,10 @@ body.mh-web.mh-mobile #rrCtx {
   box-shadow: var(--m-shadow-drawer);
 }
 
-body.dark.mh-web.mh-mobile #ctxMenu,
-body.dark.mh-web.mh-mobile #aniCtx,
-body.dark.mh-web.mh-mobile #rrCtx {
-  background: var(--m-drawer-bg);
+body.mh-web.mh-mobile #ctxMenu::-webkit-scrollbar,
+body.mh-web.mh-mobile #aniCtx::-webkit-scrollbar,
+body.mh-web.mh-mobile #rrCtx::-webkit-scrollbar {
+  display: none;
 }
 
 body.mh-web.mh-mobile #ctxMenu.dragging,
@@ -323,12 +344,21 @@ body.mh-web.mh-mobile #rrCtx button {
   padding: 0 16px;
   font-size: 15px;
   border-radius: 12px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+body.mh-web.mh-mobile #ctxMenu button:active,
+body.mh-web.mh-mobile #aniCtx button:active,
+body.mh-web.mh-mobile #rrCtx button:active {
+  background: var(--hover);
 }
 
 /* Batch Selection Dock (matches contextual capsule language) */
 body.mh-web.mh-mobile .dock {
-  left: 12px;
-  right: 12px;
+  left: max(12px, var(--m-safe-l));
+  right: max(12px, var(--m-safe-r));
   bottom: calc(var(--m-nav-h) + var(--m-safe-b) + 10px);
   z-index: 80;
   padding: 8px 12px;
@@ -350,18 +380,31 @@ body.mh-web.mh-mobile .dock::-webkit-scrollbar {
 }
 
 body.mh-web.mh-mobile .dock button {
-  min-height: 36px;
-  height: 36px;
+  min-height: 40px;
+  height: 40px;
   padding: 0 14px;
   flex: 0 0 auto;
   font-size: 13.5px;
   border-radius: 999px;
+  border: 1px solid transparent;
+  background: var(--pill-bg, var(--m-card-bg-2));
+  color: var(--ink);
+  box-shadow: none;
 }
 
-body.mh-web.mh-mobile.has-selbar #libContent,
-body.mh-web.mh-mobile.has-anisel #tab-anime {
-  padding-bottom: 84px;
+body.mh-web.mh-mobile .dock button.primary {
+  border-color: var(--pri-edge, var(--accent));
+  background: var(--pri-bg, var(--accent));
+  color: var(--pri-ink, #fff);
 }
+
+body.mh-web.mh-mobile .dock button.danger {
+  border-color: var(--danger-line);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+/* Bottom clearance for .dock / #mhThumbBar is handled centrally on main in 01b-base-canvas.css */
 
 body.mh-web.mh-mobile #toast {
   left: 50%;
@@ -406,11 +449,14 @@ body.mh-web.mh-mobile.mh-kb-open #toast {
   right: auto;
   max-width: calc(100% - 32px);
   bottom: max(16px, var(--m-safe-b));
-  transform: translate(-50%, 14px);
 }
 
+body.mh-web.mh-mobile.mh-subpage #toast.show,
+body.mh-web.mh-mobile.has-page #toast.show,
+body.mh-web.mh-mobile.mh-reader-open #toast.show,
 body.mh-web.mh-mobile.pd-open #toast.show,
-body.mh-web.mh-mobile.pd-full #toast.show {
+body.mh-web.mh-mobile.pd-full #toast.show,
+body.mh-web.mh-mobile.mh-kb-open #toast.show {
   transform: translate(-50%, 0);
 }
 
@@ -449,16 +495,14 @@ body.mh-web.mh-mobile .undo-item {
 }
 
 body.mh-web.mh-mobile .undo-btn {
-  min-height: 30px;
-  padding: 0 12px;
+  min-height: 36px;
+  height: 36px;
+  padding: 0 14px;
   font-size: 13px;
-  background: var(--accent);
-  border-color: transparent;
-  color: #fff;
-}
-
-body.dark.mh-web.mh-mobile .undo-btn {
-  color: #0b1422;
+  border-radius: 999px;
+  background: var(--pri-bg, var(--accent));
+  border-color: var(--pri-edge, transparent);
+  color: var(--pri-ink, #fff);
 }
 
 body.mh-web.mh-mobile #mhSwUpdateBar {
@@ -468,6 +512,8 @@ body.mh-web.mh-mobile #mhSwUpdateBar {
   transform: translateX(-50%);
   max-width: calc(100% - 32px);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   padding: 10px 18px;
   font-size: 13.5px;
   touch-action: none;
@@ -483,8 +529,8 @@ body.mh-web.mh-mobile.pd-open #mhSwUpdateBar {
 }
 
 body.mh-web.mh-mobile #osSwitchAsk {
-  left: 16px;
-  right: 16px;
+  left: max(16px, var(--m-safe-l));
+  right: max(16px, var(--m-safe-r));
   bottom: calc(var(--m-nav-h) + var(--m-safe-b) + 14px);
   z-index: 10270;
   max-width: 420px;

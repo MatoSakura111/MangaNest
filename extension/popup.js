@@ -1,3 +1,10 @@
+// Matches default allowlist in background.js without modifying service worker guards.
+const DEFAULT_ORIGINS = new Set(['https://manganest-web.pages.dev']);
+
+let currentTabUrl = '';
+let currentTabOrigin = '';
+let feedbackTimer = 0;
+
 function normalizeOrigin(raw) {
   try {
     const u = new URL(String(raw || '').trim());
@@ -8,20 +15,141 @@ function normalizeOrigin(raw) {
   }
 }
 
+function isDefaultAllowedOrigin(origin) {
+  try {
+    const u = new URL(origin);
+    return u.hostname === 'localhost' || u.hostname === '127.0.0.1' || DEFAULT_ORIGINS.has(u.origin);
+  } catch {
+    return false;
+  }
+}
+
+function showError(message) {
+  const input = document.getElementById('originInput');
+  const errorEl = document.getElementById('originError');
+  errorEl.textContent = message;
+  errorEl.hidden = false;
+  input.setAttribute('aria-invalid', 'true');
+}
+
+function clearError() {
+  const input = document.getElementById('originInput');
+  const errorEl = document.getElementById('originError');
+  if (errorEl.hidden && input.getAttribute('aria-invalid') === 'false') return;
+  errorEl.textContent = '';
+  errorEl.hidden = true;
+  input.setAttribute('aria-invalid', 'false');
+}
+
+function showFeedback(message, isError = false) {
+  const el = document.getElementById('actionFeedback');
+  window.clearTimeout(feedbackTimer);
+  el.textContent = message;
+  el.classList.toggle('is-error', isError);
+  el.hidden = false;
+  feedbackTimer = window.setTimeout(() => {
+    el.hidden = true;
+    el.textContent = '';
+  }, 2400);
+}
+
+// Single validated path for adding origins from both the form and the current-tab button.
+async function addAllowedOrigin(raw) {
+  const origin = normalizeOrigin(raw);
+  if (!origin) {
+    return {
+      ok: false,
+      origin: '',
+      added: false,
+      error: '请输入有效的 http:// 或 https:// 地址，例如 https://manga.example.com',
+    };
+  }
+  const { allowedOrigins } = await chrome.storage.local.get({ allowedOrigins: [] });
+  const list = Array.isArray(allowedOrigins) ? allowedOrigins : [];
+  if (list.includes(origin)) {
+    return { ok: true, origin, added: false, error: '' };
+  }
+  list.push(origin);
+  await chrome.storage.local.set({ allowedOrigins: list });
+  try { await chrome.runtime.sendMessage({ type: 'MANGANEST_SYNC_ORIGINS' }); } catch { }
+  return { ok: true, origin, added: true, error: '' };
+}
+
+function setStatusPill(text, variant) {
+  const pill = document.getElementById('tabStatusPill');
+  pill.textContent = text;
+  pill.className = `pill pill-${variant}`;
+}
+
+async function refreshCurrentTab(allowedOrigins) {
+  const originText = document.getElementById('tabOriginText');
+  const allowBtn = document.getElementById('allowCurrentBtn');
+  const copyBtn = document.getElementById('copyUrlBtn');
+
+  currentTabUrl = '';
+  currentTabOrigin = '';
+  allowBtn.disabled = true;
+  copyBtn.disabled = true;
+
+  if (!chrome.tabs || !chrome.tabs.query) {
+    setStatusPill('不支持', 'muted');
+    originText.textContent = '无法读取当前标签页';
+    return;
+  }
+
+  let tab = null;
+  try {
+    const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+    tab = tabs && tabs[0] ? tabs[0] : null;
+  } catch {
+    tab = null;
+  }
+
+  const rawUrl = tab && typeof tab.url === 'string' ? tab.url : '';
+  const origin = normalizeOrigin(rawUrl);
+  if (!origin) {
+    setStatusPill('不支持', 'muted');
+    originText.textContent = rawUrl ? '不支持的页面协议' : '系统页面或受限地址';
+    return;
+  }
+
+  currentTabUrl = rawUrl;
+  currentTabOrigin = origin;
+  originText.textContent = origin;
+  originText.title = rawUrl;
+  copyBtn.disabled = false;
+
+  const isAllowed = isDefaultAllowedOrigin(origin) || allowedOrigins.includes(origin);
+  if (isAllowed) {
+    setStatusPill('已授权', 'ok');
+    allowBtn.textContent = '已授权当前站点';
+    allowBtn.disabled = true;
+  } else {
+    setStatusPill('未授权', 'warn');
+    allowBtn.textContent = '允许当前站点';
+    allowBtn.disabled = false;
+  }
+}
+
 async function render() {
   const { allowedOrigins } = await chrome.storage.local.get({ allowedOrigins: [] });
+  const list = Array.isArray(allowedOrigins) ? allowedOrigins : [];
   const ul = document.getElementById('originList');
+  const emptyHint = document.getElementById('emptyHint');
   ul.textContent = '';
-  for (const origin of allowedOrigins) {
+  emptyHint.hidden = list.length > 0;
+
+  for (const origin of list) {
     const li = document.createElement('li');
     const span = document.createElement('span');
     span.textContent = origin;
+    span.title = origin;
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'del';
     btn.textContent = '移除';
     btn.addEventListener('click', async () => {
-      const next = allowedOrigins.filter((o) => o !== origin);
+      const next = list.filter((o) => o !== origin);
       await chrome.storage.local.set({ allowedOrigins: next });
       try { await chrome.runtime.sendMessage({ type: 'MANGANEST_SYNC_ORIGINS' }); } catch { }
       render();
@@ -30,20 +158,46 @@ async function render() {
     li.appendChild(btn);
     ul.appendChild(li);
   }
+
+  await refreshCurrentTab(list);
 }
 
-document.getElementById('addOriginBtn').addEventListener('click', async () => {
+document.getElementById('originInput').addEventListener('input', clearError);
+
+document.getElementById('originForm').addEventListener('submit', async (event) => {
+  event.preventDefault();
   const input = document.getElementById('originInput');
-  const origin = normalizeOrigin(input.value);
-  if (!origin) return;
-  const { allowedOrigins } = await chrome.storage.local.get({ allowedOrigins: [] });
-  if (!allowedOrigins.includes(origin)) {
-    allowedOrigins.push(origin);
-    await chrome.storage.local.set({ allowedOrigins });
-    try { await chrome.runtime.sendMessage({ type: 'MANGANEST_SYNC_ORIGINS' }); } catch { }
+  const result = await addAllowedOrigin(input.value);
+  if (!result.ok) {
+    showError(result.error);
+    input.focus();
+    return;
   }
+  clearError();
   input.value = '';
-  render();
+  showFeedback(result.added ? `已添加 ${result.origin}` : `${result.origin} 已在允许列表中`);
+  await render();
+});
+
+document.getElementById('allowCurrentBtn').addEventListener('click', async () => {
+  if (!currentTabOrigin) return;
+  const result = await addAllowedOrigin(currentTabOrigin);
+  if (!result.ok) {
+    showFeedback(result.error, true);
+    return;
+  }
+  showFeedback(result.added ? '已允许当前站点' : '当前站点已在允许列表中');
+  await render();
+});
+
+document.getElementById('copyUrlBtn').addEventListener('click', async () => {
+  if (!currentTabUrl) return;
+  try {
+    await navigator.clipboard.writeText(currentTabUrl);
+    showFeedback('已复制当前页链接');
+  } catch {
+    showFeedback('复制失败，请手动复制地址栏链接', true);
+  }
 });
 
 render();

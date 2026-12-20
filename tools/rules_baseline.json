@@ -2,5 +2,14 @@
   "important_css": 0,
   "user_dated_comments": 0,
   "patch_layers": [],
-  "note": "当前规则均为零基线；新增 !important、口述注释或补丁层会直接失败。"
+  "css_dead_max": 0,
+  "rs_panic_outside_test": 2,
+  "fs_rename_outside_atomic": 15,
+  "mh_mobile_in_desktop_web": 1,
+  "scrollbar_width_thin": 0,
+  "raw_fetch": 9,
+  "keydown_listeners": 33,
+  "numeric_z_index": 63,
+  "blur_max_outside_allowlist": 0,
+  "note": "棘轮基线：只降不升；wave 结束后按实际值收紧，禁止自动上调。"
 }

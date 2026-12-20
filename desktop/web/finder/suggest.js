@@ -3,7 +3,11 @@ window.MHFINDER_SUGGEST = function (C) {
   'use strict';
 
   var S = C.S;
-  var esc = C.esc, api = C.api, post = C.post;
+  var esc = C.esc, escAttr = C.escAttr || esc, api = C.api, post = C.post;
+  function safeImgUrl(u) {
+    var s = String(u || '').trim();
+    return /^(?:https?:\/\/|data:image\/|\/(?!\/))/i.test(s) ? s : '';
+  }
   var input = C.input, sugBox = C.sugBox, goBtn = C.goBtn;
 
       /* ---------------- 搜索联想 ----------------
@@ -195,12 +199,14 @@ window.MHFINDER_SUGGEST = function (C) {
           var cn = it.name_cn || it.name || '';
           var sub = [it.name && it.name !== cn ? it.name : '', it.year || '']
             .filter(Boolean).join(' · ');
+          var thumbUrl = safeImgUrl(it.thumb);
+          var coverUrl = !thumbUrl && it.cover ? safeImgUrl(mhAnimeCoverSrc(it.cover, 200)) : '';
           return '<div class="afsg' + (i === SUG_I ? ' on' : '') + '" data-si="' + i + '">'
             /* 池子里带 `thumb`（服务端压好的 60px data URL）就直接内联 —— 下拉是
                本地即时出现的，等 6 条 HTTP 连接排队会一直露白底。没有 thumb 的
                （预热还没轮到）才回落到图片代理。 */
-            + (it.thumb ? '<img src="' + it.thumb + '" alt="">'
-              : it.cover ? '<img src="' + mhAnimeCoverSrc(it.cover, 200) + '" alt="" loading="lazy">' : '<span class="afsgph"></span>')
+            + (thumbUrl ? '<img src="' + escAttr(thumbUrl) + '" alt="" decoding="async">'
+              : coverUrl ? '<img src="' + escAttr(coverUrl) + '" alt="" loading="lazy" decoding="async">' : '<span class="afsgph"></span>')
             + '<span class="afsg-t"><b>' + esc(cn) + '</b>'
             + (sub ? '<em>' + esc(sub) + '</em>' : '') + '</span></div>';
         }).join('') + (SUG_LOADING

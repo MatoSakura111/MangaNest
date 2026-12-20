@@ -56,7 +56,31 @@ GROUPS: dict[str, tuple[str, str, str | None]] = {
     "railtags": ("rail-tags.js", "rail-tags", "RC"),
     "wizard": ("wizard.js", "wizard", "W"),
     "online": ("online-src.js", "online-src", "O"),
+    # 全局作用域切片（与主文件共享顶层作用域）
+    "anim": ("anim.js", "anim", None),
+    "appearance": ("ui-appearance.js", "appearance", None),
+    "core": ("core.js", "core", None),
+    "init": ("init.js", "init", None),
+    "lib-actions": ("lib-actions.js", "lib-actions", None),
+    "lib-controller": ("lib-controller.js", "lib-controller", None),
+    "lib-health": ("lib-health/ui.js", "lib-health", None),
+    "lib-view": ("lib-view.js", "lib-view", None),
+    "ui-generate": ("ui-generate.js", "ui-generate", None),
 }
+
+SKIP_ASSET_DIRS = {"vendor", "dist", "node_modules", "css", "img"}
+
+
+def unlisted_js_subdirs() -> list[str]:
+    """检测 desktop/web/ 下含 .js 但未登记到 GROUPS 的子目录。"""
+    registered = {sub_dir for _, sub_dir, _ in GROUPS.values()}
+    found: list[str] = []
+    for d in sorted(WEB.iterdir()):
+        if not d.is_dir() or d.name in SKIP_ASSET_DIRS or d.name in registered:
+            continue
+        if any(p.is_file() and p.suffix == ".js" for p in d.rglob("*.js")):
+            found.append(d.name)
+    return found
 
 # 子模块里允许直接用的全局（由 core.js / icons.js 等更早的脚本提供）。
 GLOBALS = {
@@ -401,7 +425,7 @@ def check_group(main_rel: str, sub_dir: str, ctx_var: str | None) -> list[str]:
         exposed |= returned_keys(raw)
 
     # 主文件里 `x = C.y` / `x: C.y` 的 alias 视为已处理
-    for m in re.finditer(re.escape(ctx_var) + r"\s*\.\s*([A-Za-z_$][\w$]*)", main_code):
+    for m in re.finditer(r"(?<![\w$.])" + re.escape(ctx_var) + r"\s*\.\s*([A-Za-z_$][\w$]*)", main_code):
         main_declared.add(m.group(1))
 
     for name in sorted(moved):
@@ -429,7 +453,7 @@ def check_group(main_rel: str, sub_dir: str, ctx_var: str | None) -> list[str]:
     for m in re.finditer(r"\b" + re.escape(ctx_var) + r"\s*\.\s*([A-Za-z_$][\w$]*)\s*=[^=]", main_code):
         defined.add(m.group(1))
     for fname, (raw, code) in sub_code.items():
-        for m in re.finditer(re.escape(ctx_var) + r"\s*\.\s*([A-Za-z_$][\w$]*)", code):
+        for m in re.finditer(r"(?<![\w$.])" + re.escape(ctx_var) + r"\s*\.\s*([A-Za-z_$][\w$]*)", code):
             key = m.group(1)
             if key in defined:
                 continue
@@ -468,7 +492,10 @@ def main() -> int:
             d = WEB / sub_dir2
             n = len(list(d.glob("*.js"))) if d.is_dir() else 0
             mode = f"{ctx}.xxx" if ctx else "全局作用域"
-            print(f"  {name:8s} {main_rel2:18s} -> {sub_dir2}/ ({n} 个子模块, {mode})")
+            print(f"  {name:14s} {main_rel2:18s} -> {sub_dir2}/ ({n} 个子模块, {mode})")
+        extra = unlisted_js_subdirs()
+        if extra:
+            print(f"\n[WARN] 未登记的 JS 子目录：{', '.join(extra)}")
         return 0
 
     targets = args.group or list(GROUPS)
@@ -478,6 +505,11 @@ def main() -> int:
         return 1
 
     total = 0
+    if not args.group:
+        extra = unlisted_js_subdirs()
+        if extra:
+            total += len(extra)
+            print(f"[FAIL] 未登记的 JS 子目录：{', '.join(extra)}（请加入 GROUPS）")
     for name in targets:
         main_rel, sub_dir, ctx_var = GROUPS[name]
         problems = check_group(main_rel, sub_dir, ctx_var)

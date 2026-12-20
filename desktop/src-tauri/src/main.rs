@@ -95,6 +95,78 @@ fn init_log() {
         .init();
 }
 
+const CRASH_LOG_MAX_BYTES: u64 = 32 * 1024;
+const CRASH_PAYLOAD_MAX_BYTES: usize = 2048;
+
+fn truncate_utf8(s: &str, max_bytes: usize) -> &str {
+    if s.len() <= max_bytes {
+        return s;
+    }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}
+
+fn short_source_path(file: &str) -> &str {
+    if let Some(i) = file.find("desktop/").or_else(|| file.find("desktop\\")) {
+        &file[i..]
+    } else if let Some(i) = file.find("src/").or_else(|| file.find("src\\")) {
+        &file[i..]
+    } else {
+        file.rsplit(['/', '\\']).next().unwrap_or(file)
+    }
+}
+
+// 写入有界崩溃记录并保留原 panic hook；任何 IO 错误静默忽略，绝不在 hook 内二次 panic。
+fn install_panic_hook(data_dir: PathBuf) {
+    let prev = std::panic::take_hook();
+    let log_path = data_dir.join("crash-last.log");
+    std::panic::set_hook(Box::new(move |info| {
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            use std::io::Write;
+            let ts = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let cur = std::thread::current();
+            let thread = cur.name().unwrap_or("<unnamed>");
+            let raw_payload = if let Some(s) = info.payload().downcast_ref::<&str>() {
+                *s
+            } else if let Some(s) = info.payload().downcast_ref::<String>() {
+                s.as_str()
+            } else {
+                "<non-string payload>"
+            };
+            let payload = truncate_utf8(raw_payload, CRASH_PAYLOAD_MAX_BYTES);
+            let loc = info
+                .location()
+                .map(|l| format!("{}:{}:{}", short_source_path(l.file()), l.line(), l.column()))
+                .unwrap_or_else(|| "<unknown>".to_string());
+            let entry = format!(
+                "ts={ts} version={} thread={thread} location={loc} payload={payload:?}\n",
+                env!("CARGO_PKG_VERSION")
+            );
+            let append = std::fs::metadata(&log_path)
+                .map(|m| m.len().saturating_add(entry.len() as u64) <= CRASH_LOG_MAX_BYTES)
+                .unwrap_or(false);
+            let mut opts = std::fs::OpenOptions::new();
+            opts.create(true).write(true);
+            if append {
+                opts.append(true);
+            } else {
+                opts.truncate(true);
+            }
+            if let Ok(mut f) = opts.open(&log_path) {
+                let _ = f.write_all(entry.as_bytes());
+                let _ = f.flush();
+            }
+        }));
+        prev(info);
+    }));
+}
+
 /// 起 HTTP 层，返回实际端口。
 ///
 /// ⚠ 必须在**独立线程 + 独立 tokio runtime** 里跑：Tauri 的主线程是
@@ -327,6 +399,7 @@ fn main() {
         std::process::exit(2);
     }
     let _ = std::fs::create_dir_all(&data);
+    install_panic_hook(data.clone());
     /* 视频层几何日志落盘：出"画面只占左上角一块"这类问题时，截图说不清是
        表面小了还是位置偏了，只有 surface/off/shown 三个数能定死。 */
     crate::video_surface::log_to(&data.join("logs"));

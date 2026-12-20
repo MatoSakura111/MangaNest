@@ -98,7 +98,7 @@ body.has-bg .ws-group{
 }
 .wrap{position:relative;z-index:2;}
 
-body.has-page .wrap{opacity:0;pointer-events:none;will-change:opacity}
+body.has-page .wrap{opacity:0;pointer-events:none}
 .modal.page-under{visibility:hidden}
 
 button{
@@ -114,6 +114,7 @@ button, button.ghost, label.filebtn{
   border:1px solid transparent;background:var(--pill-bg);color:var(--ink);
   font-size:12.5px;font-weight:600;box-shadow:none;
 }
+button[hidden], button.ghost[hidden], label.filebtn[hidden]{display:none}
 label.filebtn{border-color:var(--ctl-edge);background:var(--ctl-bg)}
 button:hover:not(:disabled), button.ghost:hover:not(:disabled){
   background:var(--pill-hover);
@@ -349,7 +350,7 @@ section{display:none}section.active{display:block}
 
 .ctxmenu{
   --ctx-pad:6px;
-  position:fixed;z-index:9997;min-width:200px;display:none;
+  position:fixed;z-index:var(--z-ctx-menu);min-width:200px;display:none;
   background:var(--surface-3);border:1px solid var(--line-strong);
   padding:var(--ctx-pad);
   backdrop-filter:blur(max(18px,var(--glass-blur,0px))) saturate(1.45);
@@ -378,7 +379,7 @@ section{display:none}section.active{display:block}
 .earlyurl a{color:var(--accent);word-break:break-all;font-size:12.5px;flex:1;min-width:200px}
 
 #saveBar{
-  display:none;position:sticky;bottom:16px;z-index:20;
+  display:none;position:sticky;bottom:16px;z-index:var(--z-float);
   margin-top:18px;padding:12px 16px;
   align-items:center;gap:var(--sp-3);flex-wrap:wrap;
   border-radius:var(--radius-md);

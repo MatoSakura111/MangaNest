@@ -409,8 +409,12 @@ try {
 
 /** 页面 ready 后把宿主攒下的路径取走（拖得比页面起来还早的情况）。 */
 let mhLibVer = -1;
+let mhDropPoll = null;
 function mhPullDrops() {
-  if (document.hidden) return;
+  if (document.hidden || window.__mhWebMsgDrop) {
+    if (window.__mhWebMsgDrop && mhDropPoll) { clearInterval(mhDropPoll); mhDropPoll = null; }
+    return;
+  }
   try {
     const a = window.manganest && window.manganest.api;
     if (a && typeof a.mh_take_drop === 'function') {
@@ -436,6 +440,6 @@ function mhPullDrops() {
 window.addEventListener('manganestready', mhPullDrops);
 /* 轮询兜底：仅在非网页版且未启用 WebMessage 拖放时启用，页面隐藏时自动跳过。 */
 if (!window.MHWEB && !window.__mhWebMsgDrop) {
-  setInterval(mhPullDrops, 1500);
+  mhDropPoll = setInterval(mhPullDrops, 1500);
 }
 

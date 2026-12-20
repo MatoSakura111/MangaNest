@@ -93,13 +93,8 @@ impl Driver for S3Driver {
     ) -> BoxFut<'a, DResult<u64>> {
         Box::pin(async move {
             let data = self.client.get(reference).await?;
-            if let Some(dir) = dest.parent() {
-                let _ = std::fs::create_dir_all(dir);
-            }
-            let tmp = format!("{}.part", dest.display());
-            std::fs::write(&tmp, &data).map_err(|e| format!("写 {tmp} 失败：{e}"))?;
-            std::fs::rename(&tmp, dest)
-                .map_err(|e| format!("改名到 {} 失败：{e}", dest.display()))?;
+            mh_core::atomic::atomic_bytes(dest, &data)
+                .map_err(|e| format!("写入 {} 失败：{e}", dest.display()))?;
             Ok(data.len() as u64)
         })
     }

@@ -19,9 +19,11 @@ body.mh-web.mh-mobile .presettray {
 
 body.mh-web.mh-mobile .presettray .pt-h {
   flex-direction: row;
+  flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
   gap: 8px;
+  min-width: 0;
   margin-bottom: 10px;
 }
 
@@ -71,8 +73,7 @@ body.mh-web.mh-mobile .presettray .glasscard.mh-preset-themed .gc-dot {
   box-shadow: 0 0 0 1px var(--m-border-strong);
 }
 
-body.mh-web.mh-mobile .presettray .glasscard.on,
-body.dark.mh-web.mh-mobile .presettray .glasscard.on {
+body.mh-web.mh-mobile .presettray .glasscard.on {
   border-color: var(--accent);
   background: var(--m-pill-bg);
   box-shadow: none;
@@ -133,6 +134,7 @@ body.mh-web.mh-mobile .lookcard > .actions {
   border-radius: var(--radius, 16px);
   border: 1px solid var(--m-border-strong);
   overflow: hidden;
+  contain: layout paint;
   background: var(--bg);
 }
 
@@ -207,6 +209,7 @@ body:not(.has-bg) .mh-lp-glass {
   font-size: 11px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .mh-lp-meta {
@@ -264,15 +267,11 @@ body:not(.has-bg) .mh-lp-glass {
   flex: none;
   padding: 5px 10px;
   border-radius: var(--radius-sm, 8px);
-  background: var(--accent);
-  color: #fff;
+  background: var(--pri-bg, var(--accent));
+  color: var(--pri-ink, #fff);
   font-size: 11px;
   font-weight: 600;
   white-space: nowrap;
-}
-
-body.dark.mh-web.mh-mobile .mh-lp-cta {
-  color: #0b1422;
 }
 
 /* Segmented Wallpaper Actions */
@@ -288,17 +287,20 @@ body.dark.mh-web.mh-mobile .mh-lp-cta {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 42px;
-  height: 42px;
+  min-width: 0;
+  min-height: 44px;
+  height: 44px;
   padding: 0 10px;
   border-radius: var(--radius-sm, 10px);
-  border: 1px solid var(--m-border-strong);
-  background: var(--m-card-bg);
+  border: 1px solid transparent;
+  background: var(--pill-bg, var(--m-card-bg));
   color: var(--ink);
   font-size: 13.5px;
   font-weight: 600;
   text-align: center;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   box-shadow: none;
 }
 

@@ -32,6 +32,7 @@ body.mh-web.mh-mobile main #railResume .rrscroll {
   gap: 10px;
   overflow-x: auto;
   overflow-y: hidden;
+  overscroll-behavior-x: contain;
   padding: 0 2px 4px;
   scroll-snap-type: x proximity;
   -webkit-overflow-scrolling: touch;
@@ -45,6 +46,7 @@ body.mh-web.mh-mobile main #railResume .rrscroll::-webkit-scrollbar {
 body.mh-web.mh-mobile main #railResume .rrcard {
   flex: 0 0 232px;
   width: 232px;
+  min-width: 0;
   height: auto;
   min-height: 76px;
   padding: 8px 10px;
@@ -68,6 +70,10 @@ body.mh-web.mh-mobile main #railResume .rrcov {
   object-fit: cover;
 }
 
+body.mh-web.mh-mobile main #railResume .rrbody {
+  min-width: 0;
+}
+
 body.mh-web.mh-mobile main #railResume .rrbody b {
   font-size: 14px;
   min-height: 0;
@@ -76,7 +82,8 @@ body.mh-web.mh-mobile main #railResume .rrbody b {
 
 /* Empty states */
 body.mh-web.mh-mobile .libdrop {
-  padding: 15vh 12px 0;
+  padding: 14vh 12px 0;
+  padding: 14dvh 12px 0;
   gap: 14px;
 }
 
@@ -94,10 +101,12 @@ body.mh-web.mh-mobile .libdrop .re-drop {
 
 body.mh-web.mh-mobile .libdrop .re-drop b {
   font-size: 16px;
+  text-wrap: balance;
 }
 
 body.mh-web.mh-mobile .libdrop .re-drop span {
   font-size: 13px;
+  text-wrap: pretty;
 }
 
 body.mh-web.mh-mobile main .libdrop > .dropact {
@@ -153,6 +162,8 @@ body.mh-web.mh-mobile.mh-tablet .thumbgrid {
 }
 
 body.mh-web.mh-mobile .thumbcell {
+  min-width: 0;
+  overflow: hidden;
   border-radius: var(--radius, 14px);
   border: 1px solid var(--m-border);
   background: var(--m-card-bg);
@@ -164,6 +175,7 @@ body.mh-web.mh-mobile .thumbcell {
 body.mh-web.mh-mobile #tab-lib .thumbcell .tcname,
 body.mh-web.mh-mobile #tab-anime .thumbcell .tcname,
 body.mh-web.mh-mobile .oncell .tcname {
+  min-width: 0;
   padding: 6px 7px 2px;
   font-size: 12.5px;
   font-weight: 600;
@@ -174,8 +186,10 @@ body.mh-web.mh-mobile .oncell .tcname {
 body.mh-web.mh-mobile #tab-lib .thumbcell .tcmeta,
 body.mh-web.mh-mobile #tab-anime .thumbcell .tcmeta,
 body.mh-web.mh-mobile .oncell .tcmeta {
+  min-width: 0;
   padding: 0 7px 7px;
   font-size: 11px;
+  font-variant-numeric: tabular-nums;
   color: var(--ink-2);
   white-space: nowrap;
   overflow: hidden;
@@ -222,6 +236,7 @@ body.mh-web.mh-mobile .cellchk input[type=checkbox] {
 }
 
 body.mh-web.mh-mobile .librow {
+  min-width: 0;
   padding: 12px;
   gap: 12px;
   min-height: 76px;
@@ -244,27 +259,43 @@ body.mh-web.mh-mobile .librow.sel .rowchk {
 }
 
 body.mh-web.mh-mobile .librline {
+  flex: 1 1 auto;
+  min-width: 0;
   flex-direction: column;
   align-items: flex-start;
   gap: 3px;
 }
 
 body.mh-web.mh-mobile .librtitle {
+  min-width: 0;
   max-width: 100%;
   font-size: 15px;
   font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 body.mh-web.mh-mobile .libracts {
+  flex: none;
+  align-items: center;
   opacity: 1;
   flex-wrap: nowrap;
   gap: 6px;
 }
 
 body.mh-web.mh-mobile .rowact {
-  min-height: 36px;
-  height: 36px;
+  min-height: 40px;
+  height: 40px;
   padding: 0 13px;
   font-size: 13.5px;
   border-radius: 999px;
+  border: 1px solid transparent;
+  background: var(--pill-bg, var(--m-card-bg-2));
+  color: var(--ink);
+  box-shadow: none;
+}
+
+body.mh-web.mh-mobile .rowact:active {
+  background: var(--pill-hover, var(--m-pill-bg));
 }

@@ -52,12 +52,14 @@ function flushLook() {
   _lookSyncedJson = JSON.stringify(look);
   try { localStorage.setItem('look', JSON.stringify(look)); } catch (e) { }
   try {
-    fetch('/api/config', {
+    api('/api/config', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ [LOOK_CFG_KEY]: look }),
       keepalive: true,
-    }).catch(() => { });
+    }).catch(function (e) {
+      if (window.console && console.warn) console.warn('[appearance] flushLook failed:', e);
+    });
   } catch (e) { }
 }
 

@@ -159,100 +159,122 @@ pub struct Site {
     pub cover_hosts: &'static [&'static str],
 }
 
-/// 源的优先顺序 = 画质优先的顺序
-/// girigiri MP4 约 5.4 Mbps → AkiAnime 约 3.7 Mbps → Anime7 约 3.4 Mbps
-/// → MX 约 1.0 Mbps → AGE 随线路浮动。**不写死 Anime7 优先。**
-pub const SITES: &[Site] = &[
-    Site {
-        id: "girigiri",
-        label: "GiriGiri",
-        icon: "/icons/onsrc/girigiri.png",
-        tier: 0,
-        base_default: "https://ani.girigirilove.com",
-        base_cfg: "animeOnsrcBaseGirigiri",
-        api_default: "https://m3u8.girigirilove.com",
-        gap: 0.35,
-        insecure_tls: false,
-        ttl_play: 90,
-        vip_lines: &[],
-        line_priority: &["chs", "cht"],
-        clean_lines: &["chs", "cht"],
-        cover_hosts: &["girigirilove.com"],
-    },
-    Site {
-        id: "akianime",
-        label: "AkiAnime",
-        icon: "/icons/onsrc/akianime.png",
-        tier: 3,
-        base_default: "https://www.akianime.cc",
-        base_cfg: "animeOnsrcBaseAki",
-        api_default: "",
-        gap: 0.5,
-        insecure_tls: false,
-        ttl_play: 90,
-        vip_lines: &[],
-        line_priority: &[],
-        clean_lines: &[],
-        cover_hosts: &["akianime.cc", "rrcdnbf5.com"],
-    },
-    Site {
-        id: "anime7",
-        label: "Anime7",
-        icon: "/icons/onsrc/anime7.png",
-        tier: 1,
-        base_default: "https://anime7.top",
-        base_cfg: "animeOnsrcBaseAnime7",
-        api_default: "",
-        gap: 0.35,
-        insecure_tls: false,
-        ttl_play: 180,
-        vip_lines: &[],
-        line_priority: &[],
-        clean_lines: &["1"],
-        cover_hosts: &["b-cdn.net", "anime7.top"],
-    },
-    Site {
-        id: "mxdm",
-        label: "MX动漫",
-        icon: "/icons/onsrc/mxdm.ico",
-        tier: 2,
-        base_default: "https://www.dcc3.com",
-        base_cfg: "animeOnsrcBaseMx",
-        api_default: "",
-        gap: 0.5,
-        insecure_tls: false,
-        ttl_play: 90,
-        vip_lines: &[],
-        line_priority: &[],
-        clean_lines: &[],
-        cover_hosts: &["dcc3.com", "yzzyimg.online", "yzzy33-play.vip"],
-    },
-    Site {
-        id: "age",
-        label: "AGE",
-        icon: "/icons/onsrc/age.ico",
-        tier: 1,
-        base_default: "https://www.agedm.io",
-        base_cfg: "animeOnsrcBase",
-        api_default: "",
-        gap: 0.7,
-        insecure_tls: true,
-        ttl_play: 90,
-        // 第三方加密源：解析出来是 hex token 不是 m3u8，播放器一秒闪退。
-        // xigua（西瓜）的 tab 标签本身是空的，也是它的记号。
-        vip_lines: &["xigua", "qq", "bilibili"],
- // 依据 跨五部番实测：非凡 221KB/s·1080p、无尽 185·720p、
-        // 计算云 141·608p、暴风 131·无标记；红牛（410 Gone / AES）和凤雏云（DNS 挂）
-        // 成功率 0，排最后、靠「测不通就收起」自然隐掉。
-        line_priority: &["非凡", "无尽", "计算云", "暴风", "红牛", "凤雏云", "闪电"],
-        clean_lines: &["ffm3u8", "hnm3u8", "lzm3u8"],
-        cover_hosts: &[".baidu.com"],
-    },
-];
+/// Single source of truth for online source metadata (shared with Web via `build_web.ps1`).
+pub const ONSRC_SITES_JSON: &str = include_str!("../../../../online_seed/onsrc_sites.json");
 
-/// 未携带 source 时的**兼容默认值**，不是主源：`sid` 是源专属的，猜错源就是播错片。
-/// 画质优先顺序见上面 `SITES`（girigiri → akianime → anime7 → mxdm → age），两者语义不同。
-pub const DEFAULT_SOURCE: &str = "age";
+struct SitesRegistry {
+    default_source: &'static str,
+    sites: Vec<Site>,
+}
+
+#[derive(serde::Deserialize)]
+struct RawSitesConfig {
+    default_source: String,
+    sites: Vec<RawSite>,
+}
+
+#[derive(serde::Deserialize)]
+struct RawSite {
+    id: String,
+    label: String,
+    icon: String,
+    tier: u8,
+    order: usize,
+    base: String,
+    base_cfg: String,
+    #[serde(default)]
+    api: String,
+    gap: f64,
+    #[serde(default)]
+    insecure_tls: bool,
+    ttl_play: u64,
+    #[serde(default)]
+    vip_lines: Vec<String>,
+    #[serde(default)]
+    line_priority: Vec<String>,
+    #[serde(default)]
+    clean_lines: Vec<String>,
+    #[serde(default)]
+    cover_hosts: Vec<String>,
+}
+
+fn leak_str(s: String) -> &'static str {
+    Box::leak(s.into_boxed_str())
+}
+
+fn leak_strs(v: Vec<String>) -> &'static [&'static str] {
+    let boxed: Vec<&'static str> = v.into_iter().map(leak_str).collect();
+    Box::leak(boxed.into_boxed_slice())
+}
+
+fn registry() -> &'static SitesRegistry {
+    static REG: OnceLock<SitesRegistry> = OnceLock::new();
+    REG.get_or_init(|| {
+        let Ok(mut raw) = serde_json::from_str::<RawSitesConfig>(ONSRC_SITES_JSON) else {
+            return SitesRegistry {
+                default_source: "",
+                sites: Vec::new(),
+            };
+        };
+        raw.sites.sort_by_key(|s| s.order);
+        let sites = raw
+            .sites
+            .into_iter()
+            .map(|s| Site {
+                id: leak_str(s.id),
+                label: leak_str(s.label),
+                icon: leak_str(s.icon),
+                tier: s.tier,
+                base_default: leak_str(s.base),
+                base_cfg: leak_str(s.base_cfg),
+                api_default: leak_str(s.api),
+                gap: s.gap,
+                insecure_tls: s.insecure_tls,
+                ttl_play: s.ttl_play,
+                vip_lines: leak_strs(s.vip_lines),
+                line_priority: leak_strs(s.line_priority),
+                clean_lines: leak_strs(s.clean_lines),
+                cover_hosts: leak_strs(s.cover_hosts),
+            })
+            .collect();
+        SitesRegistry {
+            default_source: leak_str(raw.default_source),
+            sites,
+        }
+    })
+}
+
+/// Zero-sized handle keeping `SITES.iter()`, `&SITES[0]`, and `for s in sites::SITES` compatible.
+#[derive(Copy, Clone)]
+pub struct SitesList;
+
+impl std::ops::Deref for SitesList {
+    type Target = [Site];
+
+    fn deref(&self) -> &[Site] {
+        registry().sites.as_slice()
+    }
+}
+
+impl IntoIterator for SitesList {
+    type Item = &'static Site;
+    type IntoIter = std::slice::Iter<'static, Site>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        registry().sites.iter()
+    }
+}
+
+/// 源的优先顺序与站点参数统一从 `desktop/online_seed/onsrc_sites.json` 加载（按 `order` 排序）。
+pub static SITES: SitesList = SitesList;
+
+/// 未携带 source 时的默认源，直接派生自 `onsrc_sites.json`。
+pub fn default_source() -> &'static str {
+    registry().default_source
+}
+
+/// 兼容 `.unwrap_or(sites::DEFAULT_SOURCE)` 的静态常量；单测断言与 `default_source()` 一致。
+pub const DEFAULT_SOURCE: &str = "girigiri";
 
 /// Aki 的 sid 是字母数字（`dPDDDE`），其余源是纯数字。
 pub(crate) fn sid_ok(site: &Site, s: &str) -> bool {

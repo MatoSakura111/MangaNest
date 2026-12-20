@@ -66,15 +66,14 @@ pub(super) fn merge_local_watch_entry(a: &Value, b: &Value) -> Value {
 pub(super) fn merge_anime_section(local: &Value, remote: &Value, remote_newer: bool) -> Value {
     let l_obj = local.as_object().cloned().unwrap_or_default();
     let r_obj = remote.as_object().cloned().unwrap_or_default();
-    let mut out = if remote_newer { l_obj.clone() } else { r_obj.clone() };
-    if remote_newer {
-        for (k, v) in &r_obj {
-            out.entry(k.clone()).or_insert_with(|| v.clone());
-        }
+    // 以较旧对象为底、较新对象为覆盖层，与 seriesDone 和 merge_config_section 一致。
+    let (mut out, top) = if remote_newer {
+        (l_obj.clone(), &r_obj)
     } else {
-        for (k, v) in &l_obj {
-            out.entry(k.clone()).or_insert_with(|| v.clone());
-        }
+        (r_obj.clone(), &l_obj)
+    };
+    for (k, v) in top {
+        out.insert(k.clone(), v.clone());
     }
 
     let mut ow = l_obj.get("onlineWatch").and_then(Value::as_object).cloned().unwrap_or_default();
@@ -515,5 +514,55 @@ pub(super) fn apply_online_part(state: &AppState, merged: &Value, unseal_secret:
         }
     }
     let _ = state.online.kv_replace_all(all);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn merge_anime_section_newer_object_wins() {
+        let local = json!({
+            "extra": "local-val",
+            "onlyLocal": 1,
+            "seriesDone": { "a": true }
+        });
+        let remote = json!({
+            "extra": "remote-val",
+            "onlyRemote": 2,
+            "seriesDone": { "a": false }
+        });
+
+        let rn = merge_anime_section(&local, &remote, true);
+        assert_eq!(rn["extra"], "remote-val");
+        assert_eq!(rn["onlyLocal"], 1);
+        assert_eq!(rn["onlyRemote"], 2);
+        assert_eq!(rn["seriesDone"]["a"], false);
+
+        let ln = merge_anime_section(&local, &remote, false);
+        assert_eq!(ln["extra"], "local-val");
+        assert_eq!(ln["onlyLocal"], 1);
+        assert_eq!(ln["onlyRemote"], 2);
+        assert_eq!(ln["seriesDone"]["a"], true);
+    }
+
+    #[test]
+    fn merge_webdav_mounts_preserves_password_when_incoming_empty() {
+        let base = vec![
+            json!({"id": "wd1", "url": "https://a/dav", "username": "u1", "password": "old-secret"}),
+            json!({"id": "wd2", "url": "https://b/dav", "username": "u2", "password": "old-2"}),
+        ];
+        let top = vec![
+            json!({"id": "wd1", "url": "https://a/dav", "username": "u1-new", "password": ""}),
+            json!({"id": "wd2", "url": "https://b/dav", "username": "u2", "password": "new-2"}),
+            json!({"id": "wd3", "url": "https://c/dav", "username": "u3", "password": ""}),
+        ];
+        let merged = merge_webdav_mounts(&base, &top);
+        let by_id = |id: &str| merged.iter().find(|v| v["id"] == id).expect(id);
+        assert_eq!(by_id("wd1")["password"], "old-secret");
+        assert_eq!(by_id("wd1")["username"], "u1-new");
+        assert_eq!(by_id("wd2")["password"], "new-2");
+        assert_eq!(by_id("wd3")["password"], "");
+    }
 }
 

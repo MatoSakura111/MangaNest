@@ -171,8 +171,10 @@ pub(super) static RX_MX_M3U8: Rx = Rx::new();
 pub(super) const PAT_MX_M3U8: &str = r#"https?://[^"'<>\\ ]+\.m3u8[^"'<>\\ ]*"#;
 
 pub fn mx_parse_play(html: &str) -> String {
+    // JSON 脚本里的 URL 常被转义成 `\/`，与 Web 端一致先反转义再匹配。
+    let unesc = html.replace(r"\/", "/");
     RX_MX_M3U8
-        .caps(PAT_MX_M3U8, html)
+        .caps(PAT_MX_M3U8, &unesc)
         .and_then(|c| c.get(0).map(|m| m.as_str().replace("&amp;", "&")))
         .unwrap_or_default()
 }
@@ -337,8 +339,14 @@ mod tests {
         // 两层解码：base64 → 百分号 → https://x/a.m3u8
         let enc = "JTY4JTc0JTc0JTcwJTczJTNBJTJGJTJGJTc4JTJGJTYxJTJFJTZEJTMzJTc1JTM4";
         assert_eq!(a7_decode_play_url(enc), "https://x/a.m3u8");
-        // 已经是 http 的原样返回
+        // 解码后的 mp4 直链（含 query）也放行，与 Web 端一致
+        let enc_mp4 = "JTY4JTc0JTc0JTcwJTczJTNBJTJGJTJGJTc4JTJGJTYxJTJFJTZEJTcwJTM0JTNGJTZCJTNEJTMx";
+        assert_eq!(a7_decode_play_url(enc_mp4), "https://x/a.mp4?k=1");
+        // 已经是 http 的仅放行 m3u8 / .mp4
         assert_eq!(a7_decode_play_url("https://x/a.m3u8"), "https://x/a.m3u8");
+        assert_eq!(a7_decode_play_url("https://x/a.mp4?tok=1"), "https://x/a.mp4?tok=1");
+        assert_eq!(a7_decode_play_url("https://vip.dytt-cinema.com/20"), "");
+        assert_eq!(a7_decode_play_url("https://x/a.mp4.html"), "");
         // 解不出来 → 空串（上层会说"这条线路没给可解的地址"）
         assert_eq!(a7_decode_play_url("!!!not-base64!!!"), "");
         assert_eq!(a7_decode_play_url(""), "");
@@ -367,7 +375,8 @@ mod tests {
             vec!["girigiri", "akianime", "anime7", "mxdm", "age"],
             "注册表顺序 = 实测画质/码率优先：girigiri > Aki > Anime7 > MX > AGE"
         );
-        assert_eq!(DEFAULT_SOURCE, "age", "默认仍是 age：sid 是源专属的");
+        assert_eq!(DEFAULT_SOURCE, "girigiri", "默认源与 Web 端一致（避开 AGE 加密线 1）");
+        assert_eq!(default_source(), DEFAULT_SOURCE, "const DEFAULT_SOURCE must match JSON default_source()");
         assert!(site("age").is_some());
         assert!(site("girigiri").is_some());
         assert!(site("akianime").is_some());
@@ -377,6 +386,49 @@ mod tests {
         let a7 = site("anime7").expect("anime7");
         assert!(a7.cover_hosts.contains(&"b-cdn.net"));
         assert!(site("girigiri").expect("girigiri").cover_hosts.contains(&"girigirilove.com"));
+    }
+
+    #[test]
+    fn registry_matches_shared_json() {
+        let doc: Value = serde_json::from_str(ONSRC_SITES_JSON).expect("valid onsrc_sites.json");
+        assert_eq!(doc["default_source"].as_str(), Some(default_source()));
+        assert_eq!(doc["default_source"].as_str(), Some(DEFAULT_SOURCE));
+        let mut expected = doc["sites"].as_array().expect("sites array").clone();
+        expected.sort_by_key(|v| v["order"].as_u64().unwrap_or(u64::MAX));
+        assert_eq!(SITES.len(), expected.len());
+        for (idx, (s, j)) in SITES.iter().zip(expected.iter()).enumerate() {
+            assert_eq!(j["order"].as_u64(), Some(idx as u64));
+            assert_eq!(s.id, j["id"].as_str().unwrap_or(""));
+            assert_eq!(s.label, j["label"].as_str().unwrap_or(""));
+            assert_eq!(s.icon, j["icon"].as_str().unwrap_or(""));
+            assert_eq!(u64::from(s.tier), j["tier"].as_u64().unwrap_or(999));
+            assert_eq!(s.base_default, j["base"].as_str().unwrap_or(""));
+            assert_eq!(s.base_cfg, j["base_cfg"].as_str().unwrap_or(""));
+            assert_eq!(s.api_default, j["api"].as_str().unwrap_or(""));
+            assert_eq!(s.gap, j["gap"].as_f64().unwrap_or(-1.0));
+            assert_eq!(s.insecure_tls, j["insecure_tls"].as_bool().unwrap_or(false));
+            assert_eq!(s.ttl_play, j["ttl_play"].as_u64().unwrap_or(0));
+            let vip: Vec<&str> = j["vip_lines"]
+                .as_array()
+                .map(|a| a.iter().filter_map(Value::as_str).collect())
+                .unwrap_or_default();
+            assert_eq!(s.vip_lines, vip.as_slice());
+            let prio: Vec<&str> = j["line_priority"]
+                .as_array()
+                .map(|a| a.iter().filter_map(Value::as_str).collect())
+                .unwrap_or_default();
+            assert_eq!(s.line_priority, prio.as_slice());
+            let clean: Vec<&str> = j["clean_lines"]
+                .as_array()
+                .map(|a| a.iter().filter_map(Value::as_str).collect())
+                .unwrap_or_default();
+            assert_eq!(s.clean_lines, clean.as_slice());
+            let hosts: Vec<&str> = j["cover_hosts"]
+                .as_array()
+                .map(|a| a.iter().filter_map(Value::as_str).collect())
+                .unwrap_or_default();
+            assert_eq!(s.cover_hosts, hosts.as_slice());
+        }
     }
 
     #[test]
@@ -445,6 +497,12 @@ mod tests {
         assert_eq!(
             mx_parse_play(play),
             "https://svip.yzzy33-play.vip/20260116/4703_ac4395ad/index.m3u8"
+        );
+        let escaped =
+            r#"<script>var player_aaaa={"url":"https:\/\/svip.yzzy33-play.vip\/20260116\/4703_ac4395ad\/index.m3u8?a=1&amp;b=2"};</script>"#;
+        assert_eq!(
+            mx_parse_play(escaped),
+            "https://svip.yzzy33-play.vip/20260116/4703_ac4395ad/index.m3u8?a=1&b=2"
         );
     }
 

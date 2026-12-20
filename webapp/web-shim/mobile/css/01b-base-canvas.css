@@ -1,15 +1,17 @@
 /* Main Scroll Canvas */
 body.mh-web.mh-mobile main {
   flex: 1 1 auto;
+  min-width: 0;
   min-height: 0;
   width: 100%;
   max-width: 100%;
   overflow-y: auto;
-  overflow-x: hidden;
+  overflow-x: clip;
+  overscroll-behavior-y: contain;
   -webkit-overflow-scrolling: touch;
   scrollbar-gutter: auto;
   scrollbar-width: none;
-  padding: calc(var(--m-top-h) + var(--m-safe-t) + 8px) var(--m-pad-x) calc(var(--m-nav-h) + var(--m-safe-b) + 24px) var(--m-pad-x);
+  padding: calc(var(--m-top-h) + var(--m-safe-t) + 8px) var(--m-pad-x) calc(var(--m-nav-h) + var(--m-safe-b) + 28px) var(--m-pad-x);
 }
 
 body.mh-web.mh-mobile.mh-sheet-open main {
@@ -21,12 +23,14 @@ body.mh-web.mh-mobile.mh-subpage main {
   padding-bottom: max(28px, calc(var(--m-safe-b) + 24px));
 }
 
-body.mh-web.mh-mobile.mh-has-capsule main {
-  padding-bottom: calc(var(--m-nav-h) + var(--m-safe-b) + 80px);
+body.mh-web.mh-mobile.mh-has-capsule main,
+body.mh-web.mh-mobile.has-selbar main,
+body.mh-web.mh-mobile.has-anisel main {
+  padding-bottom: calc(var(--m-nav-h) + var(--m-safe-b) + 88px);
 }
 
 body.mh-web.mh-mobile.mh-subpage.mh-has-capsule main {
-  padding-bottom: calc(var(--m-safe-b) + 84px);
+  padding-bottom: calc(var(--m-safe-b) + 88px);
 }
 
 body.mh-web.mh-mobile main::-webkit-scrollbar,
@@ -51,8 +55,11 @@ body.mh-web.mh-mobile.mh-tablet main {
 }
 
 body.mh-web.mh-mobile main > section {
+  width: 100%;
   max-width: 960px;
+  min-width: 0;
   margin: 0 auto;
+  overflow-x: clip;
 }
 
 /* Clean 4-Tab Bottom Navigation Bar (Recycle Bin Removed to Settings!) */
@@ -87,14 +94,6 @@ body.mh-web.mh-mobile .rail {
   -webkit-backdrop-filter: var(--m-blur-surface);
   box-shadow: none;
   transition: transform 200ms var(--m-ease), opacity 160ms ease;
-}
-
-body:not(.dark).mh-web.mh-mobile .rail,
-body.dark.mh-web.mh-mobile .rail {
-  background: var(--m-chrome-bg);
-  background-image: none;
-  border-top: 1px solid var(--hair);
-  box-shadow: none;
 }
 
 body.mh-web.mh-mobile .rail .railfold,
@@ -222,22 +221,29 @@ body.mh-web.mh-mobile.mh-kb-open .rail {
 
 body.mh-web.mh-mobile.mh-phone.mh-landscape {
   --m-top-h: 46px;
-  --m-nav-h: 46px;
+  --m-nav-h: 48px;
 }
 
 body.mh-web.mh-mobile.mh-phone.mh-landscape .rail {
-  padding: 3px max(16px, var(--m-safe-r)) max(3px, var(--m-safe-b)) max(16px, var(--m-safe-l));
+  padding: 2px max(16px, var(--m-safe-r)) max(2px, var(--m-safe-b)) max(16px, var(--m-safe-l));
 }
 
 body.mh-web.mh-mobile.mh-phone.mh-landscape .rail nav button {
-  height: 38px;
-  min-height: 38px;
+  height: 44px;
+  min-height: 44px;
   flex-direction: row;
   gap: 6px;
 }
 
 /* Onboarding Wizard Mobile Glass Contrast */
+body.mh-web.mh-mobile #wizard {
+  padding: max(16px, var(--m-safe-t)) max(16px, var(--m-safe-r)) max(16px, var(--m-safe-b)) max(16px, var(--m-safe-l));
+}
+
 body.mh-web.mh-mobile #wizard .wz-card {
+  max-height: calc(100dvh - var(--m-safe-t) - var(--m-safe-b) - 32px);
+  overflow-y: auto;
+  scrollbar-width: none;
   background: var(--m-drawer-bg);
   backdrop-filter: var(--m-blur-overlay);
   -webkit-backdrop-filter: var(--m-blur-overlay);
@@ -245,11 +251,17 @@ body.mh-web.mh-mobile #wizard .wz-card {
   color: var(--ink);
 }
 
+body.mh-web.mh-mobile #wizard .wz-card::-webkit-scrollbar {
+  display: none;
+}
+
 body.mh-web.mh-mobile #wizard .wz-card .hint {
   color: var(--ink-2);
+  text-wrap: pretty;
 }
 
 body.mh-web.mh-mobile #wizard .wzpick button {
+  min-height: 48px;
   background: var(--m-card-bg);
   border-color: var(--m-border);
   color: var(--ink);

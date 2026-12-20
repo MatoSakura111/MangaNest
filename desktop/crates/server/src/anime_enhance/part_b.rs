@@ -102,13 +102,28 @@ pub(super) fn unzip_to(zip_path: &Path, dst: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// 若上次换名中断导致 `current/` 缺失而 `previous/` 仍在，先恢复 `previous/` → `current/`。
+pub(super) fn recover_previous(root: &Path) {
+    let cur = enhance::current_dir(root);
+    let prev = enhance::previous_dir(root);
+    if !cur.exists() && prev.exists() {
+        match std::fs::rename(&prev, &cur) {
+            Ok(()) => tracing::warn!(path = %cur.display(), "检测到中断残留，已从 previous 恢复 current"),
+            Err(e) => tracing::warn!(prev = %prev.display(), cur = %cur.display(), error = %e, "从 previous 恢复 current 失败"),
+        }
+    }
+}
+
 /// 校验通过的临时目录换名成 `current/`。旧版本先改名到 `previous/` 保留一份，
 /// 新版本换名失败就把 previous 换回 current。
 pub(super) fn swap_in(root: &Path, tmp: &Path, version: &str) -> Result<(), String> {
+    recover_previous(root);
     let cur = enhance::current_dir(root);
     let prev = enhance::previous_dir(root);
     if prev.exists() {
-        let _ = std::fs::remove_dir_all(&prev);
+        if let Err(e) = std::fs::remove_dir_all(&prev) {
+            tracing::warn!(path = %prev.display(), error = %e, "清理旧版本 previous 目录失败");
+        }
     }
     if cur.exists() {
         std::fs::rename(&cur, &prev).map_err(|e| {
@@ -117,7 +132,11 @@ pub(super) fn swap_in(root: &Path, tmp: &Path, version: &str) -> Result<(), Stri
     }
     if let Err(e) = std::fs::rename(tmp, &cur) {
         if prev.exists() {
-            let _ = std::fs::rename(&prev, &cur);
+            if let Err(rb_err) = std::fs::rename(&prev, &cur) {
+                tracing::warn!(prev = %prev.display(), cur = %cur.display(), error = %rb_err, "换名失败后回滚 previous 失败");
+            } else {
+                tracing::warn!(path = %cur.display(), error = %e, "换名失败，已回滚到 previous");
+            }
         }
         return Err(format!("换名失败（先关掉播放器再试）：{e}"));
     }

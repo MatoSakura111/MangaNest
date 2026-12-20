@@ -46,6 +46,8 @@ use mh_mpv::{
     Api, RenderParam, API_TYPE_D3D11, RP_API_TYPE, RP_D3D11_FBO, RP_D3D11_INIT_PARAMS, RP_INVALID,
 };
 
+// ------ 几何状态与共享句柄 ------
+
 /// 页面报上来的矩形（CSS px）+ dpr + 圆角（CSS px）。
 #[derive(Clone, Copy, Default)]
 pub struct Geom {
@@ -95,7 +97,7 @@ struct MpvHandle {
     api: Api,
     ctx: *mut std::ffi::c_void,
 }
-/// 裸指针只是"渲染线程自己创建的 context"，跨线程只搬一次；安全前提同 `LayerSend`。
+/// 裸指针只是"渲染线程自己创建的 context"，跨线程只搬一次，且全程归渲染线程使用/销毁。
 unsafe impl Send for MpvHandle {}
 
 /// 渲染线程等 mpv 的 context。页面 attach 时先起线程（只画背衬），
@@ -148,6 +150,8 @@ pub fn layout(g: Geom) {
     *GEOM.lock().unwrap_or_else(|e| e.into_inner()) = g;
     notify_render();
 }
+
+// ------ 几何日志 ------
 
 /// 几何日志的落点（`data/logs/vsurface.log`）。`None` = 还没设过。
 ///
@@ -251,6 +255,8 @@ pub fn set_visible(on: bool) {
     notify_render();
 }
 
+// ------ 生命周期：warm / start / stop ------
+
 /// 只起视频层（D3D 设备 + 合成目标 + 背衬 + 渲染线程），**不碰 mpv**。
 ///
 /// 页面的 `mh_player_attach` 一进来就调它：从这一刻起整块客户区下面永远垫着
@@ -315,30 +321,55 @@ pub fn warm() -> Result<(), String> {
     }
     STOP.store(false, Ordering::SeqCst);
 
-    let _com = ComGuard(unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok());
     let main = MAIN.load(Ordering::SeqCst);
     if main == 0 {
         RUNNING.store(false, Ordering::SeqCst);
         return Err("视频层拿不到主窗句柄（main_hwnd 还是 0）".into());
     }
 
-    let layer = Layer::new(main).map_err(|e| {
-        RUNNING.store(false, Ordering::SeqCst);
-        e
-    })?;
-    *DEVICE.lock().unwrap_or_else(|e| e.into_inner()) = Some(DeviceSend(layer.device.clone()));
-
-    let lsend = LayerSend(layer);
+    // D3D/DComp 创建与渲染全程绑定到 mh-vsurface（MTA），避免调用方 STA/MTA 冲突。
+    let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel::<Result<(), String>>(1);
     let join = std::thread::Builder::new()
         .name("mh-vsurface".into())
-        .spawn(move || render_loop(lsend))
+        .spawn(move || {
+            let _com = ComGuard(unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok());
+            let layer = match Layer::new(main) {
+                Ok(layer) => layer,
+                Err(e) => {
+                    *DEVICE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                    RUNNING.store(false, Ordering::SeqCst);
+                    let _ = ready_tx.send(Err(e));
+                    return;
+                }
+            };
+            *DEVICE.lock().unwrap_or_else(|e| e.into_inner()) =
+                Some(DeviceSend(layer.device.clone()));
+            let _ = ready_tx.send(Ok(()));
+            render_loop(layer);
+        })
         .map_err(|e| {
+            *DEVICE.lock().unwrap_or_else(|e| e.into_inner()) = None;
             RUNNING.store(false, Ordering::SeqCst);
             format!("启动视频层线程失败：{e}")
         })?;
-    *JOIN.lock().unwrap_or_else(|e| e.into_inner()) = Some(join);
-    tracing::info!("视频层背衬就绪（等 mpv 挂 render context）");
-    Ok(())
+
+    match ready_rx.recv() {
+        Ok(Ok(())) => {
+            *JOIN.lock().unwrap_or_else(|e| e.into_inner()) = Some(join);
+            tracing::info!("视频层背衬就绪（等 mpv 挂 render context）");
+            Ok(())
+        }
+        Ok(Err(e)) => {
+            let _ = join.join();
+            Err(e)
+        }
+        Err(_) => {
+            let _ = join.join();
+            *DEVICE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            RUNNING.store(false, Ordering::SeqCst);
+            Err("视频层初始化线程意外退出".into())
+        }
+    }
 }
 
 /// 建 mpv 的 D3D11 渲染上下文并交给渲染线程。**必须在 attach / [`warm`] 之后调**。
@@ -398,10 +429,7 @@ pub fn stop() {
     RUNNING.store(false, Ordering::SeqCst);
 }
 
-/// `Layer` 里全是 COM 指针，windows-rs 不给接口实现 Send（按套间模型保守处理）。
-/// 安全前提：Layer 只在**创建线程**和渲染线程之间搬一次，搬完谁都不许再碰它。
-struct LayerSend(Layer);
-unsafe impl Send for LayerSend {}
+// ------ DComp 视觉层与背衬 ------
 
 /// 渲染线程持有的整套对象。
 struct Layer {
@@ -811,6 +839,8 @@ impl Layer {
     }
 }
 
+// ------ mpv 渲染与表面拷贝 ------
+
 /// 让 mpv 把当前帧画进这张表面的离屏纹理。返回是否成功。
 ///
 /// mpv 只认「初始化时那台设备 + 同设备的 2D 纹理」。画进我们自己的纹理，
@@ -978,6 +1008,8 @@ fn draw(layer: &mut Layer, api: Api, ctx: *mut std::ffi::c_void, fresh: bool, r_
     }
 }
 
+// ------ 目标坐标与渲染节流 ------
+
 type SurfaceKey = (bool, i32, i32, i32, i32, Option<(u32, u32)>, bool);
 
 #[derive(Clone, Copy)]
@@ -991,17 +1023,21 @@ struct Target {
 }
 
 impl Target {
-    fn new(main: isize, g: &Geom) -> Self {
-        let (client_width, _) = client_size(main);
+    fn new(main: isize, g: &Geom) -> Option<Self> {
+        // 最小化或过小客户区时跳过表面重建，保留已有有效表面。
+        let (client_width, client_height) = client_size(main);
+        if client_width < 24 || client_height < 24 {
+            return None;
+        }
         let scale = pixels_per_css(client_width, g.vw, g.dpr);
-        Self {
+        Some(Self {
             scale,
             w: ((g.w * scale).round() as i64).clamp(2, 16384) as u32,
             h: ((g.h * scale).round() as i64).clamp(2, 16384) as u32,
             x: (g.x * scale) as f32,
             y: (g.y * scale) as f32,
             radius: (g.radius * scale) as f32,
-        }
+        })
     }
 }
 
@@ -1113,7 +1149,9 @@ fn predraw_first_frame(
     if g.w < 24.0 || g.h < 24.0 || !crate::player::preroll::needs_first_frame() {
         return;
     }
-    let target = Target::new(main, g);
+    let Some(target) = Target::new(main, g) else {
+        return;
+    };
     ensure_surface(layer, target.w, target.h);
     let flags = unsafe { (api.render_update)(ctx) };
     let fresh = flags & mh_mpv::RENDER_UPDATE_FRAME != 0;
@@ -1141,48 +1179,102 @@ fn predraw_first_frame(
     }
 }
 
-fn render_loop(layer: LayerSend) {
+// ------ 渲染主循环与设备重建 ------
+
+const MAX_DEV_LOST_RETRIES: u32 = 5;
+
+fn recover_device_lost(
+    main: isize,
+    layer: &mut Layer,
+    device_lost: windows58::core::Result<()>,
+    saved_api: &mut Option<Api>,
+    retries: &mut u32,
+) -> bool {
+    if let Err(reason) = device_lost {
+        *retries += 1;
+        tracing::warn!(error = %reason, retry = *retries, "D3D11 设备丢失，正在重建");
+        if let Some(old) = LINK.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            unsafe {
+                (old.api.render_set_update_callback)(old.ctx, None, std::ptr::null_mut());
+                (old.api.render_free)(old.ctx);
+            }
+            *saved_api = Some(old.api);
+        }
+        match Layer::new(main) {
+            Ok(new_layer) => {
+                *DEVICE.lock().unwrap_or_else(|e| e.into_inner()) =
+                    Some(DeviceSend(new_layer.device.clone()));
+                *layer = new_layer;
+            }
+            Err(e) => {
+                tracing::error!(error = %e, retry = *retries, "D3D11 设备重建失败");
+                if *retries >= MAX_DEV_LOST_RETRIES {
+                    tracing::error!(retries = *retries, "D3D11 设备重建重试已耗尽，停止重试渲染");
+                    return true;
+                }
+                std::thread::sleep(Duration::from_millis(250));
+                return false;
+            }
+        }
+    } else {
+        *retries += 1;
+        tracing::warn!(retry = *retries, "mpv 渲染上下文尚未恢复，正在重试绑定");
+    }
+
+    let mpv_ptr = MPV_HANDLE.load(Ordering::SeqCst) as *mut std::ffi::c_void;
+    let Some(api) = *saved_api else {
+        *retries = 0;
+        return false;
+    };
+    if mpv_ptr.is_null() {
+        *saved_api = None;
+        *retries = 0;
+        return false;
+    }
+    match create_render_ctx(api, mpv_ptr, &layer.device) {
+        Ok(new_ctx) => {
+            *LINK.lock().unwrap_or_else(|e| e.into_inner()) =
+                Some(MpvHandle { api, ctx: new_ctx });
+            *saved_api = None;
+            *retries = 0;
+        }
+        Err(e) => {
+            tracing::error!(error = %e, retry = *retries, "重建 mpv 渲染上下文失败");
+            if *retries >= MAX_DEV_LOST_RETRIES {
+                tracing::error!(retries = *retries, "D3D11 渲染上下文重建重试已耗尽，停止重试渲染");
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+    }
+    false
+}
+
+fn render_loop(mut layer: Layer) {
     let main = MAIN.load(Ordering::SeqCst);
-    let mut layer = layer.0;
     let mut pace = RenderPace::new();
     let mut last_key = None;
     let mut dev_lost_retries = 0u32;
-    let _com = ComGuard(unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok());
+    let mut dev_lost_exhausted = false;
+    // 跨重试保留 mpv API 表，避免某次重建失败后丢失句柄导致永久无画面。
+    let mut saved_api: Option<Api> = None;
 
     while !STOP.load(Ordering::SeqCst) {
-        if let Err(reason) = unsafe { layer.device.GetDeviceRemovedReason() } {
-            if dev_lost_retries < 5 {
-                dev_lost_retries += 1;
-                tracing::warn!(error = %reason, retry = dev_lost_retries, "D3D11 设备丢失，正在重建");
-                let old_api = LINK.lock().unwrap_or_else(|e| e.into_inner()).take().map(|old| {
-                    unsafe {
-                        (old.api.render_set_update_callback)(old.ctx, None, std::ptr::null_mut());
-                        (old.api.render_free)(old.ctx);
-                    }
-                    old.api
-                });
-                match Layer::new(main) {
-                    Ok(new_layer) => {
-                        *DEVICE.lock().unwrap_or_else(|e| e.into_inner()) =
-                            Some(DeviceSend(new_layer.device.clone()));
-                        let mpv_ptr = MPV_HANDLE.load(Ordering::SeqCst) as *mut std::ffi::c_void;
-                        if let (Some(api), false) = (old_api, mpv_ptr.is_null()) {
-                            if let Ok(new_ctx) = create_render_ctx(api, mpv_ptr, &new_layer.device) {
-                                *LINK.lock().unwrap_or_else(|e| e.into_inner()) =
-                                    Some(MpvHandle { api, ctx: new_ctx });
-                            }
-                        }
-                        layer = new_layer;
-                        dev_lost_retries = 0;
-                        continue;
-                    }
-                    Err(e) => {
-                        tracing::error!(error = %e, "D3D11 设备重建失败");
-                        std::thread::sleep(Duration::from_millis(250));
-                        continue;
-                    }
-                }
-            }
+        if dev_lost_exhausted {
+            wait_render(Duration::from_secs(5));
+            continue;
+        }
+        let device_lost = unsafe { layer.device.GetDeviceRemovedReason() };
+        let link_missing = LINK.lock().unwrap_or_else(|e| e.into_inner()).is_none();
+        if device_lost.is_err() || (saved_api.is_some() && link_missing) {
+            dev_lost_exhausted = recover_device_lost(
+                main,
+                &mut layer,
+                device_lost,
+                &mut saved_api,
+                &mut dev_lost_retries,
+            );
+            continue;
         }
         let link = *LINK.lock().unwrap_or_else(|e| e.into_inner());
         let Some(handle) = link else {
@@ -1212,7 +1304,13 @@ fn render_loop(layer: LayerSend) {
             continue;
         }
 
-        let target = Target::new(main, &g);
+        let Some(target) = Target::new(main, &g) else {
+            if dirty {
+                unsafe { layer.dcomp.Commit().ok() };
+            }
+            wait_render(Duration::from_millis(100));
+            continue;
+        };
         ensure_surface(&mut layer, target.w, target.h);
         if pace.last_log.elapsed() >= Duration::from_secs(1) {
             pace.last_log = Instant::now();
@@ -1252,6 +1350,8 @@ fn render_loop(layer: LayerSend) {
     }
     tracing::info!("视频层已停");
 }
+
+// ------ 单元测试 ------
 
 #[cfg(test)]
 mod tests {

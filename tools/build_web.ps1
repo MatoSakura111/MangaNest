@@ -31,6 +31,10 @@ if (Test-Path $OnlineSeed) {
     New-Item -ItemType Directory -Force -Path $SeedOut | Out-Null
     Copy-Item -Path (Join-Path $OnlineSeed "*") -Destination $SeedOut -Recurse -Force
 
+    $OnsrcSitesSrc = Join-Path $OnlineSeed "onsrc_sites.json"
+    if (Test-Path $OnsrcSitesSrc) {
+        Copy-Item -Path $OnsrcSitesSrc -Destination (Join-Path $OutDir "onsrc_sites.json") -Force
+    }
     $IdxPath = Join-Path $SeedOut "index.json"
     if (Test-Path $IdxPath) {
         $RawIdx = [System.IO.File]::ReadAllText($IdxPath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
@@ -246,6 +250,12 @@ $ShimOrder = @(
     "boot-shim.js"
 )
 $ShimJs = New-Object System.Text.StringBuilder
+$OnsrcSitesSrc = Join-Path $OnlineSeed "onsrc_sites.json"
+if (-not (Test-Path $OnsrcSitesSrc)) { throw "Missing shared site registry: $OnsrcSitesSrc" }
+$OnsrcSitesRaw = [System.IO.File]::ReadAllText($OnsrcSitesSrc, [System.Text.Encoding]::UTF8).Trim()
+$null = $OnsrcSitesRaw | ConvertFrom-Json
+[void]$ShimJs.AppendLine("/* === desktop/online_seed/onsrc_sites.json (SSOT) === */")
+[void]$ShimJs.AppendLine("window.__MH_ONSRC_SITES = $OnsrcSitesRaw;")
 foreach ($sf in $ShimOrder) {
     $sp = Join-Path $ShimDir $sf
     if (-not (Test-Path $sp)) { throw "Missing web-shim script: $sp" }
@@ -300,10 +310,27 @@ $LazySet = [System.Collections.Generic.HashSet[string]]::new([System.StringCompa
     "reader.js",
     "player/input.js",
     "player/extras.js",
+    "player/danmaku-net.js",
+    "player/danmaku-track.js",
     "player/danmaku.js",
+    "player/stage.js",
+    "player/menu-ui.js",
+    "player/paint.js",
+    "player/enhance-prompt.js",
+    "player/menu-enh.js",
+    "player/chapters-next.js",
+    "player/danmaku-ui.js",
+    "player/look.js",
+    "player/keys.js",
+    "player/context-menu.js",
+    "player/dom-bind.js",
     "player-dock-onsrc.js",
     "player-dock.js",
+    "wizard/steps.js",
+    "wizard/cloud.js",
+    "wizard/bind.js",
     "wizard.js",
+    "dev-qa-hud.js",
     "selfcheck.js"
 ) | ForEach-Object { [void]$LazySet.Add($_) }
 
@@ -508,7 +535,7 @@ $SwOutPath = Join-Path $OutDir "sw.js"
 if (Test-Path $SwOutPath) {
     $PrecacheCoversJs = ($PrebakeCoverUrls | ForEach-Object { "  '$_'," }) -join "`n"
     $SwFinal = [System.IO.File]::ReadAllText($SwOutPath, [System.Text.Encoding]::UTF8)
-    $SwFinal = $SwFinal.Replace("__BUNDLE_CSS__", $CssBundleName).Replace("__WEB_SHIM_JS__", $ShimBundleName).Replace("__APP_JS__", $AppBundleName).Replace("__PRECACHE_COVERS__", $PrecacheCoversJs)
+    $SwFinal = $SwFinal.Replace("__BUNDLE_CSS__", $CssBundleName).Replace("__WEB_SHIM_JS__", $ShimBundleName).Replace("__APP_JS__", $AppBundleName).Replace("__LAZY_JS__", $LazyBundleName).Replace("__MOBILE_CSS__", $MobileCssName).Replace("__MOBILE_JS__", $MobileJsName).Replace("__PRECACHE_COVERS__", $PrecacheCoversJs)
     [System.IO.File]::WriteAllText($SwOutPath, $SwFinal, $Utf8NoBom)
 }
 
@@ -538,6 +565,9 @@ $HeadersContent = @"
 
 /web-shim/vendor/*
   Cache-Control: public, max-age=31536000, immutable
+
+/onsrc_sites.json
+  Cache-Control: public, max-age=600, stale-while-revalidate=3600
 
 /online_seed/*
   Cache-Control: public, max-age=604800

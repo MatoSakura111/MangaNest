@@ -75,7 +75,7 @@ window.MHFINDER_TOPIC = function (C) {
           ww = (w * dpr >= 640) ? 800 : 400;
         }
         return '<img class="cvimg" src="' + mhAnimeCoverSrc(u, ww) + '" alt="" '
-          + (eager ? 'fetchpriority="high"' : 'loading="lazy"')
+          + (eager ? 'fetchpriority="high"' : 'loading="lazy" decoding="async"')
           + ' onload="this.classList.add(\'ok\');this.parentElement&&this.parentElement.classList.add(\'ok\')"'
           + ' onerror="aniCoverRetry(this)">';
       }

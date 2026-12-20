@@ -180,7 +180,12 @@ try {
         }
     }
 
-    if (Test-Path $old) { [System.IO.Directory]::Delete($old, $true) }
+    # 保留最近一版供人工回滚（不留 .bak，下次部署时轮换覆盖）。
+    $prev = Join-Path $Target "_prev-deploy"
+    if (Test-Path $old) {
+        if (Test-Path $prev) { [System.IO.Directory]::Delete($prev, $true) }
+        Move-Item -LiteralPath $old -Destination $prev
+    }
     if (Test-Path $stage) { [System.IO.Directory]::Delete($stage, $true) }
 } catch {
     if (Test-Path $stage) { try { [System.IO.Directory]::Delete($stage, $true) } catch { } }

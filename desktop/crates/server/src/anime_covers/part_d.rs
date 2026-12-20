@@ -236,9 +236,8 @@ pub(super) fn read_img(path: &Path) -> Option<(Vec<u8>, String)> {
 }
 
 pub(super) fn write_img(path: &Path, blob: &[u8]) {
-    let tmp = path.with_extension("img.tmp");
-    if std::fs::write(&tmp, blob).is_ok() {
-        let _ = std::fs::rename(&tmp, path);
+    if let Err(e) = mh_core::atomic::atomic_bytes(path, blob) {
+        tracing::warn!(path = %path.display(), error = %e, "写封面缓存失败");
     }
 }
 
@@ -449,7 +448,9 @@ pub(super) fn write_search_cache(state: &AppState, name: &str, images: &Map<Stri
     if let Some(items) = doc.get_mut("items").and_then(Value::as_object_mut) {
         items.insert(name.to_string(), json!({"at": now(), "images": images}));
     }
-    let _ = mh_core::atomic::atomic_json(&path, &doc, None);
+    if let Err(e) = mh_core::atomic::atomic_json(&path, &doc, None) {
+        tracing::warn!(path = %path.display(), error = %e, "写封面搜索缓存失败");
+    }
 }
 
 #[cfg(test)]

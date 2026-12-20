@@ -4,46 +4,250 @@
   <meta charset="utf-8">
   <title>MangaNest Web 跨域助手</title>
   <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f6f7f9;
+      --surface: #ffffff;
+      --surface-muted: #eef0f4;
+      --text: #181c24;
+      --text-muted: #5c667a;
+      --border: rgba(24, 28, 36, 0.12);
+      --accent: #d96f54;
+      --accent-hover: #c95f44;
+      --accent-text: #ffffff;
+      --ok-bg: rgba(22, 163, 74, 0.12);
+      --ok-text: #15803d;
+      --warn-bg: rgba(217, 119, 6, 0.12);
+      --warn-text: #b45309;
+      --muted-bg: rgba(100, 116, 139, 0.14);
+      --muted-text: #475569;
+      --danger: #d13f52;
+      --danger-bg: rgba(209, 63, 82, 0.1);
+      --radius: 8px;
+      --radius-sm: 6px;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #141720;
+        --surface: #1d2230;
+        --surface-muted: #252b3c;
+        --text: #eef1f7;
+        --text-muted: #98a2b3;
+        --border: rgba(255, 255, 255, 0.12);
+        --accent: #e07a5f;
+        --accent-hover: #e88a71;
+        --accent-text: #ffffff;
+        --ok-bg: rgba(74, 222, 128, 0.14);
+        --ok-text: #86efac;
+        --warn-bg: rgba(251, 191, 36, 0.14);
+        --warn-text: #fcd34d;
+        --muted-bg: rgba(148, 163, 184, 0.16);
+        --muted-text: #cbd5e1;
+        --danger: #f06d7d;
+        --danger-bg: rgba(240, 109, 125, 0.14);
+      }
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
     body {
       margin: 0;
       padding: 14px;
-      width: 280px;
-      background: #141720;
-      color: #eef1f7;
-      font: 13px/1.5 system-ui, sans-serif;
+      width: 312px;
+      background: var(--bg);
+      color: var(--text);
+      font: 13px/1.5 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     }
+
     h1 {
-      margin: 0 0 8px;
+      margin: 0 0 4px;
       font-size: 14px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
     }
-    p {
-      margin: 0 0 10px;
-      color: #98a2b3;
+
+    .subtitle {
+      margin: 0 0 12px;
+      color: var(--text-muted);
       font-size: 12px;
     }
+
+    .subtitle code {
+      padding: 1px 4px;
+      border-radius: 4px;
+      background: var(--surface-muted);
+      font-size: 11px;
+    }
+
+    .card {
+      margin-bottom: 12px;
+      padding: 10px 12px;
+      border-radius: var(--radius);
+      border: 1px solid var(--border);
+      background: var(--surface);
+    }
+
+    .card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 6px;
+    }
+
+    .card-title {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-muted);
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      line-height: 1.4;
+      white-space: nowrap;
+    }
+
+    .pill-ok {
+      background: var(--ok-bg);
+      color: var(--ok-text);
+    }
+
+    .pill-warn {
+      background: var(--warn-bg);
+      color: var(--warn-text);
+    }
+
+    .pill-muted {
+      background: var(--muted-bg);
+      color: var(--muted-text);
+    }
+
+    .tab-origin {
+      margin: 0 0 10px;
+      font-size: 12px;
+      color: var(--text);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .actions {
+      display: flex;
+      gap: 6px;
+    }
+
+    .actions button {
+      flex: 1;
+      font-size: 12px;
+      padding: 6px 8px;
+    }
+
+    .feedback {
+      margin: 8px 0 0;
+      min-height: 16px;
+      font-size: 11px;
+      color: var(--ok-text);
+    }
+
+    .feedback.is-error {
+      color: var(--danger);
+    }
+
+    .section-label {
+      display: block;
+      margin: 0 0 6px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-muted);
+    }
+
     .row {
       display: flex;
       gap: 6px;
-      margin-bottom: 10px;
     }
+
     input {
       flex: 1;
-      padding: 6px 8px;
-      border-radius: 6px;
-      border: 1px solid rgba(255, 255, 255, 0.14);
-      background: #1d2230;
-      color: #eef1f7;
+      min-width: 0;
+      padding: 7px 9px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
       font: inherit;
+      font-size: 12px;
+      transition: border-color 120ms ease;
     }
+
+    input:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 1px;
+    }
+
+    input[aria-invalid="true"] {
+      border-color: var(--danger);
+    }
+
     button {
-      padding: 6px 10px;
-      border-radius: 6px;
-      border: 0;
-      background: #e07a5f;
-      color: #fff;
+      padding: 7px 12px;
+      border-radius: var(--radius-sm);
+      border: 1px solid transparent;
+      background: var(--accent);
+      color: var(--accent-text);
       cursor: pointer;
       font: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      white-space: nowrap;
+      transition: background-color 120ms ease, opacity 120ms ease;
     }
+
+    button:hover:not(:disabled) {
+      background: var(--accent-hover);
+    }
+
+    button:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    button:disabled {
+      opacity: 0.48;
+      cursor: not-allowed;
+    }
+
+    .btn-secondary {
+      background: var(--surface-muted);
+      color: var(--text);
+      border-color: var(--border);
+    }
+
+    .btn-secondary:hover:not(:disabled) {
+      background: var(--muted-bg);
+    }
+
+    .error-msg {
+      margin: 6px 0 0;
+      padding: 5px 8px;
+      border-radius: var(--radius-sm);
+      background: var(--danger-bg);
+      color: var(--danger);
+      font-size: 11px;
+      line-height: 1.4;
+    }
+
+    .list-wrap {
+      margin-top: 10px;
+    }
+
     ul {
       list-style: none;
       margin: 0;
@@ -51,30 +255,87 @@
       display: grid;
       gap: 6px;
     }
+
     li {
       display: flex;
       justify-content: space-between;
       align-items: center;
-      padding: 5px 8px;
-      border-radius: 6px;
-      background: #1d2230;
+      gap: 8px;
+      padding: 6px 9px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--surface);
       font-size: 12px;
     }
+
+    li span {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .empty-hint {
+      margin: 0;
+      padding: 8px 10px;
+      border-radius: var(--radius-sm);
+      border: 1px dashed var(--border);
+      color: var(--text-muted);
+      font-size: 11px;
+      text-align: center;
+    }
+
     .del {
       background: transparent;
-      color: #e05263;
+      color: var(--danger);
       padding: 2px 6px;
+      font-size: 11px;
+    }
+
+    .del:hover:not(:disabled) {
+      background: var(--danger-bg);
     }
   </style>
 </head>
 <body>
   <h1>MangaNest Web 跨域助手</h1>
-  <p>默认已放行 <code>*.pages.dev</code> 与本地调试地址。如果你绑定了自定义域名，请在此添加 Origin：</p>
-  <div class="row">
-    <input id="originInput" placeholder="https://manga.example.com">
-    <button type="button" id="addOriginBtn">添加</button>
+  <p class="subtitle">默认已放行 <code>manganest-web.pages.dev</code> 与本地调试地址。</p>
+
+  <section class="card" aria-label="当前标签页">
+    <div class="card-header">
+      <span class="card-title">当前标签页</span>
+      <span id="tabStatusPill" class="pill pill-muted">检测中</span>
+    </div>
+    <p id="tabOriginText" class="tab-origin">正在读取当前站点...</p>
+    <div class="actions">
+      <button type="button" id="allowCurrentBtn" disabled>允许当前站点</button>
+      <button type="button" id="copyUrlBtn" class="btn-secondary" disabled>复制当前页链接</button>
+    </div>
+    <p id="actionFeedback" class="feedback" role="status" aria-live="polite" hidden></p>
+  </section>
+
+  <form id="originForm" novalidate>
+    <label for="originInput" class="section-label">添加自定义 Origin</label>
+    <div class="row">
+      <input
+        id="originInput"
+        type="url"
+        inputmode="url"
+        autocomplete="off"
+        placeholder="https://manga.example.com"
+        aria-describedby="originError"
+        aria-invalid="false"
+      >
+      <button type="submit" id="addOriginBtn">添加</button>
+    </div>
+    <p id="originError" class="error-msg" role="alert" hidden></p>
+  </form>
+
+  <div class="list-wrap">
+    <ul id="originList"></ul>
+    <p id="emptyHint" class="empty-hint" hidden>暂未添加自定义域名</p>
   </div>
-  <ul id="originList"></ul>
+
   <script src="./popup.js"></script>
 </body>
 </html>

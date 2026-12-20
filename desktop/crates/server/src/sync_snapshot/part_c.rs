@@ -55,7 +55,10 @@ pub fn apply_snapshot(state: &AppState, merged: &Value, unseal_secret: Option<&s
         resolve_anime_paths(state, &cfg, &mut doc);
         rep.anime_count = doc.get("onlineWatch").and_then(Value::as_object).map(|m| m.len()).unwrap_or(0)
             + doc.get("watch").and_then(Value::as_object).map(|m| m.len()).unwrap_or(0);
-        let _ = atomic_json(&state.data_dir.join("anime.json"), &Value::Object(doc), None);
+        let anime_path = state.data_dir.join("anime.json");
+        if let Err(e) = atomic_json(&anime_path, &Value::Object(doc), None) {
+            tracing::warn!(path = %anime_path.display(), error = %e, "同步写入 anime.json 失败");
+        }
         rep.changed_domains.push("anime");
     }
 
@@ -63,7 +66,9 @@ pub fn apply_snapshot(state: &AppState, merged: &Value, unseal_secret: Option<&s
         let items = ao.get("items").and_then(Value::as_object).cloned().unwrap_or_default();
         let tombs = ao.get("tombstones").and_then(Value::as_object).cloned().unwrap_or_default();
         if !items.is_empty() || !tombs.is_empty() {
-            let _ = anime_online::write_online_doc(&state.data_dir, &items, &tombs);
+            if let Err(e) = anime_online::write_online_doc(&state.data_dir, &items, &tombs) {
+                tracing::warn!(error = %e, "同步写入 anime_online.json 失败");
+            }
             if !rep.changed_domains.contains(&"anime") {
                 rep.changed_domains.push("anime");
             }
@@ -74,7 +79,10 @@ pub fn apply_snapshot(state: &AppState, merged: &Value, unseal_secret: Option<&s
 
     if let Some(bm) = merged.get("bookMeta").and_then(Value::as_object) {
         if !bm.is_empty() {
-            let _ = atomic_json(&state.data_dir.join("meta.json"), &Value::Object(bm.clone()), Some(1));
+            let meta_path = state.data_dir.join("meta.json");
+            if let Err(e) = atomic_json(&meta_path, &Value::Object(bm.clone()), Some(1)) {
+                tracing::warn!(path = %meta_path.display(), error = %e, "同步写入 meta.json 失败");
+            }
         }
     }
 

@@ -108,7 +108,7 @@ body[data-ball-side="l"] .dock{left:calc(var(--rail-w) + 70px);}
   animation: none;
 }
 #readerBoot {
-  position: fixed; inset: 0; z-index: 99999; display: flex; flex-direction: column;
+  position: fixed; inset: 0; z-index: var(--z-splash); display: flex; flex-direction: column;
   background: #0d1016;
 }
 
@@ -237,7 +237,7 @@ body.booting main>section{visibility:hidden;}
 
 .csel-pop{
   --pop-pad:5px;
-  position:fixed;z-index:10200;box-sizing:border-box;
+  position:fixed;z-index:var(--z-popover);box-sizing:border-box;
   display:flex;flex-direction:column;gap:2px;padding:var(--pop-pad);border-radius:var(--radius-md);
   background:var(--surface-3);
   border:1px solid var(--line-strong);
@@ -316,7 +316,7 @@ body.rail-compact{--rail-w:56px;}
 
 .railresize{
   position:absolute;top:0;bottom:var(--sb-h,42px);left:calc(var(--rail-w) - 4px);
-  width:8px;z-index:75;cursor:col-resize;touch-action:none;
+  width:8px;z-index:var(--z-rail-resize);cursor:col-resize;touch-action:none;
 }
 .railresize::after{
   content:'';position:absolute;top:0;bottom:0;left:3px;width:2px;border-radius:2px;
@@ -471,7 +471,7 @@ body.rail-compact .railresume{display:none;}
   border-bottom:1px solid var(--hair);}
 
 .anifwrap{position:relative;display:flex;align-items:center}
-.anifpop{position:absolute;left:50%;top:calc(100% + 8px);z-index:20;
+.anifpop{position:absolute;left:50%;top:calc(100% + 8px);z-index:var(--z-float);
   display:flex;gap:3px;padding:5px;border-radius:var(--radius-md);
   background:var(--surface-3);border:1px solid var(--line-strong);
   backdrop-filter:blur(max(18px,var(--glass-blur,0px))) saturate(1.45);
@@ -551,7 +551,7 @@ body.shelled .modal.anifinder:not(.pd-split):not(.pd-full){top:var(--shell-h,40p
 .anifinder .afheads{display:flex;align-items:center;gap:6px;flex:none}
 
 .afsug{
-  position:absolute;left:0;top:calc(100% + 8px);z-index:60;
+  position:absolute;left:0;top:calc(100% + 8px);z-index:var(--z-suggest);
   width:min(480px,76%);max-height:348px;overflow-y:auto;overscroll-behavior:contain;
   padding:6px;
   background:var(--surface-3);border:1px solid var(--glass-sheet-edge);

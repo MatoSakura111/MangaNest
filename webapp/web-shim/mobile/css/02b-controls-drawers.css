@@ -28,6 +28,8 @@ body.mh-web.mh-mobile #rtFly {
   width: min(84vw, 340px);
   max-width: 340px;
   height: 100%;
+  height: var(--m-vh, 100%);
+  height: 100dvh;
   max-height: none;
   margin: 0;
   border: 0;
@@ -40,16 +42,12 @@ body.mh-web.mh-mobile #rtFly {
   padding: var(--m-safe-t) 0 max(16px, var(--m-safe-b)) var(--m-safe-l);
   display: flex;
   flex-direction: column;
+  overscroll-behavior: contain;
   visibility: hidden;
   opacity: 0;
   pointer-events: none;
   transform: translateX(-104%);
   transition: transform 240ms var(--m-ease), opacity 160ms ease, visibility 0s linear 240ms;
-}
-
-body.dark.mh-web.mh-mobile #rtFly {
-  background: var(--m-drawer-bg);
-  box-shadow: var(--m-shadow-drawer);
 }
 
 body.mh-web.mh-mobile #rtFly.open {
@@ -75,19 +73,31 @@ body.mh-web.mh-mobile #rtFly .mh-rt-head {
 }
 
 body.mh-web.mh-mobile #rtFly .mh-rt-head b {
+  min-width: 0;
   font-size: 17px;
   font-weight: 700;
   color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 body.mh-web.mh-mobile #rtFly .mh-rt-close {
-  width: 38px;
-  height: 38px;
-  min-width: 38px;
-  min-height: 38px;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
   border: 0;
   border-radius: 999px;
-  background: var(--m-card-bg);
+  background: transparent;
+  color: var(--ink-2);
+  box-shadow: none;
+}
+
+body.mh-web.mh-mobile #rtFly .mh-rt-close:active {
+  background: var(--hover);
   color: var(--ink);
 }
 
@@ -115,6 +125,8 @@ body.mh-web.mh-mobile #rtFly .rtlist {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   scrollbar-width: none;
   padding-bottom: 12px;
 }
@@ -126,6 +138,7 @@ body.mh-web.mh-mobile #rtFly .rtsearch {
 }
 
 body.mh-web.mh-mobile #rtFly .rtsearch input {
+  min-width: 0;
   height: 44px;
   padding-left: 40px;
   padding-right: 40px;
@@ -139,9 +152,9 @@ body.mh-web.mh-mobile #rtFly .rtsort.seg {
 }
 
 body.mh-web.mh-mobile #rtFly .rtsortbtn {
-  min-height: 36px;
-  height: 36px;
-  line-height: 36px;
+  min-height: 40px;
+  height: 40px;
+  line-height: 40px;
   font-size: 13px;
 }
 
@@ -151,9 +164,9 @@ body.mh-web.mh-mobile #rtFly .rtonly {
 }
 
 body.mh-web.mh-mobile #rtFly .rtonlybtn {
-  min-height: 40px;
-  height: 40px;
-  line-height: 38px;
+  min-height: 44px;
+  height: 44px;
+  line-height: 42px;
   font-size: 14px;
   border-radius: 12px;
 }
@@ -167,8 +180,9 @@ body.mh-web.mh-mobile #rtFly .rtchip {
 }
 
 body.mh-web.mh-mobile #rtFly .rtchip .rtpin {
-  width: 36px;
-  height: 36px;
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
   opacity: .55;
 }
 
@@ -186,6 +200,8 @@ body.mh-web.mh-mobile #spdrawer {
   width: min(84vw, 340px);
   max-width: 340px;
   height: 100%;
+  height: var(--m-vh, 100%);
+  height: 100dvh;
   max-height: none;
   z-index: 93;
   overflow: visible;
@@ -234,24 +250,39 @@ body.mh-web.mh-mobile #spdrawer .qd-head {
 }
 
 body.mh-web.mh-mobile #spdrawer .qd-head b {
+  min-width: 0;
   font-size: 17px;
   font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 body.mh-web.mh-mobile #spdrawer #spClose {
-  width: 38px;
-  height: 38px;
-  min-width: 38px;
-  min-height: 38px;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
   border: 0;
   border-radius: 999px;
-  background: var(--m-card-bg);
+  background: transparent;
+  color: var(--ink-2);
+  box-shadow: none;
+}
+
+body.mh-web.mh-mobile #spdrawer #spClose:active {
+  background: var(--hover);
+  color: var(--ink);
 }
 
 body.mh-web.mh-mobile #spdrawer .spbody {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   padding: 14px 0 8px;
   gap: 10px;
   scrollbar-gutter: auto;
@@ -259,12 +290,14 @@ body.mh-web.mh-mobile #spdrawer .spbody {
 }
 
 body.mh-web.mh-mobile #spdrawer .spitem {
+  min-width: 0;
   min-height: 54px;
   padding: 12px 14px;
   border-radius: 14px;
   border: 1px solid var(--m-border);
   background: var(--m-card-bg);
   gap: 3px;
+  overflow-wrap: anywhere;
 }
 
 body.mh-web.mh-mobile #spdrawer .spitem b {

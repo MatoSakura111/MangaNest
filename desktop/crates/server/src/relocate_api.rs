@@ -35,11 +35,22 @@ use mh_core::store::s;
 fn tail_name(raw: &str) -> String {
     let p = raw.rsplit('#').next().unwrap_or(raw);
     let p = p.trim_start_matches("f:").trim_start_matches("p:");
+    let p = p.trim_end_matches(['\\', '/']);
     p.rsplit(['\\', '/'])
         .next()
         .unwrap_or(p)
         .trim()
         .to_string()
+}
+
+/// Windows 路径大小写不敏感，用小写作为同名索引键。
+fn tail_key(raw: &str) -> String {
+    let t = tail_name(raw);
+    if cfg!(windows) {
+        t.to_lowercase()
+    } else {
+        t
+    }
 }
 
 /// 分话书的 path 是 `<zip>#<子话>`：查盘存不存在要剥掉 `#` 后半段。
@@ -77,7 +88,7 @@ fn inspect(state: &AppState, books: &[library::Book], with_suggest: bool) -> Sca
     // 同名 → 现在的位置。只有**唯一**才认。
     let mut by_tail: HashMap<String, Vec<String>> = HashMap::new();
     for b in books {
-        let t = tail_name(&b.path);
+        let t = tail_key(&b.path);
         if !t.is_empty() {
             by_tail.entry(t).or_default().push(b.path.clone());
         }
@@ -104,7 +115,7 @@ fn inspect(state: &AppState, books: &[library::Book], with_suggest: bool) -> Sca
             continue;
         }
         // 解包临时目录：分两类，别混进"用户搬过目录"里吓人
-        if let Some(dir) = split_open_dir(&state.data_dir, &real) {
+        if let Some(dir) = split_open_dir(&state.data_dir, disk_path(&real)) {
             if dir.is_dir() {
                 out.protected.push(json!({"old": real, "dir": dir.to_string_lossy()}));
             } else {
@@ -116,7 +127,7 @@ fn inspect(state: &AppState, books: &[library::Book], with_suggest: bool) -> Sca
             out.records.push(json!({"old": real, "new": Value::Null, "reason": ""}));
             continue;
         }
-        let tail = tail_name(&real);
+        let tail = tail_key(&real);
         let hits = by_tail.get(&tail).cloned().unwrap_or_default();
         if hits.len() == 1 {
             out.records.push(json!({
@@ -527,6 +538,223 @@ mod tests {
             st.index.get(&live.join("书.zip").to_string_lossy()).is_some(),
             "还在上传的凭证不许删"
         );
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn tail_name_and_disk_path_extract_segments() {
+        assert_eq!(tail_name(r"D:\lib\cat\书一"), "书一");
+        assert_eq!(tail_name("D:/lib/cat/书二"), "书二");
+        assert_eq!(tail_name(r"D:\lib\合集.zip#002_第2話"), "002_第2話");
+        assert_eq!(tail_name(r"f:D:\lib\书三"), "书三");
+        assert_eq!(tail_name(r"p:D:\lib\合集.zip#ep1"), "ep1");
+        assert_eq!(tail_name("  书四  "), "书四");
+        assert_eq!(tail_name(r"D:\lib\cat\书一\"), "书一");
+        assert_eq!(tail_name("D:/lib/cat/书二///"), "书二");
+        assert_eq!(tail_name(r"D:\lib\合集.zip#002_第2話/"), "002_第2話");
+        assert_eq!(tail_name("///"), "");
+        assert_eq!(tail_name(""), "");
+
+        assert_eq!(disk_path(r"D:\lib\书一"), r"D:\lib\书一");
+        assert_eq!(disk_path(r"D:\lib\合集.zip#002_第2話"), r"D:\lib\合集.zip");
+        assert_eq!(disk_path(r"D:\lib\a.zip#b#c"), r"D:\lib\a.zip");
+        assert_eq!(disk_path("D:/lib/书一/"), "D:/lib/书一/");
+    }
+
+    #[test]
+    fn split_open_dir_matches_only_children_of_split_open() {
+        let data = Path::new(r"D:\app\data");
+        let root = data.join("split_open");
+
+        assert_eq!(
+            split_open_dir(data, r"D:\app\data\split_open\abc123\book.zip"),
+            Some(root.join("abc123"))
+        );
+        assert_eq!(
+            split_open_dir(data, r"D:\app\data\split_open\abc123"),
+            Some(root.join("abc123"))
+        );
+        assert_eq!(
+            split_open_dir(data, "D:/app/data/split_open/abc123/sub/a.zip"),
+            Some(root.join("abc123"))
+        );
+        assert_eq!(split_open_dir(data, r"D:\app\data\split_open"), None);
+        assert_eq!(
+            split_open_dir(data, r"D:\app\data\split_open2\abc123\book.zip"),
+            None
+        );
+        assert_eq!(split_open_dir(data, r"D:\other\split_open\abc123"), None);
+    }
+
+    #[tokio::test]
+    async fn missing_target_is_skipped_and_noop_relocate_creates_no_backup() {
+        let data = tmp("miss-data");
+        let root = tmp("miss-root");
+        make_book(&root.join("另一本书"));
+        let st = state_with(&root, &data);
+        let missing = root.join("已删除").join("找不到");
+        put_rec(&st, &missing.to_string_lossy(), 3);
+
+        let rep = body_of(post_relocate(
+            State(Arc::clone(&st)),
+            axum::Json(map(json!({"dryRun": false}))),
+        ))
+        .await;
+        assert!(rep["records"].as_array().unwrap().is_empty(), "{rep}");
+        assert!(rep.get("backup").is_none(), "无可对齐记录不应备份：{rep}");
+        let skipped = rep["skipped"].as_array().unwrap();
+        assert_eq!(skipped.len(), 1);
+        assert_eq!(skipped[0]["files"], 3);
+        assert_eq!(skipped[0]["suggest"], "");
+        assert!(st.index.get(&missing.to_string_lossy()).is_some());
+
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[tokio::test]
+    async fn existing_book_same_root_is_not_reported_as_drift() {
+        let data = tmp("same-data");
+        let root = tmp("same-root");
+        let book = root.join("书一");
+        make_book(&book);
+        let st = state_with(&root, &data);
+        put_rec(&st, &book.to_string_lossy(), 2);
+
+        let stale = body_of(get_stale(State(Arc::clone(&st)))).await;
+        assert!(stale["records"].as_array().unwrap().is_empty(), "{stale}");
+        assert!(stale["leftovers"].as_array().unwrap().is_empty(), "{stale}");
+        assert!(stale["protected"].as_array().unwrap().is_empty(), "{stale}");
+
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[tokio::test]
+    async fn purge_leftovers_dry_run_and_empty_case_do_not_modify_index() {
+        let data = tmp("purge-dry-data");
+        let root = tmp("purge-dry-root");
+        std::fs::create_dir_all(&root).unwrap();
+        let st = state_with(&root, &data);
+
+        // 无残留时 dryRun:false 也不删不备份
+        let empty = body_of(post_relocate(
+            State(Arc::clone(&st)),
+            axum::Json(map(json!({"dryRun": false, "purgeLeftovers": true}))),
+        ))
+        .await;
+        assert_eq!(empty["purgeLeftovers"]["removed"], 0);
+        assert_eq!(empty["purgeLeftovers"]["wouldRemove"], 0);
+
+        // 有残留但 dryRun:true 时只统计不删除
+        let gone = data.join("split_open").join("gonehash").join("book.zip");
+        put_rec(&st, &gone.to_string_lossy(), 1);
+        let dry = body_of(post_relocate(
+            State(Arc::clone(&st)),
+            axum::Json(map(json!({"dryRun": true, "purgeLeftovers": true}))),
+        ))
+        .await;
+        assert_eq!(dry["dryRun"], true);
+        assert_eq!(dry["purgeLeftovers"]["removed"], 0);
+        assert_eq!(dry["purgeLeftovers"]["wouldRemove"], 1);
+        assert!(st.index.get(&gone.to_string_lossy()).is_some());
+
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[tokio::test]
+    async fn relocate_refuses_to_overwrite_existing_target_record() {
+        let data = tmp("col-data");
+        let root = tmp("col-root");
+        let new = root.join("新位置").join("撞车书");
+        make_book(&new);
+        let old = root.join("旧位置").join("撞车书");
+        let st = state_with(&root, &data);
+        put_rec(&st, &old.to_string_lossy(), 1);
+
+        // 预先在目标键下放一条记录（path 指向不存在处以进入冲突路径）
+        let mut blocker = Map::new();
+        blocker.insert("path".into(), json!(root.join("别处不存在").to_string_lossy()));
+        blocker.insert("title".into(), json!("占位"));
+        st.index.put(&new.to_string_lossy(), blocker).unwrap();
+
+        let rep = body_of(post_relocate(
+            State(Arc::clone(&st)),
+            axum::Json(map(json!({"dryRun": false}))),
+        ))
+        .await;
+        let failed = rep["failed"].as_array().unwrap();
+        assert_eq!(failed.len(), 1, "{rep}");
+        assert!(rep["records"].as_array().unwrap().is_empty(), "{rep}");
+        assert!(st.index.get(&old.to_string_lossy()).is_some());
+        assert_eq!(
+            st.index
+                .get(&new.to_string_lossy())
+                .and_then(|m| m.get("title").and_then(Value::as_str).map(str::to_string)),
+            Some("占位".to_string())
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[tokio::test]
+    async fn case_only_rename_matches_on_windows() {
+        let data = tmp("case-data");
+        let root = tmp("case-root");
+        let new = root.join("NewCat").join("mybook");
+        make_book(&new);
+        let old = root.join("OldCat").join("MyBook");
+        let st = state_with(&root, &data);
+        put_rec(&st, &old.to_string_lossy(), 2);
+
+        let pre = body_of(post_relocate(
+            State(Arc::clone(&st)),
+            axum::Json(map(json!({"dryRun": true}))),
+        ))
+        .await;
+        if cfg!(windows) {
+            let recs = pre["records"].as_array().unwrap();
+            assert_eq!(recs.len(), 1, "{pre}");
+            assert_eq!(recs[0]["old"], json!(old.to_string_lossy()));
+            assert_eq!(recs[0]["new"], json!(new.to_string_lossy()));
+        } else {
+            assert!(pre["records"].as_array().unwrap().is_empty(), "{pre}");
+        }
+
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[tokio::test]
+    async fn split_open_hash_path_uses_disk_path_consistently() {
+        let data = tmp("hash-data");
+        let root = tmp("hash-root");
+        std::fs::create_dir_all(&root).unwrap();
+        let st = state_with(&root, &data);
+
+        let base = data.join("split_open").join("deadhash");
+        let rec_path = format!("{}#part1", base.to_string_lossy());
+        put_rec(&st, &rec_path, 1);
+
+        let stale = body_of(get_stale(State(Arc::clone(&st)))).await;
+        let leftovers = stale["leftovers"].as_array().unwrap();
+        assert_eq!(leftovers.len(), 1, "{stale}");
+        assert_eq!(leftovers[0]["dir"], json!(base.to_string_lossy()));
+
+        let rep = body_of(post_relocate(
+            State(Arc::clone(&st)),
+            axum::Json(map(json!({"dryRun": false, "purgeLeftovers": true}))),
+        ))
+        .await;
+        assert_eq!(rep["purgeLeftovers"]["removed"], 1, "{rep}");
+        assert_eq!(
+            rep["purgeLeftovers"]["dirs"][0]["dir"],
+            json!(base.to_string_lossy())
+        );
+
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&data);
     }

@@ -326,4 +326,166 @@ mod tests {
         assert!(err2.contains("没找到"), "{err2}");
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    struct Cleanup(PathBuf);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn make_state(tag: &str, cfg: Value) -> (Arc<AppState>, Cleanup) {
+        let base = tmp(tag);
+        let data = base.join("data");
+        let home = base.join("home");
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(data.join("config.json"), serde_json::to_vec(&cfg).unwrap()).unwrap();
+        let state = AppState::with_home(
+            base.join("web"),
+            data,
+            Arc::new(crate::host::NullHost),
+            crate::cloud::Hub::real(),
+            home,
+        );
+        (state, Cleanup(base))
+    }
+
+    async fn body_json(resp: Response) -> Value {
+        let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    #[test]
+    fn paths_of_prefers_array_and_filters_blanks() {
+        let mut body = Map::new();
+        body.insert("paths".into(), json!(["a", "  ", 42, "b"]));
+        body.insert("path".into(), json!("ignored"));
+        assert_eq!(paths_of(&body), vec!["a", "b"]);
+    }
+
+    #[test]
+    fn paths_of_falls_back_to_single_path() {
+        let mut body = Map::new();
+        assert!(paths_of(&body).is_empty());
+        body.insert("path".into(), json!("   "));
+        assert!(paths_of(&body).is_empty());
+        body.insert("path".into(), json!(r"D:\manga\book1"));
+        assert_eq!(paths_of(&body), vec![r"D:\manga\book1"]);
+    }
+
+    #[tokio::test]
+    async fn scan_one_handles_archive_and_non_archive_files() {
+        let dir = tmp("files");
+        let _guard = Cleanup(dir.clone());
+        let cbz = dir.join("vol1.cbz");
+        let txt = dir.join("readme.txt");
+        std::fs::write(&cbz, b"zip").unwrap();
+        std::fs::write(&txt, b"hi").unwrap();
+
+        let got = scan_one(&cbz.to_string_lossy()).await.expect("archive accepted");
+        assert_eq!(got, cbz.to_string_lossy());
+        let err = scan_one(&txt.to_string_lossy()).await.expect_err("txt rejected");
+        assert!(err.contains("不是图片或压缩包"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn post_add_rejects_empty_paths_with_queue_snapshot() {
+        let (state, _g) = make_state("addempty", json!({}));
+        let got = body_json(post_add(State(state), axum::Json(Map::new())).await).await;
+        assert_eq!(got.get("ok"), Some(&json!(false)));
+        assert_eq!(got.get("added"), Some(&json!(0)));
+        assert!(got.get("queue").and_then(Value::as_object).is_some());
+    }
+
+    #[tokio::test]
+    async fn post_add_clears_unknown_store_and_keeps_known_store() {
+        let cfg = json!({
+            "stores": [{"key": "tg1", "provider": "telegram", "chatId": "-1", "botToken": "T"}],
+            "defaultStore": "tg1"
+        });
+        let (state, _g) = make_state("addstore", cfg);
+
+        let mut b1 = Map::new();
+        b1.insert("path".into(), json!(r"D:\m\book1"));
+        b1.insert("mode".into(), json!("bogus"));
+        b1.insert("store".into(), json!("ghost"));
+        let g1 = body_json(post_add(State(state.clone()), axum::Json(b1)).await).await;
+        assert_eq!(g1.get("ok"), Some(&json!(true)));
+        assert_eq!(g1.get("added"), Some(&json!(1)));
+        assert_eq!(g1.get("store"), Some(&json!("")));
+        assert!(g1.get("queue").and_then(Value::as_object).is_some());
+
+        let mut b2 = Map::new();
+        b2.insert("path".into(), json!(r"D:\m\book2"));
+        b2.insert("mode".into(), json!("pack"));
+        b2.insert("store".into(), json!("tg1"));
+        let g2 = body_json(post_add(State(state), axum::Json(b2)).await).await;
+        assert_eq!(g2.get("ok"), Some(&json!(true)));
+        assert_eq!(g2.get("added"), Some(&json!(1)));
+        assert_eq!(g2.get("store"), Some(&json!("tg1")));
+    }
+
+    #[tokio::test]
+    async fn post_remove_validates_empty_and_removes_item() {
+        let (state, _g) = make_state("remove", json!({}));
+        let empty = body_json(post_remove(State(state.clone()), axum::Json(Map::new())).await).await;
+        assert_eq!(empty.get("ok"), Some(&json!(false)));
+        assert_eq!(empty.get("removed"), Some(&json!(0)));
+        assert!(empty.get("queue").and_then(Value::as_object).is_some());
+
+        let mut add = Map::new();
+        add.insert("path".into(), json!(r"D:\m\book1"));
+        let _ = post_add(State(state.clone()), axum::Json(add)).await;
+
+        let mut rem = Map::new();
+        rem.insert("paths".into(), json!([r"D:\m\book1"]));
+        let got = body_json(post_remove(State(state), axum::Json(rem)).await).await;
+        assert_eq!(got.get("ok"), Some(&json!(true)));
+        assert_eq!(got.get("removed"), Some(&json!(1)));
+        assert!(got.get("queue").and_then(Value::as_object).is_some());
+    }
+
+    #[tokio::test]
+    async fn post_pause_clear_and_retry_failed_return_queue_snapshot() {
+        let (state, _g) = make_state("snaps", json!({}));
+
+        let paused = body_json(post_pause(State(state.clone())).await).await;
+        assert_eq!(paused.get("ok"), Some(&json!(true)));
+        assert!(paused.get("queue").and_then(Value::as_object).is_some());
+
+        let cleared = body_json(post_clear(State(state.clone())).await).await;
+        assert_eq!(cleared.get("ok"), Some(&json!(true)));
+        assert!(cleared.get("queue").and_then(Value::as_object).is_some());
+
+        let retried = body_json(post_retry_failed(State(state)).await).await;
+        assert_eq!(retried.get("ok"), Some(&json!(false)));
+        assert_eq!(retried.get("retried"), Some(&json!(0)));
+        assert!(retried.get("queue").and_then(Value::as_object).is_some());
+    }
+
+    #[tokio::test]
+    async fn post_run_and_post_retry_reject_empty_and_missing_folder() {
+        let (state, g) = make_state("runretry", json!({}));
+        let missing = g.0.join("no-such-book").to_string_lossy().to_string();
+
+        let r_empty = body_json(post_run(State(state.clone()), axum::Json(Map::new())).await).await;
+        assert_eq!(r_empty.get("ok"), Some(&json!(false)));
+        assert!(r_empty.get("error").and_then(Value::as_str).unwrap_or("").contains("路径"));
+
+        let mut b_miss = Map::new();
+        b_miss.insert("folder".into(), json!(missing));
+        let r_miss = body_json(post_run(State(state.clone()), axum::Json(b_miss.clone())).await).await;
+        assert_eq!(r_miss.get("ok"), Some(&json!(false)));
+        assert!(r_miss.get("error").and_then(Value::as_str).unwrap_or("").contains("不存在"));
+
+        let t_empty = body_json(post_retry(State(state.clone()), axum::Json(Map::new())).await).await;
+        assert_eq!(t_empty.get("ok"), Some(&json!(false)));
+
+        let t_miss = body_json(post_retry(State(state), axum::Json(b_miss)).await).await;
+        assert_eq!(t_miss.get("ok"), Some(&json!(false)));
+        assert!(t_miss.get("error").and_then(Value::as_str).unwrap_or("").contains("不存在"));
+    }
 }

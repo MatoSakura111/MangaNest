@@ -9,10 +9,12 @@
 拦截项（均带规则编号，便于快速定位修复）：
   - [Z4] 新增 *-final.css / *-late-fixes.css / *-patch.css 补丁层、!important、html body 提权
   - [H7] 新增“用户 2026-xx-xx”式口述注释（规则要求写契约，不写谁哪天说的）
-  - [G13] 新增 .bak/.old/.orig/.log 文件，或 data/logs 入库
-  - [G5] tools/build.ps1 丢失 UTF-8 BOM（PowerShell 5.1 会按 GBK 解析报错）
+  - [G13] 新增 .bak/.old/.orig/.log 文件，或 data/logs 入库（--full 与 --staged 均检查）
+  - [G5] tools/*.ps1 含非 ASCII 却丢失 UTF-8 BOM（PowerShell 5.1 会按 GBK 解析报错）
   - [B4] desktop/crates/core/Cargo.toml 引入 tauri 窗口壳依赖
   - [C5/C6] desktop/web/css 回退出现 --p-menu-solid 或 --pd-bar-floor
+  - [RATCHET] fs::rename（atomic.rs 外）、.mh-mobile（desktop/web）、scrollbar-width: thin、
+    裸 fetch(、keydown 监听、裸数字 z-index、allowlist 外 blur(max( 不得高于基线
   - 新增/修改 JS 语法错误（有 node 时）
 """
 from __future__ import annotations
@@ -40,6 +42,32 @@ FORBIDDEN_CSS_TOKENS = (
 # 工具脚本自身会提到这些模式，不按“代码注释”处理。
 TEXT_EXEMPT = ("tools/",)
 CODE_EXTS = {".rs", ".js", ".css", ".html"}
+
+FS_RENAME = re.compile(r"(?:std::)?fs::rename\s*\(")
+SCROLLBAR_THIN = re.compile(r"scrollbar-width\s*:\s*thin", re.I)
+RAW_FETCH = re.compile(r"(?<![\w$.])fetch\s*\(")
+KEYDOWN_LISTENER = re.compile(r"""addEventListener\s*\(\s*['"]keydown['"]""")
+NUMERIC_Z_INDEX = re.compile(r"(?<!-)z-index\s*:\s*(-?\d+)")
+
+ATOMIC_RS = "desktop/crates/core/src/atomic.rs"
+BLUR_MAX_OVERLAY_ALLOWLIST = {
+    "desktop/web/css/03-appearance.css",
+    "desktop/web/css/05b-tokens.css",
+    "desktop/web/css/05c-controls.css",
+    "desktop/web/css/05d-chrome.css",
+    "desktop/web/css/07-flows.css",
+    "desktop/web/css/07b-anime-grid.css",
+    "webapp/web-shim/mobile/css/01-base.css",
+}
+RATCHET_KEYS = (
+    ("fs_rename_outside_atomic", "atomic.rs 外 fs::rename"),
+    ("mh_mobile_in_desktop_web", "desktop/web 内 .mh-mobile"),
+    ("scrollbar_width_thin", "scrollbar-width: thin"),
+    ("raw_fetch", "裸 fetch("),
+    ("keydown_listeners", "keydown 监听器"),
+    ("numeric_z_index", "裸数字 z-index"),
+    ("blur_max_outside_allowlist", "allowlist 外 blur(max("),
+)
 
 
 def git(*args: str) -> str:
@@ -113,17 +141,44 @@ def added_lines(path: Path, status_map: dict[str, tuple[str, str | None]] | None
     return result
 
 
+def _css_files() -> list[Path]:
+    out = sorted((ROOT / "desktop" / "web" / "css").glob("*.css"))
+    webapp = ROOT / "webapp"
+    if webapp.exists():
+        out += [
+            p for p in sorted(webapp.rglob("*.css"))
+            if "dist" not in p.relative_to(webapp).parts and "node_modules" not in p.parts
+        ]
+    return out
+
+
+def _repo_files_for_hygiene() -> list[str]:
+    """返回已跟踪 + 未忽略的新文件相对路径，避免扫描 target/ 与用户 data/。"""
+    try:
+        out = git("ls-files", "--cached", "--others", "--exclude-standard")
+    except subprocess.CalledProcessError:
+        return []
+    return [line.strip().replace("\\", "/") for line in out.splitlines() if line.strip()]
+
+
 def lint_invariants() -> list[str]:
-    """低成本全仓结构红线（<10ms），--full 与 --staged 均执行。"""
+    """低成本全仓结构红线（<50ms），--full 与 --staged 均执行。"""
     problems: list[str] = []
 
-    build_ps1 = ROOT / "tools" / "build.ps1"
-    if build_ps1.exists():
-        head = build_ps1.read_bytes()[:3]
-        if head != b"\xef\xbb\xbf":
-            problems.append(
-                "[G5] tools/build.ps1 缺少 UTF-8 BOM（EF BB BF），PowerShell 5.1 会按 GBK 解析报错；请以 UTF-8 with BOM 保存"
-            )
+    tools_dir = ROOT / "tools"
+    if tools_dir.is_dir():
+        for ps1 in sorted(tools_dir.glob("*.ps1")):
+            raw = ps1.read_bytes()
+            if any(b >= 128 for b in raw) and not raw.startswith(b"\xef\xbb\xbf"):
+                rel = ps1.relative_to(ROOT).as_posix()
+                problems.append(
+                    f"[G5] {rel} 含非 ASCII 字符但缺少 UTF-8 BOM（EF BB BF），PowerShell 5.1 会按 GBK 解析报错；请以 UTF-8 with BOM 保存"
+                )
+
+    for rel in _repo_files_for_hygiene():
+        name = Path(rel).name
+        if BAD_FILE.search(name) or rel.startswith("data/logs/"):
+            problems.append(f"{rel}: [G13] 禁止存在的备份/日志文件，请删除")
 
     core_toml = ROOT / "desktop" / "crates" / "core" / "Cargo.toml"
     if core_toml.exists():
@@ -141,6 +196,12 @@ def lint_invariants() -> list[str]:
             for token, msg in FORBIDDEN_CSS_TOKENS:
                 if token in text:
                     problems.append(f"{rel}: {msg}")
+
+    for p in _css_files():
+        rel = p.relative_to(ROOT).as_posix()
+        for ln, line in enumerate(p.read_text(encoding="utf-8", errors="ignore").splitlines(), 1):
+            if HTML_BODY.search(line):
+                problems.append(f"{rel}:{ln}: [Z4] 禁止 html body 权重战选择器")
 
     return problems
 
@@ -182,32 +243,98 @@ def lint_staged() -> list[str]:
     return problems
 
 
-def count_full() -> dict:
-    css = list((ROOT / "desktop" / "web" / "css").glob("*.css"))
-    if (ROOT / "webapp").exists():
-        css += [
-            p for p in (ROOT / "webapp").rglob("*.css")
-            if "dist" not in p.relative_to(ROOT / "webapp").parts
-        ]
-    code_files = []
-    for base in ("desktop/web", "desktop/src-tauri/src", "desktop/crates", "webapp", "extension"):
+def _iter_files(bases: tuple[str, ...], exts: tuple[str, ...]) -> list[Path]:
+    out: list[Path] = []
+    for base in bases:
         d = ROOT / base
-        if d.exists():
-            code_files += [
-                p for p in d.rglob("*")
-                if p.is_file() and p.suffix in CODE_EXTS
-                and "dist" not in p.relative_to(d).parts
-                and "node_modules" not in p.parts
-            ]
+        if not d.exists():
+            continue
+        for p in sorted(d.rglob("*")):
+            if not p.is_file() or p.suffix not in exts:
+                continue
+            parts = p.relative_to(d).parts
+            if any(x in parts for x in ("dist", "node_modules", "vendor", "target")):
+                continue
+            out.append(p)
+    return out
+
+
+def count_full() -> dict:
+    css = _css_files()
+    code_files = _iter_files(
+        ("desktop/web", "desktop/src-tauri/src", "desktop/crates", "webapp", "extension"),
+        tuple(CODE_EXTS),
+    )
     important = sum(p.read_text(encoding="utf-8", errors="ignore").count("!important") for p in css)
     user = 0
     for p in code_files:
         user += len(USER_COMMENT.findall(p.read_text(encoding="utf-8", errors="ignore")))
     patch = sorted(p.relative_to(ROOT).as_posix() for p in css if PATCH_LAYER.search(p.name))
+
+    fs_rename = 0
+    for p in _iter_files(("desktop/crates", "desktop/src-tauri/src"), (".rs",)):
+        rel = p.relative_to(ROOT).as_posix()
+        if rel == ATOMIC_RS:
+            continue
+        for line in p.read_text(encoding="utf-8", errors="ignore").splitlines():
+            if not line.strip().startswith("//") and FS_RENAME.search(line):
+                fs_rename += 1
+
+    mh_mobile = 0
+    for p in _iter_files(("desktop/web",), (".css", ".js", ".html")):
+        for line in p.read_text(encoding="utf-8", errors="ignore").splitlines():
+            s = line.strip()
+            if not s.startswith(("//", "/*", "*")) and ".mh-mobile" in line:
+                mh_mobile += 1
+
+    scrollbar_thin = 0
+    for p in css:
+        for line in p.read_text(encoding="utf-8", errors="ignore").splitlines():
+            s = line.strip()
+            if not s.startswith(("/*", "*", "//")) and SCROLLBAR_THIN.search(line):
+                scrollbar_thin += 1
+
+    raw_fetch = 0
+    keydown_listeners = 0
+    for p in _iter_files(("desktop/web", "webapp/web-shim"), (".js",)):
+        for line in p.read_text(encoding="utf-8", errors="ignore").splitlines():
+            s = line.strip()
+            if s.startswith(("//", "/*", "*")):
+                continue
+            if RAW_FETCH.search(line):
+                raw_fetch += 1
+            if KEYDOWN_LISTENER.search(line):
+                keydown_listeners += 1
+
+    numeric_z = 0
+    for p in sorted((ROOT / "desktop" / "web" / "css").glob("*.css")):
+        for line in p.read_text(encoding="utf-8", errors="ignore").splitlines():
+            s = line.strip()
+            if s.startswith(("/*", "*", "//", "--")):
+                continue
+            numeric_z += len(NUMERIC_Z_INDEX.findall(line))
+
+    blur_max_outside = 0
+    for p in _iter_files(("desktop/web/css", "webapp/web-shim"), (".css",)):
+        rel = p.relative_to(ROOT).as_posix()
+        if rel in BLUR_MAX_OVERLAY_ALLOWLIST:
+            continue
+        for line in p.read_text(encoding="utf-8", errors="ignore").splitlines():
+            s = line.strip()
+            if not s.startswith(("/*", "*", "//")) and "blur(max(" in line:
+                blur_max_outside += 1
+
     return {
         "important_css": important,
         "user_dated_comments": user,
         "patch_layers": patch,
+        "fs_rename_outside_atomic": fs_rename,
+        "mh_mobile_in_desktop_web": mh_mobile,
+        "scrollbar_width_thin": scrollbar_thin,
+        "raw_fetch": raw_fetch,
+        "keydown_listeners": keydown_listeners,
+        "numeric_z_index": numeric_z,
+        "blur_max_outside_allowlist": blur_max_outside,
     }
 
 
@@ -227,8 +354,16 @@ def lint_full(check_node: bool = True) -> list[str]:
     extra = [p for p in now["patch_layers"] if p not in allowed]
     if extra:
         problems.append("[Z4] 新增补丁层：" + ", ".join(extra))
+    for key, label in RATCHET_KEYS:
+        if key not in base:
+            problems.append(f"[RATCHET] rules_baseline.json 缺少字段 {key}（当前={now[key]}）")
+        elif now[key] > base[key]:
+            problems.append(f"[RATCHET] {label} 增加：{base[key]} -> {now[key]}")
     print(
-        "[rules] 全库：!important={important_css} 用户日期注释={user_dated_comments} 补丁层={patch_layers}".format(**now)
+        "[rules] 全库：!important={important_css} 用户日期注释={user_dated_comments} 补丁层={patch_layers} "
+        "fs_rename={fs_rename_outside_atomic} mh_mobile={mh_mobile_in_desktop_web} "
+        "scrollbar_thin={scrollbar_width_thin} raw_fetch={raw_fetch} keydown={keydown_listeners} "
+        "numeric_z={numeric_z_index} blur_max_outside={blur_max_outside_allowlist}".format(**now)
     )
     if not check_node:
         return problems

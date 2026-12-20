@@ -39,7 +39,7 @@
     return '<button class="rrcard" type="button" data-id="' + esc(it.id) + '"'
       + ' style="--rr-i:' + i + '"'
       + ' title="' + esc(it.title) + '">'
-      + '<img class="rrcov skel" src="/api/thumb/' + encodeURIComponent(it.id) + '?w=108" alt="" loading="lazy">'
+      + '<img class="rrcov skel" src="/api/thumb/' + encodeURIComponent(it.id) + '?w=108" alt="" loading="lazy" decoding="async">'
       + '<span class="rrbody">'
       + '<b>' + esc(it.title) + '</b>'
       + '<i>' + (it.page || 0) + ' / ' + (it.total || 0) + ' 页</i>'
@@ -83,7 +83,7 @@
       : ('/api/anime/cover?dir=' + encodeURIComponent(it.dir || '')
         + '&path=' + encodeURIComponent(it.path || '') + '&w=108');
     var covHtml = src
-      ? '<img class="rrcov skel" src="' + src + '" alt="" loading="lazy">'
+      ? '<img class="rrcov skel" src="' + src + '" alt="" loading="lazy" decoding="async">'
       : '<span class="rrcov"></span>';
     var totHtml = cnt > 0 ? ('<span class="rr-tot">共 ' + cnt + ' 集</span>') : '';
     var pinHtml = it.pinned ? '<span class="rr-pin" aria-label="已置顶"></span>' : '';

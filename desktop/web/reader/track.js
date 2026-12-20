@@ -107,11 +107,11 @@ function readerFillFire(it) {
  /*：在线源取不回来就给占位图（原来退回 readerSrcOrig 是源站直链，
        没有 Referer 必然 403，屏幕上只剩一个裂图图标）。本地书仍走原路：
        arch 的 error 分支要靠它退云端页。 */
-    if (readerState.online) { im.src = readerFailSrc(); im.classList.add("rfail"); return; }
+    if (readerState.online) { im.classList.add("rfail"); im.title = "点击重试"; im.style.cursor = "pointer"; im.src = readerFailSrc(); return; }
     im.src = readerSrcOrig(p);
   }, function () {
     if (!im.parentNode) return;
-    if (readerState.online) { im.src = readerFailSrc(); im.classList.add("rfail"); return; }
+    if (readerState.online) { im.classList.add("rfail"); im.title = "点击重试"; im.style.cursor = "pointer"; im.src = readerFailSrc(); return; }
     im.src = readerSrcOrig(p);
   });
 }

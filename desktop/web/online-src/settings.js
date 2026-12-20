@@ -88,6 +88,11 @@ window.MHONLINE_SETTINGS = function (O) {
     return Object.prototype.hasOwnProperty.call(I18N, t) ? I18N[t] : t;
   }
 
+  function safeHttpUrl(u) {
+    var s = String(u == null ? '' : u).trim();
+    return /^https?:\/\//i.test(s) ? s : '';
+  }
+
   /* 打开某个源的账号与设置：非当前源只临时实例化用于读写设置，绝不切换当前源
      （以前走 pickSource 会把整个界面切到那个源并重新加载探索页）。 */
   function sourceMenu(targetKey) {
@@ -179,8 +184,10 @@ window.MHONLINE_SETTINGS = function (O) {
         if (canCk) acts += '<button class="ghost small" type="button" id="onCookieLogin">Cookie 登录</button>';
         if (!canPwd && !canCk && acc.loginWithWebview) acts += '<span class="on-tip">该源仅支持在浏览器内验证登录。</span>';
       }
-      if (acc.registerWebsite) acts += '<button class="ghost small" type="button" id="onReg">打开源站</button>';
-      else if (acc.loginWithWebview && acc.loginWithWebview.url) {
+      var regUrl = safeHttpUrl(acc.registerWebsite);
+      var wvSafeUrl = acc.loginWithWebview ? safeHttpUrl(acc.loginWithWebview.url) : '';
+      if (regUrl) acts += '<button class="ghost small" type="button" id="onReg">打开源站</button>';
+      else if (wvSafeUrl) {
         acts += '<button class="ghost small" type="button" id="onWvUrl">打开源站</button>';
       }
       accHtml = '<section class="onset-sec"><div class="onset-h">账号</div>'
@@ -218,9 +225,9 @@ window.MHONLINE_SETTINGS = function (O) {
     wrap.onclick = function (ev) { if (ev.target === wrap) close(); };
 
     var reg = wrap.querySelector('#onReg');
-    if (reg) reg.onclick = function () { openExternal(acc.registerWebsite); };
+    if (reg) reg.onclick = function () { openExternal(regUrl); };
     var wvUrl = wrap.querySelector('#onWvUrl');
-    if (wvUrl) wvUrl.onclick = function () { openExternal(acc.loginWithWebview.url); };
+    if (wvUrl) wvUrl.onclick = function () { openExternal(wvSafeUrl); };
     var lo = wrap.querySelector('#onLogout');
     if (lo) lo.onclick = function () {
       try { if (typeof acc.logout === 'function') acc.logout(); } catch (e) {}

@@ -4,6 +4,16 @@
  * Eliminates the need for any browser extension.
  */
 
+import { consumeRateLimit, tooManyRequests } from '../_shared/rate-limit.js';
+import {
+  PUBLIC_BGM_HOSTS,
+  isPublicImgHost,
+  loadProxyAllowlist,
+  checkProxyTarget,
+  isAllowedMediaResponse,
+  isKeyPath,
+} from '../_shared/proxy-policy.js';
+
 function isBlockedHost(hostname) {
   /* 去掉 IPv6 方括号与尾部点：`localhost.`、`foo.local.` 在 URL 解析后仍带尾点，
      不剥掉就会绕过下面的精确匹配 / 后缀匹配。 */
@@ -88,27 +98,6 @@ function sanitizeHeaders(raw) {
   return out;
 }
 
-const PUBLIC_BGM_HOSTS = new Set([
-  'lain.bgm.tv',
-  'bgm.tv',
-  'chii.in',
-  'api.bgm.tv',
-  'bgmapi.anibt.net',
-  'bgmimg.anibt.net',
-  /* 弹幕兜底与番剧映射：内容对所有人一致，按 URL 做边缘缓存，减少回源和等待。 */
-  'cdn.jsdelivr.net',
-  'api.gamer.com.tw',
-]);
-
-/* 只对已知公开图床开放 GET 边缘缓存（任意 host 的图片不再公共缓存）。 */
-const PUBLIC_IMG_HOSTS = new Set([
-  ...PUBLIC_BGM_HOSTS,
-  'girigirilove.com', 'akianime.cc', 'rrcdnbf5.com', 'anime7.top',
-  'dcc3.com', 'yzzyimg.online', 'yzzy33-play.vip',
-]);
-function isPublicImgHost(h) {
-  return PUBLIC_IMG_HOSTS.has(h) || h.endsWith('.b-cdn.net') || h.endsWith('.baidu.com');
-}
 
 /* 只允许“公开安全”的请求头命中缓存；出现自定义鉴权/会话头（x-*、token、source、
    deviceinfo、cookie、authorization 等）就这一条请求 no-store，避免跨用户串数据。 */
@@ -129,11 +118,14 @@ function hasCustomCacheHeader(headers) {
   }
   return false;
 }
+/* 只把影响响应语义的头算进 POST 缓存 key：User-Agent / Accept-Encoding / sec-* 等
+   客户端可随意轮换，算进去等于给爬虫一个免费绕过边缘缓存的开关。 */
+const CACHE_KEY_HEADER_RE = /^(?:accept|accept-language|referer|content-type|origin)$/i;
 function headerHash(headers) {
   const pairs = [];
   for (const [k, v] of headers.entries()) {
     const lk = String(k || '').toLowerCase();
-    if (lk.startsWith(':')) continue;
+    if (!CACHE_KEY_HEADER_RE.test(lk)) continue;
     pairs.push(lk + '=' + String(v || '').trim());
   }
   pairs.sort();
@@ -149,6 +141,32 @@ async function fetchWithTimeout(url, init, timeoutMs = 7000) {
 
 const MAX_PROXY_TEXT_BYTES = 5 * 1024 * 1024;
 const MAX_PROXY_BIN_BYTES = 20 * 1024 * 1024;
+const MAX_PROXY_GET_BYTES = 64 * 1024 * 1024;
+const MAX_PROXY_POST_BODY_CHARS = 512 * 1024;
+const ALLOWED_PROXY_METHODS = new Set(['GET', 'POST', 'HEAD']);
+
+/* 流式响应体超过上限时中止并取消上游读取，避免任意大文件被当作免费带宽中继。 */
+function limitStream(body, maxBytes) {
+  if (!body || typeof body.getReader !== 'function') return body;
+  const reader = body.getReader();
+  let total = 0;
+  return new ReadableStream({
+    async pull(controller) {
+      const { done, value } = await reader.read();
+      if (done) { controller.close(); return; }
+      total += value.byteLength;
+      if (total > maxBytes) {
+        try { await reader.cancel(); } catch { }
+        const err = new Error('响应体过大');
+        err.status = 413;
+        controller.error(err);
+        return;
+      }
+      controller.enqueue(value);
+    },
+    cancel(reason) { return reader.cancel(reason); },
+  });
+}
 
 function isSameOriginRequest(request) {
   const reqUrl = new URL(request.url);
@@ -202,7 +220,7 @@ async function readBodyWithLimit(res, maxBytes) {
   return out;
 }
 
-async function fetchFollowingSafeRedirects(parsed, init, timeoutMs = 7000) {
+async function fetchFollowingSafeRedirects(parsed, init, timeoutMs = 7000, allow, mediaOnly = false) {
   let cur = parsed;
   let reqInit = { ...init, redirect: 'manual' };
   for (let hop = 0; hop < 5; hop += 1) {
@@ -213,6 +231,10 @@ async function fetchFollowingSafeRedirects(parsed, init, timeoutMs = 7000) {
       const next = new URL(loc, cur);
       if ((next.protocol !== 'http:' && next.protocol !== 'https:') || isBlockedHost(next.hostname)) {
         throw new Error('重定向目标地址被禁止访问');
+      }
+      const hopPolicy = checkProxyTarget(next, reqInit.method || 'GET', allow);
+      if (!hopPolicy.ok || (mediaOnly && !hopPolicy.mediaOnly)) {
+        throw new Error('重定向目标不在代理允许范围内');
       }
       if (next.origin !== cur.origin && reqInit.headers) {
         const stripped = new Headers(reqInit.headers);
@@ -231,9 +253,9 @@ async function fetchFollowingSafeRedirects(parsed, init, timeoutMs = 7000) {
   throw new Error('重定向次数过多');
 }
 
-async function fetchUpstream(parsed, init, timeoutMs = 7000) {
+async function fetchUpstream(parsed, init, timeoutMs = 7000, allow, mediaOnly = false) {
   try {
-    const res = await fetchFollowingSafeRedirects(parsed, init, timeoutMs);
+    const res = await fetchFollowingSafeRedirects(parsed, init, timeoutMs, allow, mediaOnly);
     const isBgmApi = parsed.hostname.toLowerCase() === 'api.bgm.tv';
     if (res.ok || !isBgmApi || (res.status !== 429 && res.status < 500)) return res;
   } catch (e) {
@@ -241,16 +263,27 @@ async function fetchUpstream(parsed, init, timeoutMs = 7000) {
   }
   const mirror = new URL(parsed.toString());
   mirror.hostname = 'bgmapi.anibt.net';
-  return fetchFollowingSafeRedirects(mirror, init, timeoutMs);
+  return fetchFollowingSafeRedirects(mirror, init, timeoutMs, allow, false);
 }
 
 export async function onRequestPost(context) {
   if (!isSameOriginRequest(context.request)) {
     return jsonResp({ ok: false, status: 403, error: '仅限同源调用' }, 403);
   }
+  const rl = await consumeRateLimit(context.env, context.request, 'proxy-post', 120, 60);
+  if (!rl.ok) return tooManyRequests(rl.retryAfter);
+  let rawBody;
+  try {
+    rawBody = await context.request.text();
+  } catch {
+    return jsonResp({ ok: false, status: 400, error: '请求体不是有效 JSON' }, 400);
+  }
+  if (rawBody.length > MAX_PROXY_POST_BODY_CHARS) {
+    return jsonResp({ ok: false, status: 413, error: '请求体过大' }, 413);
+  }
   let spec;
   try {
-    spec = await context.request.json();
+    spec = JSON.parse(rawBody);
   } catch {
     return jsonResp({ ok: false, status: 400, error: '请求体不是有效 JSON' }, 400);
   }
@@ -270,6 +303,14 @@ export async function onRequestPost(context) {
   }
 
   const method = String((spec && spec.method) || 'GET').toUpperCase();
+  if (!ALLOWED_PROXY_METHODS.has(method)) {
+    return jsonResp({ ok: false, status: 405, error: '不支持的请求方法' }, 405);
+  }
+  const allow = await loadProxyAllowlist(context.env);
+  const policy = checkProxyTarget(parsed, method, allow);
+  if (!policy.ok || policy.mediaOnly) {
+    return jsonResp({ ok: false, error: '目标域名不在代理白名单内（自定义源请在 Pages 环境变量 PROXY_EXTRA_HOSTS 中添加）' }, 403);
+  }
   const headers = sanitizeHeaders(spec && spec.headers);
   const responseType = (spec && spec.responseType) === 'binary' ? 'binary' : 'text';
 
@@ -283,7 +324,10 @@ export async function onRequestPost(context) {
   }
 
   const hostLowerPost = parsed.hostname.toLowerCase();
+  /* POST 边缘缓存只对公开的 BGM/弹幕域名开放：任意第三方 POST 响应不进共享缓存，
+     避免爬虫用随机 URL 灌满边缘缓存或跨用户串数据。 */
   const canEdgeCache = method === 'GET' && responseType === 'text'
+    && PUBLIC_BGM_HOSTS.has(hostLowerPost)
     && !hasCustomCacheHeader(headers);
   const cache = (canEdgeCache && typeof caches !== 'undefined') ? caches.default : null;
   const cacheKey = cache
@@ -300,7 +344,7 @@ export async function onRequestPost(context) {
   }
 
   try {
-    const upstream = await fetchUpstream(parsed, init);
+    const upstream = await fetchUpstream(parsed, init, 7000, allow, false);
     if (responseType === 'binary') {
       const ct = safeProxyContentType(upstream.headers.get('content-type'));
       const bytes = await readBodyWithLimit(upstream, MAX_PROXY_BIN_BYTES);
@@ -360,6 +404,8 @@ export async function onRequestGet(context) {
   if (!isSameOriginRequest(context.request)) {
     return jsonResp({ ok: false, error: '仅限同源调用' }, 403);
   }
+  const rl = await consumeRateLimit(context.env, context.request, 'proxy-get', 300, 60);
+  if (!rl.ok) return tooManyRequests(rl.retryAfter);
   const reqUrl = new URL(context.request.url);
   const targetUrl = (reqUrl.searchParams.get('u') || '').trim();
   const referer = (reqUrl.searchParams.get('r') || '').trim();
@@ -372,19 +418,32 @@ export async function onRequestGet(context) {
   if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || isBlockedHost(parsed.hostname)) {
     return jsonResp({ ok: false, error: '禁止访问该地址' }, 403);
   }
+  const allow = await loadProxyAllowlist(context.env);
+  const policy = checkProxyTarget(parsed, 'GET', allow);
+  if (!policy.ok) {
+    return jsonResp({ ok: false, error: '目标域名不在代理白名单内（自定义源请在 Pages 环境变量 PROXY_EXTRA_HOSTS 中添加）' }, 403);
+  }
   const headers = sanitizeHeaders(referer ? { Referer: referer } : {});
   const range = context.request.headers.get('range');
   if (range) headers.set('range', range);
   const hostLower = parsed.hostname.toLowerCase();
-  const isBgmPublic = PUBLIC_BGM_HOSTS.has(hostLower) && !range;
-  const isImg = /\.(?:jpe?g|png|webp|gif|avif|ico)(\?|$)/i.test(parsed.pathname) || hostLower === 'lain.bgm.tv';
-  const isMediaSeg = !range && /\.(?:ts|m4s|key)(\?|$)/i.test(parsed.pathname);
+  const isKey = isKeyPath(parsed.pathname);
+  const isBgmPublic = PUBLIC_BGM_HOSTS.has(hostLower) && !range && !isKey;
+  const isImg = !isKey && (/\.(?:jpe?g|png|webp|gif|avif|ico)(\?|$)/i.test(parsed.pathname) || hostLower === 'lain.bgm.tv');
+  const isMediaSeg = !range && !isKey && /\.(?:ts|m4s)(\?|$)/i.test(parsed.pathname);
   /* GET 只把 Referer / Range 转发给上游，其余客户端头不参与请求；按真正转发的头判断，
      避免 host / connection / cf-* 等平台头把整层缓存误关。 */
   const canCacheGet = (isBgmPublic || (isImg && !range && isPublicImgHost(hostLower)))
     && !hasCustomCacheHeader(headers);
   const cache = (canCacheGet && typeof caches !== 'undefined') ? caches.default : null;
-  const cacheKey = cache ? new Request(reqUrl.toString(), { method: 'GET' }) : null;
+  /* key 只由规范化后的目标地址与真正转发的 Referer 组成：忽略多余的随机查询参数，
+     防止爬虫加 &x=rand 绕过边缘缓存。 */
+  const cacheKey = cache ? new Request((function () {
+    const u = new URL('https://manganest.internal/proxy-get-cache');
+    u.searchParams.set('u', parsed.toString());
+    if (referer) u.searchParams.set('r', referer);
+    return u.toString();
+  })(), { method: 'GET' }) : null;
   if (cache && cacheKey) {
     const hit = await cache.match(cacheKey);
     if (hit) return hit;
@@ -395,12 +454,16 @@ export async function onRequestGet(context) {
     fetchInit.cf = { cacheEverything: true, cacheTtl: (isLongCacheHost || isImg) ? 86400 : 600 };
   } else if (isImg && !range && isPublicImgHost(hostLower)) {
     fetchInit.cf = { cacheEverything: true, cacheTtl: 3600 };
-  } else if (isMediaSeg) {
+  } else if (isMediaSeg && !policy.mediaOnly) {
     fetchInit.cf = { cacheEverything: true, cacheTtl: 3600 };
   }
   try {
-    const upstream = await fetchUpstream(parsed, fetchInit, isBgmPublic ? 7000 : 20000);
-    const cacheHeader = !canCacheGet ? 'no-store'
+    const upstream = await fetchUpstream(parsed, fetchInit, isBgmPublic ? 7000 : 20000, allow, policy.mediaOnly);
+    if (policy.mediaOnly && !isAllowedMediaResponse(parsed.pathname, upstream.headers.get('content-type'))) {
+      try { await upstream.body?.cancel?.(); } catch { }
+      return jsonResp({ ok: false, status: 403, error: '非媒体类型的响应禁止经媒体通道转发' }, 403);
+    }
+    const cacheHeader = (isKey || policy.mediaOnly) ? 'no-store' : !canCacheGet ? 'no-store'
       : isBgmPublic
       ? ((isLongCacheHost || isImg) ? 'public, max-age=86400, stale-while-revalidate=604800' : 'public, max-age=600, stale-while-revalidate=3600')
       : ((isImg && !range) ? 'public, max-age=3600, stale-while-revalidate=86400' : 'private, max-age=600');
@@ -414,7 +477,18 @@ export async function onRequestGet(context) {
       const v = upstream.headers.get(h);
       if (v) outHeaders.set(h, v);
     }
-    const outRes = new Response(upstream.body, {
+    if (isKey) {
+      const keyBytes = await readBodyWithLimit(upstream, 1024);
+      outHeaders.set('content-length', String(keyBytes.byteLength));
+      return new Response(keyBytes, { status: upstream.status, headers: outHeaders });
+    }
+    const maxGetBytes = MAX_PROXY_GET_BYTES;
+    const declaredLen = Number(upstream.headers.get('content-length'));
+    if (Number.isFinite(declaredLen) && declaredLen > maxGetBytes) {
+      try { await upstream.body?.cancel?.(); } catch { }
+      return jsonResp({ ok: false, status: 413, error: '响应体过大' }, 413);
+    }
+    const outRes = new Response(limitStream(upstream.body, maxGetBytes), {
       status: upstream.status,
       headers: outHeaders,
     });
@@ -423,6 +497,7 @@ export async function onRequestGet(context) {
     }
     return outRes;
   } catch (e) {
-    return jsonResp({ ok: false, error: String((e && e.message) || e) }, 502);
+    const st = (e && e.status === 413) ? 413 : 502;
+    return jsonResp({ ok: false, error: String((e && e.message) || e) }, st);
   }
 }

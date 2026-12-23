@@ -6,6 +6,7 @@
 
 import { jsonResp, isAuthorized, authFailDelay } from '../_shared/auth.js';
 import { readSiteDefaultsCached, invalidateSiteDefaultsCache } from '../_shared/site-defaults-cache.js';
+import { consumeRateLimit, tooManyRequests } from '../_shared/rate-limit.js';
 
 const VALID_READER_BGS = new Set(['ink', 'pine', 'navy', 'clay', 'xuan', 'snow']);
 const BAR_TONES = new Set(['auto', 'dark', 'light']);
@@ -80,15 +81,18 @@ function barToneOf(body, prev) {
 }
 
 export async function onRequestGet(context) {
+  const rl = await consumeRateLimit(context.env, context.request, 'site-defaults-get', 120, 60);
+  if (!rl.ok) return tooManyRequests(rl.retryAfter);
   const kv = context.env && context.env.SITE_DEFAULTS;
   const reqUrl = new URL(context.request.url);
   const verify = reqUrl.searchParams.get('verify') === '1';
+  const waitUntil = context.waitUntil ? context.waitUntil.bind(context) : null;
 
   if (verify) {
     let doc = null;
     if (kv) {
       try {
-        doc = await kv.get('defaults', 'json');
+        doc = (await readSiteDefaultsCached(kv, waitUntil)) || null;
       } catch {
         doc = null;
       }
@@ -98,7 +102,6 @@ export async function onRequestGet(context) {
     return jsonResp({ ok: true, authed, defaults: doc || null }, authed ? 200 : 401, 'no-store');
   }
 
-  const waitUntil = context.waitUntil ? context.waitUntil.bind(context) : null;
   const doc = await readSiteDefaultsCached(kv, waitUntil);
 
   return jsonResp(
@@ -109,6 +112,8 @@ export async function onRequestGet(context) {
 }
 
 export async function onRequestPut(context) {
+  const rl = await consumeRateLimit(context.env, context.request, 'site-defaults-admin', 20, 60);
+  if (!rl.ok) return tooManyRequests(rl.retryAfter);
   if (!(await isAuthorized(context.request, context.env))) {
     await authFailDelay(200);
     return jsonResp({ ok: false, error: '管理密钥无效或未提供' }, 401);
@@ -181,6 +186,8 @@ export async function onRequestPut(context) {
 }
 
 export async function onRequestDelete(context) {
+  const rl = await consumeRateLimit(context.env, context.request, 'site-defaults-admin', 20, 60);
+  if (!rl.ok) return tooManyRequests(rl.retryAfter);
   if (!(await isAuthorized(context.request, context.env))) {
     await authFailDelay(200);
     return jsonResp({ ok: false, error: '管理密钥无效或未提供' }, 401);

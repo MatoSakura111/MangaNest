@@ -6,6 +6,8 @@
  * 并行拉取，所以这里必须原样支持 Range / 206 / Content-Range。
  */
 
+import { consumeRateLimit, tooManyRequests } from '../../_shared/rate-limit.js';
+
 const PREFIX = 'enhance/current/';
 
 function contentTypeOf(key) {
@@ -27,6 +29,8 @@ export async function onRequest(context) {
       headers: { Allow: 'GET, HEAD', 'Cache-Control': 'no-store' },
     });
   }
+  const rl = await consumeRateLimit(env, request, 'enhance', 240, 60);
+  if (!rl.ok) return tooManyRequests(rl.retryAfter);
 
   const url = new URL(request.url);
   if (!url.pathname.startsWith('/' + PREFIX)) return notFound();
@@ -97,17 +101,20 @@ export async function onRequest(context) {
         length = Math.min(end, total - 1) - offset + 1;
       }
     }
-    const obj = await bucket.get(key, { range: { offset, length } });
-    if (!obj) return notFound();
     const headers = new Headers(baseHeaders);
     headers.set('Content-Range', `bytes ${offset}-${offset + length - 1}/${total}`);
     headers.set('Content-Length', String(length));
-    return new Response(method === 'HEAD' ? null : obj.body, { status: 206, headers });
+    /* HEAD 只需要 head() 元数据，不能再 get() 整段对象白付一次 R2 操作。 */
+    if (method === 'HEAD') return new Response(null, { status: 206, headers });
+    const obj = await bucket.get(key, { range: { offset, length } });
+    if (!obj) return notFound();
+    return new Response(obj.body, { status: 206, headers });
   }
 
-  const obj = await bucket.get(key);
-  if (!obj) return notFound();
   const headers = new Headers(baseHeaders);
   headers.set('Content-Length', String(total));
-  return new Response(method === 'HEAD' ? null : obj.body, { status: 200, headers });
+  if (method === 'HEAD') return new Response(null, { status: 200, headers });
+  const obj = await bucket.get(key);
+  if (!obj) return notFound();
+  return new Response(obj.body, { status: 200, headers });
 }

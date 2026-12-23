@@ -544,6 +544,9 @@ $HeadersContent = @"
 /*
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
+  X-Frame-Options: SAMEORIGIN
+  Strict-Transport-Security: max-age=15552000
+  Permissions-Policy: camera=(), microphone=(), geolocation=()
 
 /bundle-*.css
   Cache-Control: public, max-age=31536000, immutable
@@ -597,6 +600,27 @@ $HeadersContent = @"
   Cache-Control: no-cache
 "@
 [System.IO.File]::WriteAllText((Join-Path $OutDir "_headers"), $HeadersContent, $Utf8NoBom)
+
+# 8b. 只让动态路由进 Functions：静态资源（JS/CSS/预烤封面等约 4700 个文件）直接由 Pages 静态层返回，
+# 不消耗 Workers 请求额度；否则爬虫扫一遍静态资源就会把 Functions 免费额度打满。
+$RoutesContent = @"
+{
+  "version": 1,
+  "include": ["/", "/index.html", "/api/*", "/enhance/*"],
+  "exclude": []
+}
+"@
+[System.IO.File]::WriteAllText((Join-Path $OutDir "_routes.json"), $RoutesContent, $Utf8NoBom)
+
+# 8c. robots.txt：禁止爬虫扫接口、管理页、插帧包与预烤资源，降低被刷请求的概率。
+$RobotsContent = @"
+User-agent: *
+Disallow: /api/
+Disallow: /admin.html
+Disallow: /enhance/
+Disallow: /prebaked/
+"@
+[System.IO.File]::WriteAllText((Join-Path $OutDir "robots.txt"), $RobotsContent, $Utf8NoBom)
 
 $CssKB = [math]::Round((Get-Item (Join-Path $OutDir $CssBundleName)).Length / 1KB, 1)
 $ShimKB = [math]::Round((Get-Item $ShimBundlePath).Length / 1KB, 1)

@@ -28,7 +28,7 @@ if ($LASTEXITCODE -ne 0) { throw "网页版单元测试未通过，中止部署"
 
 Write-Host "== 1. 从 desktop/web 组装 1:1 网页版产物 (webapp/dist) ==" -ForegroundColor Cyan
 & (Join-Path $PSScriptRoot "build_web.ps1")
-$LASTEXITCODE = 0
+if ($LASTEXITCODE -ne 0) { throw "网页版构建失败，中止部署" }
 
 Set-Location $WebDir
 

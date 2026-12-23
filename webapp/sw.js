@@ -61,9 +61,15 @@ self.addEventListener('message', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(
-        keys.filter((k) => !KEEP_CACHES.includes(k)).map((k) => caches.delete(k))
-      ))
+      .then((keys) => {
+        // 保留上一代构建缓存：旧标签页在刷新前仍可能懒加载上一代 lazy-<旧hash>.js。
+        const genKeys = keys.filter((k) => k.startsWith('manganest-web-') && k !== CACHE_NAME);
+        const prevKeep = genKeys.length ? [genKeys[genKeys.length - 1]] : [];
+        const keep = KEEP_CACHES.concat(prevKeep);
+        return Promise.all(
+          keys.filter((k) => !keep.includes(k)).map((k) => caches.delete(k))
+        );
+      })
       .then(() => self.clients.claim())
   );
 });
@@ -87,7 +93,7 @@ self.addEventListener('fetch', (event) => {
   if (isImmutableAsset(url)) {
     event.respondWith(
       caches.open(CACHE_NAME).then(async (cache) => {
-        const cached = await cache.match(event.request);
+        const cached = (await cache.match(event.request)) || (await caches.match(event.request));
         if (cached) return cached;
         const res = await fetch(event.request);
         if (res && res.ok) cache.put(event.request, res.clone()).catch(() => {});

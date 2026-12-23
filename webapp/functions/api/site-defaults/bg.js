@@ -6,6 +6,7 @@
 
 import { jsonResp, isAuthorized, authFailDelay } from '../../_shared/auth.js';
 import { invalidateSiteDefaultsCache } from '../../_shared/site-defaults-cache.js';
+import { consumeRateLimit, tooManyRequests } from '../../_shared/rate-limit.js';
 
 const MAX_BG_BYTES = 10 * 1024 * 1024; // 10 MB
 const ALLOWED_BG_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/avif']);
@@ -31,8 +32,9 @@ async function serveBg(context, headOnly) {
   const profile = profileOf(context);
   const cache = typeof caches !== 'undefined' ? caches.default : null;
   /* 统一用规范化的 unversioned key（/api/site-defaults/bg[?profile=mobile]），
-     与 PUT/DELETE 的失效 key 完全一致；带 v= 的版本化请求由浏览器/CDN 自己缓存。 */
-  const cacheKey = (!hasVer && cache) ? new Request((function () {
+     与 PUT/DELETE 的失效 key 完全一致；带 v= 的请求也走同一 key，
+     避免随机 ?v= 绕过边缘缓存把每次请求都打到 KV。 */
+  const cacheKey = cache ? new Request((function () {
     const u = new URL('/api/site-defaults/bg', reqUrl.origin);
     if (profile === 'mobile') u.searchParams.set('profile', 'mobile');
     return u.toString();
@@ -50,7 +52,12 @@ async function serveBg(context, headOnly) {
 
   const got = await kv.getWithMetadata(bgKey(profile), 'arrayBuffer');
   if (!got || !got.value) {
-    return new Response('Not Found', { status: 404, headers: { 'Cache-Control': 'no-store' } });
+    /* 负缓存 30 秒：未配置壁纸的档位被反复请求时不再每次都读 KV。 */
+    const nf = new Response('Not Found', { status: 404, headers: { 'Cache-Control': 'public, max-age=30' } });
+    if (cache && cacheKey && context.waitUntil) {
+      try { context.waitUntil(cache.put(cacheKey, nf.clone())); } catch { }
+    }
+    return nf;
   }
   const rawCt = (got.metadata && got.metadata.contentType) || 'image/webp';
   const ct = ALLOWED_BG_TYPES.has(rawCt.toLowerCase()) ? rawCt : 'application/octet-stream';
@@ -76,14 +83,20 @@ async function serveBg(context, headOnly) {
 }
 
 export async function onRequestGet(context) {
+  const rl = await consumeRateLimit(context.env, context.request, 'bg-get', 120, 60);
+  if (!rl.ok) return tooManyRequests(rl.retryAfter);
   return serveBg(context, false);
 }
 
 export async function onRequestHead(context) {
+  const rl = await consumeRateLimit(context.env, context.request, 'bg-get', 120, 60);
+  if (!rl.ok) return tooManyRequests(rl.retryAfter);
   return serveBg(context, true);
 }
 
 export async function onRequestPut(context) {
+  const rl = await consumeRateLimit(context.env, context.request, 'site-defaults-admin', 20, 60);
+  if (!rl.ok) return tooManyRequests(rl.retryAfter);
   if (!(await isAuthorized(context.request, context.env))) {
     await authFailDelay(200);
     return jsonResp({ ok: false, error: '管理密钥无效或未提供' }, 401);
@@ -132,6 +145,8 @@ export async function onRequestPut(context) {
 }
 
 export async function onRequestDelete(context) {
+  const rl = await consumeRateLimit(context.env, context.request, 'site-defaults-admin', 20, 60);
+  if (!rl.ok) return tooManyRequests(rl.retryAfter);
   if (!(await isAuthorized(context.request, context.env))) {
     await authFailDelay(200);
     return jsonResp({ ok: false, error: '管理密钥无效或未提供' }, 401);

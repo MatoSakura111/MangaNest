@@ -18,9 +18,7 @@
   "content_scripts": [
     {
       "matches": [
-        "https://manganest-web.pages.dev/*",
-        "http://127.0.0.1/*",
-        "http://localhost/*"
+        "https://manganest-web.pages.dev/*"
       ],
       "js": [
         "content.js"

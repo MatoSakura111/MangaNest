@@ -1,0 +1,9 @@
+{
+  "name": "manganest-tools",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Locked build toolchain dependencies for MangaNest build scripts.",
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}

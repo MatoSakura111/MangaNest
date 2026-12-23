@@ -169,6 +169,7 @@
   };
 
   WebDavClient.prototype.putText = async function (relPath, text, contentType) {
+    await this.ensureParentDir(relPath);
     var url = joinUrl(this.baseUrl, relPath);
     var res = await this.fetchRaw(url, {
       method: 'PUT',
@@ -179,6 +180,60 @@
       throw new Error('WebDAV PUT failed: HTTP ' + res.status);
     }
     return true;
+  };
+
+  /* MKCOL 逐级建父目录：WebDAV 服务端对不存在集合下的 PUT 会回 409。已存在目录返回 405 属正常。 */
+  WebDavClient.prototype.ensureDir = async function (relDir) {
+    var clean = String(relDir || '').replace(/^\/+|\/+$/g, '');
+    if (!clean) return;
+    var parts = clean.split('/');
+    var cur = '';
+    for (var i = 0; i < parts.length; i += 1) {
+      if (!parts[i]) continue;
+      cur += (cur ? '/' : '') + parts[i];
+      var url = joinUrl(this.baseUrl, cur) + '/';
+      try {
+        var res = await this.fetchRaw(url, { method: 'MKCOL', headers: this.headers() });
+        if (res.status === 405 || res.status === 200 || res.status === 201 || res.status === 301 || res.status === 302) continue;
+        if (!res.ok && res.status !== 409) return;
+      } catch (e) { /* 集合已存在或服务端不支持 MKCOL 时让后续 PUT 自行报错 */ }
+    }
+  };
+
+  WebDavClient.prototype.ensureParentDir = async function (relPath) {
+    var clean = String(relPath || '').replace(/^\/+/, '');
+    var idx = clean.lastIndexOf('/');
+    if (idx > 0) await this.ensureDir(clean.slice(0, idx));
+  };
+
+  /* 与桌面 webdav::get_text_with_etag 对齐：404 返回 null，否则 { text, etag }（etag 缺失回退 last-modified）。 */
+  WebDavClient.prototype.getTextWithEtag = async function (relPath) {
+    var url = joinUrl(this.baseUrl, relPath);
+    var res = await this.fetchRaw(url, { method: 'GET', headers: this.headers() });
+    if (res.status === 404) return null;
+    if (!res.ok) throw new Error('WebDAV GET failed: HTTP ' + res.status);
+    var etag = res.headers.get('etag') || res.headers.get('last-modified') || '';
+    return { text: await res.text(), etag: etag };
+  };
+
+  /* 与桌面 webdav::put_text_conditional 对齐：有 etag 发 If-Match，无 etag（新建）发 If-None-Match: *。
+     412/409 乐观锁冲突返回 { ok:false, conflict:true } 由上层拉取重合并；其它失败抛错。 */
+  WebDavClient.prototype.putTextConditional = async function (relPath, text, ifMatch) {
+    await this.ensureParentDir(relPath);
+    var h = { 'Content-Type': 'application/json; charset=utf-8' };
+    var tag = String(ifMatch || '').trim();
+    if (tag) h['If-Match'] = tag;
+    else h['If-None-Match'] = '*';
+    var res = await this.fetchRaw(joinUrl(this.baseUrl, relPath), {
+      method: 'PUT',
+      headers: this.headers(h),
+      body: text,
+    });
+    if (res.status === 412 || res.status === 409) return { ok: false, conflict: true, status: res.status };
+    if (!res.ok && res.status !== 201 && res.status !== 204) {
+      throw new Error('WebDAV PUT failed: HTTP ' + res.status);
+    }
+    return { ok: true, etag: res.headers.get('etag') || '' };
   };
 
   MHWEB.WebDavClient = WebDavClient;

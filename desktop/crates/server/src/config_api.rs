@@ -1,18 +1,15 @@
 //! `/api/config` 与 `/api/progress`（P1 第一批真正由 Rust 服务的端点）。
 //!
-//! 返回形状逐字对齐现版（`backend/api_config.py` / `api_books.py`）：
-//!
 //! | 端点 | 返回 |
 //! |---|---|
-//! | `GET /api/config` | `{"config": {...}}` —— **含明文密钥**（设置页要回填输入框） |
-//! | `POST /api/config` | `{"ok":true,"config":{...}}`；被拒时 `{"ok":false,"key","error"}` + 400 |
+//! | `GET /api/config` | `{"config": {...}}` —— 密钥字段经 `mask_config_for_client` 打码 |
+//! | `POST /api/config` | `{"ok":true,"config":{...打码...}}`；被拒时 `{"ok":false,"key","error"}` + 400 |
 //! | `GET /api/progress` | `{"progress":{...},"readerMode":"..."}` |
 //! | `POST /api/progress` | `{"ok": bool}` |
 //!
-//! ⚠ 关于密钥：`/api/config` 返回**明文**，这是现版事实（`h_config` 直接回
-//! `store.get_config()`）。只有 `/api/channels`（多库列表）才打码。
-//! 如果这里"顺手改成打码"，前端保存时会把打码值写回去 → 密钥被毁。
-//! `ARCHITECTURE.md` 里那句"密钥只出打码值"说的是 channels 那条路径。
+//! 密钥契约与 `/api/channels` 一致：客户端拿打码值，原样回传（或留空）= 不改动，
+//! 由 `restore_config_secrets` 在合并前还原为内存真值；内部 Rust 服务始终直接读
+//! `state.store.config()` 明文，不走 HTTP `/api/config`。
 
 use axum::body::Bytes;
 use axum::extract::State;
@@ -22,6 +19,7 @@ use serde_json::{json, Map, Value};
 use std::sync::Arc;
 
 use mh_core::roots;
+use mh_core::store::{mask_config_for_client, restore_config_secrets};
 
 use crate::state::AppState;
 
@@ -64,7 +62,8 @@ fn parse_object(body: &Bytes) -> Result<Map<String, Value>, Response> {
 
 /// `GET /api/config`
 pub async fn get_config(State(state): State<Arc<AppState>>) -> Response {
-    axum::Json(json!({ "config": state.store.config() })).into_response()
+    let masked = mask_config_for_client(&state.store.config());
+    axum::Json(json!({ "config": masked })).into_response()
 }
 
 /// 出厂外观（与 `desktop/web/look-core.js` 的 `FACTORY_LOOK` 同值：白玉）。
@@ -124,6 +123,7 @@ pub async fn post_config(State(state): State<Arc<AppState>>, body: Bytes) -> Res
     }
 
     let prev_cfg = state.store.config();
+    let patch = restore_config_secrets(&patch, &prev_cfg);
     let old_manga_root = prev_cfg
         .get("mangaRoot")
         .and_then(Value::as_str)
@@ -200,7 +200,8 @@ pub async fn post_config(State(state): State<Arc<AppState>>, body: Bytes) -> Res
     if patch.keys().any(|k| crate::sync_snapshot::SNAPSHOT_CONFIG_KEYS.contains(&k.as_str())) {
         state.sync.mark_dirty(false);
     }
-    axum::Json(json!({ "ok": true, "config": cfg })).into_response()
+    let masked = mask_config_for_client(&cfg);
+    axum::Json(json!({ "ok": true, "config": masked })).into_response()
 }
 
 /// `GET /api/progress`

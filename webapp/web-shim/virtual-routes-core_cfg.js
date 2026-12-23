@@ -17,101 +17,10 @@ window.MHVAPI_ROUTES_G1 = function (C) {
     }
     if (pathname === '/api/sync/cloud') {
       var scBody = await parseJsonBody(rawBody);
-      var syncMounts2 = (await MHWEB.idb.get('kv', 'webdav_mounts')) || [];
-      var wantId = String(scBody.target || '').replace(/^webdav:/, '');
-      var chosen = syncMounts2.find(function (m) { return wantId && m.id === wantId; }) || syncMounts2[0];
-      if (!chosen) return jsonResp({ ok: false, error: '尚未挂载 WebDAV，请先在上方挂载远程库' });
-      try {
-        var wdSyncCli = new MHWEB.WebDavClient(chosen);
-        var remoteTxt = await wdSyncCli.getText('manganest-progress.json');
-        var remoteDoc = remoteTxt ? JSON.parse(remoteTxt) : {};
-        var localProg = await getProgress();
-        var localSeen = (await MHWEB.idb.get('kv', 'anime_seen')) || {};
-        /* 追番进度实际存在 `anime_online_watch` / `anime_watch`（/api/anime/progress 写入，
-           /api/anime/list、/api/anime/resume 读取）；`anime_online` 是在线番卡片清单。
-           老版本这里错读了 `anime_online.onlineWatch/watch`，云同步的追番进度一直是空对空。 */
-        var localOnline = (await MHWEB.idb.get('kv', 'anime_online')) || {};
-        var realWatch = (await MHWEB.idb.get('kv', 'anime_online_watch')) || {};
-        var realEpWatch = (await MHWEB.idb.get('kv', 'anime_watch')) || {};
-        /* 真键为空时把老版本误写进 anime_online 的那份借来兜底，避免已有数据丢失。 */
-        var localWatch = Object.keys(realWatch).length ? realWatch : ((localOnline && localOnline.onlineWatch) || {});
-        var localEpWatch = Object.keys(realEpWatch).length ? realEpWatch : ((localOnline && localOnline.watch) || {});
-
-        var mergedProg = MHWEB.sync.mergeSnapshots(
-          { updatedAt: Date.now(), progress: localProg },
-          { updatedAt: Number(remoteDoc.updatedAt) || 0, progress: remoteDoc.progress || {} }
-        ).progress;
-
-        /* 记录里的 at 是 ISO 字符串（new Date().toISOString()），不能直接 Number() ——
-           Number(ISO) 是 NaN，会把同步后的时间戳清零、打乱续看排序。按解析后的时间取较新的那条原值。 */
-        var laterAt = function (a, b) {
-          var ta = Date.parse(String(a == null ? '' : a)) || Number(a) || 0;
-          var tb = Date.parse(String(b == null ? '' : b)) || Number(b) || 0;
-          if (tb >= ta) return (b != null && b !== '') ? b : a;
-          return (a != null && a !== '') ? a : b;
-        };
-        var mergedWatch = Object.assign({}, localWatch);
-        var remWatch = (remoteDoc && remoteDoc.animeWatch) || {};
-        Object.keys(remWatch).forEach(function (k) {
-          var lv = mergedWatch[k];
-          var rv = remWatch[k];
-          if (!lv) { mergedWatch[k] = rv; return; }
-          var lEp = Number(lv.ep) || 0, rEp = Number(rv.ep) || 0;
-          var lDone = animeIsEpDone(Number(lv.pos) || 0, Number(lv.duration) || 0, !!lv.done);
-          var rDone = animeIsEpDone(Number(rv.pos) || 0, Number(rv.duration) || 0, !!rv.done);
-          var rFurther = rEp > lEp || (rEp === lEp && ((rDone && !lDone) || (rDone === lDone && (Number(rv.pos) || 0) > (Number(lv.pos) || 0))));
-          mergedWatch[k] = Object.assign({}, rFurther ? rv : lv, {
-            at: laterAt(lv.at, rv.at),
-          });
-        });
-
-        var mergedLocal = Object.assign({}, localEpWatch);
-        var remLocal = (remoteDoc && remoteDoc.animeLocal) || {};
-        Object.keys(remLocal).forEach(function (k) {
-          var lv = mergedLocal[k];
-          var rv = remLocal[k];
-          if (!lv) { mergedLocal[k] = rv; return; }
-          mergedLocal[k] = Object.assign({}, lv, rv, {
-            pos: Math.max(Number(lv.pos) || 0, Number(rv.pos) || 0),
-            duration: Math.max(Number(lv.duration) || 0, Number(rv.duration) || 0),
-            done: !!(lv.done || rv.done),
-            at: laterAt(lv.at, rv.at),
-          });
-        });
-
-        /* anime_seen 是「路径 → 最后观看时间」：逐条取更新的时间戳，不能整表用远端覆盖本地。 */
-        var mergedSeen = Object.assign({}, localSeen);
-        var remSeen = (remoteDoc && remoteDoc.animeSeen) || {};
-        Object.keys(remSeen).forEach(function (k) {
-          var lt = Date.parse(String(localSeen[k] || '')) || 0;
-          var rt = Date.parse(String(remSeen[k] || '')) || 0;
-          if (!mergedSeen[k] || rt > lt) mergedSeen[k] = remSeen[k];
-        });
-        var nowMs = Date.now();
-        var mergedOut = {
-          schemaVersion: 2,
-          updatedAt: nowMs,
-          progress: mergedProg,
-          animeWatch: mergedWatch,
-          animeLocal: mergedLocal,
-          animeSeen: mergedSeen,
-        };
-        await wdSyncCli.putText('manganest-progress.json', JSON.stringify(mergedOut));
-        await MHWEB.idb.set('kv', 'progress', mergedProg);
-        await MHWEB.idb.set('kv', 'anime_seen', mergedSeen);
-        await MHWEB.idb.set('kv', 'anime_online_watch', mergedWatch);
-        await MHWEB.idb.set('kv', 'anime_watch', mergedLocal);
-        await saveConfig({ lastCloudSyncAt: nowMs });
-        return jsonResp({
-          ok: true,
-          backend: 'WebDAV · ' + (chosen.name || 'WebDAV'),
-          updatedAt: nowMs,
-          mangaCount: Object.keys((mergedProg && mergedProg.progress) || {}).length,
-          animeCount: Object.keys(mergedWatch).length + Object.keys(mergedLocal).length,
-        });
-      } catch (e) {
-        return jsonResp({ ok: false, error: '云端同步失败：' + String((e && e.message) || e) });
-      }
+      // 跨端同步唯一入口：读写 manganest-sync/snapshot.json（桌面同一 schema + ETag 乐观锁）。
+      var resSync = await MHWEB.sync.syncWebDav(scBody || {});
+      if (resSync && resSync.ok) C.cfgCache = null;
+      return jsonResp(resSync);
     }
     if (pathname === '/api/snapshot/export') {
       var snap = await MHWEB.sync.exportSnapshot();
@@ -119,7 +28,11 @@ window.MHVAPI_ROUTES_G1 = function (C) {
     }
     if (pathname === '/api/snapshot/import') {
       var snapDoc = await parseJsonBody(rawBody);
-      await MHWEB.sync.importSnapshot(snapDoc);
+      try {
+        await MHWEB.sync.importSnapshot(snapDoc);
+      } catch (eImp) {
+        return jsonResp({ ok: false, error: String((eImp && eImp.message) || eImp) }, 400);
+      }
       C.cfgCache = null;
       return jsonResp({ ok: true });
     }

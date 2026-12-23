@@ -218,3 +218,152 @@ mod tests {
     }
 }
 
+
+#[cfg(test)]
+mod algebra_parity_tests {
+    use super::*;
+    use std::path::Path;
+    use serde_json::json;
+
+    struct Lcg(u64);
+    impl Lcg {
+        fn next(&mut self) -> u64 {
+            self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            self.0 >> 32
+        }
+        fn idx(&mut self, n: usize) -> usize { (self.next() as usize) % n }
+    }
+
+    fn sample_val(lcg: &mut Lcg, t0: u64) -> Value {
+        let ts = t0 + lcg.idx(4) as u64 * 60_000;
+        let at_iso = format!("2026-12-{}", 10 + lcg.idx(5),);
+        let v = lcg.idx(6);
+        match v {
+            0 => json!({"page": lcg.idx(50), "total": 40, "at": at_iso, "ts": ts}),
+            1 => json!({"pos": lcg.idx(1800), "duration": 1200, "ep": lcg.idx(5), "done": lcg.idx(2) == 0, "at": ts}),
+            2 => json!(ts),
+            3 => json!(format!("val-{}", lcg.idx(3))),
+            _ => json!(lcg.idx(2) == 1),
+        }
+    }
+
+    fn make_snapshot(lcg: &mut Lcg, tag: usize) -> Value {
+        let base_t = 1_750_000_000_000u64 + tag as u64 * 3_600_000;
+        let mut cfg = Map::new();
+        for k in ["startTab", "readingPref", "archiveMode"] {
+            if lcg.idx(3) != 0 { cfg.insert(k.into(), sample_val(lcg, base_t)); }
+        }
+        cfg.insert("webdavMounts".into(), json!([
+            {"id": "w1", "url": "https://dav.example", "username": format!("u{}", lcg.idx(2)), "password": if lcg.idx(2) == 0 { "pw1" } else { "" }},
+            {"id": "w2", "url": "https://dav2.example", "password": "pw2"}
+        ]));
+        let mut pmap = Map::new();
+        for i in 0..6 {
+            if lcg.idx(2) == 0 {
+                pmap.insert(format!("b{i}"), sample_val(lcg, base_t + 1000 * i as u64));
+            }
+        }
+        let mut tombs = Map::new();
+        tombs.insert("gone1".into(), json!({"deleted_at": base_t + lcg.idx(3) as u64 * 60000}));
+        let mut items = Map::new();
+        items.insert("k1".into(), json!({"name": "Title A", "ts": base_t + lcg.idx(5) as u64 * 60000}));
+        items.insert("k2".into(), json!({"name": "Title B", "ts": base_t}));
+        let mut book_index = Map::new();
+        for i in 0..3 {
+            let mut e = json!({"path": format!("cloud:/main/c{i}"), "title": format!("Book {i}")});
+            if lcg.idx(2) == 1 {
+                e["pageFiles"] = json!({"p1": {"size": 100}});
+            }
+            book_index.insert(format!("c{i}"), e);
+        }
+        let mut doc = json!({
+            "version": 2, "schemaVersion": 2, "app": "manganest",
+            "updatedAt": base_t + (tag as u64 * 10_000),
+            "config": Value::Object(cfg),
+            "progress": {"progress": Value::Object(pmap), "readerMode": if lcg.idx(2) == 0 { "vertical" } else { "dbl-rtl" }},
+            "anime": {
+                "onlineWatch": {"g1": sample_val(lcg, base_t), "g2": sample_val(lcg, base_t)},
+                "watch": {"w1": sample_val(lcg, base_t)},
+                "seen": {"s1": base_t + lcg.idx(5) as u64 * 1000},
+                "seriesDone": {"s1": true},
+            },
+            "animeOnline": {"items": Value::Object(items), "tombstones": Value::Object(tombs)},
+            "online": {
+                "favs": {"f1": {"title": "F", "ts": base_t + lcg.idx(4) as u64 * 10000}},
+                "favDeleted": {"f2": {"deleted_at": base_t}},
+                "kv": {"srcA": {"tokenNote": format!("kv-{}", tag)}},
+                "repos": [{"url": "https://r.example/a"}],
+                "installed": ["copy_manga"]
+            },
+            "bookMeta": {"b1": {"tags": format!("t{}", tag)}},
+            "bookIndex": Value::Object(book_index),
+        });
+        // 随机抽掉某些分区，覆盖“远端缺失 = 保持不变”语义
+        if lcg.idx(4) == 0 { doc.as_object_mut().unwrap().remove("anime"); }
+        if lcg.idx(5) == 0 { doc.as_object_mut().unwrap().remove("online"); }
+        if lcg.idx(6) == 0 { doc.as_object_mut().unwrap().remove("bookIndex"); }
+        doc
+    }
+
+    #[test]
+    fn rust_and_js_merges_are_commutative_idempotent_and_identical() {
+        let mut lcg = Lcg(20261223);
+        let mut cases = Vec::new();
+        for i in 0..40 {
+            cases.push(json!({"local": make_snapshot(&mut lcg, i), "remote": make_snapshot(&mut lcg, i + 1)}));
+        }
+        cases.push(json!({"local": {"progress": {"progress": {"f1": {"page": 3, "pos": 372.5, "at": "2026-12-01T00:00:00Z"}}}}, "remote": {"progress": {"progress": {"f1": {"page": 5, "pos": 100.25, "at": "2026-12-01T00:00:01Z"}}}}}));
+        let dir = std::env::temp_dir().join(format!("mh-sync-parity-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let in_p = dir.join("in.json");
+        let out_p = dir.join("out.json");
+        std::fs::write(&in_p, serde_json::to_vec(&json!({"cases": cases})).unwrap()).unwrap();
+
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tools/sync_merge_parity.mjs");
+        assert!(script.is_file(), "parity runner missing: {}", script.display());
+        let st = std::process::Command::new("node")
+            .arg(&script)
+            .arg(&in_p)
+            .arg(&out_p)
+            .status()
+            .expect("spawn node for parity test（CI 与本机均需 Node）");
+        assert!(st.success(), "node parity runner failed: {st}");
+
+        let js_out: Value = serde_json::from_slice(&std::fs::read(&out_p).unwrap()).unwrap();
+        let js_cases = js_out.as_array().unwrap();
+        assert_eq!(js_cases.len(), cases.len());
+
+        for (i, pair) in cases.iter().enumerate() {
+            let l = normalize_incoming_snapshot(&pair["local"]);
+            let r = normalize_incoming_snapshot(&pair["remote"]);
+            let rab = merge_snapshots(&l, &r);
+            let rba = merge_snapshots(&r, &l);
+            let rabb = merge_snapshots(&rab, &r);
+            if semantic_canon(&rab) != semantic_canon(&rba) {
+                for sec in ["config", "progress", "anime", "animeOnline", "online", "bookMeta", "bookIndex"] {
+                    let sa = canon_val(&rab[sec]);
+                    let sb = canon_val(&rba[sec]);
+                    if sa != sb {
+                        panic!("case {i} 交换律失败 section={sec}\nlocal={}\nremote={}\nab={}\nba={}", canon_val(&l), canon_val(&r), sa, sb);
+                    }
+                }
+            }
+            if semantic_canon(&rab) != semantic_canon(&rabb) {
+                panic!("idempotence case {i} w1: l={} r={} rab={} rabb={}", canon_val(&l["anime"]["watch"]["w1"]), canon_val(&r["anime"]["watch"]["w1"]), canon_val(&rab["anime"]["watch"]["w1"]), canon_val(&rabb["anime"]["watch"]["w1"]));
+            }
+
+            let js_ab = &js_cases[i]["ab"];
+            let js_ba = &js_cases[i]["ba"];
+            assert_eq!(semantic_canon(js_ab), semantic_canon(js_ba), "case {i} JS 交换律失败");
+            assert_eq!(semantic_canon(&rab), semantic_canon(js_ab),
+                "case {i} Rust 与 JS 合并结果不一致\nrust={}\njs={}", canon_val(&rab), canon_val(js_ab));
+        }
+        // 被裁剪 pageFiles 的字段绝不能覆盖本地已有的 pageFiles
+        let full = json!({"bookIndex": {"c1": {"path": "cloud:/main/c1", "pageFiles": {"a": 1}}}});
+        let slim = json!({"bookIndex": {"c1": {"path": "cloud:/main/c1"}}});
+        let m1 = merge_snapshots(&full, &slim);
+        assert!(m1["bookIndex"]["c1"].get("pageFiles").is_some(), "裁剪缺失字段不得删本地 pageFiles");
+        assert_eq!(semantic_canon(&m1), semantic_canon(&merge_snapshots(&slim, &full)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

@@ -108,7 +108,7 @@
 
   /** 插帧包状态：已装版本 / 模型数 / 下载进度。 */
   function paintEnhance() {
-    if (!box) return;
+    if (window.MHWEB || !box) return;
     var el = box.querySelector('[data-bt-enhstate]');
     api('/api/anime/enhance').then(function (r) {
       if (!r || !r.ok || !box) return;

@@ -299,7 +299,7 @@
 </head>
 <body>
   <h1>MangaNest Web 跨域助手</h1>
-  <p class="subtitle">默认已放行 <code>manganest-web.pages.dev</code> 与本地调试地址。</p>
+  <p class="subtitle">默认放行 <code>manganest-web.pages.dev</code> 与本机 <code>:8790</code> 预览；其它本机端口请添加含端口的完整 Origin。</p>
 
   <section class="card" aria-label="当前标签页">
     <div class="card-header">
@@ -333,9 +333,33 @@
 
   <div class="list-wrap">
     <ul id="originList"></ul>
-    <p id="emptyHint" class="empty-hint" hidden>暂未添加自定义域名</p>
+    <p id="emptyHint" class="empty-hint" hidden>暂未添加自定义来源</p>
   </div>
 
+  <form id="targetForm" novalidate style="margin-top:12px">
+    <label for="targetInput" class="section-label">添加自定义转发目标域名</label>
+    <div class="row">
+      <input
+        id="targetInput"
+        type="text"
+        inputmode="url"
+        autocomplete="off"
+        placeholder="my-source.example.com"
+        aria-describedby="targetError"
+        aria-invalid="false"
+      >
+      <button type="submit" id="addTargetBtn">添加</button>
+    </div>
+    <p class="subtitle" style="margin-top:6px;margin-bottom:0">内置源域名与 HLS 媒体分片默认放行；仅自定义漫画源的接口/图床域名需要在此添加。</p>
+    <p id="targetError" class="error-msg" role="alert" hidden></p>
+  </form>
+
+  <div class="list-wrap">
+    <ul id="targetList"></ul>
+    <p id="targetEmptyHint" class="empty-hint" hidden>暂未添加自定义目标域名</p>
+  </div>
+
+  <script src="./target-allowlist.js"></script>
   <script src="./popup.js"></script>
 </body>
 </html>

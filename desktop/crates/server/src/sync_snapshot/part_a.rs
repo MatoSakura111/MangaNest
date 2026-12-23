@@ -11,7 +11,6 @@ pub const SNAPSHOT_CONFIG_KEYS: &[&str] = &[
     "windowShell",
     "pdBarAlpha",
     "pdBarTone",
-    "progressLimit",
     "animeQuarters",
     "animeOnsrcSource",
     "animeOnsrcOrder",
@@ -50,59 +49,69 @@ pub(super) fn read_json_opt(path: &Path) -> Option<Value> {
 }
 
 pub(crate) fn ts_of(v: &Value) -> f64 {
-    if let Some(n) = v.as_f64() {
-        return n;
+    if v.is_number() || v.is_string() {
+        return mh_core::clock::parse_time_ms(v);
     }
     if let Some(o) = v.as_object() {
         for k in ["ts", "updatedAt", "deleted_at", "at"] {
             if let Some(val) = o.get(k) {
-                if let Some(n) = val.as_f64() {
-                    return n;
-                }
-                if let Some(txt) = val.as_str() {
-                    let t = iso_rank(txt);
-                    if t > 0.0 {
-                        return t;
-                    }
+                let t = mh_core::clock::parse_time_ms(val);
+                if t > 0.0 {
+                    return t;
                 }
             }
         }
     }
-    if let Some(txt) = v.as_str() {
-        return iso_rank(txt);
-    }
     0.0
 }
 
-pub(super) fn iso_rank(txt: &str) -> f64 {
-    // ISO-8601 字符串按数字抽成单调可比时间值（YYYYMMDDHHMMSS.sss）
-    let mut digits = String::with_capacity(18);
-    for b in txt.bytes() {
-        if b.is_ascii_digit() {
-            digits.push(b as char);
+/// 与键插入顺序无关的规范化序列化：用作同时间戳时的确定性平局裁决。
+pub(super) fn canon_val(v: &Value) -> String {
+    fn write(v: &Value, out: &mut String) {
+        match v {
+            Value::Object(m) => {
+                let mut keys: Vec<&String> = m.keys().collect();
+                keys.sort();
+                out.push('{');
+                for (i, k) in keys.iter().enumerate() {
+                    if i > 0 { out.push(','); }
+                    out.push_str(&serde_json::to_string(k).unwrap_or_default());
+                    out.push(':');
+                    write(&m[*k], out);
+                }
+                out.push('}');
+            }
+            Value::Array(a) => {
+                out.push('[');
+                for (i, x) in a.iter().enumerate() {
+                    if i > 0 { out.push(','); }
+                    write(x, out);
+                }
+                out.push(']');
+            }
+            Value::Number(n) => {
+                let f = n.as_f64().unwrap_or(0.0);
+                if f.is_finite() && f.fract() == 0.0 && f.abs() < 9_007_199_254_740_992.0 {
+                    out.push_str(&format!("{}", f as i64));
+                } else {
+                    out.push_str(&serde_json::to_string(n).unwrap_or_default());
+                }
+            }
+            other => out.push_str(&serde_json::to_string(other).unwrap_or_default()),
         }
-        if digits.len() >= 17 {
-            break;
-        }
     }
-    if digits.len() < 8 {
-        return 0.0;
-    }
-    while digits.len() < 14 {
-        digits.push('0');
-    }
-    digits[..14].parse::<f64>().unwrap_or(0.0)
+    let mut s = String::new();
+    write(v, &mut s);
+    s
 }
 
 pub(super) fn time_later(a: &Value, b: &Value) -> bool {
     let ta = ts_of(a);
     let tb = ts_of(b);
-    if (ta - tb).abs() > f64::EPSILON {
+    if ta != tb {
         return ta > tb;
     }
-    let sa = a.get("at").and_then(Value::as_str).unwrap_or("");
-    let sb = b.get("at").and_then(Value::as_str).unwrap_or("");
-    sa > sb
+    canon_val(a) > canon_val(b)
 }
 
 pub(super) fn is_ep_done(pos: f64, dur: f64, done: bool) -> bool {
@@ -434,23 +443,29 @@ pub fn build_snapshot(state: &AppState, seal_secret: Option<&str>) -> Value {
     doc
 }
 
-/// 语义内容摘要（忽略时间戳与版本号），避免无实质变更时重复写入云端。
+/// 语义内容摘要（忽略时间戳与版本号，键按字典序规范化后再哈希），
+/// 避免键插入顺序不同或时间戳刷新导致假变更、重复写入云端。
 pub fn semantic_hash(snap: &Value) -> String {
+    sha256_hex(semantic_canon(snap).as_bytes())
+}
+
+/// 语义规范化字符串：跨语言（Rust canon_val / JS canonVal）逐字一致，用于对拍与属性测试。
+pub fn semantic_canon(snap: &Value) -> String {
     let mut clean = snap.clone();
     if let Some(o) = clean.as_object_mut() {
         for k in ["ok", "exportedAt", "updatedAt", "rev", "tgCoverPack"] {
             o.remove(k);
         }
     }
-    let bytes = serde_json::to_vec(&clean).unwrap_or_default();
-    sha256_hex(&bytes)
+    canon_val(&clean)
 }
 
 pub(super) fn merge_keyed_obj_by_ts(local: &Map<String, Value>, remote: &Map<String, Value>) -> Map<String, Value> {
     let mut out = local.clone();
     for (k, rv) in remote {
         match out.get(k) {
-            Some(lv) if time_later(lv, rv) => {}
+            // time_later 已用 canon_val 做严格全序平局裁决：lv >= rv 才保留 lv，交换顺序结果一致。
+            Some(lv) if !time_later(rv, lv) => {}
             _ => {
                 out.insert(k.clone(), rv.clone());
             }
@@ -459,13 +474,46 @@ pub(super) fn merge_keyed_obj_by_ts(local: &Map<String, Value>, remote: &Map<Str
     out
 }
 
+/// 两个对象合并的对称纯函数：canon 较大者为底，另一行补齐底里缺失的字段；
+/// password 若底为空则从另一行非空值补回。交换输入结果完全一致。
+pub(super) fn merge_obj_symmetric(a: &Map<String, Value>, b: &Map<String, Value>) -> Map<String, Value> {
+    let va = Value::Object(a.clone());
+    let vb = Value::Object(b.clone());
+    let (base, other) = if canon_val(&va) >= canon_val(&vb) { (a, b) } else { (b, a) };
+    let mut m = base.clone();
+    for (k, v) in other {
+        if !m.contains_key(k) || m.get(k).is_none_or(Value::is_null) {
+            m.insert(k.clone(), v.clone());
+        }
+    }
+    if s(m.get("password")).is_empty() && !s(other.get("password")).is_empty() {
+        m.insert("password".into(), other.get("password").cloned().unwrap_or(Value::Null));
+    }
+    m
+}
+
+/// 有效时间戳：条目自身 ts/at 优先，缺失时回退父快照时间；比较用 (时间, canon) 全序。
+pub(super) fn pick_pref_val(lv: &Value, rv: &Value, l_parent_ts: f64, r_parent_ts: f64) -> Value {
+    let lt_raw = ts_of(lv);
+    let rt_raw = ts_of(rv);
+    let lt = if lt_raw > 0.0 { lt_raw } else { l_parent_ts };
+    let rt = if rt_raw > 0.0 { rt_raw } else { r_parent_ts };
+    if rt != lt {
+        if rt > lt { rv.clone() } else { lv.clone() }
+    } else if canon_val(rv) > canon_val(lv) {
+        rv.clone()
+    } else {
+        lv.clone()
+    }
+}
+
 pub(super) fn merge_with_tombstones(
     l_items: &Map<String, Value>,
     l_tombs: &Map<String, Value>,
     r_items: &Map<String, Value>,
     r_tombs: &Map<String, Value>,
 ) -> (Map<String, Value>, Map<String, Value>) {
-    let mut all_keys: HashSet<String> = HashSet::new();
+    let mut all_keys: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     all_keys.extend(l_items.keys().cloned());
     all_keys.extend(l_tombs.keys().cloned());
     all_keys.extend(r_items.keys().cloned());
@@ -475,13 +523,13 @@ pub(super) fn merge_with_tombstones(
     let mut out_tombs = Map::new();
     for k in all_keys {
         let best_item = match (l_items.get(&k), r_items.get(&k)) {
-            (Some(a), Some(b)) => Some(if ts_of(b) >= ts_of(a) { b.clone() } else { a.clone() }),
+            (Some(a), Some(b)) => Some(if time_later(b, a) { b.clone() } else { a.clone() }),
             (Some(a), None) => Some(a.clone()),
             (None, Some(b)) => Some(b.clone()),
             (None, None) => None,
         };
         let best_tomb = match (l_tombs.get(&k), r_tombs.get(&k)) {
-            (Some(a), Some(b)) => Some(if ts_of(b) >= ts_of(a) { b.clone() } else { a.clone() }),
+            (Some(a), Some(b)) => Some(if time_later(b, a) { b.clone() } else { a.clone() }),
             (Some(a), None) => Some(a.clone()),
             (None, Some(b)) => Some(b.clone()),
             (None, None) => None,
@@ -505,7 +553,7 @@ pub(super) fn merge_with_tombstones(
     }
     if out_tombs.len() > TOMBSTONE_MAX_ENTRIES {
         let mut pairs: Vec<(String, Value)> = out_tombs.into_iter().collect();
-        pairs.sort_by(|a, b| ts_of(&b.1).total_cmp(&ts_of(&a.1)));
+        pairs.sort_by(|a, b| ts_of(&b.1).total_cmp(&ts_of(&a.1)).then_with(|| a.0.cmp(&b.0)));
         pairs.truncate(TOMBSTONE_MAX_ENTRIES);
         out_tombs = pairs.into_iter().collect();
     }

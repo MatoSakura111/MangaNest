@@ -15,4 +15,6 @@
 
 - 不监听本地端口、不读取本地文件系统；
 - 拒绝转发任何内网/回环地址（防止 SSRF）；
-- 仅响应 `*.pages.dev`、本地预览及你在弹窗中手动添加的网页 Origin。
+- 仅响应 `https://manganest-web.pages.dev`、本机默认端口 `:8790` 以及你在弹窗中手动添加的完整网页 Origin（含端口）；不再对任意 localhost 端口自动注入 content script；
+- 转发目标默认限制在内置源域名清单（`target-allowlist.js`）与 HLS 媒体分片能力内，自定义源目标域名需在弹窗单独添加；
+- 文本响应上限 8MB、二进制原始字节上限 20MB，重定向每一跳重新校验目标域与内网边界，拒绝已知 DNS rebinding 后缀（`nip.io`/`sslip.io` 等）。

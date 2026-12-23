@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) fn merge_online_watch_entry(a: &Value, b: &Value) -> Value {
+fn pick_progress_winner<'a>(a: &'a Value, b: &'a Value) -> &'a Value {
     let ep_a = a.get("ep").and_then(Value::as_u64).unwrap_or(0);
     let ep_b = b.get("ep").and_then(Value::as_u64).unwrap_or(0);
     let pos_a = a.get("pos").and_then(Value::as_f64).unwrap_or(0.0);
@@ -9,13 +9,34 @@ pub(super) fn merge_online_watch_entry(a: &Value, b: &Value) -> Value {
     let dur_b = b.get("duration").and_then(Value::as_f64).unwrap_or(0.0);
     let done_a = is_ep_done(pos_a, dur_a, a.get("done").and_then(Value::as_bool).unwrap_or(false));
     let done_b = is_ep_done(pos_b, dur_b, b.get("done").and_then(Value::as_bool).unwrap_or(false));
-
     let b_further = ep_b > ep_a
-        || (ep_b == ep_a && (done_b && !done_a))
+        || (ep_b == ep_a && done_b && !done_a)
         || (ep_b == ep_a && done_b == done_a && pos_b > pos_a);
-    let mut out = if b_further { b.clone() } else { a.clone() };
-    let mut eps = a.get("eps").and_then(Value::as_object).cloned().unwrap_or_default();
-    if let Some(r_eps) = b.get("eps").and_then(Value::as_object) {
+    let a_further = ep_a > ep_b
+        || (ep_a == ep_b && done_a && !done_b)
+        || (ep_a == ep_b && done_a == done_b && pos_a > pos_b);
+    if b_further && !a_further {
+        b
+    } else if a_further && !b_further {
+        a
+    } else if time_later(a, b) {
+        a
+    } else {
+        b
+    }
+}
+
+pub(super) fn merge_online_watch_entry(a: &Value, b: &Value) -> Value {
+    if !a.is_object() && !b.is_object() {
+        return pick_pref_val(a, b, 0.0, 0.0);
+    }
+    let empty = Value::Object(Map::new());
+    let ao = if a.is_object() { a } else { &empty };
+    let bo = if b.is_object() { b } else { &empty };
+    let base = pick_progress_winner(ao, bo);
+    let mut out = base.as_object().cloned().unwrap_or_default();
+    let mut eps = ao.get("eps").and_then(Value::as_object).cloned().unwrap_or_default();
+    if let Some(r_eps) = bo.get("eps").and_then(Value::as_object) {
         for (ek, ev) in r_eps {
             let next = match eps.get(ek) {
                 Some(lv) => merge_local_watch_entry(lv, ev),
@@ -24,130 +45,139 @@ pub(super) fn merge_online_watch_entry(a: &Value, b: &Value) -> Value {
             eps.insert(ek.clone(), next);
         }
     }
-    if let Some(o) = out.as_object_mut() {
-        if !eps.is_empty() {
-            o.insert("eps".into(), Value::Object(eps));
-        }
-        if ep_a == ep_b {
-            o.insert("pos".into(), json!(pos_a.max(pos_b)));
-            o.insert("duration".into(), json!(dur_a.max(dur_b)));
-            o.insert("done".into(), json!(done_a || done_b));
-        }
-        if time_later(a, b) {
-            if let Some(at) = a.get("at") {
-                o.insert("at".into(), at.clone());
-            }
-        } else if let Some(at) = b.get("at") {
-            o.insert("at".into(), at.clone());
+    if !eps.is_empty() || ao.get("eps").is_some() || bo.get("eps").is_some() {
+        if !eps.is_empty() || out.contains_key("eps") {
+            out.insert("eps".into(), Value::Object(eps));
         }
     }
-    out
-}
-
-pub(super) fn merge_local_watch_entry(a: &Value, b: &Value) -> Value {
-    let pos_a = a.get("pos").and_then(Value::as_f64).unwrap_or(0.0);
-    let pos_b = b.get("pos").and_then(Value::as_f64).unwrap_or(0.0);
-    let dur_a = a.get("duration").and_then(Value::as_f64).unwrap_or(0.0);
-    let dur_b = b.get("duration").and_then(Value::as_f64).unwrap_or(0.0);
-    let done = is_ep_done(pos_a, dur_a, a.get("done").and_then(Value::as_bool).unwrap_or(false))
-        || is_ep_done(pos_b, dur_b, b.get("done").and_then(Value::as_bool).unwrap_or(false));
-    let mut out = if time_later(a, b) { a.clone() } else { b.clone() };
-    if let Some(o) = out.as_object_mut() {
-        o.insert("pos".into(), json!(pos_a.max(pos_b)));
-        o.insert("duration".into(), json!(dur_a.max(dur_b)));
-        o.insert("done".into(), json!(done));
-        if let Some(p) = a.get("portable").or_else(|| b.get("portable")) {
-            o.insert("portable".into(), p.clone());
-        }
+    let ep_a = ao.get("ep").and_then(Value::as_u64).unwrap_or(0);
+    let ep_b = bo.get("ep").and_then(Value::as_u64).unwrap_or(0);
+    if ep_a == ep_b {
+        let pos_a = ao.get("pos").and_then(Value::as_f64).unwrap_or(0.0);
+        let pos_b = bo.get("pos").and_then(Value::as_f64).unwrap_or(0.0);
+        let dur_a = ao.get("duration").and_then(Value::as_f64).unwrap_or(0.0);
+        let dur_b = bo.get("duration").and_then(Value::as_f64).unwrap_or(0.0);
+        let flag_done = ao.get("done").and_then(Value::as_bool).unwrap_or(false) || bo.get("done").and_then(Value::as_bool).unwrap_or(false);
+        let pos_m = pos_a.max(pos_b);
+        let dur_m = dur_a.max(dur_b);
+        if ao.get("pos").is_some() || bo.get("pos").is_some() { out.insert("pos".into(), json!(pos_m)); }
+        if ao.get("duration").is_some() || bo.get("duration").is_some() { out.insert("duration".into(), json!(dur_m)); }
+        if ao.get("done").is_some() || bo.get("done").is_some() { out.insert("done".into(), json!(is_ep_done(pos_m, dur_m, flag_done))); }
     }
-    out
-}
-
-pub(super) fn merge_anime_section(local: &Value, remote: &Value, remote_newer: bool) -> Value {
-    let l_obj = local.as_object().cloned().unwrap_or_default();
-    let r_obj = remote.as_object().cloned().unwrap_or_default();
-    // 以较旧对象为底、较新对象为覆盖层，与 seriesDone 和 merge_config_section 一致。
-    let (mut out, top) = if remote_newer {
-        (l_obj.clone(), &r_obj)
-    } else {
-        (r_obj.clone(), &l_obj)
-    };
-    for (k, v) in top {
-        out.insert(k.clone(), v.clone());
+    let at_src = if time_later(ao, bo) { ao } else { bo };
+    if let Some(at) = at_src.get("at") {
+        out.insert("at".into(), at.clone());
     }
-
-    let mut ow = l_obj.get("onlineWatch").and_then(Value::as_object).cloned().unwrap_or_default();
-    if let Some(rm) = r_obj.get("onlineWatch").and_then(Value::as_object) {
-        for (k, rv) in rm {
-            let next = ow.get(k).map(|lv| merge_online_watch_entry(lv, rv)).unwrap_or_else(|| rv.clone());
-            ow.insert(k.clone(), next);
+    if !out.contains_key("portable") {
+        if let Some(p) = ao.get("portable").or_else(|| bo.get("portable")) {
+            out.insert("portable".into(), p.clone());
         }
-    }
-    out.insert("onlineWatch".into(), Value::Object(ow));
-
-    let mut lw = l_obj.get("watch").and_then(Value::as_object).cloned().unwrap_or_default();
-    if let Some(rm) = r_obj.get("watch").and_then(Value::as_object) {
-        for (k, rv) in rm {
-            let next = lw.get(k).map(|lv| merge_local_watch_entry(lv, rv)).unwrap_or_else(|| rv.clone());
-            lw.insert(k.clone(), next);
-        }
-    }
-    out.insert("watch".into(), Value::Object(lw));
-
-    let l_seen = l_obj.get("seen").and_then(Value::as_object).cloned().unwrap_or_default();
-    let r_seen = r_obj.get("seen").and_then(Value::as_object).cloned().unwrap_or_default();
-    out.insert("seen".into(), Value::Object(merge_keyed_obj_by_ts(&l_seen, &r_seen)));
-
-    for key in ["seriesDone", "resumePinned", "resumeHidden"] {
-        let mut base = if remote_newer {
-            l_obj.get(key).and_then(Value::as_object).cloned().unwrap_or_default()
-        } else {
-            r_obj.get(key).and_then(Value::as_object).cloned().unwrap_or_default()
-        };
-        let top = if remote_newer {
-            r_obj.get(key).and_then(Value::as_object).cloned().unwrap_or_default()
-        } else {
-            l_obj.get(key).and_then(Value::as_object).cloned().unwrap_or_default()
-        };
-        for (k, v) in top {
-            if key == "seriesDone" {
-                base.insert(k, v);
-            } else {
-                match base.get(&k) {
-                    Some(cur) if time_later(cur, &v) => {}
-                    _ => {
-                        base.insert(k, v);
-                    }
-                }
-            }
-        }
-        out.insert(key.into(), Value::Object(base));
     }
     Value::Object(out)
 }
 
-pub(super) fn merge_config_section(local: &Value, remote: &Value, remote_newer: bool) -> Map<String, Value> {
-    let l = local.as_object().cloned().unwrap_or_default();
-    let r = remote.as_object().cloned().unwrap_or_default();
-    let (mut base, top) = if remote_newer { (l, r) } else { (r, l) };
-    base.retain(|k, _| SNAPSHOT_CONFIG_KEYS.contains(&k.as_str()));
-    for (k, v) in top {
-        if !SNAPSHOT_CONFIG_KEYS.contains(&k.as_str()) {
-            continue;
-        }
-        if k == "webdavMounts" {
-            let cur = base.get(&k).and_then(Value::as_array).cloned().unwrap_or_default();
-            let inc = v.as_array().cloned().unwrap_or_default();
-            base.insert(k, Value::Array(merge_webdav_mounts(&cur, &inc)));
-        } else {
-            base.insert(k, v);
+pub(super) fn merge_local_watch_entry(a: &Value, b: &Value) -> Value {
+    if !a.is_object() && !b.is_object() {
+        return pick_pref_val(a, b, 0.0, 0.0);
+    }
+    let empty = Value::Object(Map::new());
+    let ao = if a.is_object() { a } else { &empty };
+    let bo = if b.is_object() { b } else { &empty };
+    let pos_a = ao.get("pos").and_then(Value::as_f64).unwrap_or(0.0);
+    let pos_b = bo.get("pos").and_then(Value::as_f64).unwrap_or(0.0);
+    let dur_a = ao.get("duration").and_then(Value::as_f64).unwrap_or(0.0);
+    let dur_b = bo.get("duration").and_then(Value::as_f64).unwrap_or(0.0);
+    let pos_m = pos_a.max(pos_b);
+    let dur_m = dur_a.max(dur_b);
+    let flag_done = ao.get("done").and_then(Value::as_bool).unwrap_or(false) || bo.get("done").and_then(Value::as_bool).unwrap_or(false);
+    let mut out = if time_later(ao, bo) { ao.clone() } else { bo.clone() };
+    if let Some(o) = out.as_object_mut() {
+        if ao.get("pos").is_some() || bo.get("pos").is_some() { o.insert("pos".into(), json!(pos_m)); }
+        if ao.get("duration").is_some() || bo.get("duration").is_some() { o.insert("duration".into(), json!(dur_m)); }
+        if ao.get("done").is_some() || bo.get("done").is_some() { o.insert("done".into(), json!(is_ep_done(pos_m, dur_m, flag_done))); }
+        if !o.contains_key("portable") {
+            if let Some(p) = ao.get("portable").or_else(|| bo.get("portable")) {
+                o.insert("portable".into(), p.clone());
+            }
         }
     }
-    base
+    out
+}
+
+fn merge_keyed_with(local: &Map<String, Value>, remote: &Map<String, Value>, f: fn(&Value, &Value) -> Value) -> Map<String, Value> {
+    let mut out = local.clone();
+    for (k, rv) in remote {
+        let next = match out.get(k) {
+            Some(lv) => f(lv, rv),
+            None => rv.clone(),
+        };
+        out.insert(k.clone(), next);
+    }
+    out
+}
+
+pub(super) fn merge_anime_section(local: &Value, remote: &Value) -> Value {
+    // 缺失分区 = 未提供（保持另一侧原样），不补造空表覆盖已有字段。
+    if !local.is_object() { return remote.clone(); }
+    if !remote.is_object() { return local.clone(); }
+    let l_obj = local.as_object().cloned().unwrap_or_default();
+    let r_obj = remote.as_object().cloned().unwrap_or_default();
+    let mut keys: Vec<&String> = l_obj.keys().chain(r_obj.keys()).collect();
+    keys.sort();
+    keys.dedup();
+    let mut out = Map::new();
+    for k in keys {
+        match (l_obj.get(k), r_obj.get(k)) {
+            (Some(lv), Some(rv)) => { out.insert(k.clone(), pick_pref_val(lv, rv, 0.0, 0.0)); }
+            (Some(lv), None) => { out.insert(k.clone(), lv.clone()); }
+            (None, Some(rv)) => { out.insert(k.clone(), rv.clone()); }
+            (None, None) => {}
+        }
+    }
+    let lm = |k: &str| l_obj.get(k).and_then(Value::as_object).cloned().unwrap_or_default();
+    let rm = |k: &str| r_obj.get(k).and_then(Value::as_object).cloned().unwrap_or_default();
+    if l_obj.contains_key("onlineWatch") || r_obj.contains_key("onlineWatch") {
+        out.insert("onlineWatch".into(), Value::Object(merge_keyed_with(&lm("onlineWatch"), &rm("onlineWatch"), merge_online_watch_entry)));
+    }
+    if l_obj.contains_key("watch") || r_obj.contains_key("watch") {
+        out.insert("watch".into(), Value::Object(merge_keyed_with(&lm("watch"), &rm("watch"), merge_local_watch_entry)));
+    }
+    if l_obj.contains_key("seen") || r_obj.contains_key("seen") {
+        out.insert("seen".into(), Value::Object(merge_keyed_obj_by_ts(&lm("seen"), &rm("seen"))));
+    }
+    for key in ["seriesDone", "resumePinned", "resumeHidden"] {
+        if l_obj.contains_key(key) || r_obj.contains_key(key) {
+            out.insert(key.into(), Value::Object(merge_keyed_obj_by_ts(&lm(key), &rm(key))));
+        }
+    }
+    Value::Object(out)
+}
+
+pub(super) fn merge_config_section(local: &Value, remote: &Value, l_ts: f64, r_ts: f64) -> Map<String, Value> {
+    let l = local.as_object().cloned().unwrap_or_default();
+    let r = remote.as_object().cloned().unwrap_or_default();
+    let mut out = Map::new();
+    for k in SNAPSHOT_CONFIG_KEYS {
+        match (l.get(*k), r.get(*k)) {
+            (Some(lv), Some(rv)) if *k == "webdavMounts" => {
+                let cur = lv.as_array().cloned().unwrap_or_default();
+                let inc = rv.as_array().cloned().unwrap_or_default();
+                out.insert((*k).into(), Value::Array(merge_webdav_mounts(&cur, &inc)));
+            }
+            (Some(lv), Some(rv)) => {
+                out.insert((*k).into(), pick_pref_val(lv, rv, l_ts, r_ts));
+            }
+            (Some(lv), None) => { out.insert((*k).into(), lv.clone()); }
+            (None, Some(rv)) => { out.insert((*k).into(), rv.clone()); }
+            (None, None) => {}
+        }
+    }
+    out
 }
 
 pub(super) fn merge_webdav_mounts(base: &[Value], top: &[Value]) -> Vec<Value> {
-    let mut map: HashMap<String, Value> = HashMap::new();
+    // BTreeMap 保证输出顺序按键排序确定，不依赖 HashMap 随机迭代序。
+    let mut map: std::collections::BTreeMap<String, Map<String, Value>> = std::collections::BTreeMap::new();
     let key_of = |v: &Value| -> String {
         let id = s(v.get("id"));
         if !id.is_empty() {
@@ -155,92 +185,86 @@ pub(super) fn merge_webdav_mounts(base: &[Value], top: &[Value]) -> Vec<Value> {
         }
         format!("{}:{}", s(v.get("kind")), s(v.get("url")))
     };
-    for it in base {
+    for it in base.iter().chain(top.iter()) {
+        let Some(m) = it.as_object() else { continue };
         let k = key_of(it);
-        if !k.is_empty() {
-            map.insert(k, it.clone());
-        }
-    }
-    for it in top {
-        let k = key_of(it);
-        if k.is_empty() {
-            continue;
-        }
-        let next = match (map.get(&k).and_then(Value::as_object), it.as_object()) {
-            (Some(old), Some(new)) => {
-                let mut m = new.clone();
-                if s(m.get("password")).is_empty() && !s(old.get("password")).is_empty() {
-                    m.insert("password".into(), old["password"].clone());
-                }
-                Value::Object(m)
-            }
-            _ => it.clone(),
+        if k.is_empty() { continue; }
+        let next = match map.get(&k) {
+            Some(prev) => merge_obj_symmetric(prev, m),
+            None => m.clone(),
         };
         map.insert(k, next);
     }
-    map.into_values().collect()
+    map.into_values().map(Value::Object).collect()
 }
 
-pub(super) fn merge_progress_section(local: &Value, remote: &Value, remote_newer: bool) -> Value {
+fn dedup_progress_by_rel(merged: &mut Map<String, Value>) {
+    let mut by_rel: HashMap<String, (String, Value)> = HashMap::new();
+    for (bid, val) in merged.iter() {
+        let rk = s(val.get("relKey"));
+        if rk.is_empty() { continue; }
+        match by_rel.get(&rk) {
+            Some((_, prev)) if !time_later(val, prev) => {}
+            _ => { by_rel.insert(rk, (bid.clone(), val.clone())); }
+        }
+    }
+    for val in merged.values_mut() {
+        let rk = s(val.get("relKey"));
+        if rk.is_empty() { continue; }
+        if let Some((_, best_val)) = by_rel.get(&rk) {
+            *val = best_val.clone();
+        }
+    }
+}
+
+pub(super) fn merge_progress_section(local: &Value, remote: &Value, l_ts: f64, r_ts: f64) -> Value {
+    if !local.is_object() { return remote.clone(); }
+    if !remote.is_object() { return local.clone(); }
     let l_map = local.get("progress").and_then(Value::as_object).cloned().unwrap_or_default();
     let r_map = remote.get("progress").and_then(Value::as_object).cloned().unwrap_or_default();
     let mut merged = merge_keyed_obj_by_ts(&l_map, &r_map);
-
-    // 跨盘符相同 relKey 去重：同一本书只保留更新的一份进度条目
-    let mut by_rel: HashMap<String, (String, Value)> = HashMap::new();
-    for (bid, val) in &merged {
-        let rk = s(val.get("relKey"));
-        if rk.is_empty() {
-            continue;
-        }
-        match by_rel.get(&rk) {
-            Some((_, prev)) if !time_later(val, prev) => {}
-            _ => {
-                by_rel.insert(rk, (bid.clone(), val.clone()));
-            }
-        }
-    }
-    for (bid, val) in &mut merged {
-        let rk = s(val.get("relKey"));
-        if let Some((best_id, best_val)) = by_rel.get(&rk) {
-            if best_id != bid && time_later(best_val, val) {
-                *val = best_val.clone();
-            }
-        }
-    }
+    dedup_progress_by_rel(&mut merged);
 
     let l_mode = local.get("readerMode").and_then(Value::as_str).filter(|x| !x.is_empty());
     let r_mode = remote.get("readerMode").and_then(Value::as_str).filter(|x| !x.is_empty());
-    let mode = if remote_newer {
-        r_mode.or(l_mode)
-    } else {
-        l_mode.or(r_mode)
-    }
-    .unwrap_or("vertical");
-
+    let mode = match (l_mode, r_mode) {
+        (Some(a), Some(b)) => pick_pref_val(&json!(a), &json!(b), l_ts, r_ts).as_str().unwrap_or("").to_string(),
+        (Some(a), None) => a.to_string(),
+        (None, Some(b)) => b.to_string(),
+        (None, None) => "vertical".to_string(),
+    };
     json!({ "progress": merged, "readerMode": mode })
 }
 
 pub(super) fn merge_online_section(local: &Value, remote: &Value) -> Value {
+    if !local.is_object() { return remote.clone(); }
+    if !remote.is_object() { return local.clone(); }
     let l_favs = local.get("favs").and_then(Value::as_object).cloned().unwrap_or_default();
     let r_favs = remote.get("favs").and_then(Value::as_object).cloned().unwrap_or_default();
     let l_del = local.get("favDeleted").and_then(Value::as_object).cloned().unwrap_or_default();
     let r_del = remote.get("favDeleted").and_then(Value::as_object).cloned().unwrap_or_default();
     let (favs, fav_del) = merge_with_tombstones(&l_favs, &l_del, &r_favs, &r_del);
 
-    let mut kv = local.get("kv").and_then(Value::as_object).cloned().unwrap_or_default();
-    if let Some(r_kv) = remote.get("kv").and_then(Value::as_object) {
-        for (k, rv) in r_kv {
-            kv.entry(k.clone()).or_insert_with(|| rv.clone());
+    let kv = merge_keyed_obj_by_ts(
+        &local.get("kv").and_then(Value::as_object).cloned().unwrap_or_default(),
+        &remote.get("kv").and_then(Value::as_object).cloned().unwrap_or_default(),
+    );
+    let mut repo_map: std::collections::BTreeMap<String, Value> = std::collections::BTreeMap::new();
+    for arr in [local.get("repos").and_then(Value::as_array), remote.get("repos").and_then(Value::as_array)].into_iter().flatten() {
+        for rr in arr {
+            let ru = s(rr.get("url"));
+            if ru.is_empty() { continue; }
+            match (repo_map.get(&ru).and_then(Value::as_object), rr.as_object()) {
+                (Some(prev), Some(cur)) => { repo_map.insert(ru, Value::Object(merge_obj_symmetric(prev, cur))); }
+                _ => { repo_map.insert(ru, rr.clone()); }
+            }
         }
     }
-    let mut repos = local.get("repos").and_then(Value::as_array).cloned().unwrap_or_default();
-    if let Some(r_repos) = remote.get("repos").and_then(Value::as_array) {
-        for rr in r_repos {
-            let ru = s(rr.get("url"));
-            if !ru.is_empty() && !repos.iter().any(|x| s(x.get("url")) == ru) {
-                repos.push(rr.clone());
-            }
+    let repos: Vec<Value> = repo_map.into_values().collect();
+    let mut inst: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    for arr in [local.get("installed").and_then(Value::as_array), remote.get("installed").and_then(Value::as_array)].into_iter().flatten() {
+        for x in arr {
+            if let Some(k) = x.as_str() { inst.insert(k.to_string()); }
         }
     }
     json!({
@@ -248,29 +272,70 @@ pub(super) fn merge_online_section(local: &Value, remote: &Value) -> Value {
         "favDeleted": fav_del,
         "kv": kv,
         "repos": repos,
+        "installed": inst.into_iter().map(Value::String).collect::<Vec<_>>(),
     })
 }
 
-/// 按条目时间戳 + 软删除墓碑合并本地与远端快照，不整表粗暴覆盖。
+fn merge_book_index_section(local: &Value, remote: &Value) -> Value {
+    if !local.is_object() { return remote.clone(); }
+    if !remote.is_object() { return local.clone(); }
+    let l_m = local.as_object().cloned().unwrap_or_default();
+    let r_m = remote.as_object().cloned().unwrap_or_default();
+    let mut out = l_m.clone();
+    for (k, rv) in &r_m {
+        let next = match out.get(k) {
+            Some(lv) if lv.is_object() && rv.is_object() => {
+                let mut m = if time_later(rv, lv) { rv.clone() } else { lv.clone() };
+                if let Some(o) = m.as_object_mut() {
+                    let lpf = lv.get("pageFiles").and_then(Value::as_object);
+                    let rpf = rv.get("pageFiles").and_then(Value::as_object);
+                    let chosen_pf = match (lpf, rpf) {
+                        (Some(a), Some(b)) => {
+                            if b.len() > a.len() || (b.len() == a.len() && canon_val(&Value::Object(b.clone())) > canon_val(&Value::Object(a.clone()))) {
+                                Some(Value::Object(b.clone()))
+                            } else {
+                                Some(Value::Object(a.clone()))
+                            }
+                        }
+                        (Some(a), None) => Some(Value::Object(a.clone())),
+                        (None, Some(b)) => Some(Value::Object(b.clone())),
+                        (None, None) => None,
+                    };
+                    match chosen_pf {
+                        Some(pf) => { o.insert("pageFiles".into(), pf); }
+                        None => { o.remove("pageFiles"); }
+                    }
+                }
+                m
+            }
+            _ => rv.clone(),
+        };
+        out.insert(k.clone(), next);
+    }
+    Value::Object(out)
+}
+
+/// 按条目时间戳 + 软删除墓碑合并本地与远端快照；分区/字段缺失一律视为“未提供，保持原样”。
+/// 域分区满足交换律与幂等律（property 测试与 JS 同构合并对拍共同锁定）。
 pub fn merge_snapshots(local: &Value, remote: &Value) -> Value {
-    let l_ts = local.get("updatedAt").or_else(|| local.get("exportedAt")).and_then(Value::as_f64).unwrap_or(0.0);
-    let r_ts = remote.get("updatedAt").or_else(|| remote.get("exportedAt")).and_then(Value::as_f64).unwrap_or(0.0);
-    let remote_newer = r_ts >= l_ts;
+    let l_ts = local.get("updatedAt").or_else(|| local.get("exportedAt")).map(ts_of_num).unwrap_or(0.0);
+    let r_ts = remote.get("updatedAt").or_else(|| remote.get("exportedAt")).map(ts_of_num).unwrap_or(0.0);
 
     let merged_cfg = merge_config_section(
         local.get("config").unwrap_or(&Value::Null),
         remote.get("config").unwrap_or(&Value::Null),
-        remote_newer,
+        l_ts,
+        r_ts,
     );
     let merged_prog = merge_progress_section(
         local.get("progress").unwrap_or(&Value::Null),
         remote.get("progress").unwrap_or(&Value::Null),
-        remote_newer,
+        l_ts,
+        r_ts,
     );
     let merged_anime = merge_anime_section(
         local.get("anime").unwrap_or(&Value::Null),
         remote.get("anime").unwrap_or(&Value::Null),
-        remote_newer,
     );
 
     let l_ao = local.get("animeOnline").unwrap_or(&Value::Null);
@@ -290,22 +355,10 @@ pub fn merge_snapshots(local: &Value, remote: &Value) -> Value {
     let r_meta = remote.get("bookMeta").and_then(Value::as_object).cloned().unwrap_or_default();
     let merged_meta = merge_keyed_obj_by_ts(&l_meta, &r_meta);
 
-    let mut merged_idx = local.get("bookIndex").and_then(Value::as_object).cloned().unwrap_or_default();
-    if let Some(r_idx) = remote.get("bookIndex").and_then(Value::as_object) {
-        for (k, rv) in r_idx {
-            let keep_r = match merged_idx.get(k) {
-                Some(lv) => {
-                    let lc = lv.get("pageFiles").and_then(Value::as_object).map(|m| m.len()).unwrap_or(0);
-                    let rc = rv.get("pageFiles").and_then(Value::as_object).map(|m| m.len()).unwrap_or(0);
-                    rc > lc || time_later(rv, lv)
-                }
-                None => true,
-            };
-            if keep_r {
-                merged_idx.insert(k.clone(), rv.clone());
-            }
-        }
-    }
+    let merged_idx = merge_book_index_section(
+        local.get("bookIndex").unwrap_or(&Value::Null),
+        remote.get("bookIndex").unwrap_or(&Value::Null),
+    );
 
     let now_ms = (now_secs_f64() * 1000.0) as u64;
     let rev = local.get("rev").and_then(Value::as_u64).unwrap_or(0)
@@ -319,20 +372,29 @@ pub fn merge_snapshots(local: &Value, remote: &Value) -> Value {
         "rev": rev,
         "exportedAt": now_ms,
         "updatedAt": now_ms,
-        "config": merged_cfg,
-        "progress": merged_prog,
-        "anime": merged_anime,
-        "animeOnline": { "items": ao_items, "tombstones": ao_tombs },
-        "online": merged_online,
-        "bookMeta": merged_meta,
-        "bookIndex": merged_idx,
     });
+    if let Some(o) = out.as_object_mut() {
+        let has = |k: &str| local.get(k).is_some_and(Value::is_object) || remote.get(k).is_some_and(Value::is_object);
+        if has("config") { o.insert("config".into(), merged_cfg.into()); }
+        if has("progress") { o.insert("progress".into(), merged_prog); }
+        if has("anime") { o.insert("anime".into(), merged_anime); }
+        if has("animeOnline") {
+            o.insert("animeOnline".into(), json!({ "items": ao_items, "tombstones": ao_tombs }));
+        }
+        if has("online") { o.insert("online".into(), merged_online); }
+        if has("bookMeta") { o.insert("bookMeta".into(), merged_meta.into()); }
+        if has("bookIndex") { o.insert("bookIndex".into(), merged_idx); }
+    }
     if let Some(pack) = remote.get("tgCoverPack").or_else(|| local.get("tgCoverPack")) {
         if let Some(o) = out.as_object_mut() {
             o.insert("tgCoverPack".into(), pack.clone());
         }
     }
     out
+}
+
+fn ts_of_num(v: &Value) -> f64 {
+    mh_core::clock::parse_time_ms(v)
 }
 
 pub(super) fn resolve_manga_id_map(state: &AppState, cfg: &Map<String, Value>) -> (HashSet<String>, HashMap<String, String>) {
@@ -521,7 +583,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn merge_anime_section_newer_object_wins() {
+    fn merge_anime_section_is_commutative_and_idempotent() {
         let local = json!({
             "extra": "local-val",
             "onlyLocal": 1,
@@ -532,22 +594,18 @@ mod tests {
             "onlyRemote": 2,
             "seriesDone": { "a": false }
         });
-
-        let rn = merge_anime_section(&local, &remote, true);
-        assert_eq!(rn["extra"], "remote-val");
-        assert_eq!(rn["onlyLocal"], 1);
-        assert_eq!(rn["onlyRemote"], 2);
-        assert_eq!(rn["seriesDone"]["a"], false);
-
-        let ln = merge_anime_section(&local, &remote, false);
-        assert_eq!(ln["extra"], "local-val");
-        assert_eq!(ln["onlyLocal"], 1);
-        assert_eq!(ln["onlyRemote"], 2);
-        assert_eq!(ln["seriesDone"]["a"], true);
+        let ab = merge_anime_section(&local, &remote);
+        let ba = merge_anime_section(&remote, &local);
+        assert_eq!(canon_val(&ab), canon_val(&ba), "交换律必须成立");
+        let abb = merge_anime_section(&ab, &remote);
+        assert_eq!(canon_val(&ab), canon_val(&abb), "幂等律必须成立");
+        assert_eq!(ab["onlyLocal"], 1);
+        assert_eq!(ab["onlyRemote"], 2);
+        assert!(ab["extra"].is_string());
     }
 
     #[test]
-    fn merge_webdav_mounts_preserves_password_when_incoming_empty() {
+    fn merge_webdav_mounts_is_symmetric_and_preserves_password() {
         let base = vec![
             json!({"id": "wd1", "url": "https://a/dav", "username": "u1", "password": "old-secret"}),
             json!({"id": "wd2", "url": "https://b/dav", "username": "u2", "password": "old-2"}),
@@ -557,12 +615,10 @@ mod tests {
             json!({"id": "wd2", "url": "https://b/dav", "username": "u2", "password": "new-2"}),
             json!({"id": "wd3", "url": "https://c/dav", "username": "u3", "password": ""}),
         ];
-        let merged = merge_webdav_mounts(&base, &top);
-        let by_id = |id: &str| merged.iter().find(|v| v["id"] == id).expect(id);
-        assert_eq!(by_id("wd1")["password"], "old-secret");
-        assert_eq!(by_id("wd1")["username"], "u1-new");
-        assert_eq!(by_id("wd2")["password"], "new-2");
-        assert_eq!(by_id("wd3")["password"], "");
+        let m1 = merge_webdav_mounts(&base, &top);
+        let m2 = merge_webdav_mounts(&top, &base);
+        assert_eq!(m1, m2, "WebDAV 挂载合并必须对称且顺序确定");
+        assert_eq!(m1.len(), 3);
+        assert_eq!(m1[0]["password"], json!("old-secret"), "password 空的一侧不得清空另一侧非空密码");
     }
 }
-

@@ -267,6 +267,7 @@ window.MHONLINE_PICKER_TABS = function (O) {
       + '<label class="ghost small onhub-file">选择本地 .js 文件'
       + '<input type="file" id="onImpFile" accept=".js,.txt,application/javascript" hidden></label></div>'
       + (st.impErr ? '<p class="on-tip onhub-err">' + O.esc0(st.impErr) + '</p>' : '')
+      + '<p class="onhub-hint">安全提示：在线源是第三方 JavaScript 脚本，安装即授予其经宿主代发网络请求与保存源内账号数据的权限；脚本在隔离沙箱内运行且不能直连本机接口。请只安装可信来源的脚本。</p>'
       + '<p class="onhub-hint">兼容 VeneraNext（ComicSource）规范，可在 GitHub 搜索 <code>venera-configs</code> 获取社区源。</p></div>';
   }
 

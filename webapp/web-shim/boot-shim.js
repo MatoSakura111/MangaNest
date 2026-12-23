@@ -183,7 +183,8 @@
     mh_player_focus: function () { return Promise.resolve({ ok: true }); },
     mh_player_selftest: function () { return Promise.resolve({ ok: true, engine: 'HTML5 Video + Canvas ASS' }); },
     mh_player_enhance: function () {
-      return Promise.resolve({ ok: true });
+      // HTML5 <video> 无 libmpv GPU 滤镜链：不做假成功返回。
+      return Promise.resolve({ ok: false, error: '网页版不支持 GPU 超分与插帧（请使用桌面端）' });
     },
     mh_pick_sub: function () { return MHWEB.playerSurface.pickSubtitleFile(); },
 

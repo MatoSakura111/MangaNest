@@ -112,6 +112,83 @@ pub fn weekday_mon0() -> usize {
     }
 }
 
+
+/// 把进度/同步里的时间统一换算成 epoch 毫秒（f64）：兼容 epoch 秒、epoch 毫秒、
+/// 纯数字字符串与 ISO-8601（含时区偏移或缺省 UTC）。解析不出返回 0.0，绝不 panic。
+pub fn parse_time_ms(v: &serde_json::Value) -> f64 {
+    if let Some(n) = v.as_f64() {
+        return normalize_epoch_ms(n);
+    }
+    let Some(txt) = v.as_str() else { return 0.0 };
+    let t = txt.trim();
+    if t.is_empty() { return 0.0; }
+    let pure_num = t.bytes().all(|b| b.is_ascii_digit() || b == b'.');
+    if pure_num {
+        if let Ok(n) = t.parse::<f64>() {
+            return normalize_epoch_ms(n);
+        }
+        return 0.0;
+    }
+    parse_iso_epoch_ms(t).unwrap_or(0.0)
+}
+
+fn normalize_epoch_ms(n: f64) -> f64 {
+    if !n.is_finite() || n <= 0.0 { return 0.0; }
+    if n < 1e11 { n * 1000.0 } else { n }
+}
+
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = y - if m <= 2 { 1 } else { 0 };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+fn parse_iso_epoch_ms(s: &str) -> Option<f64> {
+    let b = s.as_bytes();
+    if b.len() < 10 || b[4] != b'-' || b[7] != b'-' { return None; }
+    let y: i64 = s.get(0..4)?.parse().ok()?;
+    let m: i64 = s.get(5..7)?.parse().ok()?;
+    let d: i64 = s.get(8..10)?.parse().ok()?;
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) { return None; }
+    let days_ms = days_from_civil(y, m, d) as f64 * 86_400_000.0;
+    let mut sec_ms: f64 = 0.0;
+    let mut tz_ms = 0.0;
+    let rest = &s[10..];
+    if rest.starts_with('T') || rest.starts_with(' ') {
+        let rest = &rest[1..];
+        if rest.len() < 8 { return None; }
+        let r = rest.as_bytes();
+        if r[2] != b':' || r[5] != b':' { return None; }
+        let hh: f64 = rest.get(0..2)?.parse().ok()?;
+        let mm: f64 = rest.get(3..5)?.parse().ok()?;
+        let ss: f64 = rest.get(6..8)?.parse().ok()?;
+        let mut pos = 8usize;
+        if r.get(pos) == Some(&b'.') {
+            let mut end = pos + 1;
+            while end < r.len() && r[end].is_ascii_digit() { end += 1; }
+            let frac: f64 = format!("0.{}", &rest[pos + 1..end]).parse().ok()?;
+            sec_ms = (frac * 1000.0).round();
+            pos = end;
+        }
+        sec_ms += hh * 3_600_000.0 + mm * 60_000.0 + ss * 1000.0;
+        let tail = rest[pos..].trim();
+        if tail.starts_with('+') || tail.starts_with('-') {
+            let tb = tail.as_bytes();
+            if tb.len() >= 5 {
+                let th: f64 = tail.get(1..3)?.parse().ok()?;
+                let tm_start = if tb.get(3) == Some(&b':') { 4 } else { 3 };
+                let tmm: f64 = tail.get(tm_start..tm_start + 2).unwrap_or("0").parse().ok()?;
+                let off = th * 3_600_000.0 + tmm * 60_000.0;
+                tz_ms = if tail.starts_with('-') { off } else { -off };
+            }
+        }
+    }
+    Some(days_ms + sec_ms + tz_ms)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -125,5 +202,16 @@ mod tests {
         assert_eq!(h.len(), 5, "{h}");
         assert!(year() >= 2024);
         assert!(weekday_mon0() < 7);
+    }
+
+    #[test]
+    fn parse_time_ms_handles_iso_epoch_and_offsets() {
+        use serde_json::json;
+        assert_eq!(parse_time_ms(&json!("2026-11-20T00:00:00.000Z")), 1_795_132_800_000.0);
+        assert_eq!(parse_time_ms(&json!("2026-11-20T08:00:00+08:00")), 1_795_132_800_000.0);
+        assert_eq!(parse_time_ms(&json!(1_795_132_800_000i64)), 1_795_132_800_000.0);
+        assert_eq!(parse_time_ms(&json!("1795132800")), 1_795_132_800_000.0);
+        assert_eq!(parse_time_ms(&json!("1795132800000")), 1_795_132_800_000.0);
+        assert_eq!(parse_time_ms(&json!("garbage")), 0.0);
     }
 }

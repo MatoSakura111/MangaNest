@@ -195,15 +195,20 @@ pub async fn get_reading_resume(State(state): State<Arc<AppState>>) -> Response 
     let Some(map) = pg.get("progress").and_then(Value::as_object) else {
         return axum::Json(json!({"items": []})).into_response();
     };
-    let mut rows: Vec<(String, String, Value)> = map
+    // 「最近在读」是查询展示概念（固定最多 10 本），与存储层保留多少本书解耦。
+    const RESUME_SIDEBAR_MAX: usize = 10;
+    let mut rows: Vec<(f64, String, String, Value)> = map
         .iter()
         .filter_map(|(k, v)| {
             let total = v.get("total").and_then(Value::as_u64).unwrap_or(0);
             if total == 0 {
                 return None;
             }
+            let at_raw = v.get("at").cloned().unwrap_or(Value::Null);
+            let at_str = at_raw.as_str().map(str::to_string).unwrap_or_else(|| at_raw.to_string());
             Some((
-                v.get("at").and_then(Value::as_str).unwrap_or("").to_string(),
+                mh_core::clock::parse_time_ms(&at_raw),
+                at_str,
                 k.clone(),
                 v.clone(),
             ))
@@ -212,7 +217,7 @@ pub async fn get_reading_resume(State(state): State<Arc<AppState>>) -> Response 
     if rows.is_empty() {
         return axum::Json(json!({"items": []})).into_response();
     }
-    rows.sort_by(|a, b| b.0.cmp(&a.0));
+    rows.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
 
     // 复用书架扫描缓存（不额外扫盘）；扫不出来就不给卡片（点了也打不开）
     let cfg = state.config();
@@ -230,9 +235,8 @@ pub async fn get_reading_resume(State(state): State<Arc<AppState>>) -> Response 
         }
         _ => HashMap::new(),
     };
-    let cap = state.store.progress_limit().min(10);
     let mut items = Vec::new();
-    for (at, bid, v) in rows {
+    for (_, at, bid, v) in rows {
         let Some(title) = by_id.get(&bid) else {
             continue;
         };
@@ -243,7 +247,7 @@ pub async fn get_reading_resume(State(state): State<Arc<AppState>>) -> Response 
             "total": v.get("total").and_then(Value::as_u64).unwrap_or(0),
             "at": at,
         }));
-        if items.len() >= cap {
+        if items.len() >= RESUME_SIDEBAR_MAX {
             break;
         }
     }

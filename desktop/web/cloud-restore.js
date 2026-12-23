@@ -215,7 +215,6 @@ window.MHSYNC = (function () {
 
   async function connectSync(opts) {
     opts = opts || {};
-    if (window.MHWEB) return { ok: false, skipped: true };
     if (inflight && !opts.force) return inflight;
     var p = (async function () {
       try {
@@ -263,7 +262,8 @@ window.MHSYNC = (function () {
   }
 
   function flushSync(keepalive) {
-    if (window.MHWEB) return Promise.resolve({ ok: false, skipped: true });
+    /* 网页端只响应用户手动同步，不在后台/卸载时自动打云端；sendBeacon 不走虚拟路由拦截。 */
+    if (window.MHWEB) return Promise.resolve({ ok: true, skipped: true });
     if (keepalive) {
       try {
         if (navigator.sendBeacon) {

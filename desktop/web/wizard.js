@@ -298,8 +298,7 @@ var WIZARD = (function () {
     S.cfg = c;
     var flag = String(c.wizardDone == null ? '' : c.wizardDone);
     var done = (flag === 'yes' || flag === 'true' || flag === '1');
-    /* ⚠ 后端从来没有 `tgBotToken_set` 这个字段（/api/config 发的是原始配置），
-       以前这么写等于「永远当没配过」，机器人那个圆点从来没打上过勾。 */
+    // /api/config 的 tgBotToken 为打码值，非空即表示已配置（与设置页同口径）。
     var hasBot = !!String(c.tgBotToken || '').trim();
     var hasChan = !!String(c.tgChannelId || '').trim();
     var hasWorker = !!String(c.workersBase || '').trim();

@@ -1,199 +1,404 @@
 /**
- * Zero-cost cross-device state synchronization.
- * Syncs all lightweight MangaNest state (config, look, progress, animeSeen, bookMeta,
- * libSets, hiddenBooks, onlineFavs, onlineData, webdavMounts) via manual JSON
- * backup export/import or optional WebDAV JSON file.
+ * 跨端状态同步（网页端唯一快照真源）：
+ * - 线格式与桌面 `sync_snapshot` v2 完全一致（version/schemaVersion=2, app:'manganest'）；
+ * - 合并算法复用 `sync-snapshot-core.js`（与 Rust `merge_snapshots` 由测试锁定同构）；
+ * - 手动备份导出/导入与 WebDAV `/api/sync/cloud` 全部走同一对 export/apply 函数；
+ * - 本机目录（mangaRoot 等）与 WebDAV 连接密码留在本设备，绝不写进云端快照。
  */
 (function (root) {
   'use strict';
 
   var MHWEB = (root.MHWEB = root.MHWEB || {});
-  var SYNC_KEYS = [
-    'config', 'progress', 'book_meta', 'anime_seen', 'anime_online', 'anime_online_watch',
-    'anime_watch', 'anime_online_hide',
-    'online_data', 'online_favs', 'online_removed', 'webdav_mounts',
-  ];
+  var CORE = root.MH_SYNC_SNAPSHOT_CORE || (typeof require === 'function' ? require('./sync-snapshot-core.js') : null);
 
-  function isWebPath(p) {
-    return /^(?:local|webdav|online|drop):\//i.test(String(p || '').trim());
-  }
+  var SYNC_OBJ_KEY = 'manganest-sync/snapshot.json';
+  var SYNC_HISTORY_PREFIX = 'manganest-sync/history/';
+  var LEGACY_PROGRESS_FILE = 'manganest-progress.json';
+  var LEGACY_FLAG_KEY = 'sync_legacy_progress_migrated';
 
-  function sanitizeWebConfig(cfg) {
-    if (!cfg || typeof cfg !== 'object') return cfg;
-    var out = Object.assign({}, cfg);
-    ['mangaRoot', 'animeRoot', 'downloadRoot', 'cacheRoot'].forEach(function (k) {
-      if (out[k] && !isWebPath(out[k])) out[k] = '';
-    });
-    ['mangaSources', 'animeSources', 'animeBlocked', 'hiddenBooks'].forEach(function (k) {
-      if (Array.isArray(out[k])) {
-        out[k] = out[k].filter(isWebPath);
-      }
-    });
-    return out;
-  }
+  function isObj(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }
+  function isWebPath(p) { return /^(?:local|webdav|online|drop):\//i.test(String(p || '').trim()); }
 
   async function sha256Hex(text) {
     var bytes = new TextEncoder().encode(String(text || ''));
-    if (typeof crypto !== 'undefined' && crypto.subtle && crypto.subtle.digest) {
-      var buf = await crypto.subtle.digest('SHA-256', bytes);
-      return Array.from(new Uint8Array(buf), function (b) {
-        return b.toString(16).padStart(2, '0');
-      }).join('');
-    }
-    throw new Error('Web Crypto API unavailable');
+    var buf = await crypto.subtle.digest('SHA-256', bytes);
+    return Array.from(new Uint8Array(buf), function (b) {
+      return b.toString(16).padStart(2, '0');
+    }).join('');
   }
 
-  function mergeTimestampMaps(localMap, remoteMap) {
-    var out = Object.assign({}, localMap || {});
-    var rem = remoteMap || {};
-    Object.keys(rem).forEach(function (k) {
-      var lv = out[k];
-      var rv = rem[k];
-      if (!lv) { out[k] = rv; return; }
-      var lt = (typeof lv === 'object' && lv) ? (Number(lv.ts || lv.updatedAt || 0) || Date.parse(lv.at || '') || 0) : (Date.parse(String(lv)) || 0);
-      var rt = (typeof rv === 'object' && rv) ? (Number(rv.ts || rv.updatedAt || 0) || Date.parse(rv.at || '') || 0) : (Date.parse(String(rv)) || 0);
-      if (rt >= lt) out[k] = rv;
+  function stripLocalMountsPassword(arr) {
+    if (!Array.isArray(arr)) return [];
+    return arr.map(function (m) {
+      var copy = Object.assign({}, m);
+      copy.password = '';
+      return copy;
     });
-    return out;
   }
 
-  function mergeKeyedArrays(localArr, remoteArr, keyFn) {
-    var map = new Map();
-    [].concat(localArr || []).forEach(function (it) {
-      if (!it) return;
-      var k = keyFn(it);
-      if (k) map.set(k, it);
+  /* IDB 本地结构 → 桌面 sync_snapshot v2 线格式 */
+  async function exportSnapshot() {
+    var cfg = (await MHWEB.idb.get('kv', 'config')) || {};
+    var portableCfg = {};
+    CORE.SNAPSHOT_CONFIG_KEYS.forEach(function (k) {
+      if (k === 'webdavMounts') return; // WebDAV 连接凭据各设备独立，不跨端下发
+      if (cfg[k] !== undefined) portableCfg[k] = cfg[k];
     });
-    [].concat(remoteArr || []).forEach(function (it) {
-      if (!it) return;
-      var k = keyFn(it);
-      if (!k) return;
-      var prev = map.get(k);
-      if (!prev) { map.set(k, it); return; }
-      var pt = Number(prev.ts || prev.updatedAt || prev.at || 0) || 0;
-      var rt = Number(it.ts || it.updatedAt || it.at || 0) || 0;
-      if (rt >= pt) map.set(k, Object.assign({}, prev, it));
+
+    var prog = (await MHWEB.idb.get('kv', 'progress')) || { progress: {}, readerMode: 'scroll' };
+    var progMap = Object.assign({}, isObj(prog.progress) ? prog.progress : {});
+    var books = (MHWEB.vfs && MHWEB.vfs.booksById) || null;
+    Object.keys(progMap).forEach(function (bid) {
+      var rec = progMap[bid];
+      if (!isObj(rec)) return;
+      var row = Object.assign({}, rec);
+      // 线格式只保留桌面可识别的进度字段；ts 保留作时间戳来源
+      if (books && books.has && books.has(String(bid))) {
+        var b = books.get(String(bid));
+        if (b && b.title && !row.title) row.title = String(b.title);
+      }
+      progMap[bid] = row;
     });
-    return Array.from(map.values());
-  }
 
-  function mergeSnapshots(localSnap, remoteSnap) {
-    if (!remoteSnap || typeof remoteSnap !== 'object') return localSnap;
-    var l = localSnap || {};
-    var r = remoteSnap || {};
-    var lTs = Number(l.updatedAt) || 0;
-    var rTs = Number(r.updatedAt) || 0;
-    var baseCfg = rTs >= lTs
-      ? Object.assign({}, l.config || {}, r.config || {})
-      : Object.assign({}, r.config || {}, l.config || {});
-    // Keep machine-local root paths if remote doesn't overwrite them with webdav
-    if (l.config && l.config.mangaRoot && String(l.config.mangaRoot).startsWith('local:/')
-      && (!r.config || !String(r.config.mangaRoot || '').startsWith('webdav:/'))) {
-      baseCfg.mangaRoot = l.config.mangaRoot;
-    }
-    if (l.config && l.config.animeRoot && String(l.config.animeRoot).startsWith('local:/')
-      && (!r.config || !String(r.config.animeRoot || '').startsWith('webdav:/'))) {
-      baseCfg.animeRoot = l.config.animeRoot;
-    }
+    var watch = (await MHWEB.idb.get('kv', 'anime_watch')) || {};
+    var ow = (await MHWEB.idb.get('kv', 'anime_online_watch')) || {};
+    var seen = (await MHWEB.idb.get('kv', 'anime_seen')) || {};
+    var seriesDone = (await MHWEB.idb.get('kv', 'anime_series_done')) || {};
 
-    var lProg = (l.progress && l.progress.progress) || {};
-    var rProg = (r.progress && r.progress.progress) || {};
-    var mergedProg = {
-      progress: mergeTimestampMaps(lProg, rProg),
-      readerMode: (rTs >= lTs ? (r.progress && r.progress.readerMode) : (l.progress && l.progress.readerMode))
-        || (l.progress && l.progress.readerMode) || 'scroll',
-    };
+    var ao = (await MHWEB.idb.get('kv', 'anime_online')) || {};
+    var aoItems = isObj(ao.items) ? ao.items : {};
+    var aoTombs = (await MHWEB.idb.get('kv', 'anime_online_tombstones')) || {};
 
-    var lOnline = (l.anime_online && l.anime_online.items) ? l.anime_online.items : (l.anime_online || {});
-    var rOnline = (r.anime_online && r.anime_online.items) ? r.anime_online.items : (r.anime_online || {});
-    var mergedOnlineItems = mergeTimestampMaps(lOnline, rOnline);
-    var mergedAnimeOnline = (l.anime_online && l.anime_online.items) || (r.anime_online && r.anime_online.items)
-      ? { items: mergedOnlineItems }
-      : mergedOnlineItems;
+    var dMap = Object.assign({}, (await MHWEB.idb.get('kv', 'online_data')) || {});
+    var favs = isObj(dMap.__mh_fav) ? dMap.__mh_fav : {};
+    var favDel = isObj(dMap.__mh_fav_deleted) ? dMap.__mh_fav_deleted : {};
+    delete dMap.__mh_fav;
+    delete dMap.__mh_fav_deleted;
+    var repos = (await MHWEB.idb.get('kv', 'online_repos')) || [];
+    var bookMeta = (await MHWEB.idb.get('kv', 'book_meta')) || {};
 
-    var merged = {
+    return {
+      version: 2,
       schemaVersion: 2,
-      updatedAt: Math.max(Date.now(), lTs, rTs),
-      config: baseCfg,
-      progress: mergedProg,
-      book_meta: mergeTimestampMaps(l.book_meta || {}, r.book_meta || {}),
-      anime_seen: mergeTimestampMaps(l.anime_seen || {}, r.anime_seen || {}),
-      anime_online: mergedAnimeOnline,
-      anime_online_hide: Array.from(new Set([].concat(l.anime_online_hide || [], r.anime_online_hide || []))),
-      online_data: mergeTimestampMaps(l.online_data || {}, r.online_data || {}),
-      online_favs: mergeKeyedArrays(l.online_favs, r.online_favs, function (it) {
-        return it.id || it.url || (it.source ? (it.source + ':' + (it.sid || it.title || '')) : '');
-      }),
-      online_removed: Array.from(new Set([].concat(l.online_removed || [], r.online_removed || []))),
-      webdav_mounts: mergeKeyedArrays(l.webdav_mounts, r.webdav_mounts, function (it) {
-        return it.id || (it.url ? (String(it.kind || 'manga') + ':' + it.url) : '');
-      }),
+      app: 'manganest',
+      exportedAt: Date.now(),
+      updatedAt: Date.now(),
+      config: portableCfg,
+      progress: { progress: progMap, readerMode: String(prog.readerMode || 'scroll') },
+      anime: { watch: watch, onlineWatch: ow, seen: seen, seriesDone: seriesDone },
+      animeOnline: { items: aoItems, tombstones: aoTombs },
+      online: { favs: favs, favDeleted: favDel, kv: dMap, repos: Array.isArray(repos) ? repos : [] },
+      bookMeta: bookMeta,
+      // 不导出 bookIndex：云端书籍清单与 pageFiles 归桌面 index.json 所有，网页不写入。
     };
-    return merged;
   }
 
-  async function exportSnapshot(opts) {
-    var includePasswords = !!(opts && opts.includePasswords);
-    var snap = { schemaVersion: 2, updatedAt: Date.now() };
-    for (var i = 0; i < SYNC_KEYS.length; i += 1) {
-      var k = SYNC_KEYS[i];
-      var v = await MHWEB.idb.get('kv', k);
-      if (k === 'webdav_mounts' && !includePasswords && Array.isArray(v)) {
-        v = v.map(function (m) {
-          if (!m || typeof m !== 'object') return m;
-          var copy = Object.assign({}, m);
-          if (copy.password) copy.password = '';
-          return copy;
-        });
-      }
-      snap[k] = v;
+  /* 兼容旧版网页私有备份键（snake_case）与旧 manganest-progress.json 结构 → 规范线格式。
+     只在导入/一次性迁移边界调用，不用于导出。 */
+  function legacyDocToWire(doc) {
+    if (!isObj(doc)) return {};
+    if (doc.app === 'manganest' || Number(doc.schemaVersion) === 2 || isObj(doc.anime) || isObj(doc.config)) {
+      return CORE.normalizeIncomingSnapshot(doc);
     }
-    return snap;
+    if (isObj(doc.progress) && (doc.progress.progress || doc.animeWatch || doc.animeLocal || doc.animeSeen)) {
+      var p = doc.progress.progress ? doc.progress : { progress: doc.progress };
+      return CORE.normalizeIncomingSnapshot({
+        updatedAt: Number(doc.updatedAt) || 0,
+        progress: p,
+        animeWatch: doc.animeWatch,
+        animeLocal: doc.animeLocal,
+        animeSeen: doc.animeSeen,
+      });
+    }
+    var dMap = Object.assign({}, doc.online_data || {});
+    var favs = isObj(dMap.__mh_fav) ? dMap.__mh_fav : {};
+    var favDel = isObj(dMap.__mh_fav_deleted) ? dMap.__mh_fav_deleted : {};
+    delete dMap.__mh_fav;
+    delete dMap.__mh_fav_deleted;
+    var aoItems = (doc.anime_online && isObj(doc.anime_online.items)) ? doc.anime_online.items : {};
+    return CORE.normalizeIncomingSnapshot({
+      updatedAt: Number(doc.updatedAt) || 0,
+      progress: isObj(doc.progress) ? (doc.progress.progress ? doc.progress : { progress: doc.progress }) : { progress: {} },
+      anime: {
+        watch: doc.anime_watch || {},
+        onlineWatch: doc.anime_online_watch || {},
+        seen: doc.anime_seen || {},
+        seriesDone: doc.anime_series_done || {},
+      },
+      animeOnline: { items: aoItems, tombstones: {} },
+      online: {
+        favs: favs,
+        favDeleted: favDel,
+        kv: dMap,
+        repos: Array.isArray(doc.online_repos) ? doc.online_repos : [],
+      },
+      bookMeta: doc.book_meta || {},
+    });
   }
 
-  async function importSnapshot(snap) {
-    if (!snap || typeof snap !== 'object') throw new Error('无效的同步快照');
-    var matched = 0;
-    for (var i = 0; i < SYNC_KEYS.length; i += 1) {
-      var k = SYNC_KEYS[i];
-      if (snap[k] !== undefined) {
-        matched += 1;
-        var val = k === 'config' ? sanitizeWebConfig(snap[k]) : snap[k];
-        /* 备份默认导出不含密码（password 为空）：导入时同 id 的挂载保留本机已有密码，
-           否则一次导入就把 WebDAV 密码全清空，同步立刻失效。 */
-        if (k === 'webdav_mounts' && Array.isArray(val)) {
-          var curMounts = (await MHWEB.idb.get('kv', 'webdav_mounts')) || [];
-          val = val.map(function (m) {
-            if (!m || typeof m !== 'object' || m.password) return m;
-            var old = curMounts.find(function (x) { return x && x.id === m.id; });
-            return old && old.password ? Object.assign({}, m, { password: old.password }) : m;
-          });
+  /* 规范线格式 → IDB 本地结构：合并进本机现有配置，不覆盖本机路径与挂载密码。 */
+  async function applyWireSnapshot(snap) {
+    if (!isObj(snap)) throw new Error('无效的同步快照');
+    if (isObj(snap.config)) {
+      var curCfg = Object.assign({}, (await MHWEB.idb.get('kv', 'config')) || {});
+      CORE.SNAPSHOT_CONFIG_KEYS.forEach(function (k) {
+        if (k === 'webdavMounts') return; // WebDAV 挂载列表由各设备独立维护
+        if (snap.config[k] === undefined) return;
+        if (k === 'animeBlocked' || k === 'hiddenBooks') {
+          // 网页只处理浏览器/VFS 路径：与本地合并且过滤掉桌面盘符路径，避免两端互染路径。
+          var curArr = Array.isArray(curCfg[k]) ? curCfg[k] : [];
+          var incArr = Array.isArray(snap.config[k]) ? snap.config[k] : [];
+          var mergedArr = curArr.concat(incArr).filter(isWebPath);
+          curCfg[k] = Array.from(new Set(mergedArr));
+        } else {
+          curCfg[k] = snap.config[k];
         }
-        await MHWEB.idb.set('kv', k, val);
+      });
+      await MHWEB.idb.set('kv', 'config', curCfg);
+      if (curCfg.look) {
+        try {
+          localStorage.setItem('mh_web_look', JSON.stringify(curCfg.look));
+          localStorage.setItem('look', JSON.stringify(curCfg.look));
+        } catch (e) { }
       }
     }
-    if (!matched) {
-      throw new Error('备份文件格式不匹配（未找到网页版配置字段）');
+
+    if (isObj(snap.progress)) {
+      var curProg = (await MHWEB.idb.get('kv', 'progress')) || { progress: {}, readerMode: 'scroll' };
+      var mergedProgMap = Object.assign({}, isObj(curProg.progress) ? curProg.progress : {},
+        isObj(snap.progress.progress) ? snap.progress.progress : {});
+      await MHWEB.idb.set('kv', 'progress', {
+        progress: mergedProgMap,
+        readerMode: snap.progress.readerMode || curProg.readerMode || 'scroll',
+      });
     }
+
+    if (isObj(snap.anime)) {
+      var map = [
+        ['watch', 'anime_watch'],
+        ['onlineWatch', 'anime_online_watch'],
+        ['seen', 'anime_seen'],
+        ['seriesDone', 'anime_series_done'],
+      ];
+      for (var i = 0; i < map.length; i += 1) {
+        var sk = map[i][0], dk = map[i][1];
+        if (isObj(snap.anime[sk])) {
+          var curSub = Object.assign({}, (await MHWEB.idb.get('kv', dk)) || {}, snap.anime[sk]);
+          await MHWEB.idb.set('kv', dk, curSub);
+        }
+      }
+    }
+
+    if (isObj(snap.animeOnline)) {
+      // items 是已合并（扣除墓碑）后的全集：直接落盘，否则本地 curItems 会把被墓碑删除的卡片加回来。
+      var nextItems = Object.assign({}, isObj(snap.animeOnline.items) ? snap.animeOnline.items : {});
+      await MHWEB.idb.set('kv', 'anime_online', { items: nextItems });
+      if (isObj(snap.animeOnline.tombstones)) {
+        await MHWEB.idb.set('kv', 'anime_online_tombstones', Object.assign({}, snap.animeOnline.tombstones));
+      }
+    }
+
+    if (isObj(snap.online)) {
+      var dMap = Object.assign({}, (await MHWEB.idb.get('kv', 'online_data')) || {});
+      if (isObj(snap.online.favs)) dMap.__mh_fav = snap.online.favs;
+      if (isObj(snap.online.favDeleted)) dMap.__mh_fav_deleted = snap.online.favDeleted;
+      if (isObj(snap.online.kv)) {
+        Object.keys(snap.online.kv).forEach(function (k) { dMap[k] = snap.online.kv[k]; });
+      }
+      await MHWEB.idb.set('kv', 'online_data', dMap);
+      if (Array.isArray(snap.online.repos)) {
+        await MHWEB.idb.set('kv', 'online_repos', snap.online.repos);
+      }
+    }
+
+    if (isObj(snap.bookMeta)) {
+      var curMeta = Object.assign({}, (await MHWEB.idb.get('kv', 'book_meta')) || {});
+      Object.assign(curMeta, snap.bookMeta);
+      await MHWEB.idb.set('kv', 'book_meta', curMeta);
+    }
+
     if (MHWEB.virtualApi && typeof MHWEB.virtualApi.invalidateConfigCache === 'function') {
       MHWEB.virtualApi.invalidateConfigCache();
     }
-    // Mirror look into localStorage so /veil.js applies on next boot frame 0
-    if (snap.config && snap.config.look) {
+  }
+
+  async function importSnapshot(doc) {
+    if (!isObj(doc)) throw new Error('无效的同步快照');
+    var isLegacyMounts = Array.isArray(doc.webdav_mounts);
+    var looksCanonical = doc.app === 'manganest' || Number(doc.schemaVersion) === 2 || isObj(doc.anime) || isObj(doc.config) || (isObj(doc.progress) && isObj(doc.progress.progress));
+    if (!looksCanonical && !isLegacyMounts) {
+      throw new Error('备份文件格式不匹配（未找到可识别的快照字段）');
+    }
+    var wire = legacyDocToWire(doc);
+    var local = await exportSnapshot();
+    var merged = CORE.mergeSnapshots(local, wire);
+    await applyWireSnapshot(merged);
+
+    /* 仅手动导入旧版私有备份时：本地合并挂载条目并保留原密码，绝不把密码写进快照。 */
+    if (isLegacyMounts) {
+      var curMounts = (await MHWEB.idb.get('kv', 'webdav_mounts')) || [];
+      var mergedMounts = stripLocalMountsPassword(doc.webdav_mounts).map(function (m) {
+        var old = curMounts.find(function (x) { return x && m && x.id === m.id; });
+        return old && old.password ? Object.assign({}, m, { password: old.password }) : m;
+      });
+      curMounts.forEach(function (cm) {
+        if (!mergedMounts.some(function (mm) { return mm.id === cm.id; })) mergedMounts.push(cm);
+      });
+      await MHWEB.idb.set('kv', 'webdav_mounts', mergedMounts);
+      if (MHWEB.vfs && typeof MHWEB.vfs.reloadWebDavMounts === 'function') {
+        await MHWEB.vfs.reloadWebDavMounts();
+      }
+    }
+    return { ok: true };
+  }
+
+  /* 旧版网页同步文件 manganest-progress.json 一次性只读导入迁移：
+     首次成功检查后打本地标记，之后永不读写旧文件（不在云端双写双真源）。 */
+  async function migrateLegacyProgressOnce(cli) {
+    var done = await MHWEB.idb.get('kv', LEGACY_FLAG_KEY);
+    if (done) return;
+    var txt = await cli.getText(LEGACY_PROGRESS_FILE);
+    if (txt) {
       try {
-        localStorage.setItem('mh_web_look', JSON.stringify(snap.config.look));
-        localStorage.setItem('look', JSON.stringify(snap.config.look));
-      } catch (e) { }
+        var legacy = JSON.parse(txt);
+        var wire = legacyDocToWire(legacy);
+        var local = await exportSnapshot();
+        var merged = CORE.mergeSnapshots(local, wire);
+        await applyWireSnapshot(merged);
+      } catch (e) { /* 旧文件损坏不阻塞新契约同步 */ }
     }
-    if (MHWEB.vfs && typeof MHWEB.vfs.reloadWebDavMounts === 'function') {
-      await MHWEB.vfs.reloadWebDavMounts();
+    await MHWEB.idb.set('kv', LEGACY_FLAG_KEY, true);
+  }
+
+  function countSummary(merged) {
+    var manga = isObj(merged.progress) && isObj(merged.progress.progress) ? Object.keys(merged.progress.progress).length : 0;
+    var anime = 0;
+    if (isObj(merged.anime)) {
+      if (isObj(merged.anime.onlineWatch)) anime += Object.keys(merged.anime.onlineWatch).length;
+      if (isObj(merged.anime.watch)) anime += Object.keys(merged.anime.watch).length;
     }
+    return { mangaCount: manga, animeCount: anime };
+  }
+
+  async function localDomainSnapshot() {
+    return {
+      config: CORE.canonVal(await MHWEB.idb.get('kv', 'config')),
+      progress: CORE.canonVal(await MHWEB.idb.get('kv', 'progress')),
+      anime: CORE.canonVal({
+        w: await MHWEB.idb.get('kv', 'anime_watch'),
+        ow: await MHWEB.idb.get('kv', 'anime_online_watch'),
+        s: await MHWEB.idb.get('kv', 'anime_seen'),
+      }),
+      online: CORE.canonVal(await MHWEB.idb.get('kv', 'online_data')),
+    };
+  }
+
+  async function syncWebDavInner(chosen, opts) {
+    var cli = new MHWEB.WebDavClient(chosen);
+    var label = 'WebDAV · ' + (chosen.name || 'WebDAV');
+    var targetId = 'webdav:' + chosen.id;
+    await migrateLegacyProgressOnce(cli);
+
+    var beforeLocal = await localDomainSnapshot();
+    var fetched = await cli.getTextWithEtag(SYNC_OBJ_KEY);
+    var created = !fetched;
+    var lastResult = null;
+
+    for (var attempt = 0; attempt < 3; attempt += 1) {
+      var remoteRaw = null;
+      if (fetched && fetched.text) {
+        try { remoteRaw = JSON.parse(fetched.text); } catch (e) { remoteRaw = {}; }
+      }
+      var remoteNorm = remoteRaw ? CORE.normalizeIncomingSnapshot(remoteRaw) : null;
+      var local = await exportSnapshot();
+      var merged = remoteNorm ? CORE.mergeSnapshots(local, remoteNorm) : local;
+
+      await applyWireSnapshot(merged);
+
+      var mergedHash = await sha256Hex(CORE.semanticCanonical(merged));
+      var remoteHash = remoteNorm ? await sha256Hex(CORE.semanticCanonical(remoteNorm)) : '';
+      var needUpload = !remoteNorm || mergedHash !== remoteHash;
+
+      if (!needUpload) {
+        lastResult = { uploaded: false, merged: merged, etag: (fetched && fetched.etag) || '' };
+        break;
+      }
+
+      var rev = Number(merged.rev) || 1;
+      if (fetched && fetched.text) {
+        var histKey = SYNC_HISTORY_PREFIX + 'snapshot-' + Math.max(0, rev - 1) + '.json';
+        try { await cli.putText(histKey, fetched.text); } catch (e) { /* 历史备份尽力而为，不阻断主同步 */ }
+      }
+
+      var putRes = await cli.putTextConditional(SYNC_OBJ_KEY, JSON.stringify(merged), fetched ? fetched.etag : '');
+      if (putRes && putRes.ok) {
+        lastResult = { uploaded: true, merged: merged, etag: putRes.etag || '' };
+        break;
+      }
+      // 乐观锁冲突：拉取最新远端后继续下一轮合并重试
+      fetched = await cli.getTextWithEtag(SYNC_OBJ_KEY);
+      if (fetched) created = false;
+    }
+
+    if (!lastResult) throw new Error('云端快照并发冲突重试次数耗尽，请稍后再试');
+    var nowMs = Date.now();
+    var cfgNow = Object.assign({}, (await MHWEB.idb.get('kv', 'config')) || {}, { lastCloudSyncAt: nowMs });
+    await MHWEB.idb.set('kv', 'config', cfgNow);
+    if (MHWEB.virtualApi && typeof MHWEB.virtualApi.invalidateConfigCache === 'function') {
+      MHWEB.virtualApi.invalidateConfigCache();
+    }
+
+    var afterLocal = await localDomainSnapshot();
+    var changedDomains = [];
+    Object.keys(beforeLocal).forEach(function (d) {
+      if (beforeLocal[d] !== afterLocal[d]) changedDomains.push(d);
+    });
+    var counts = countSummary(lastResult.merged);
+    return {
+      ok: true,
+      backend: label,
+      target: targetId,
+      kind: 'webdav',
+      created: created,
+      pulled: !created,
+      uploaded: lastResult.uploaded,
+      changed: changedDomains.length > 0,
+      changedDomains: changedDomains,
+      etag: lastResult.etag,
+      updatedAt: nowMs,
+      mangaCount: counts.mangaCount,
+      animeCount: counts.animeCount,
+    };
+  }
+
+  var syncChain = Promise.resolve();
+  function syncWebDav(mountOrBody) {
+    var run = syncChain.then(async function () {
+      var chosen = mountOrBody && mountOrBody.url ? mountOrBody : null;
+      if (!chosen) {
+        var body = isObj(mountOrBody) ? mountOrBody : {};
+        var syncMounts = (await MHWEB.idb.get('kv', 'webdav_mounts')) || [];
+        var wantId = String(body.target || '').replace(/^webdav:/, '');
+        chosen = syncMounts.find(function (m) { return wantId && m.id === wantId; }) || syncMounts[0];
+      }
+      if (!chosen) return { ok: false, unconfigured: true, error: '尚未挂载 WebDAV，请先在上方挂载远程库' };
+      try {
+        return await syncWebDavInner(chosen, {});
+      } catch (e) {
+        return { ok: false, error: '云端同步失败：' + String((e && e.message) || e) };
+      }
+    });
+    syncChain = run.then(function () {}, function () {});
+    return run;
   }
 
   MHWEB.sync = {
+    SYNC_OBJ_KEY: SYNC_OBJ_KEY,
     sha256Hex: sha256Hex,
-    mergeSnapshots: mergeSnapshots,
+    mergeSnapshots: CORE.mergeSnapshots,
     exportSnapshot: exportSnapshot,
     importSnapshot: importSnapshot,
+    applyWireSnapshot: applyWireSnapshot,
+    syncWebDav: syncWebDav,
   };
 })(typeof globalThis !== 'undefined' ? globalThis : window);

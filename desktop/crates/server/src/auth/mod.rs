@@ -4,7 +4,7 @@
 //! 同网段（甚至公网）的任何人。而这个 API 里有：
 //!
 //! - `GET /api/list_dir`    —— 能列主机任意目录
-//! - `GET /api/config`      —— 回**明文**密钥（TG bot token / S3 secret / 密码）
+//! - `GET /api/config`      —— 回配置详情（打码前的完整配置绝不能暴露给未授权客户端）
 //! - `POST /api/library/delete`、`POST /api/cloud/delete` —— 能删书删云端
 //!
 //! 所以"放开监听"和"加认证"是**同一件事**，不许只做一半。CLI 里也这么拦：
@@ -12,7 +12,7 @@
 //!
 //! 设计取舍（照现有代码的口径，不自创）：
 //! 1. **令牌存 `data/auth.json`**，第一次对外启动时生成（32 字节随机 hex）。
-//!    不进 `config.json` —— 那份配置会整份回给前端（`/api/config` 明文），
+//!    不进 `config.json` —— 那份配置会整份回给前端（`/api/config`），
 //!    令牌放进去等于自己泄给自己。
 //! 2. **认证用 cookie**（`mh_at`，HttpOnly + SameSite=Lax）。
 //!    不用 `Authorization: Bearer`：前端 `<img src="/api/online_img">`、

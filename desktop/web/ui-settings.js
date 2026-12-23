@@ -482,7 +482,7 @@ async function loadConfig() {
   syncAnimeSrcNote(animeSrcList(c).length);
   var prevCloud = window.__mhCloudReady;
   window.__mhCloudReady = !window.MHWEB && !!(
-    (c.tgBotToken_set && String(c.tgChannelId || '').trim())
+    (!!String(c.tgBotToken || '').trim() && String(c.tgChannelId || '').trim())
     || (Array.isArray(c.channels) && c.channels.length > 0)
   );
   if (prevCloud !== window.__mhCloudReady && typeof renderLib === 'function') {
@@ -506,13 +506,6 @@ async function loadConfig() {
 if ($('readingPref') && !['local', 'cloud'].includes($('readingPref').value)) {
   $('readingPref').value = 'local';
 }
- /*：阅读位置保存上限（1~99，出厂 10）。不在 FIELDS 里 ——
-     它不走「改完点保存」那条路，拖一下就直接落盘（见文件末尾的绑定）。 */
-  if ($('sldProgressKeep')) {
-    const keep = Math.min(99, Math.max(1, parseInt(c.progressLimit, 10) || 10));
-    $('sldProgressKeep').value = String(keep);
-    $('valProgressKeep').textContent = keep + ' 本';
-  }
 // r8 启动默认页：老配置没有 startTab 这个键 → .value 是 ""（下拉会显示空白，
 // 保存时还会把它写成空值）。兜回漫画库，也就是要的出厂行为。
 /*：'run' 从白名单里删掉 —— 上传页没了，config 里存着 run 会落到漫画库，
@@ -527,11 +520,12 @@ if ($('startTab') && !['lib', 'anime', 'look', 'set'].includes($('startTab').val
     // 软件把它存下来）—— 状态行要说清这件事，不然用户以为"必须自己搞一个 token"。
     const autoTg = (k === 'telegraphToken');
     if (st) {
-      st.textContent = c[k + '_set']
+      const saved = !!String(c[k] || '').trim();
+      st.textContent = saved
         ? ('已保存：' + c[k] + '（留空则不改动）' + (autoTg ? ' · 建页时也会自动回填' : ''))
         : (autoTg ? '还没填 —— 留空也能用：第一次建页会自动创建并回填到这里' : '未保存');
     }
-    if ($(k)) $(k).placeholder = c[k + '_set'] ? '留空 = 不改动' : '未设置';
+    if ($(k)) $(k).placeholder = saved ? '留空 = 不改动' : '未设置';
   });
   // 上次用过的漫画文件夹：输入框为空时自动填回（用户清空输入框 = 删除记忆）
   try {

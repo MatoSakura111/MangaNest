@@ -88,7 +88,7 @@ mod tests {
         assert!(is_open("/__mh_shim.js"));
         assert!(is_open("/api/auth/state"));
         assert!(is_open("/api/auth/login"));
-        assert!(!is_open("/api/config"), "配置里有明文密钥，必须验");
+        assert!(!is_open("/api/config"), "配置接口必须验登录");
         assert!(!is_open("/api/list_dir"));
         assert!(!is_open("/api/library/delete"));
         assert!(!is_open("/index.html"), "页面也要拦，否则先给空壳再报错");

@@ -157,28 +157,44 @@ mod tests {
     }
 
     #[test]
-    fn progress_key_is_string_and_trims_by_at() {
+    fn progress_key_is_string_and_keeps_all_books_across_writes() {
         let (st, dir) = tmp_store();
-        let mut items = Vec::new();
-        for i in 0..14 {
-            let mut m = Map::new();
-            // 故意用数字类型的 bookId：存下去必须变成字符串键
-            m.insert("bookId".into(), json!(1000 + i));
-            m.insert("page".into(), json!(i));
-            m.insert("total".into(), json!(20));
-            m.insert(
-                "at".into(),
-                json!(format!("2026-11-{:02}T00:00:00.000Z", i + 1)),
-            );
-            items.push(m);
+        // 先写入老配置里的 progressLimit（模拟旧版本升级上来的目录）。
+        std::fs::write(dir.join("config.json"), json!({"progressLimit": 3}).to_string()).unwrap();
+        for batch in 0..3 {
+            let mut items = Vec::new();
+            for i in 0..10 {
+                let idx = batch * 10 + i;
+                let mut m = Map::new();
+                m.insert("bookId".into(), if idx % 2 == 0 { json!(1000 + idx) } else { json!((1000 + idx).to_string()) });
+                m.insert("page".into(), json!(idx + 5));
+                m.insert("total".into(), json!(100));
+                // 交替写 ISO 串、毫秒数字串与数字，模拟新旧前端混写。
+                let at = match idx % 3 {
+                    0 => json!(format!("2026-11-{:02}T00:00:00.000Z", (idx % 28) + 1)),
+                    1 => json!((1_760_000_000_000i64 + idx as i64 * 1000).to_string()),
+                    _ => json!(1_760_000_000_000i64 + idx as i64 * 1000),
+                };
+                m.insert("at".into(), at);
+                items.push(m);
+            }
+            st.set_progress_many(&items, "dbl-rtl");
         }
-        st.set_progress_many(&items, "dbl-rtl");
-        let pg = st.progress();
+        let mut patch = Map::new();
+        patch.insert("progressLimit".into(), json!(1));
+        let cfg = st.save_config(&patch);
+        assert!(cfg.get("progressLimit").is_none(), "progressLimit 是废弃键，不得落库");
+
+        // 重新打开同一目录验证磁盘持久化：30 本全部保留，未读完的第 1 本页码不变。
+        let st2 = Store::new(&dir);
+        let pg = st2.progress();
         let map = pg["progress"].as_object().unwrap();
-        assert_eq!(map.len(), PROGRESS_KEEP_DEF, "超上限要裁到 10 条");
-        assert!(map.contains_key("1013"), "键必须是字符串：{:?}", map.keys());
-        assert!(!map.contains_key("1000"), "最旧的记录应当被裁掉");
+        assert_eq!(map.len(), 30, "全部 30 本进度都必须保留：{:?}", map.len());
+        assert!(map.contains_key("1000"), "键必须是字符串");
+        assert_eq!(map["1000"]["page"], json!(5));
         assert_eq!(pg["readerMode"], json!("dbl-rtl"));
+        let on_disk: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("config.json")).unwrap()).unwrap();
+        assert!(on_disk.get("progressLimit").is_none(), "迁移后 config.json 不再残留 progressLimit");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -212,6 +228,52 @@ mod tests {
         st.save_config(&patch);
         assert_eq!(st.default_store(), "a", "配的库不在了要退回第一条");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mask_restore_roundtrip_never_destroys_or_leaks_secrets() {
+        let current = json!({
+            "tgBotToken": "1234567890:AAEhBOweik6ad9r_QXMENQjcrGbqCr4K-4c",
+            "telegraphToken": "",
+            "stores": [
+                {"key": "main", "provider": "s3", "accessKey": "AKIAABCDEFGHIJKLMNOP", "secretKey": "wJalrXUtnFEMIK7MDENGbPxRfiCYEXAMPLEKEY"},
+                {"key": "b2", "provider": "telegram", "botToken": "bot-token-abcdefgh-999"}
+            ],
+            "webdavMounts": [{"id": "m1", "url": "https://dav.example.com", "password": "dav-pass-12345"}]
+        }).as_object().unwrap().clone();
+
+        let masked = mask_config_for_client(&current);
+        assert_eq!(masked["telegraphToken"], json!(""));
+        assert!(is_masked(masked["tgBotToken"].as_str().unwrap()));
+        assert_eq!(masked["stores"][0]["secretKey"].as_str().unwrap(), mask_secret("wJalrXUtnFEMIK7MDENGbPxRfiCYEXAMPLEKEY"));
+        assert!(is_masked(masked["webdavMounts"][0]["password"].as_str().unwrap()));
+        let masked_str = serde_json::to_string(&masked).unwrap();
+        assert!(!masked_str.contains("wJalrXUtnFEMIK7MDENGbPxRfiCYEXAMPLEKEY"), "响应不得含完整 secretKey");
+        assert!(!masked_str.contains("dav-pass-12345"), "响应不得含 WebDAV 密码");
+
+        // 场景 1：界面原样把打码 config 回传（并伪造 _set 字段），原密钥一个都不能变。
+        let mut echo = masked.clone();
+        echo.remove("stores");
+        echo.insert("stores".into(), masked["stores"].clone());
+
+        let restored = restore_config_secrets(&echo, &current);
+        assert!(restored.get("tgBotToken").is_none(), "打码回写应省略该键交给合并保留");
+        assert_eq!(restored["stores"][0]["secretKey"], current["stores"][0]["secretKey"]);
+        assert_eq!(restored["stores"][1]["botToken"], current["stores"][1]["botToken"]);
+        assert_eq!(restored["webdavMounts"][0]["password"], json!("dav-pass-12345"));
+
+        // 场景 2：用户只改其中一个密钥，其余不动；空串也视为不改动。
+        let mut edit = Map::new();
+        edit.insert("tgBotToken".into(), json!("NEW-BOT-TOKEN-99999999"));
+        edit.insert("stores".into(), json!([
+            {"key": "main", "accessKey": "", "secretKey": "brand-new-secret-key-value"},
+            {"key": "b2", "botToken": ""}
+        ]));
+        let r2 = restore_config_secrets(&edit, &current);
+        assert_eq!(r2["tgBotToken"], json!("NEW-BOT-TOKEN-99999999"));
+        assert_eq!(r2["stores"][0]["accessKey"], current["stores"][0]["accessKey"]);
+        assert_eq!(r2["stores"][0]["secretKey"], json!("brand-new-secret-key-value"));
+        assert_eq!(r2["stores"][1]["botToken"], current["stores"][1]["botToken"]);
     }
 
     #[test]

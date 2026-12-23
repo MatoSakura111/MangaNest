@@ -177,6 +177,10 @@ impl Online {
         let mut body_now = body;
         let mut via = if proxy.is_empty() { "direct" } else { "proxy" }.to_string();
         for hop in 0..=MAX_HOPS {
+            // 重定向每一跳都重新校验目标 URL（防 302 跳内网/元数据地址；自建 Komga 等源按 url_allowed 契约豁免私网）。
+            if !self.url_allowed(&cur, src, !proxy.is_empty()).await {
+                return Err("目标地址不允许访问（非公网地址或被安全策略拦截）".to_string());
+            }
             let mut hdrs = headers.to_vec();
             let ck = self.cookie_header(src, &cur);
             if !ck.is_empty() {
@@ -639,7 +643,15 @@ fn is_public_addr(ip: std::net::IpAddr) -> bool {
                 || v4.is_multicast())
         }
         std::net::IpAddr::V6(v6) => {
-            !(v6.is_loopback() || v6.is_unspecified() || v6.is_multicast())
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return is_public_addr(std::net::IpAddr::V4(v4));
+            }
+            let seg0 = v6.segments()[0];
+            !(v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || (seg0 & 0xfe00) == 0xfc00
+                || (seg0 & 0xffc0) == 0xfe80)
         }
     }
 }

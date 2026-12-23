@@ -1,155 +1,78 @@
-/** 在线源子模块：runtime.js — blob ES Module 编译、ComicSource 基类、宿主 globals/UI 与 instantiate()。 */
+/** 在线源子模块：runtime.js — 宿主侧沙箱桥与 instantiate()。
+ * 源脚本与 compute 一律在 `sandbox="allow-scripts"`（无 allow-same-origin）的独立 iframe 内执行，
+ * 宿主只通过 MessagePort RPC 提供网络代发、KV 持久化与 UI 弹窗；本文件绝不 eval / Blob import 源脚本。
+ */
 window.MHONLINE_RUNTIME = function (O) {
   'use strict';
 
-  var factoryCache = {};
-  var computeCache = {};
-  var canBlobImport = (typeof Blob === 'function'
-    && typeof URL !== 'undefined'
-    && typeof URL.createObjectURL === 'function');
-
-  function evalViaBlob(modCode) {
-    var blob = new Blob([modCode], { type: 'text/javascript;charset=utf-8' });
-    var url = URL.createObjectURL(blob);
-    return import(url).then(function (m) {
-      try { URL.revokeObjectURL(url); } catch (e) {}
-      return m && m.default;
-    }, function (err) {
-      try { URL.revokeObjectURL(url); } catch (e) {}
-      throw err;
-    });
-  }
-
-  function compileComputeFn(script) {
-    if (computeCache[script]) return Promise.resolve(computeCache[script]);
-    var src = String(script || '').trim();
-    if (!src) return Promise.reject(new Error('compute() 收到空脚本'));
-    var trailing = /^([\s\S]*?)([A-Za-z_$][\w$]*)\s*;?\s*$/.exec(src);
-    var bodyExpr;
-    if (trailing && /\b(function|const|let|var)\b/.test(trailing[1])) {
-      bodyExpr = '(function(){"use strict";\n' + trailing[1] + '\nreturn (' + trailing[2] + ');\n})()';
-    } else {
-      bodyExpr = '(' + src.replace(/;+\s*$/, '') + ')';
-    }
-    var job;
-    if (canBlobImport) {
-      job = evalViaBlob('export default ' + bodyExpr + ';\n');
-    } else {
-      job = Promise.resolve().then(function () {
-        var evaluator = new window.Function('"use strict"; return ' + bodyExpr + ';');
-        return evaluator();
-      });
-    }
-    return job.then(function (fn) {
-      if (typeof fn !== 'function') throw new Error('compute() 收到无效脚本');
-      var keys = Object.keys(computeCache);
-      if (keys.length >= 64) delete computeCache[keys[0]];
-      computeCache[script] = fn;
-      return fn;
-    });
-  }
-
-  function extractClsName(js, meta) {
-    var cls = (meta && meta.cls) ? String(meta.cls).trim() : '';
-    if (cls && /^[A-Za-z_$][\w$]*$/.test(cls)) return cls;
-    var m = /class\s+([A-Za-z_$][\w$]*)\s+extends\s+ComicSource\b/.exec(String(js || ''));
-    return m ? m[1] : '';
-  }
-
-  function compileSourceFactory(key, names, clsName, js) {
-    var cacheKey = key + '|' + clsName + '|' + js.length + '|' + js.slice(0, 64) + '|' + js.slice(-64);
-    if (factoryCache[cacheKey]) return Promise.resolve(factoryCache[cacheKey]);
-    var body = '"use strict";\n' + js + '\n;return (typeof ' + clsName + '!=="undefined")?' + clsName + ':null;\n';
-    var job;
-    if (canBlobImport) {
-      var modCode = 'export default function(' + names.join(',') + '){\n' + body + '}\n';
-      job = evalViaBlob(modCode);
-    } else {
-      job = Promise.resolve().then(function () {
-        return new window.Function(names.join(','), body);
-      });
-    }
-    return job.then(function (fn) {
-      if (typeof fn !== 'function') throw new Error('源脚本编译失败');
-      var keys = Object.keys(factoryCache);
-      if (keys.length >= 48) delete factoryCache[keys[0]];
-      factoryCache[cacheKey] = fn;
-      return fn;
-    });
-  }
-
-  /* 源脚本里会 `new Comic({...})` —— 只要把字段留住，宿主自己读 */
-  function Comic(o) { Object.assign(this, o || {}); }
-  function ComicDetails(o) { Object.assign(this, o || {}); }
-  function Comment(o) { Object.assign(this, o || {}); }
-  function ImageLoadingConfig(o) { Object.assign(this, o || {}); }
-
-  /* ComicSource 基类：isLogged 判据 = 源自己存过登录凭据或宿主写入 __loggedIn。 */
   var LOGIN_CREDS = ['token', 'refreshToken', 'uid', 'apiKey', 'account_token_0'];
+  var sandboxPromise = null;
+  var sbPort = null;
+  var hostRpcSeq = 1;
+  var pendingCalls = new Map();
+  var hostInstances = new Map();
+  var instSeq = 0;
 
-  function ComicSource() {}
-  Object.defineProperty(ComicSource.prototype, 'isLogged', {
-    configurable: true,
-    get: function () {
-      if (typeof this.loadData !== 'function') return false;
-      if (this.loadData('__loggedIn')) return true;
-      for (var i = 0; i < LOGIN_CREDS.length; i++) {
-        var v = this.loadData(LOGIN_CREDS[i]);
-        if (v !== undefined && v !== null && v !== '') return true;
-      }
-      return false;
+  function syncHostState(st) {
+    if (!st || !st.instanceId) return;
+    var hc = hostInstances.get(st.instanceId);
+    if (!hc) return;
+    if (st.settings && typeof st.settings === 'object') {
+      var sm = hc.settingsMirror;
+      Object.keys(sm).forEach(function (k) { delete sm[k]; });
+      Object.keys(st.settings).forEach(function (k) { sm[k] = st.settings[k]; });
     }
-  });
+    if (hc.proxyRef) {
+      if ('isLogged' in st) hc.proxyRef.isLogged = !!st.isLogged;
+      if (st.initErr) hc.proxyRef.__initErr = st.initErr;
+    }
+  }
 
-  /* 宿主预置函数；randomInt 必须同步返回数字（源脚本直接拼进模板串）。 */
-  function makeGlobals(net) {
-    function sendMessage(msg) {
-      msg = msg || {};
-      var m = msg.method;
-      if (m === 'random') {
-        var lo = Number(msg.min) || 0, hi = Number(msg.max) || 0;
-        if (String(msg.type) === 'double') return lo + Math.random() * (hi - lo);
-        return Math.floor(lo + Math.random() * (hi - lo + 1));
-      }
-      if (m === 'uuid') {
-        return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function (c) {
-          var r = Math.random() * 16 | 0;
-          return (c === 'x' ? r : (r & 0x3 | 0x8)).toString(16);
-        });
-      }
-      if (m === 'http') {
-        if (msg.bytes) {
-          return net.fetchBytes(msg.http_method || 'GET', msg.url, msg.headers, msg.data)
-            .then(function (r) {
-              var u8 = O.toBytes(r.body);
-              var ab = u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength);
-              return { status: r.status, headers: r.headers, body: ab };
-            });
-        }
-        return net.sendRequest(msg.http_method || 'GET', msg.url, msg.headers, msg.data);
-      }
-      return null;
+  function unpackFromSandbox(v) {
+    if (v === null || v === undefined) return null;
+    if (window.ArrayBuffer.isView(v) || v instanceof window.ArrayBuffer || v instanceof Blob) return v;
+    var t = typeof v;
+    if (t !== 'object') return v;
+    if (typeof v.__mhFn === 'number') {
+      var hid = v.__mhFn;
+      var f = function () {
+        var args = Array.prototype.slice.call(arguments);
+        return callSandbox('callFn', { handle: hid, args: args });
+      };
+      try {
+        Object.defineProperty(f, 'length', { value: Number(v.arity) || 0, configurable: true });
+      } catch (e) {}
+      return f;
     }
-    return {
-      sendMessage: sendMessage,
-      randomInt: function (a, b) { return sendMessage({ method: 'random', type: 'int', min: a, max: b }); },
-      randomDouble: function (a, b) { return sendMessage({ method: 'random', type: 'double', min: a, max: b }); },
-      createUuid: function () { return sendMessage({ method: 'uuid' }); },
-      compute: function (fnOrScript, arg) {
-        if (typeof fnOrScript === 'function') {
-          try { return Promise.resolve(fnOrScript(arg)); } catch (e) { return Promise.reject(e); }
-        }
-        return compileComputeFn(fnOrScript).then(function (fn) { return fn(arg); });
-      },
-      log: function () {},
-      setClipboard: function (t) {
-        try { navigator.clipboard.writeText(String(t)); } catch (e) {}
-        return Promise.resolve();
-      },
-      getClipboard: function () {
-        try { return navigator.clipboard.readText(); } catch (e) { return Promise.resolve(null); }
-      }
-    };
+    if (typeof v.__mhDate === 'number') return new Date(v.__mhDate);
+    if (Array.isArray(v)) return v.map(unpackFromSandbox);
+    var out = {};
+    Object.keys(v).forEach(function (k) {
+      if (k === '__proto__' || k === 'constructor' || k === 'prototype') return;
+      out[k] = unpackFromSandbox(v[k]);
+    });
+    return out;
+  }
+
+  function callSandbox(method, params, timeoutMs) {
+    if (!sbPort) return Promise.reject(new Error('源沙箱尚未就绪'));
+    var id = hostRpcSeq++;
+    return new Promise(function (resolve, reject) {
+      var timer = setTimeout(function () {
+        if (!pendingCalls.has(id)) return;
+        pendingCalls.delete(id);
+        reject(new Error('源沙箱调用超时（' + String(method) + '）'));
+      }, timeoutMs || 120000);
+      pendingCalls.set(id, {
+        resolve: function (v) { clearTimeout(timer); resolve(v); },
+        reject: function (e) { clearTimeout(timer); reject(e); },
+      });
+      sbPort.postMessage({ kind: 'call', id: id, method: method, params: params || {} });
+    });
+  }
+
+  function postToSandbox(params) {
+    if (sbPort) sbPort.postMessage({ kind: 'notify', params: params });
   }
 
   function makeUI() {
@@ -191,17 +114,19 @@ window.MHONLINE_RUNTIME = function (O) {
         escPop = window.MHESC ? window.MHESC.push(function () { close(null); }, { modal: true }) : null;
         var inp = wrap.querySelector('#onPromptVal');
         var errEl = wrap.querySelector('#onPromptErr');
+        function showErr(msg) {
+          if (errEl) { errEl.textContent = String(msg); errEl.hidden = false; }
+        }
         function submit() {
           var v = inp ? inp.value : '';
-          if (typeof validator === 'function') {
-            var msg = null;
-            try { msg = validator(v); } catch (e) { msg = String(e && e.message || e); }
-            if (msg) {
-              if (errEl) { errEl.textContent = String(msg); errEl.hidden = false; }
-              return;
-            }
-          }
-          close(v);
+          if (typeof validator !== 'function') { close(v); return; }
+          Promise.resolve().then(function () { return validator(v); }).then(function (msg) {
+            if (done) return;
+            if (msg) { showErr(msg); return; }
+            close(v);
+          }).catch(function (e) {
+            if (!done) showErr(String((e && e.message) || e));
+          });
         }
         wrap.querySelectorAll('[data-v="no"]').forEach(function (b) { b.onclick = function () { close(null); }; });
         wrap.querySelector('#onPromptOk').onclick = submit;
@@ -248,129 +173,230 @@ window.MHONLINE_RUNTIME = function (O) {
     }
 
     return {
-      showMessage: function (m) { toast(String(m), 3200); },
-      showDialog: function (t, c) { toast(t + (c ? '：' + c : ''), 5000); },
-      launchUrl: function (u) { openExternal(u); },
-      showLoading: function () { return 1; },
-      cancelLoading: function () {},
+      showMessage: function (m) { toast(String(m), 3200); return true; },
+      showDialog: function (t, c) { toast(String(t || '') + (c ? '：' + c : ''), 5000); return true; },
+      launchUrl: function (u) {
+        if (!/^https?:\/\//i.test(String(u || ''))) return false;
+        openExternal(u);
+        return true;
+      },
       showInputDialog: openModalInput,
       showSelectDialog: openModalSelect
     };
   }
 
-  // ================= 实例化源 =================
-  function instantiate(key, js, meta, saved) {
-    var srcKey = key;
-    var store = saved || {};
-    var saveTimer = null;
-    function flushStore() {
-      if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
-      return post('/api/online/data', { key: key, data: store }).catch(function () {});
-    }
-    function scheduleSave() {
-      if (saveTimer) clearTimeout(saveTimer);
-      saveTimer = setTimeout(flushStore, 400);
-    }
-    if (O.OE.importCookies && Array.isArray(store.__cookies)) {
-      O.OE.importCookies(srcKey, store.__cookies);
-    }
-    var net = O.makeNetwork(srcKey, function (cookies) {
-      store.__cookies = cookies;
-      scheduleSave();
-    });
-    var settings = {};
+  var uiImpl = null;
 
-    var api = {
-      Network: net,
-      HtmlDocument: O.HtmlDocument,
-      Cookie: O.Cookie,
-      Convert: O.Convert,
-      Comic: Comic,
-      ComicDetails: ComicDetails,
-      Comment: Comment,
-      ImageLoadingConfig: ImageLoadingConfig,
-      ComicSource: ComicSource,
-      APP: { version: '2.5.15', locale: 'zh_CN', platform: 'windows' },
-      UI: makeUI(),
-      console: { log: function () {}, warn: function () {}, error: function () {} },
-      fetch: function (u, o) {
-        o = o || {};
-        return net.sendRequest(o.method || 'GET', u, o.headers, o.body).then(function (r) {
-          return {
-            ok: r.status >= 200 && r.status < 300, status: r.status, statusText: '',
-            headers: r.headers,
-            text: function () { return Promise.resolve(r.body); },
-            json: function () { return Promise.resolve(JSON.parse(r.body)); },
-            arrayBuffer: function () { return Promise.resolve(O.utf8(r.body).buffer); }
-          };
-        });
-      }
-    };
-    Object.assign(api, makeGlobals(net));
-
-    var names = Object.keys(api);
-    var args = names.map(function (n) { return api[n]; });
-    var clsName = extractClsName(js, meta);
-    if (!clsName) {
-      return Promise.reject(new Error('这份源里找不到 ComicSource 类定义'));
-    }
-
-    return compileSourceFactory(srcKey, names, clsName, js).then(function (factory) {
-      var Cls = factory.apply(null, args);
-      if (!Cls) throw new Error('这份源里没有 ' + clsName + '，装的时候可能认错了');
-
-      var inst = new Cls();
-      var schema = inst.settings || {};
-      var mine = (store.__settings && typeof store.__settings === 'object') ? store.__settings : {};
-      Object.keys(schema).forEach(function (k) {
-        if (k in mine) { settings[k] = mine[k]; return; }
-        var d = schema[k] || {};
-        if ('default' in d) settings[k] = d.default;
-        else if (d.options && d.options.length) settings[k] = d.options[0].value;
-      });
-      if (!('base_url' in settings) && inst.constructor && inst.constructor.defaultApiUrl) {
-        settings.base_url = inst.constructor.defaultApiUrl;
-      }
-      inst.loadData = function (k) { return store[k]; };
-      inst.saveData = function (k, v) { store[k] = v; scheduleSave(); };
-      inst.deleteData = function (k) { delete store[k]; scheduleSave(); };
-      inst.loadSetting = function (k) {
-        return (k in settings) ? settings[k] : undefined;
-      };
-      inst.saveSetting = function (k, v) {
-        settings[k] = v; store.__settings = settings; flushStore();
-      };
-      inst.__flush = flushStore;
-      inst.__net = net;
+  async function handleHostMethod(method, p) {
+    p = p || {};
+    if (method === 'netHttp') {
+      var hc = hostInstances.get(p.instanceId);
+      if (!hc || !hc.netObj) return { ok: false, error: '源实例已释放', onlineReason: 'net' };
+      var net = hc.netObj;
       try {
-        var Ctor = inst.constructor;
-        if (typeof inst.overwriteApiDomains === 'function' && Ctor &&
-            !(Ctor.apiDomains && Ctor.apiDomains.length) &&
-            Ctor.fallbackServers && Ctor.fallbackServers.length) {
-          inst.overwriteApiDomains(Ctor.fallbackServers.slice());
-        }
-      } catch (e) {}
-      if (typeof inst.init === 'function') {
-        try {
-          inst.__initJob = Promise.resolve(inst.init())
-            .catch(function (e) {
-              inst.__initErr = (e && e.message) ? e.message : String(e);
-            });
-        } catch (e) {}
+        var r = p.bytes
+          ? await net.fetchBytes(p.method, p.url, p.headers, p.data)
+          : await net.sendRequest(p.method, p.url, p.headers, p.data);
+        return { ok: true, status: r.status, headers: r.headers || {}, body: r.body };
+      } catch (err) {
+        return {
+          ok: false,
+          error: String((err && err.message) || err || '请求失败'),
+          onlineReason: (err && err.onlineReason) || (net.__lastFail && net.__lastFail.reason) || 'net',
+        };
       }
-      return inst;
+    }
+    if (method === 'netCookies') {
+      var hc2 = hostInstances.get(p.instanceId);
+      if (!hc2 || !hc2.netObj) return { cookies: [] };
+      if (p.op === 'get') return { cookies: hc2.netObj.getCookies(p.url) || [] };
+      if (p.op === 'set') { hc2.netObj.setCookies(p.url, p.list || []); return { ok: true }; }
+      hc2.netObj.deleteCookies();
+      return { ok: true };
+    }
+    if (method === 'persistData') {
+      var k = String(p.key || '');
+      if (!k) throw new Error('缺少源 key，拒绝写入空键 KV');
+      var savedRes = await post('/api/online/data', { key: k, data: (p.data && typeof p.data === 'object') ? p.data : {} });
+      if (savedRes && savedRes.ok === false) throw new Error(savedRes.error || '源数据保存失败');
+      return { ok: true };
+    }
+    if (method === 'ui') {
+      if (!uiImpl) uiImpl = makeUI();
+      if (p.action === 'showMessage') return uiImpl.showMessage(p.text);
+      if (p.action === 'showDialog') return uiImpl.showDialog(p.title, p.content);
+      if (p.action === 'launchUrl') return uiImpl.launchUrl(p.url);
+      if (p.action === 'showInputDialog') {
+        return await uiImpl.showInputDialog(p.title, unpackFromSandbox(p.validator), p.image || null);
+      }
+      if (p.action === 'showSelectDialog') return await uiImpl.showSelectDialog(p.title, p.opts || []);
+      return null;
+    }
+    if (method === 'clipboard') {
+      try {
+        if (p.op === 'set') { await navigator.clipboard.writeText(String(p.text || '')); return { ok: true }; }
+        return { text: await navigator.clipboard.readText() };
+      } catch (e) { return { ok: false, text: '' }; }
+    }
+    throw new Error('未知宿主 RPC：' + String(method));
+  }
+
+  function buildSandboxSrcdoc() {
+    var engineFactory = String(window.ONLINE_ENGINE_FACTORY || '');
+    var cryptoFactory = String(window.ONLINE_ENGINE_CRYPTO || '');
+    var mainFn = String(window.MHONLINE_SANDBOX_MAIN || '');
+    if (!engineFactory || !mainFn || typeof window.MHONLINE_SANDBOX_MAIN !== 'function') {
+      throw new Error('沙箱运行时组件未加载（online-engine.js / online-src/sandbox.js）');
+    }
+    function safeScript(s) { return s.replace(/<\/script/gi, '<\\/script'); }
+    var csp = "default-src 'none'; script-src 'unsafe-inline'; connect-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; font-src data:; form-action 'none'";
+    return '<!doctype html><html><head><meta charset="utf-8">'
+      + '<meta http-equiv="Content-Security-Policy" content="' + csp + '">'
+      + '</head><body>'
+      + '<script>window.ONLINE_ENGINE_CRYPTO=(' + safeScript(cryptoFactory) + ');window.ONLINE_ENGINE=(' + safeScript(engineFactory) + ')();</script>'
+      + '<script>(' + safeScript(mainFn) + ')();</script>'
+      + '</body></html>';
+  }
+
+  function ensureSandbox() {
+    if (sandboxPromise) return sandboxPromise;
+    sandboxPromise = new Promise(function (resolve, reject) {
+      var iframe = document.createElement('iframe');
+      iframe.setAttribute('sandbox', 'allow-scripts');
+      iframe.setAttribute('referrerpolicy', 'no-referrer');
+      iframe.setAttribute('aria-hidden', 'true');
+      iframe.setAttribute('tabindex', '-1');
+      iframe.style.cssText = 'position:fixed;left:0;top:0;width:0;height:0;border:0;visibility:hidden;';
+      var settled = false;
+      var bootTimer = setTimeout(function () {
+        if (settled) return;
+        settled = true;
+        if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+        sandboxPromise = null;
+        reject(new Error('源沙箱启动超时'));
+      }, 12000);
+
+      iframe.onload = function () {
+        if (settled || !iframe.contentWindow) return;
+        var channel = new window.MessageChannel();
+        var port1 = channel.port1;
+        var readyReceived = false;
+
+        port1.onmessage = function (ev) {
+          var msg = ev.data || {};
+          if (msg.kind === 'ready') {
+            if (readyReceived || settled) return;
+            readyReceived = true;
+            settled = true;
+            clearTimeout(bootTimer);
+            sbPort = port1;
+            resolve(port1);
+            return;
+          }
+          if (msg.kind === 'resp') {
+            if (msg.state) syncHostState(msg.state);
+            var job = pendingCalls.get(msg.id);
+            if (!job) return;
+            pendingCalls.delete(msg.id);
+            if (msg.ok) job.resolve(msg.result);
+            else {
+              var err = new Error(msg.error || '沙箱调用失败');
+              if (msg.onlineReason) err.onlineReason = msg.onlineReason;
+              job.reject(err);
+            }
+            return;
+          }
+          if (msg.kind === 'call') {
+            handleHostMethod(msg.method, msg.params || {}).then(function (res) {
+              port1.postMessage({ kind: 'resp', id: msg.id, ok: true, result: res });
+            }).catch(function (err) {
+              port1.postMessage({
+                kind: 'resp', id: msg.id, ok: false,
+                error: String((err && err.message) || err),
+              });
+            });
+          }
+        };
+        if (port1.start) port1.start();
+        iframe.contentWindow.postMessage({ type: '__mhOnlineSandboxInit' }, '*', [channel.port2]);
+      };
+      iframe.srcdoc = buildSandboxSrcdoc();
+      document.body.appendChild(iframe);
     });
+    return sandboxPromise;
+  }
+
+  // ================= 实例化源（宿主侧 RPC 代理实例） =================
+  async function instantiate(key, js, meta, saved) {
+    await ensureSandbox();
+    var srcKey = String(key || '');
+
+    var instanceId = 'oninst_' + (++instSeq) + '_' + Date.now().toString(36);
+    var storeMirror = Object.assign({}, (saved && typeof saved === 'object') ? saved : {});
+    if (O.OE.importCookies && Array.isArray(storeMirror.__cookies)) {
+      O.OE.importCookies(srcKey, storeMirror.__cookies);
+    }
+    var settingsMirror = {};
+    var netObj = O.makeNetwork(srcKey, function (cookies) {
+      postToSandbox({ type: 'cookiesSync', instanceId: instanceId, cookies: cookies });
+    });
+    var hostCtx = {
+      key: srcKey, netObj: netObj, storeMirror: storeMirror,
+      settingsMirror: settingsMirror, proxyRef: null,
+    };
+    hostInstances.set(instanceId, hostCtx);
+
+    var res;
+    try {
+      res = await callSandbox('createInstance', {
+        instanceId: instanceId, key: srcKey, js: String(js || ''), meta: meta || {}, store: storeMirror,
+      }, 30000);
+    } catch (e) {
+      hostInstances.delete(instanceId);
+      throw e;
+    }
+
+    var proxy = unpackFromSandbox(res.mirror);
+    if (!proxy || typeof proxy !== 'object' || Array.isArray(proxy)) proxy = {};
+    hostCtx.proxyRef = proxy;
+
+    proxy.loadData = function (k) { return storeMirror[k]; };
+    proxy.saveData = function (k, v) {
+      storeMirror[k] = v;
+      postToSandbox({ type: 'saveData', instanceId: instanceId, key: k, value: v });
+    };
+    proxy.deleteData = function (k) {
+      delete storeMirror[k];
+      postToSandbox({ type: 'deleteData', instanceId: instanceId, key: k });
+    };
+    proxy.loadSetting = function (k) {
+      return Object.prototype.hasOwnProperty.call(settingsMirror, k) ? settingsMirror[k] : undefined;
+    };
+    proxy.saveSetting = function (k, v) {
+      settingsMirror[k] = v;
+      postToSandbox({ type: 'saveSetting', instanceId: instanceId, key: k, value: v });
+    };
+    proxy.__flush = function () {
+      return callSandbox('flushInstance', { instanceId: instanceId });
+    };
+    proxy.__net = netObj;
+    if (res.state) syncHostState(res.state);
+    proxy.__initJob = callSandbox('initInstance', { instanceId: instanceId }, 60000).catch(function () {});
+
+    return proxy;
   }
 
   return {
     LOGIN_CREDS: LOGIN_CREDS,
-    Comic: Comic,
-    ComicDetails: ComicDetails,
-    Comment: Comment,
-    ImageLoadingConfig: ImageLoadingConfig,
-    ComicSource: ComicSource,
-    makeGlobals: makeGlobals,
-    makeUI: makeUI,
-    instantiate: instantiate
+    instantiate: instantiate,
+    _sandboxForTest: {
+      ensureSandbox: ensureSandbox,
+      callSandbox: callSandbox,
+      closeSandbox: function () {
+        try { if (sbPort) sbPort.close(); } catch (e) {}
+        sbPort = null;
+        sandboxPromise = null;
+      }
+    }
   };
 };

@@ -429,36 +429,4 @@ async function chanAudit() {
   }
 }
 
-/* ---- 阅读位置保存上限----
-   「修改自动保存阅读位置的漫画数量，一旦超出 10 个漫画，
-   自动保存阅读位置即失效；从 1-99 都可以，用滑块搞定」。
-   拖的时候立刻更新数字，停手 350ms 才落盘（一次拖动几十个 input 事件，
-   每个都 POST 一遍就是几十次整文件写）。后端收到 progressLimit 会**当场**
-   裁一遍 progress.json，不用等下次翻页。 */
-(function bindProgressKeep() {
-  const el = $('sldProgressKeep');
-  if (!el) return;
-  let t = 0;
-  const paint = () => {
-    const n = Math.min(99, Math.max(1, parseInt(el.value, 10) || 10));
-    if ($('valProgressKeep')) $('valProgressKeep').textContent = n + ' 本';
-    return n;
-  };
-  const push = () => {
-    const n = paint();
-    post('/api/config', { progressLimit: n }).then(() => {
-      /* 裁完左栏可能少几条 —— 立刻刷，别等下次开关阅读器 */
-      if (window.MHRESUME) MHRESUME.reload();
-    }).catch(() => { /* 存不上就算了，滑块本身还是动的 */ });
-  };
-  el.addEventListener('input', () => {
-    paint();
-    clearTimeout(t);
-    t = setTimeout(push, 350);
-  });
-  el.addEventListener('change', () => {
-    clearTimeout(t);
-    push();
-  });
-})();
 

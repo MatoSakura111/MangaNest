@@ -73,9 +73,9 @@ impl Store {
                 migrated = true;
             }
         }
-        // 三个旧键一起清掉：`animeRoots` 已拆成主目录 + 附加目录，
-        // `animeDlPath/animeDlAsk` 是第二套下载落点（"下到 A、扫 B"的根源）。
-        for k in ["animeRoots", "animeDlPath", "animeDlAsk"] {
+        // 旧键一次性清掉：`animeRoots`/`animeDlPath`/`animeDlAsk` 已废弃；
+        // `progressLimit` 是“把展示条数当存储容量”的旧键，进度改为全量保留后一并清除。
+        for k in ["animeRoots", "animeDlPath", "animeDlAsk", "progressLimit"] {
             if cfg.remove(k).is_some() {
                 migrated = true;
             }
@@ -115,13 +115,12 @@ impl Store {
             let mut inner = self.inner.write().unwrap_or_else(|e| e.into_inner());
             let mut cfg = self.ensure_cfg(&mut inner);
             for (k, v) in patch {
+                if k == "progressLimit" {
+                    continue;
+                }
                 cfg.insert(k.clone(), v.clone());
             }
             inner.cfg = Some(Arc::new(cfg.clone()));
-            // 滑块往下调要**立刻**生效，而不是等下次翻页才裁
-            if patch.contains_key("progressLimit") {
-                self.trim_pg_locked(&mut inner);
-            }
             let disk = self.sealed_for_disk(&cfg);
             (cfg, disk)
         };
@@ -396,45 +395,6 @@ impl Store {
         let mut g = self.inner.write().unwrap_or_else(|e| e.into_inner());
         self.ensure_pg(&mut g)
     }
-    /// 最多留几本。1~99，坏值一律回落到出厂 10。
-    pub fn progress_limit(&self) -> usize {
-        progress_limit_from(&self.config())
-    }
-    /// 按 `at` 降序只留 `limit` 条，返回扔掉的条数。
-    pub(super) fn trim_pg_locked(&self, inner: &mut Inner) -> usize {
-        // ⚠ 这里**不能**调 `self.progress_limit()`：它要 `self.config()`，
-        // 而调用方已经持有 write 锁 → `RwLock` 不可重入，会死锁。
-        // 所以从已经加载的 inner.cfg 直接取。
-        let limit = {
-            let cfg = match &inner.cfg {
-                Some(c) => (**c).clone(),
-                None => self.ensure_cfg(inner),
-            };
-            progress_limit_from(&cfg)
-        };
-        let mut d = self.ensure_pg(inner);
-        let pg = d.get("progress").and_then(Value::as_object).cloned().unwrap_or_default();
-        if pg.len() <= limit {
-            return 0;
-        }
-        let mut entries: Vec<(String, Value)> = pg.into_iter().collect();
-        // `at` 是前端写的 ISO 串，字典序即时间序；空 `at`（老记录）当作最旧
-        entries.sort_by(|a, b| {
-            let at = |v: &Value| v.get("at").and_then(Value::as_str).unwrap_or("").to_string();
-            at(&b.1).cmp(&at(&a.1))
-        });
-        let dropped = entries.len() - limit;
-        entries.truncate(limit);
-        let kept: Map<String, Value> = entries.into_iter().collect();
-        d["progress"] = Value::Object(kept);
-        inner.pg = Some(Arc::new(d.clone()));
-        self.write_pg(&d);
-        dropped
-    }
-    pub fn trim_progress(&self) -> usize {
-        let mut g = self.inner.write().unwrap_or_else(|e| e.into_inner());
-        self.trim_pg_locked(&mut g)
-    }
     pub(super) fn write_pg(&self, d: &Value) {
         if let Err(e) = atomic::atomic_json(&self.pg_path(), d, None) {
             tracing::error!(error = %e, "写 progress.json 失败");
@@ -502,23 +462,11 @@ impl Store {
             d["readerMode"] = json!(reader_mode);
         }
         inner.pg = Some(Arc::new(d.clone()));
+        // 进度账本全量保留：不在这里做任何条数淘汰，展示条数由查询接口决定。
         if n > 0 || !reader_mode.is_empty() {
-            let dropped = self.trim_pg_locked(&mut inner);
-            if dropped > 0 {
-                tracing::debug!(dropped, "进度超上限，已裁掉最旧的");
-            } else {
-                self.write_pg(&d);
-            }
+            self.write_pg(&d);
         }
         n
     }
-}
-
-/// 纯函数版（不碰锁）：给已经在锁内的调用方用。
-pub(super) fn progress_limit_from(cfg: &Map<String, Value>) -> usize {
-    cfg.get("progressLimit")
-        .and_then(Value::as_i64)
-        .map(|n| n.clamp(1, 99) as usize)
-        .unwrap_or(PROGRESS_KEEP_DEF)
 }
 

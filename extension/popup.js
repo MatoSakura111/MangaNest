@@ -1,5 +1,6 @@
 // Matches default allowlist in background.js without modifying service worker guards.
 const DEFAULT_ORIGINS = new Set(['https://manganest-web.pages.dev']);
+const DEFAULT_LOOPBACK_ORIGINS = new Set(['http://127.0.0.1:8790', 'http://localhost:8790']);
 
 let currentTabUrl = '';
 let currentTabOrigin = '';
@@ -16,12 +17,7 @@ function normalizeOrigin(raw) {
 }
 
 function isDefaultAllowedOrigin(origin) {
-  try {
-    const u = new URL(origin);
-    return u.hostname === 'localhost' || u.hostname === '127.0.0.1' || DEFAULT_ORIGINS.has(u.origin);
-  } catch {
-    return false;
-  }
+  return DEFAULT_ORIGINS.has(origin) || DEFAULT_LOOPBACK_ORIGINS.has(origin);
 }
 
 function showError(message) {
@@ -159,8 +155,71 @@ async function render() {
     ul.appendChild(li);
   }
 
+  await renderTargetHosts();
+
   await refreshCurrentTab(list);
 }
+
+async function renderTargetHosts() {
+  const { allowedTargetHosts } = await chrome.storage.local.get({ allowedTargetHosts: [] });
+  const list = Array.isArray(allowedTargetHosts) ? allowedTargetHosts : [];
+  const ul = document.getElementById('targetList');
+  const emptyHint = document.getElementById('targetEmptyHint');
+  ul.textContent = '';
+  emptyHint.hidden = list.length > 0;
+  for (const host of list) {
+    const li = document.createElement('li');
+    const span = document.createElement('span');
+    span.textContent = host;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'del';
+    btn.textContent = '移除';
+    btn.addEventListener('click', async () => {
+      const next = list.filter((h) => h !== host);
+      await chrome.storage.local.set({ allowedTargetHosts: next });
+      renderTargetHosts();
+    });
+    li.appendChild(span);
+    li.appendChild(btn);
+    ul.appendChild(li);
+  }
+}
+
+function normalizeTargetHost(raw) {
+  const s = String(raw || '').trim().toLowerCase().replace(/^https?:\/\//, '').split(/[\/:?]/)[0].replace(/\.+$/, '');
+  if (!s || !s.includes('.') || /\s/.test(s) || !/^[a-z0-9.-]+$/.test(s)) return '';
+  return s;
+}
+
+document.getElementById('targetInput').addEventListener('input', () => {
+  const input = document.getElementById('targetInput');
+  const err = document.getElementById('targetError');
+  input.setAttribute('aria-invalid', 'false');
+  err.hidden = true;
+});
+
+document.getElementById('targetForm').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const input = document.getElementById('targetInput');
+  const err = document.getElementById('targetError');
+  const host = normalizeTargetHost(input.value);
+  if (!host) {
+    err.textContent = '请输入有效域名（如 my-source.example.com），不要带端口或路径';
+    err.hidden = false;
+    input.setAttribute('aria-invalid', 'true');
+    return;
+  }
+  const { allowedTargetHosts } = await chrome.storage.local.get({ allowedTargetHosts: [] });
+  const list = Array.isArray(allowedTargetHosts) ? allowedTargetHosts : [];
+  if (!list.includes(host)) {
+    list.push(host);
+    await chrome.storage.local.set({ allowedTargetHosts: list });
+  }
+  input.value = '';
+  err.hidden = true;
+  await renderTargetHosts();
+});
 
 document.getElementById('originInput').addEventListener('input', clearError);
 

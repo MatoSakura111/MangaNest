@@ -2,7 +2,7 @@
  * 从 online-src.js 拆出；这里只做纯计算与协议适配，不碰界面状态。
  * 全局名保持 ONLINE_ENGINE，online-src.js 用别名接回，下游无需改调用。
  */
-window.ONLINE_ENGINE = (function () {
+window.ONLINE_ENGINE_FACTORY = function () {
   'use strict';
 
   // ================= 编码小工具 =================
@@ -335,4 +335,5 @@ window.ONLINE_ENGINE = (function () {
     decodeUtf8: decodeUtf8, b64encode: b64encode, b64decode: b64decode,
     setFast: setFast, exportCookies: exportCookies, importCookies: importCookies
   };
-})();
+};
+window.ONLINE_ENGINE = window.ONLINE_ENGINE_FACTORY();

@@ -59,6 +59,7 @@ function createSandbox() {
     'ass-renderer.js',
     'online-bridge.js',
     'webdav.js',
+    'sync-snapshot-core.js',
     'sync-manager.js',
     'vfs-mounts.js',
     'vfs-archive.js',
@@ -216,23 +217,23 @@ Dialogue: 0,0:00:01.50,0:00:04.25,Default,,0,0,0,,{\\an8\\fad(200,300)}你好\\N
   assert.equal(parsed.events[0].overrides.alignment, 8);
 });
 
-test('Sync manager merges snapshots by newest timestamp while preserving local mount roots', () => {
+test('Sync manager canonical merge syncs portable config and per-entry progress without local roots', () => {
   const ctx = createSandbox();
   const local = {
-    updatedAt: 1000,
-    config: { mangaRoot: 'local:/MyManga', startTab: 'lib', look: { bg: '#ffffff' } },
-    progress: { progress: { '1': { page: 5, ts: 2000 } }, readerMode: 'scroll' },
+    updatedAt: 1700000000000,
+    config: { mangaRoot: 'D:/LocalOnly', startTab: 'lib', look: { bg: '#ffffff' } },
+    progress: { progress: { '1': { page: 5, at: 1700000002000 } }, readerMode: 'scroll' },
   };
   const remote = {
-    updatedAt: 3000,
-    config: { mangaRoot: 'local:/OtherPC', startTab: 'anime', look: { bg: '#111111' } },
-    progress: { progress: { '1': { page: 3, ts: 1500 }, '2': { page: 9, ts: 2500 } }, readerMode: 'single' },
+    updatedAt: 1700000003000,
+    config: { mangaRoot: 'E:/OtherPC', startTab: 'anime', look: { bg: '#111111' } },
+    progress: { progress: { '1': { page: 3, at: 1700000001500 }, '2': { page: 9, at: 1700000002500 } }, readerMode: 'single' },
   };
   const merged = ctx.MHWEB.sync.mergeSnapshots(local, remote);
-  assert.equal(merged.config.mangaRoot, 'local:/MyManga');
+  assert.equal(merged.config.mangaRoot, undefined, '本机目录键不进入跨端线格式');
   assert.equal(merged.config.startTab, 'anime');
   assert.equal(merged.config.look.bg, '#111111');
-  assert.equal(merged.progress.progress['1'].page, 5);
+  assert.equal(merged.progress.progress['1'].page, 5, '进度按条目自身时间戳取较新（本地 page 5 更新）');
   assert.equal(merged.progress.progress['2'].page, 9);
 });
 

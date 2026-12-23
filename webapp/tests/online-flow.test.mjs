@@ -244,32 +244,100 @@ test('online-engine makeNetwork merges set-cookie, does not throw on 403, and de
   assert.ok(calls.some((c) => c.url === '/api/online/cookies/clear' && c.payload.key === 'demo'));
 });
 
-test('online-src async instantiate extracts empty cls and compute handles multi-statement scripts', async () => {
+function loadHostWithSandbox() {
   const cryptoSrc = fs.readFileSync(path.join(ROOT, 'desktop/web/online-engine-crypto.js'), 'utf8');
   const engSrc = fs.readFileSync(path.join(ROOT, 'desktop/web/online-engine.js'), 'utf8');
   const utilSrc = fs.readFileSync(path.join(ROOT, 'desktop/web/online-utils.js'), 'utf8');
   const favSrc = fs.readFileSync(path.join(ROOT, 'desktop/web/online-fav.js'), 'utf8');
   const rtSrc = fs.readFileSync(path.join(ROOT, 'desktop/web/online-src/runtime.js'), 'utf8');
+  const sbSrc = fs.readFileSync(path.join(ROOT, 'desktop/web/online-src/sandbox.js'), 'utf8');
   const mainSrc = fs.readFileSync(path.join(ROOT, 'desktop/web/online-src.js'), 'utf8');
+
+  const persisted = [];
+  const sandboxGlobalsRef = { ctx: null };
+  const mockParent = { postMessage() {} };
+  let currentIframe = null;
+
+  const documentMock = {
+    getElementById: () => null,
+    addEventListener: () => {},
+    createElement(tag) {
+      if (tag !== 'iframe') {
+        return { style: {}, setAttribute() {}, querySelector: () => null, querySelectorAll: () => [] };
+      }
+      const sbCtx = {
+        window: {}, console, Promise, Date, setTimeout, clearTimeout,
+        TextEncoder, TextDecoder, Blob: globalThis.Blob,
+        DOMParser: class { parseFromString() { return {}; } },
+      };
+      const sbHead = {
+        appendChild(el) {
+          if (el.tagName === 'SCRIPT' || el._isScript) {
+            try { vm.runInContext(el.textContent, sbCtx); } catch (e) { throw e; }
+          }
+          el.parentNode = sbHead;
+          return el;
+        },
+        removeChild(el) { el.parentNode = null; return el; },
+      };
+      sbCtx.document = {
+        head: sbHead, body: sbHead, documentElement: sbHead,
+        createElement(tag) { return { tagName: String(tag).toUpperCase(), _isScript: tag === 'script', textContent: '', parentNode: null }; },
+      };
+      sbCtx.window = sbCtx;
+      sbCtx.document = sbCtx.document;
+      sbCtx.window.parent = mockParent;
+      const listeners = [];
+      sbCtx.addEventListener = (type, fn) => { if (type === 'message') listeners.push(fn); };
+      vm.createContext(sbCtx);
+      const obj = {
+        attrs: {}, style: {}, _srcdoc: '',
+        contentWindow: {
+          postMessage(msg, origin, ports) {
+            setTimeout(() => {
+              for (const fn of listeners) fn({ source: mockParent, data: msg, ports: ports || [] });
+            }, 0);
+          },
+        },
+        setAttribute(k, v) { this.attrs[k] = String(v); },
+        parentNode: null,
+        onload: null,
+        set srcdoc(val) {
+          this._srcdoc = val;
+          setTimeout(() => {
+            const scripts = [...val.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1].split('<\\/script').join('</script'));
+            for (const code of scripts) vm.runInContext(code, sbCtx);
+            sandboxGlobalsRef.ctx = sbCtx;
+            if (typeof obj.onload === 'function') obj.onload();
+          }, 0);
+        },
+        get srcdoc() { return this._srcdoc; },
+      };
+      currentIframe = obj;
+      return obj;
+    },
+    body: { appendChild(node) { node.parentNode = this; }, removeChild(node) { node.parentNode = null; } },
+  };
+
   const ctx = {
     window: {},
-    document: {
-      getElementById: () => null,
-      addEventListener: () => {},
-    },
+    document: documentMock,
     localStorage: { getItem: () => null, setItem: () => {} },
-    console,
-    Promise,
-    Date,
-    setTimeout,
-    clearTimeout,
-    Uint8Array,
-    ArrayBuffer,
-    TextEncoder,
-    TextDecoder,
+    console, Promise, Date, setTimeout, clearTimeout,
+    Uint8Array, ArrayBuffer,
+    MessageChannel: class extends globalThis.MessageChannel {
+      constructor() {
+        super();
+        (ctx.__channels = ctx.__channels || []).push(this);
+      }
+    },
+    Blob: globalThis.Blob, URL, TextEncoder, TextDecoder,
     DOMParser: class { parseFromString() { return {}; } },
     api: async () => ({ ok: true, data: {} }),
-    post: async () => ({ ok: true }),
+    post: async (u, body) => {
+      if (u === '/api/online/data') persisted.push(body);
+      return { ok: true };
+    },
     toast: () => {},
     dotsHtml: () => '',
     openExternal: () => {},
@@ -282,13 +350,18 @@ test('online-src async instantiate extracts empty cls and compute handles multi-
   ctx.MHONLINE_FLOW = () => ({});
   ctx.MHONLINE_DETAIL = () => ({ enter: () => {}, leave: () => {} });
   vm.createContext(ctx);
-  vm.runInContext(cryptoSrc, ctx);
-  vm.runInContext(engSrc, ctx);
-  vm.runInContext(utilSrc, ctx);
-  vm.runInContext(favSrc, ctx);
+  for (const code of [cryptoSrc, engSrc, utilSrc, favSrc]) vm.runInContext(code, ctx);
+  vm.runInContext(sbSrc, ctx);
   vm.runInContext(rtSrc, ctx);
   vm.runInContext(mainSrc, ctx);
+  return { ctx, persisted, getIframe: () => currentIframe, sandboxGlobalsRef };
+}
 
+test('sandbox instantiate runs source & compute inside sandbox, keeps arity and busts cache on middle edit', async (t) => {
+  const { ctx, persisted, getIframe, sandboxGlobalsRef } = loadHostWithSandbox();
+  t.after(() => {
+    (ctx.__channels || []).forEach((ch) => { try { ch.port1.close(); ch.port2.close(); } catch (e) {} });
+  });
   const srcJs = `
     class DemoComicSource extends ComicSource {
       name = "Demo";
@@ -296,10 +369,35 @@ test('online-src async instantiate extracts empty cls and compute handles multi-
       async runCompute(buf) {
         return await compute("function onResponse(b){ return b.map(x => x ^ 1); } onResponse;", buf);
       }
+      onImageLoad(a, b, c, d) { return { url: a, tag: 'v1' }; }
     }
   `;
   const inst = await ctx.ONLINE._test.instantiate('demo', srcJs, { cls: '' }, {});
   assert.equal(inst.name, 'Demo');
   const out = await inst.runCompute([2, 3, 4]);
-  assert.deepEqual(out, [3, 2, 5]);
+  assert.deepEqual(JSON.parse(JSON.stringify(out)), [3, 2, 5], 'compute 结果经沙箱 RPC 正常返回');
+  assert.equal(inst.onImageLoad.length, 4, 'onImageLoad 形参个数经沙箱镜像保持');
+  await inst.__initJob;
+  inst.saveData('foo', 'bar');
+  await inst.__flush();
+  assert.ok(persisted.some((p) => p.key === 'demo' && p.data.foo === 'bar'), '__flush 将沙箱 KV 持久化到宿主');
+
+  const iframe = getIframe();
+  assert.equal(iframe.attrs.sandbox, 'allow-scripts');
+  assert.ok(iframe.srcdoc.includes("connect-src 'none'"), '沙箱 CSP 必须禁止网络直连');
+
+  const filler = '/*' + 'x'.repeat(200) + '*/';
+  const tailPad = '\n/*' + 'y'.repeat(200) + '*/';
+  const v1 = filler + '\nclass C1 extends ComicSource { name = "A"; key = "k"; val() { return "alpha-1"; } }\n' + tailPad;
+  const v2 = filler + '\nclass C1 extends ComicSource { name = "A"; key = "k"; val() { return "alpha-2"; } }\n' + tailPad;
+  assert.equal(v1.length, v2.length);
+  assert.equal(v1.slice(0, 64), v2.slice(0, 64));
+  assert.equal(v1.slice(-64), v2.slice(-64));
+  const i1 = await ctx.ONLINE._test.instantiate('demo_cache', v1, { cls: 'C1' }, {});
+  const i2 = await ctx.ONLINE._test.instantiate('demo_cache', v2, { cls: 'C1' }, {});
+  assert.equal(await i1.val(), 'alpha-1');
+  assert.equal(await i2.val(), 'alpha-2', '等长中间改动必须立即生效');
+  assert.ok(sandboxGlobalsRef.ctx.ONLINE_ENGINE, '沙箱内独立加载了 ONLINE_ENGINE');
+  (ctx.__channels || []).forEach((ch) => { try { ch.port1.close(); ch.port2.close(); } catch (e) {} });
+  vm.runInContext('window.MHONLINE_RUNTIME && window.ONLINE_CLOSE_TEST && window.ONLINE_CLOSE_TEST()', ctx);
 });

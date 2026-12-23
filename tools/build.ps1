@@ -33,6 +33,11 @@ param(
 
 $ErrorActionPreference = "Stop"
 $Root = Split-Path $PSScriptRoot -Parent
+# esbuild 统一走 tools/package-lock.json 锁定的本地版本（禁止裸 npx --yes 拉最新版）。
+$EsbuildExe = Join-Path $Root "tools\node_modules\.bin\esbuild.cmd"
+if (-not (Test-Path $EsbuildExe)) {
+    throw "未找到锁定版 esbuild：请先运行 npm ci --prefix tools（期望路径 $EsbuildExe）"
+}
 $DesktopRoot = Join-Path $Root "desktop"
 
 # 版本号唯一真源：desktop/Cargo.toml 的 [workspace.package] version。
@@ -192,7 +197,7 @@ if ($BundleWeb) {
         }
         $cssBundlePath = Join-Path $distWeb "style.bundle.css"
         [System.IO.File]::WriteAllText($cssBundlePath, $cssParts.ToString(), $utf8NoBom)
-        npx --yes esbuild $cssBundlePath --minify --outfile=$cssBundlePath --allow-overwrite
+        & $EsbuildExe $cssBundlePath --minify --outfile=$cssBundlePath --allow-overwrite
         if ($LASTEXITCODE -ne 0) { throw "esbuild 压缩 style.bundle.css 失败（exit=$LASTEXITCODE）" }
         $cssHash = Get-BundleShortHash $cssBundlePath
     }
@@ -221,7 +226,7 @@ if ($BundleWeb) {
         }
         $jsBundlePath = Join-Path $distWeb "app.bundle.js"
         [System.IO.File]::WriteAllText($jsBundlePath, $appParts.ToString(), $utf8NoBom)
-        npx --yes esbuild $jsBundlePath --minify --target=es2020 --outfile=$jsBundlePath --allow-overwrite
+        & $EsbuildExe $jsBundlePath --minify --target=es2020 --outfile=$jsBundlePath --allow-overwrite
         if ($LASTEXITCODE -ne 0) { throw "esbuild 压缩 app.bundle.js 失败（exit=$LASTEXITCODE）" }
         node --check $jsBundlePath
         if ($LASTEXITCODE -ne 0) { throw "app.bundle.js 语法检查失败（exit=$LASTEXITCODE）" }

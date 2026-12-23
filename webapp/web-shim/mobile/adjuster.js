@@ -34,7 +34,6 @@
     sldRadius: [{ label: '直角 0px', val: 0 }, { label: '微圆 8px', val: 8 }, { label: '适中 12px', val: 12 }, { label: '标准 16px', val: 16 }, { label: '大圆角 24px', val: 24 }],
     sldCardAlpha: [{ label: '全透 0%', val: 0 }, { label: '极薄 10%', val: 10 }, { label: '轻透 20%', val: 20 }, { label: '标准 35%', val: 35 }, { label: '厚玻璃 60%', val: 60 }],
     pdBarAlpha: [{ label: '全透 0%', val: 0 }, { label: '25%', val: 25 }, { label: '50%', val: 50 }, { label: '75%', val: 75 }, { label: '实心 100%', val: 100 }],
-    sldProgressKeep: [{ label: '10 条', val: 10 }, { label: '25 条', val: 25 }, { label: '50 条', val: 50 }, { label: '100 条', val: 100 }],
   };
 
   function ensureAdjustSheet() {

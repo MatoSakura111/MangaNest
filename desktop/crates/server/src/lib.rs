@@ -82,6 +82,7 @@ pub mod queue_move;
 pub mod reader_api;
 pub mod relocate_api;
 pub mod selfcheck;
+pub mod security;
 pub mod state;
 pub mod statics;
 pub mod sync_api;
@@ -165,22 +166,6 @@ pub(crate) fn is_allowed_origin(origin: &str) -> bool {
     }
 }
 
-/// 主路由 CSRF 守卫：对 `/api/*` 的写请求校验 `Origin`（缺失时放行非浏览器/本机调用）。
-async fn origin_guard(req: Request, next: axum::middleware::Next) -> Response {
-    let mutating = matches!(
-        *req.method(),
-        Method::POST | Method::PUT | Method::DELETE | Method::PATCH
-    );
-    if mutating && req.uri().path().starts_with("/api/") {
-        if let Some(raw) = req.headers().get(axum::http::header::ORIGIN) {
-            if !raw.to_str().ok().is_some_and(is_allowed_origin) {
-                return json_err(StatusCode::FORBIDDEN, "禁止跨站写操作");
-            }
-        }
-    }
-    next.run(req).await
-}
-
 /// 组装中间件与状态；具体接口按业务分组注册。
 pub fn app(state: Arc<AppState>) -> Router {
     diagnostics::init();
@@ -192,7 +177,7 @@ pub fn app(state: Arc<AppState>) -> Router {
             auth::guard,
         ))
         .with_state(state)
-        .layer(axum::middleware::from_fn(origin_guard))
+        .layer(axum::middleware::from_fn(security::request_guard))
         .layer(axum::middleware::from_fn(diagnostics::track))
         .layer(tower_http::compression::CompressionLayer::new())
 }
@@ -483,6 +468,7 @@ pub async fn serve(state: Arc<AppState>, listener: TcpListener) -> std::io::Resu
     if let Ok(addr) = listener.local_addr() {
         anime_onsrc::set_port(&state, addr.port());
         host_api::MAIN_PORT.store(addr.port(), std::sync::atomic::Ordering::SeqCst);
+        security::note_bind_ip(addr.ip());
     }
     spawn_control(state.clone());
     crate::sync_api::spawn_sync_loop(state.clone());

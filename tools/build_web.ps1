@@ -4,6 +4,11 @@
 $ErrorActionPreference = "Stop"
 
 $Root = Split-Path $PSScriptRoot -Parent
+# esbuild 统一走 tools/package-lock.json 锁定的本地版本（禁止裸 npx --yes 拉最新版）。
+$EsbuildExe = Join-Path $Root "tools\node_modules\.bin\esbuild.cmd"
+if (-not (Test-Path $EsbuildExe)) {
+    throw "未找到锁定版 esbuild：请先运行 npm ci --prefix tools（期望路径 $EsbuildExe）"
+}
 $DesktopWeb = Join-Path $Root "desktop\web"
 $OnlineSeed = Join-Path $Root "desktop\online_seed"
 $WebAppDir = Join-Path $Root "webapp"
@@ -176,7 +181,7 @@ if (Test-Path $ShimCssPath) {
 }
 $CssTmpPath = Join-Path $OutDir "bundle.tmp.css"
 [System.IO.File]::WriteAllText($CssTmpPath, $CssParts.ToString(), $Utf8NoBom)
-npx --yes esbuild $CssTmpPath --minify --outfile=$CssTmpPath --allow-overwrite
+& $EsbuildExe $CssTmpPath --minify --outfile=$CssTmpPath --allow-overwrite
 if ($LASTEXITCODE -ne 0) { throw "esbuild minify failed for bundle.css" }
 $CssHash = Get-ShortHash $CssTmpPath
 $CssBundleName = "bundle-$CssHash.css"
@@ -206,7 +211,7 @@ foreach ($mcf in $MobileCssOrder) {
 if ($MobCssParts.Length -gt 0) {
     $MobCssTmp = Join-Path $OutDir "mobile.tmp.css"
     [System.IO.File]::WriteAllText($MobCssTmp, $MobCssParts.ToString(), $Utf8NoBom)
-    npx --yes esbuild $MobCssTmp --minify --outfile=$MobCssTmp --allow-overwrite
+    & $EsbuildExe $MobCssTmp --minify --outfile=$MobCssTmp --allow-overwrite
     if ($LASTEXITCODE -ne 0) { throw "esbuild minify failed for mobile CSS modules" }
     $MobCssHash = Get-ShortHash $MobCssTmp
     $MobileCssName = "mobile-$MobCssHash.css"
@@ -224,6 +229,7 @@ $ShimOrder = @(
     "ass-renderer.js",
     "online-bridge.js",
     "webdav.js",
+    "sync-snapshot-core.js",
     "sync-manager.js",
     "vfs-mounts.js",
     "vfs-archive.js",
@@ -293,7 +299,7 @@ foreach ($mjf in $MobileJsOrder) {
 if ($MobJsParts.Length -gt 0) {
     $MobJsTmp = Join-Path $OutDir "mobile.tmp.js"
     [System.IO.File]::WriteAllText($MobJsTmp, $MobJsParts.ToString(), $Utf8NoBom)
-    npx --yes esbuild $MobJsTmp --minify --target=es2020 --outfile=$MobJsTmp --allow-overwrite
+    & $EsbuildExe $MobJsTmp --minify --target=es2020 --outfile=$MobJsTmp --allow-overwrite
     if ($LASTEXITCODE -ne 0) { throw "esbuild minify failed for mobile JS modules" }
     node --check $MobJsTmp
     if ($LASTEXITCODE -ne 0) { throw "Syntax error in mobile JS modules" }
@@ -360,7 +366,7 @@ $LazyTmpPath = Join-Path $OutDir "lazy.tmp.js"
 
 # Minify & syntax-check generated JS bundles with esbuild + node --check
 foreach ($bp in @($ShimTmpPath, $AppTmpPath, $LazyTmpPath)) {
-    npx --yes esbuild $bp --minify --target=es2020 --outfile=$bp --allow-overwrite
+    & $EsbuildExe $bp --minify --target=es2020 --outfile=$bp --allow-overwrite
     if ($LASTEXITCODE -ne 0) { throw "esbuild minify failed for $bp" }
     node --check $bp
     if ($LASTEXITCODE -ne 0) { throw "Syntax error in $bp" }
@@ -545,6 +551,7 @@ $HeadersContent = @"
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
   X-Frame-Options: SAMEORIGIN
+  Content-Security-Policy: default-src 'self' https: data: blob:; script-src 'self' 'unsafe-inline'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' https:; img-src 'self' http: https: data: blob:; media-src 'self' http: https: blob:; font-src 'self' data: https:; connect-src 'self' http: https: ws: wss:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'
   Strict-Transport-Security: max-age=15552000
   Permissions-Policy: camera=(), microphone=(), geolocation=()
 

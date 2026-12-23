@@ -438,6 +438,10 @@ window.MHVAPI_ROUTES_G4 = function (C) {
       if (pgKey) {
         delete pgOnline.items[pgKey];
         await saveAnimeOnline(pgOnline);
+        // 写删除墓碑：跨端同步时远端旧快照不会把已删卡片复活。
+        var pgTombs = (await MHWEB.idb.get('kv', 'anime_online_tombstones')) || {};
+        pgTombs[pgKey] = { deleted_at: Date.now() };
+        await MHWEB.idb.set('kv', 'anime_online_tombstones', pgTombs);
       }
       var pgBlocked = (Array.isArray(cfg.animeBlocked) ? cfg.animeBlocked : [])
         .filter(function (x) { return animePathKey(x) !== pgKeyDir; });
@@ -464,6 +468,11 @@ window.MHVAPI_ROUTES_G4 = function (C) {
         if (Number(kb.eps) > 0) row.eps = Number(kb.eps);
         row.ts = Math.floor(Date.now() / 1000);
         ks.items[kKey] = row;
+        var kTombsOn = (await MHWEB.idb.get('kv', 'anime_online_tombstones')) || {};
+        if (kTombsOn[kKey]) {
+          delete kTombsOn[kKey];
+          await MHWEB.idb.set('kv', 'anime_online_tombstones', kTombsOn);
+        }
         // 重新入库要让它回到库里：旧的屏蔽记录不能继续压着它。
         var kDirKey = animePathKey('online:/' + kName);
         var kBlocked = (Array.isArray(cfg.animeBlocked) ? cfg.animeBlocked : [])
@@ -471,6 +480,9 @@ window.MHVAPI_ROUTES_G4 = function (C) {
         if (kBlocked.length !== (cfg.animeBlocked || []).length) await saveConfig({ animeBlocked: kBlocked });
       } else {
         delete ks.items[kKey];
+        var kTombsOff = (await MHWEB.idb.get('kv', 'anime_online_tombstones')) || {};
+        kTombsOff[kKey] = { deleted_at: Date.now() };
+        await MHWEB.idb.set('kv', 'anime_online_tombstones', kTombsOff);
       }
       await saveAnimeOnline(ks);
       return jsonResp({ ok: true, kept: kOn, count: Object.keys(ks.items).length, name: kName });

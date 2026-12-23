@@ -31,7 +31,7 @@ pub const SHIM_PATH: &str = "/__mh_shim.js";
 
 /// 最小可用 CSP：允许本地回环、内联启动脚本与第三方封面/流媒体，
 /// 同时禁止 `<object>`/`<base>` 劫持、iframe 嵌套和外部脚本注入。
-pub const STATIC_CSP: &str = "default-src 'self' http://127.0.0.1:* http://localhost:* https: data: blob:; script-src 'self' 'unsafe-inline' blob: http://127.0.0.1:* http://localhost:*; style-src 'self' 'unsafe-inline' http://127.0.0.1:* http://localhost:* https:; img-src 'self' http: https: data: blob:; media-src 'self' http: https: data: blob:; font-src 'self' data: https:; connect-src 'self' http: https: ws: wss:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'";
+pub const STATIC_CSP: &str = "default-src 'self' http://127.0.0.1:* http://localhost:* https: data: blob:; script-src 'self' 'unsafe-inline' http://127.0.0.1:* http://localhost:*; worker-src 'self' blob: http://127.0.0.1:* http://localhost:*; style-src 'self' 'unsafe-inline' http://127.0.0.1:* http://localhost:* https:; img-src 'self' http: https: data: blob:; media-src 'self' http: https: data: blob:; font-src 'self' data: https:; connect-src 'self' http: https: ws: wss:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'";
 
 /// 非运行时文件黑名单：拒绝开发文档、备份与测试脚本被本地 HTTP 暴露。
 /// `licenses/` 下的许可说明文件需要随应用展示，予以放行。

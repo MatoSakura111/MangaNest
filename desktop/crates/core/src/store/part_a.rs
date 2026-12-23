@@ -43,9 +43,6 @@ pub const SECRET_FIELDS: &[&str] = &["botToken", "secretKey", "accessKey", "cfTo
 /// 上面那四个是"库那一行里的字段名"，这里是配置自己的键。
 pub const SEAL_TOP: &[&str] = &["tgBotToken", "telegraphToken"];
 
-/// 阅读位置只留最近 N 本（出厂值；实际走 `config.progressLimit`）。
-pub const PROGRESS_KEEP_DEF: usize = 10;
-
 /// 密钥只回打码值。界面拿它当"已保存"的凭据，**原样送回来**表示"不改动"。
 pub fn mask_secret(v: &str) -> String {
     let v = v.trim();
@@ -66,6 +63,112 @@ pub fn mask_secret(v: &str) -> String {
 /// 前端把打码值原样送回来时，用这个认出来。
 pub fn is_masked(v: &str) -> bool {
     v.contains('…')
+}
+
+/// `/api/config` 返回给客户端的安全视图：密钥只出打码值（键集合与原版完全一致，不加额外键）。
+/// 覆盖范围与 `sealed_for_disk` 落盘加密清单完全一致（顶层 `SEAL_TOP`、`stores` 的
+/// `SECRET_FIELDS`、`webdavMounts` 的 `password`）。
+pub fn mask_config_for_client(cfg: &Map<String, Value>) -> Map<String, Value> {
+    let mut doc = cfg.clone();
+    for k in SEAL_TOP {
+        let plain = s(doc.get(*k));
+        doc.insert((*k).into(), json!(mask_secret(&plain)));
+    }
+    if let Some(Value::Array(rows)) = doc.get("stores").cloned() {
+        let masked: Vec<Value> = rows
+            .into_iter()
+            .map(|row| {
+                let mut m = match row { Value::Object(m) => m, other => return other };
+                for f in SECRET_FIELDS {
+                    let plain = s(m.get(*f));
+                    m.insert((*f).into(), json!(mask_secret(&plain)));
+                }
+                Value::Object(m)
+            })
+            .collect();
+        doc.insert("stores".into(), Value::Array(masked));
+    }
+    if let Some(Value::Array(mounts)) = doc.get("webdavMounts").cloned() {
+        let masked: Vec<Value> = mounts
+            .into_iter()
+            .map(|row| {
+                let mut m = match row { Value::Object(m) => m, other => return other };
+                let plain = s(m.get("password"));
+                m.insert("password".into(), json!(mask_secret(&plain)));
+                Value::Object(m)
+            })
+            .collect();
+        doc.insert("webdavMounts".into(), Value::Array(masked));
+    }
+    doc
+}
+
+/// `/api/config` POST 合并前把打码值/留空还原为 `current` 里的真密钥。
+/// 契约与 `/api/channels` 一致：打码（含 `…`）或空串 = 不改动；非空新值 = 覆盖。
+/// 返回的是交给 `save_config` 的合并 patch（保留原值时不往 patch 塞冗余键）。
+pub fn restore_config_secrets(patch: &Map<String, Value>, current: &Map<String, Value>) -> Map<String, Value> {
+    let mut out = patch.clone();
+    for k in SEAL_TOP {
+        if out.contains_key(*k) {
+            let v = s(out.get(*k));
+            if v.is_empty() || is_masked(&v) {
+                out.remove(*k);
+            } else {
+                out.insert((*k).into(), json!(v));
+            }
+        }
+    }
+    if let Some(Value::Array(in_rows)) = out.get("stores").cloned() {
+        let cur_rows = current.get("stores").and_then(Value::as_array).cloned().unwrap_or_default();
+        let rows: Vec<Value> = in_rows
+            .into_iter()
+            .enumerate()
+            .map(|(i, row)| {
+                let mut m = match row { Value::Object(m) => m, other => return other };
+                let key = s(m.get("key"));
+                let old = cur_rows
+                    .iter()
+                    .find(|r| !key.is_empty() && s(r.get("key")) == key)
+                    .or_else(|| cur_rows.get(i));
+                if let Some(old) = old {
+                    for f in SECRET_FIELDS {
+                        let v = s(m.get(*f));
+                        if v.is_empty() || is_masked(&v) {
+                            m.insert((*f).into(), old.get(*f).cloned().unwrap_or(Value::Null));
+                        }
+                    }
+                }
+                Value::Object(m)
+            })
+            .collect();
+        out.insert("stores".into(), Value::Array(rows));
+    }
+    if let Some(Value::Array(in_mounts)) = out.get("webdavMounts").cloned() {
+        let cur_mounts = current.get("webdavMounts").and_then(Value::as_array).cloned().unwrap_or_default();
+        let mounts: Vec<Value> = in_mounts
+            .into_iter()
+            .enumerate()
+            .map(|(i, row)| {
+                let mut m = match row { Value::Object(m) => m, other => return other };
+                let id = s(m.get("id"));
+                let url = s(m.get("url"));
+                let old = cur_mounts
+                    .iter()
+                    .find(|r| !id.is_empty() && s(r.get("id")) == id)
+                    .or_else(|| cur_mounts.iter().find(|r| !url.is_empty() && s(r.get("url")) == url))
+                    .or_else(|| cur_mounts.get(i));
+                let v = s(m.get("password"));
+                if v.is_empty() || is_masked(&v) {
+                    if let Some(old) = old {
+                        m.insert("password".into(), old.get("password").cloned().unwrap_or(json!("")));
+                    }
+                }
+                Value::Object(m)
+            })
+            .collect();
+        out.insert("webdavMounts".into(), Value::Array(mounts));
+    }
+    out
 }
 
 pub fn s(v: Option<&Value>) -> String {

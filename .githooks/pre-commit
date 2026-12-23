@@ -12,4 +12,7 @@ else
   exit 1
 fi
 
-"$PY" tools/rules_check.py --staged && "$PY" tools/agents_md_check.py
+"$PY" tools/rules_check.py --staged
+if [ -f tools/agents_md_check.py ]; then
+  "$PY" tools/agents_md_check.py
+fi

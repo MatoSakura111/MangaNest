@@ -42,6 +42,10 @@ def mingw_bin() -> Path | None:
         found = shutil.which(name)
         if found:
             return Path(found).parent
+    # 常见本机离线安装位置兜底（存在交叉编译器才认，不盲目写 PATH）。
+    fallback = Path("D:/mingw64/bin")
+    if (fallback / "x86_64-w64-mingw32-gcc.exe").is_file():
+        return fallback
     return None
 
 
@@ -85,6 +89,8 @@ def run(
         return node_check_all(cmd[1:])
     if cmd[0] == "cargo-check-split":
         return cargo_check(cwd, env)
+    if len(cmd) > 1 and cmd[1].endswith(".py") and not Path(cmd[1]).is_file():
+        return False, "%s: 脚本文件不存在：%s" % (name, cmd[1])
     try:
         p = subprocess.run(
             cmd, cwd=str(cwd), env=env, capture_output=True,
@@ -103,10 +109,9 @@ def py(script: str, *args: str) -> list[str]:
 
 
 def meta_steps() -> list[tuple[str, list[str], Path]]:
-    return [
-        ("agents_md", py("agents_md_check.py"), ROOT),
-        ("repo_map", py("repo_map.py", "--check"), ROOT),
-    ]
+    # 只放 git 跟踪、干净 clone 必然存在的元检查；AGENTS.md/repo_map 属本机私有约定，
+    # 由本机手工或独立包装脚本检查，不进 verify.py 默认链路。
+    return []
 
 
 def js_steps(allow_missing: bool = False) -> list[tuple[str, list[str], Path]]:
@@ -142,7 +147,7 @@ def js_steps(allow_missing: bool = False) -> list[tuple[str, list[str], Path]]:
             steps.append(("node-check", ["node", "--version"], ROOT))
     # 单测也是提交/发版前必跑项：验证全过但单测已红的情况不能再漏。
     test_files: list[str] = []
-    for pat in ("webapp/tests/*.test.mjs", "desktop/web/**/*.test.js"):
+    for pat in ("webapp/tests/*.test.mjs", "desktop/web/**/*.test.js", "tools/*.test.js"):
         for p in sorted(ROOT.glob(pat)):
             if any(part in ("vendor", "dist", "node_modules") for part in p.parts):
                 continue

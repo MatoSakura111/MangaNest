@@ -1,27 +1,32 @@
-name: Release (Windows installer)
+name: Release (Windows)
 
 # 手动触发：本地已验证通过、版本号已改好、CHANGELOG 已更新、标签已推。
-# 为什么不是 push tag 自动发：构建安装包需要两份不进 git 的大二进制
-# （vendor/libmpv 约 48MB），而且 NSIS 需要联网下载；自动流水线在缺料时
-# 只会给用户一个失败的红叉。这里显式触发、缺料时明确报错。
-#
-# 前置：
-#   1. 把 libmpv 依赖包（libmpv-2.dll + 依赖 DLL，约 36 个）压成 zip，放到
-#      任意可直链下载的地址；
-#   2. 触发时在 libmpv_url 里填这个地址（或先在仓库 Variables 配 VENDOR_LIBMPV_URL）。
+# 安全约束：
+#   1. 发版前必须通过 JS/规则与 Rust 单测门禁；
+#   2. libmpv zip 必须提供并匹配 SHA-256（输入或仓库变量 VENDOR_LIBMPV_SHA256）；
+#   3. 产出 NSIS 安装包 + 便携 zip + SHA256SUMS.txt；
+#   4. 默认拒绝覆盖已存在的 Release，只有显式勾选 overwrite_release 才覆盖同名资产。
 
 on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "要发布的标签（必须已存在，例如 v0.1.0）"
+        description: "要发布的标签（必须已存在，例如 v0.1.4）"
         required: true
       libmpv_url:
         description: "libmpv 依赖 zip 的下载地址（留空则用仓库变量 VENDOR_LIBMPV_URL）"
         required: false
         default: ""
+      libmpv_sha256:
+        description: "libmpv zip 的 SHA-256（留空则用仓库变量 VENDOR_LIBMPV_SHA256）"
+        required: false
+        default: ""
       prerelease:
         description: "标记为预发布"
+        type: boolean
+        default: false
+      overwrite_release:
+        description: "危险：允许覆盖同名已发布 Release 的同名资产"
         type: boolean
         default: false
 
@@ -29,19 +34,30 @@ permissions:
   contents: write
 
 jobs:
-  build-installer:
+  release:
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     env:
       MH_SKIP_DM_PREBAKE: "1"
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: "utf-8"
+      TMP: D:\a\_temp
+      TEMP: D:\a\_temp
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.tag }}
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+
+      - name: Install locked esbuild
+        run: npm ci --prefix tools
 
       - name: Install Rust (GNU toolchain)
         shell: pwsh
@@ -67,23 +83,42 @@ jobs:
           $mingw | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           "CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=$mingw\x86_64-w64-mingw32-gcc.exe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "CC_x86_64_pc_windows_gnu=$mingw\x86_64-w64-mingw32-gcc.exe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          # MSYS2 的 binutils 只提供 ar.exe / ranlib.exe（不带 target 前缀）。
           "AR_x86_64_pc_windows_gnu=$mingw\ar.exe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "MANGANEST_MINGW=$mingw" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
-      - name: Fetch libmpv vendor bundle
+      - name: Pre-release test gate
+        run: |
+          python tools/verify.py --js
+          Push-Location desktop
+          try { cargo test -p mh-core -p mh-server --lib } finally { Pop-Location }
+
+      - name: Guard existing release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ inputs.tag }}"
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0 -and "${{ inputs.overwrite_release }}" -ne "true") {
+            throw "Release $tag 已存在；默认拒绝覆盖。如确需重传同名资产，请显式勾选 overwrite_release。"
+          }
+
+      - name: Fetch libmpv vendor bundle (SHA-256 pinned)
         shell: pwsh
         run: |
           $url = "${{ inputs.libmpv_url }}"
           if (-not $url) { $url = "${{ vars.VENDOR_LIBMPV_URL }}" }
-          if (-not $url) {
-            throw "缺少 libmpv 依赖包地址：在触发时填 libmpv_url，或在仓库 Settings → Variables 配置 VENDOR_LIBMPV_URL"
-          }
+          $want = "${{ inputs.libmpv_sha256 }}"
+          if (-not $want) { $want = "${{ vars.VENDOR_LIBMPV_SHA256 }}" }
+          if (-not $url) { throw "缺少 libmpv_url / VENDOR_LIBMPV_URL" }
+          if (-not $want -or $want.Trim().Length -ne 64) { throw "缺少 64 位 libmpv_sha256 / VENDOR_LIBMPV_SHA256，拒绝使用未校验哈希的二进制依赖" }
           $zip = Join-Path $env:TEMP "libmpv.zip"
           Invoke-WebRequest -Uri $url -OutFile $zip
+          $got = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()
+          if ($got -ne $want.Trim().ToLowerInvariant()) { throw "libmpv zip SHA-256 不匹配：got=$got want=$want" }
           $dst = "desktop\vendor\libmpv"
           New-Item -ItemType Directory -Force -Path $dst | Out-Null
           Expand-Archive -Path $zip -DestinationPath $dst -Force
-          # 有些压缩包会多套一层 libmpv/ 目录：压平到 desktop\vendor\libmpv
           $inner = Join-Path $dst "libmpv"
           if ((Test-Path (Join-Path $inner "libmpv-2.dll")) -and -not (Test-Path (Join-Path $dst "libmpv-2.dll"))) {
             Move-Item (Join-Path $inner "*") $dst -Force
@@ -99,16 +134,35 @@ jobs:
         shell: pwsh
         run: powershell -ExecutionPolicy Bypass -File tools\installer_smoke.ps1
 
-      - name: Publish GitHub Release
+      - name: Build portable zip (reusing release exe)
+        shell: pwsh
+        run: powershell -ExecutionPolicy Bypass -File tools\build.ps1 -Release -Clean -SkipBuild -Zip -Slim -OutDir desktop\dist-release-portable
+
+      - name: Assemble SHA256SUMS and publish GitHub Release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           $setup = Get-ChildItem "desktop\target\x86_64-pc-windows-gnu\release\bundle\nsis" -Filter "*_x64-setup.exe" | Sort-Object LastWriteTime -Descending | Select-Object -First 1
           if (-not $setup) { throw "找不到安装包产物" }
+          $zipItem = Get-ChildItem "desktop" -Filter "MangaNest-*-win64-portable.zip" | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          if (-not $zipItem) { throw "找不到便携 zip 产物" }
+          $sumDir = Join-Path $env:TEMP "release-assets"
+          New-Item -ItemType Directory -Force -Path $sumDir | Out-Null
+          Copy-Item $setup.FullName $sumDir -Force
+          Copy-Item $zipItem.FullName $sumDir -Force
+          $sums = Get-ChildItem $sumDir -File | Sort-Object Name | ForEach-Object {
+            $h = (Get-FileHash -Algorithm SHA256 $_.FullName).Hash.ToLowerInvariant()
+            "$h  $($_.Name)"
+          }
+          $sumFile = Join-Path $sumDir "SHA256SUMS.txt"
+          [System.IO.File]::WriteAllLines($sumFile, [string[]]$sums, (New-Object System.Text.UTF8Encoding $false))
+
           $tag = "${{ inputs.tag }}"
           $ver = $tag -replace '^v', ''
           $pre = if ("${{ inputs.prerelease }}" -eq "true") { "--prerelease" } else { "--latest" }
+          $setupOut = Join-Path $sumDir $setup.Name
+          $zipOut = Join-Path $sumDir $zipItem.Name
           gh release view $tag 2>$null
           if ($LASTEXITCODE -ne 0) {
             $notesFile = Join-Path $env:TEMP "release-notes-$ver.md"
@@ -117,10 +171,10 @@ jobs:
             $m = [regex]::Match($cl, $pattern)
             if ($m.Success) {
               [System.IO.File]::WriteAllText($notesFile, $m.Groups[1].Value.Trim(), (New-Object System.Text.UTF8Encoding $false))
-              gh release create $tag $setup.FullName --title "MangaNest $ver" --notes-file $notesFile $pre
+              gh release create $tag $setupOut $zipOut $sumFile --title "MangaNest $ver" --notes-file $notesFile $pre
             } else {
-              gh release create $tag $setup.FullName --title "MangaNest $ver" --generate-notes $pre
+              gh release create $tag $setupOut $zipOut $sumFile --title "MangaNest $ver" --generate-notes $pre
             }
           } else {
-            gh release upload $tag $setup.FullName --clobber
+            gh release upload $tag $setupOut $zipOut $sumFile --clobber
           }

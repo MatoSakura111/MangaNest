@@ -1,6 +1,6 @@
 # MangaNest Web (`webapp/`)
 
-**桌面端 `desktop/web/` 的 1:1 完整移植纯网页版**（零服务器算力/带宽成本，部署于 Cloudflare Pages + KV 站点默认外观）。
+**桌面端 `desktop/web/` 的完整移植网页版（实验性 Beta）**（Local-First，书库数据只存浏览器；跨域代理与站点默认外观依赖 Cloudflare Pages Functions + KV，会产生函数请求与边缘带宽消耗）。
 
 ## 架构
 
@@ -23,9 +23,7 @@ powershell -ExecutionPolicy Bypass -File tools\deploy_web.ps1
 ```
 
 首次部署会生成本地 `webapp/wrangler.toml`（已忽略，不进仓库），把其中的
-`SITE_DEFAULTS` KV ID 与 `ENHANCE` R2 桶名换成自己的即可。`ENHANCE` 桶存放
-插帧包清单与压缩包，由 `functions/enhance/current/[[path]].js` 以同域
-`/enhance/current/*` 提供下载（支持 Range 分片）。
+`SITE_DEFAULTS` KV ID 与 `ENHANCE` R2 桶名按自己的资源填写（`SITE_DEFAULTS` 已进 git 跟踪的 `wrangler.toml`）。`ENHANCE` 桶只是静态分发通道，由 `functions/enhance/current/[[path]].js` 以 `/enhance/current/*` 供用户通过浏览器下载桌面安装包/资源（支持 Range 分片）。网页版自身是 HTML5 `<video>` 播放器，不消费也不下载桌面 libmpv 插帧包（播放器菜单、增强引导与设置页在网页端均已屏蔽，`mh_player_enhance` 返回不支持而非假成功）。
 
 ## 防滥用 / 成本防线
 

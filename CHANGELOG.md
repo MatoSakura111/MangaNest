@@ -3,6 +3,28 @@
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [Unreleased]
+
+### Security
+
+- **在线源运行时移入隔离沙箱**：源脚本与 `compute` 字符串改在 `sandbox="allow-scripts"`（无 `allow-same-origin`、CSP `connect-src 'none'`）的独立 iframe 内执行，经 `MessageChannel` RPC 使用宿主网络代发、KV 与 UI 弹窗；宿主主窗口删除全部 Blob `import()` / 字符串编译路径，桌面与网页 CSP 的 `script-src` 移除 `blob:`；源编译缓存键改为完整源码键。
+- **本机接口防 DNS rebinding 与配置密钥打码**：统一中间件校验回环 `Host` 白名单、拦截 `Sec-Fetch-Site: cross-site` 与非本机写请求 `Origin`；`/api/config` 恢复密钥打码返回（覆盖顶层密钥、`stores` 密钥字段与 `webdavMounts` 密码），原样回写打码值自动保留原密钥；在线源代发重定向逐跳校验公网地址并拦截 IPv6 ULA/链路本地/IPv4 映射地址。
+- **浏览器扩展边界收紧**：来源仅默认放行正式站与本机默认端口 `:8790`（其它端口/域名需弹窗显式添加完整 Origin）；目标限定内置源后缀白名单与 HLS 媒体通道，拦截 `nip.io`/`sslip.io` 重绑定后缀，重定向逐跳校验，响应限制 8MB/20MB。
+- **网页 `/api/proxy` 防开放代理滥用**：源文本请求限定内置白名单 + KV 受信同步动态域名（JM 等轮换域名源由受信脚本同步，公网不可写）+ HLS 媒体通道；`.key` 禁止边缘缓存且限长；限流只信 `CF-Connecting-IP`。
+
+### Changed
+
+- **跨端同步契约统一**：网页版手动备份与 WebDAV 云同步统一使用桌面 v2 快照与 `manganest-sync/snapshot.json`（旧 `manganest-progress.json` 仅首次只读导入迁移），支持 ETag `If-Match` 条件写与冲突重合并；快照合并改为满足交换律/幂等律的规范化全序合并，缺失分区或裁剪字段不再覆盖本地已有数据，Rust 与网页 JS 合并实现有跨语言对拍锁定。
+
+### Fixed
+
+- **阅读进度不再因条数上限丢失**：移除 `progressLimit` 配置与存储层裁剪逻辑，阅读进度全量持久化；左栏「最近在读」固定为查询展示最多 10 条并按归一化时间戳排序；`at` 时间统一支持 ISO-8601、秒/毫秒时间戳与字符串解析。
+- **Service Worker 跨代缓存保护**：激活时保留当前与上一代构建缓存，避免旧标签页懒加载 chunk 404；`_routes.json` 收敛为 `/`、`/index.html`、`/api/*`、`/enhance/*`，静态资源不再消耗 Functions 配额。
+
+### Build / Docs
+
+- `verify.py` 默认链路不再依赖未入库的本机私有脚本，补充缺失脚本明确报错；CI 拆分为 `js-and-rules` 与 `rust-tests` 并行任务；esbuild 锁定在 `tools/package-lock.json` 统一本地调用；`release.yml` 增加测试门禁、libmpv SHA-256 强校验、NSIS + 便携 zip 双产物与 `SHA256SUMS.txt`，默认拒绝覆盖已发布 Release；README/CHANGELOG 口径与真实行为对齐。
+
 ## [0.1.3] - 2026-12-20
 
 ### 安全与可靠性
@@ -21,7 +43,7 @@
 
 ### 工程与测试
 
-- **验证闸门与构建**：强化 `verify.py`（并行、`--allow-missing`、递归 `desktop/web/**/*.test.js`、`--strict` 模式、`agents_md`/`repo_map` 检查）与 `rules_check.py` 基线棘轮；新增 tracked `.githooks/pre-commit`、`update_desktop.ps1`、`backup_repo.ps1`（支持 `_prev-deploy` 回滚槽）、`task_packet.py`、`build.ps1 -BundleWeb` 与 `convert_covers_webp.py`。
+- **验证闸门与构建**：强化 `verify.py`（并行、`--allow-missing`、递归 `desktop/web/**/*.test.js`、`--strict` 模式；注：本机私有 `agents_md`/`repo_map` 检查在后续版本中移出默认链路）与 `rules_check.py` 基线棘轮；新增 tracked `.githooks/pre-commit`、`update_desktop.ps1`、`backup_repo.ps1`（支持 `_prev-deploy` 回滚槽）、`task_packet.py`、`build.ps1 -BundleWeb` 与 `convert_covers_webp.py`。
 - **模块拆分与测试补全**：拆分 `online-engine.js`、`online-src.js`、`lib-actions/batch.js`、`wizard.js`、`lib-health.js`、`online-src/ui.js`、`online-src/picker.js` 等大文件；补齐 `anime_api`、`queue_api`、`cloud_api`、`download_api` 与在线源一致性测试。
 
 ## [0.1.2] - 2026-12-19
@@ -34,7 +56,7 @@
 
 ### 说明
 
-- README 安装说明与当前 `requireAdministrator` 清单保持一致（装到当前用户目录，启动时按清单请求管理员权限）。
+- README 安装说明与当前 `requireAdministrator` 清单保持一致（装到当前用户目录，启动时按清单请求管理员权限）。（注：该提权行为已在 0.1.3 撤回，恢复为免提权 `asInvoker`。）
 
 ## [0.1.1] - 2026-12-18
 

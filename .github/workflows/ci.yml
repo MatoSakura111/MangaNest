@@ -11,11 +11,36 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  checks:
+  js-and-rules:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: "utf-8"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install locked esbuild
+        run: npm ci --prefix tools
+
+      - name: Verify JS + rules gates
+        run: python tools/verify.py --js
+
+      - name: Sandbox real-browser E2E
+        run: node tools/e2e/online-sandbox-e2e.mjs
+
+  rust-tests:
     runs-on: windows-latest
     timeout-minutes: 45
     env:
-      # runner 的 D:\a\_temp 是纯 ASCII 短路径；个别路径用例对 TEMP 位置敏感。
       TMP: D:\a\_temp
       TEMP: D:\a\_temp
       PYTHONUTF8: "1"
@@ -47,7 +72,6 @@ jobs:
           update: false
           install: mingw-w64-x86_64-gcc
 
-      # 把 MinGW 接进 PATH 与 Cargo 环境变量（.cargo/config.toml 不写死本机路径）。
       - name: Wire MinGW into PATH and Cargo
         shell: pwsh
         run: |
@@ -58,12 +82,16 @@ jobs:
           $mingw | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           "CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=$mingw\x86_64-w64-mingw32-gcc.exe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "CC_x86_64_pc_windows_gnu=$mingw\x86_64-w64-mingw32-gcc.exe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          # MSYS2 的 binutils 只提供 ar.exe / ranlib.exe（不带 target 前缀）。
           "AR_x86_64_pc_windows_gnu=$mingw\ar.exe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "MANGANEST_MINGW=$mingw" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
-      - name: Verify (JS + Rust gates)
-        run: python tools/verify.py
+      - name: Rust static gates (cargo check + size/panic)
+        run: python tools/verify.py --rs
 
       - name: Rust unit tests
         working-directory: desktop
         run: cargo test -p mh-core -p mh-server --lib
+
+      - name: Clippy (baseline non-blocking)
+        working-directory: desktop
+        run: cargo clippy -p mh-core -p mh-server --lib --tests -- -A warnings

@@ -404,8 +404,6 @@ export async function onRequestGet(context) {
   if (!isSameOriginRequest(context.request)) {
     return jsonResp({ ok: false, error: '仅限同源调用' }, 403);
   }
-  const rl = await consumeRateLimit(context.env, context.request, 'proxy-get', 300, 60);
-  if (!rl.ok) return tooManyRequests(rl.retryAfter);
   const reqUrl = new URL(context.request.url);
   const targetUrl = (reqUrl.searchParams.get('u') || '').trim();
   const referer = (reqUrl.searchParams.get('r') || '').trim();
@@ -417,11 +415,6 @@ export async function onRequestGet(context) {
   }
   if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || isBlockedHost(parsed.hostname)) {
     return jsonResp({ ok: false, error: '禁止访问该地址' }, 403);
-  }
-  const allow = await loadProxyAllowlist(context.env);
-  const policy = checkProxyTarget(parsed, 'GET', allow);
-  if (!policy.ok) {
-    return jsonResp({ ok: false, error: '目标域名不在代理白名单内（自定义源请在 Pages 环境变量 PROXY_EXTRA_HOSTS 中添加）' }, 403);
   }
   const headers = sanitizeHeaders(referer ? { Referer: referer } : {});
   const range = context.request.headers.get('range');
@@ -444,9 +437,22 @@ export async function onRequestGet(context) {
     if (referer) u.searchParams.set('r', referer);
     return u.toString();
   })(), { method: 'GET' }) : null;
+  /* 先查边缘缓存：命中静态公共图床/BGM 缓存的直接秒回（0 KV、0 限流计数），
+     避免几十张封面同时在冷 isolate 里排队查 KV 白名单或顶爆共享限流。
+     cacheKey 非空仅由上面的静态白名单决定，cache.put 也只写这类地址，安全边界不变。 */
   if (cache && cacheKey) {
-    const hit = await cache.match(cacheKey);
-    if (hit) return hit;
+    try {
+      const hit = await cache.match(cacheKey);
+      if (hit) return hit;
+    } catch { }
+  }
+  /* 图片与文本 API 分开限流额度：图片天然一屏几十张，单独给 1500/min 池，不再挤占 300/min 的 API 池。 */
+  const rl = await consumeRateLimit(context.env, context.request, isImg ? 'proxy-img' : 'proxy-get', isImg ? 1500 : 300, 60);
+  if (!rl.ok) return tooManyRequests(rl.retryAfter);
+  const allow = await loadProxyAllowlist(context.env);
+  const policy = checkProxyTarget(parsed, 'GET', allow);
+  if (!policy.ok) {
+    return jsonResp({ ok: false, error: '目标域名不在代理白名单内（自定义源请在 Pages 环境变量 PROXY_EXTRA_HOSTS 中添加）' }, 403);
   }
   const fetchInit = { method: 'GET', headers, redirect: 'manual' };
   const isLongCacheHost = hostLower === 'cdn.jsdelivr.net';

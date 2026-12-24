@@ -54,8 +54,60 @@ window.MHBOOT_IMAGES = function (C) {
     'api.bgm.tv': true,
   };
 
-  function resolveAnimePicUrl(directPic) {
-    var httpsPic = directPic.replace(/^http:\/\//i, 'https://');
+  /* Bangumi 图床自带尺寸档（/pic/cover/{s|m|c|l}/ 同一张图的不同规格，s≈100、m≈200、c≈400、l≈800+）：
+     列表/搜索缩略图直接映射到 m 或 c 档，不再从 Cloudflare 代理拉 /l/ 大原图。 */
+  /* 预烤封面映射表 /prebaked/covers/map.json（构建时由 prebake_bgm.mjs 生成）：
+     启动先拉一次这个同源静态 JSON 并缓存，之后查表同步命中零延迟。 */
+  var coverUrlMap = null, coverUrlMapPromise = null;
+  function loadCoverUrlMap() {
+    if (coverUrlMap) return Promise.resolve(coverUrlMap);
+    if (coverUrlMapPromise) return coverUrlMapPromise;
+    var fetchFn = (root && typeof root.fetch === 'function') ? root.fetch.bind(root)
+      : (typeof fetch === 'function' ? fetch : null);
+    if (!fetchFn) { coverUrlMap = {}; return Promise.resolve(coverUrlMap); }
+    coverUrlMapPromise = fetchFn('/prebaked/covers/map.json', { cache: 'default' })
+      .then(function (r) { return r && r.ok ? r.json() : {}; })
+      .then(function (m) { coverUrlMap = (m && typeof m === 'object') ? m : {}; return coverUrlMap; })
+      .catch(function () { coverUrlMap = {}; return coverUrlMap; });
+    return coverUrlMapPromise;
+  }
+
+  var BGM_COVER_TIER_RE = /^(https?:\/\/[^/]+)\/pic\/cover\/(?:l|c|m|s|g)\/(.+)$/i;
+  function bgmThumbUrl(httpsPic, reqW, img) {
+    var m = BGM_COVER_TIER_RE.exec(httpsPic);
+    if (!m) return httpsPic;
+    var wNum = Number(reqW) || 0, need;
+    if (wNum > 0) {
+      /* URL 上的 w 已是调用方按 DPR 换算后的目标物理像素（如 topic.js 的 400/800） */
+      need = wNum;
+    } else {
+      var hint = Number(img && img.getAttribute ? img.getAttribute('data-w') : 0) || 220;
+      var dpr = Math.min(Number(root.devicePixelRatio) || 1, 2);
+      need = hint * dpr;
+    }
+    var tier = need <= 180 ? 'm' : (need <= 440 ? 'c' : 'l');
+    return m[1] + '/pic/cover/' + tier + '/' + m[2];
+  }
+
+  function prebakedCoverFromUrlMap(remoteUrl) {
+    if (!coverUrlMap || !remoteUrl) return '';
+    var key = String(remoteUrl).replace(/^https?:/i, '');
+    var hit = coverUrlMap[key];
+    return (typeof hit === 'string' && hit.indexOf('/prebaked/covers/') === 0) ? hit : '';
+  }
+
+  function applyAnimePicSrc(img, vurl, directPic, reqW) {
+    if (img.dataset) img.dataset.mhVsrcLoaded = vurl;
+    img.referrerPolicy = 'same-origin';
+    var localHit = prebakedCoverFromUrlMap(directPic);
+    var finalSrc = localHit
+      ? prebakedTierPath(localHit, img, reqW)
+      : resolveAnimePicUrl(directPic, reqW, img);
+    rawImgSrcDesc.set.call(img, finalSrc);
+  }
+
+  function resolveAnimePicUrl(directPic, reqW, img) {
+    var httpsPic = bgmThumbUrl(directPic.replace(/^http:\/\//i, 'https://'), reqW, img);
     try {
       var u = new URL(httpsPic);
       if (BGM_PIC_HOSTS[u.hostname.toLowerCase()]) {
@@ -132,12 +184,14 @@ window.MHBOOT_IMAGES = function (C) {
     if (img.dataset) img.dataset.mhVsrcLoaded = vurl;
     try {
       var parsed = new URL(vurl, root.location.href);
-      // All remote anime covers go through same-origin /api/proxy (edge-cached, works without VPN in China)
+      // Remote anime covers: prefer prebaked local static cover (from map.json), else small-tier /api/proxy
       if (parsed.pathname === '/api/anime/pic') {
         var directPic = (parsed.searchParams.get('u') || parsed.searchParams.get('url') || '').trim();
         if (/^https?:\/\//i.test(directPic)) {
-          img.referrerPolicy = 'same-origin';
-          rawImgSrcDesc.set.call(img, resolveAnimePicUrl(directPic));
+          await loadCoverUrlMap();
+          if (!img.dataset || img.dataset.mhVsrc === vurl || !img.dataset.mhVsrc) {
+            applyAnimePicSrc(img, vurl, directPic, parsed.searchParams.get('w'));
+          }
           return;
         }
         /* 预置进 Pages 静态目录的封面（/prebaked/covers/...）：同源静态文件，
@@ -151,6 +205,21 @@ window.MHBOOT_IMAGES = function (C) {
       if (parsed.pathname === '/api/anime/cover') {
         var cname = parsed.searchParams.get('name') || '';
         var cdir = parsed.searchParams.get('dir') || '';
+        var cw = parsed.searchParams.get('w') || '';
+        var mKey = cname + '\n' + cdir + '\n' + cw;
+        /* 会话内记住封面解析结果：切页/重绘直接复用最终小图代理 URL（命中浏览器 HTTP 缓存），
+           不再每张图重跑 prebaked 索引 + getSubject 网络往返。 */
+        if (!MHWEB.__aniCoverUrlMemo) MHWEB.__aniCoverUrlMemo = new Map();
+        var memo = MHWEB.__aniCoverUrlMemo;
+        if (memo.has(mKey)) {
+          img.referrerPolicy = 'same-origin';
+          rawImgSrcDesc.set.call(img, memo.get(mKey));
+          return;
+        }
+        var memoPut = function (finalSrc) {
+          if (memo.size >= 400) memo.delete(memo.keys().next().value);
+          memo.set(mKey, finalSrc);
+        };
         var localCover = '';
         try {
           if (MHWEB.onlineAnime && typeof MHWEB.onlineAnime.prebakedCoverFor === 'function') {
@@ -158,18 +227,23 @@ window.MHBOOT_IMAGES = function (C) {
           }
         } catch (eCov) { }
         if (localCover) {
+          var localSrc = prebakedTierPath(localCover, img, cw);
+          memoPut(localSrc);
           img.referrerPolicy = 'same-origin';
-          rawImgSrcDesc.set.call(img, prebakedTierPath(localCover, img, parsed.searchParams.get('w')));
+          rawImgSrcDesc.set.call(img, localSrc);
           return;
         }
         var sub = await MHWEB.onlineAnime.getSubject({ dir: cdir, name: cname || cdir.split('/').pop() });
         if (sub && sub.ok && sub.cover) {
-          img.referrerPolicy = 'same-origin';
           var coverSrc = String(sub.cover);
           /* 预烤本地封面（/prebaked/covers/...）是同源静态文件，直接给 <img>；
              送进 resolveAnimePicUrl 会被拼成 /api/proxy?u=%2Fprebaked... 而 400。 */
-          if (coverSrc.charAt(0) === '/') rawImgSrcDesc.set.call(img, prebakedTierPath(coverSrc, img, parsed.searchParams.get('w')));
-          else rawImgSrcDesc.set.call(img, resolveAnimePicUrl(coverSrc));
+          var finalRemote = coverSrc.charAt(0) === '/'
+            ? prebakedTierPath(coverSrc, img, cw)
+            : resolveAnimePicUrl(coverSrc, cw, img);
+          memoPut(finalRemote);
+          img.referrerPolicy = 'same-origin';
+          rawImgSrcDesc.set.call(img, finalRemote);
           return;
         }
         img.dispatchEvent(new Event('error'));
@@ -209,6 +283,8 @@ window.MHBOOT_IMAGES = function (C) {
     }
   }
 
+  if (root && typeof root.fetch === 'function') loadCoverUrlMap();
+
   function scheduleVirtualImg(img, vurl) {
     if (!img || !rawImgSrcDesc) return;
     if (img.dataset && img.dataset.mhVsrcLoaded === vurl && img.complete && img.naturalWidth > 0) {
@@ -227,9 +303,15 @@ window.MHBOOT_IMAGES = function (C) {
         var parsedPic = new URL(vurl, root.location.href);
         var directPic = (parsedPic.searchParams.get('u') || parsedPic.searchParams.get('url') || '').trim();
         if (/^https?:\/\//i.test(directPic)) {
-          if (img.dataset) img.dataset.mhVsrcLoaded = vurl;
-          img.referrerPolicy = 'same-origin';
-          rawImgSrcDesc.set.call(img, resolveAnimePicUrl(directPic));
+          var reqW = parsedPic.searchParams.get('w');
+          if (coverUrlMap) {
+            applyAnimePicSrc(img, vurl, directPic, reqW);
+          } else {
+            if (img.dataset) img.dataset.mhVsrc = vurl;
+            loadCoverUrlMap().then(function () {
+              if (!img.dataset || img.dataset.mhVsrc === vurl) applyAnimePicSrc(img, vurl, directPic, reqW);
+            });
+          }
           return;
         }
         if (directPic.charAt(0) === '/') {
@@ -400,5 +482,5 @@ window.MHBOOT_IMAGES = function (C) {
       mo.observe(document.documentElement, { childList: true, subtree: true });
     }
   }
-  return { VIRTUAL_IMG_PREFIXES: VIRTUAL_IMG_PREFIXES, isVirtualImgUrl: isVirtualImgUrl, rawImgSrcDesc: rawImgSrcDesc, rawSetAttr: rawSetAttr, rawGetAttr: rawGetAttr, imgObserver: imgObserver, getImgObserver: getImgObserver, BGM_PIC_HOSTS: BGM_PIC_HOSTS, resolveAnimePicUrl: resolveAnimePicUrl, prebakedTierPath: prebakedTierPath, resolveImgElement: resolveImgElement, scheduleVirtualImg: scheduleVirtualImg, scanTreeForVirtualImgs: scanTreeForVirtualImgs, bindWebResetButton: bindWebResetButton, setupBrowserDropCapture: setupBrowserDropCapture, startDomObserver: startDomObserver };
+  return { VIRTUAL_IMG_PREFIXES: VIRTUAL_IMG_PREFIXES, isVirtualImgUrl: isVirtualImgUrl, rawImgSrcDesc: rawImgSrcDesc, rawSetAttr: rawSetAttr, rawGetAttr: rawGetAttr, imgObserver: imgObserver, getImgObserver: getImgObserver, BGM_PIC_HOSTS: BGM_PIC_HOSTS, bgmThumbUrl: bgmThumbUrl, loadCoverUrlMap: loadCoverUrlMap, resolveAnimePicUrl: resolveAnimePicUrl, prebakedTierPath: prebakedTierPath, resolveImgElement: resolveImgElement, scheduleVirtualImg: scheduleVirtualImg, scanTreeForVirtualImgs: scanTreeForVirtualImgs, bindWebResetButton: bindWebResetButton, setupBrowserDropCapture: setupBrowserDropCapture, startDomObserver: startDomObserver };
 };

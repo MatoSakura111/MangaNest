@@ -81,15 +81,32 @@ window.MHONLINE_SEARCH = function (C) {
       return { ok: false, tag: t, error: '标签搜索失败：' + ((e && e.message) || e) };
     }
   }
+  /* 预烤标签文件本身含前 3 页（最多 60 条、每页 20 条、cover 已是本地静态路径）：
+     offset 0/20/40 直接切片返回，翻前 3 页零 Bangumi 网络请求、零代理图片加载。 */
+  var TAG_PAGE = 20;
+  function slicePrebakedTag(pre, t, off) {
+    var all = pre.items || [];
+    var items = all.slice(off, off + TAG_PAGE);
+    if (!items.length && off > 0) return null;
+    var total = Number(pre.total) || all.length;
+    var nextOff = off + items.length;
+    var hasMore = items.length > 0
+      && (nextOff < all.length || (!!pre.hasMore && nextOff < total));
+    return {
+      ok: true, tag: t, items: items, count: items.length, offset: off, total: total,
+      hasMore: hasMore,
+    };
+  }
   async function searchTag(tag, offset) {
     var t = String(tag || '').trim();
     if (!t) return { ok: false, error: '标签不能为空' };
     var off = Math.max(0, Number(offset) || 0);
     var cacheKey = 'tag:v1:' + t + ':' + off;
     if (tagMem[cacheKey]) return tagMem[cacheKey];
-    if (off === 0) {
-      var pre = await prebakedTag(t);
-      if (pre) { tagMem[cacheKey] = pre; tagCacheSet(cacheKey, pre); return pre; }
+    var pre = await prebakedTag(t);
+    if (pre) {
+      var sliced = slicePrebakedTag(pre, t, off);
+      if (sliced) { tagMem[cacheKey] = sliced; tagCacheSet(cacheKey, sliced); return sliced; }
     }
     var saved = await tagCacheGet(cacheKey);
     if (saved) {
@@ -102,13 +119,7 @@ window.MHONLINE_SEARCH = function (C) {
   async function prefetchTag(tag) {
     var t = String(tag || '').trim();
     if (!t) return null;
-    var key = 'tag:v1:' + t + ':0';
-    if (tagMem[key]) return tagMem[key];
-    var pre = await prebakedTag(t);
-    if (pre) { tagMem[key] = pre; tagCacheSet(key, pre); return pre; }
-    var saved = await tagCacheGet(key);
-    if (saved) { tagMem[key] = saved; return saved; }
-    return await fetchTagFresh(t, 0, key);
+    return await searchTag(t, 0);
   }
   async function prefetchPopularTags() {
     /* 只预取前 6 个热门标签（顺序按预烤 index 确定）。 */

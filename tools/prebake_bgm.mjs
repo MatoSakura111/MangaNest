@@ -159,6 +159,8 @@ function coverCachePath(tierSub, name) {
   return tierSub ? path.join(COVER_CACHE_DIR, tierSub, name) : path.join(COVER_CACHE_DIR, name);
 }
 
+const bakedCoverLookup = new Map();
+
 async function bakeCovers(urls, coversOutDir, maxUrls) {
   fs.mkdirSync(coversOutDir, { recursive: true });
   for (const t of COVER_TIERS) {
@@ -226,6 +228,14 @@ async function bakeCovers(urls, coversOutDir, maxUrls) {
   const workers = [];
   for (let i = 0; i < 8; i += 1) workers.push(worker());
   await Promise.all(workers);
+  /* 把「主档确实烤成功落在磁盘上」的原图 URL → 本地静态路径 累计到全局索引，
+     稍后统一写成 /prebaked/covers/map.json，供前端实时搜索/翻页结果直接查本地静态封面。 */
+  for (const u of map.keys()) {
+    const fname = coverFileName(u);
+    if (fs.existsSync(path.join(coversOutDir, fname))) {
+      bakedCoverLookup.set(String(u).replace(/^https?:/i, ''), `/prebaked/${COVER_DIR_NAME}/${fname}`);
+    }
+  }
   return { map, ok, failed, failedTiers, total: tasks.length };
 }
 
@@ -583,6 +593,19 @@ if (seasonDoc || shelfDoc) {
   }
 } else {
   console.warn('[prebake_bgm] Skip tag prebake (season/shelf both unavailable)');
+}
+
+/* 单文件封面映射表（key = 去掉 http(s): 协议头的原图 URL），同源静态 CDN 分发，
+   前端加载一次即可把命中的远程封面直接替换为本地 /prebaked/covers/ 静态文件。 */
+if (bakedCoverLookup.size) {
+  try {
+    fs.mkdirSync(path.join(outDir, COVER_DIR_NAME), { recursive: true });
+    const mapFile = path.join(outDir, COVER_DIR_NAME, 'map.json');
+    fs.writeFileSync(mapFile, JSON.stringify(Object.fromEntries(bakedCoverLookup)));
+    console.log(`[prebake_bgm] Cover map.json written: ${bakedCoverLookup.size} entries`);
+  } catch (e) {
+    console.warn(`[prebake_bgm] cover map.json write failed: ${e.message || e}`);
+  }
 }
 
 if (!seasonDoc && !shelfDoc) {

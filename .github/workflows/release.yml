@@ -98,8 +98,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $tag = "${{ inputs.tag }}"
-          gh release view $tag 2>$null
-          if ($LASTEXITCODE -eq 0 -and "${{ inputs.overwrite_release }}" -ne "true") {
+          # GitHub Actions 的 pwsh 默认把原生命令非零退出码当成终止错误：Release 不存在时 gh 退出码为 1，
+          # 必须在探活这一行关掉 PSNativeCommandUseErrorActionPreference，才能靠退出码判断存在与否。
+          $prevNativePref = $PSNativeCommandUseErrorActionPreference
+          $PSNativeCommandUseErrorActionPreference = $false
+          gh release view $tag *> $null
+          $viewCode = $LASTEXITCODE
+          $PSNativeCommandUseErrorActionPreference = $prevNativePref
+          if ($viewCode -eq 0 -and "${{ inputs.overwrite_release }}" -ne "true") {
             throw "Release $tag 已存在；默认拒绝覆盖。如确需重传同名资产，请显式勾选 overwrite_release。"
           }
 
@@ -163,8 +169,12 @@ jobs:
           $pre = if ("${{ inputs.prerelease }}" -eq "true") { "--prerelease" } else { "--latest" }
           $setupOut = Join-Path $sumDir $setup.Name
           $zipOut = Join-Path $sumDir $zipItem.Name
-          gh release view $tag 2>$null
-          if ($LASTEXITCODE -ne 0) {
+          $prevNativePref = $PSNativeCommandUseErrorActionPreference
+          $PSNativeCommandUseErrorActionPreference = $false
+          gh release view $tag *> $null
+          $viewCode = $LASTEXITCODE
+          $PSNativeCommandUseErrorActionPreference = $prevNativePref
+          if ($viewCode -ne 0) {
             $notesFile = Join-Path $env:TEMP "release-notes-$ver.md"
             $cl = Get-Content "CHANGELOG.md" -Raw -Encoding UTF8
             $pattern = "(?ms)^## \[$([regex]::Escape($ver))\][^\r\n]*\r?\n(.*?)(?=^## \[|\z)"

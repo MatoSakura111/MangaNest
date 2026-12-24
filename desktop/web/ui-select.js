@@ -270,7 +270,8 @@
     }
     p.classList.remove('on');
     if (instant) { p.remove(); return; }
-    closing = setTimeout(function () { p.remove(); closing = 0; }, 150);
+    /* 160ms 与 07-flows.css 中 .csel-pop 的位移过渡时长一致 */
+    closing = setTimeout(function () { p.remove(); closing = 0; }, 160);
   }
 
   function pick(sel, i) {

@@ -412,20 +412,19 @@ button.danger:active:not(:disabled){
   background: var(--surface-3);
   box-shadow: var(--shadow-float), var(--glass-rim);
   backdrop-filter: blur(20px) saturate(1.5); -webkit-backdrop-filter: blur(20px) saturate(1.5);
-  animation: dockPop 340ms cubic-bezier(0.22, 0.9, 0.3, 1) both;
+  animation: dockPop 200ms cubic-bezier(0.2, 0, 0, 1) both;
 }
 @keyframes dockPop{
-  0%{opacity:0;transform:translateY(12px) scale(.84)}
-  62%{opacity:1;transform:translateY(-2px) scale(1.04)}
+  0%{opacity:0;transform:translateY(8px) scale(.98)}
   100%{opacity:1;transform:translateY(0) scale(1)}
 }
 .dock.dock-leaving{
   pointer-events:none;
-  animation:dockLeave 200ms cubic-bezier(0.4, 0, 1, 1) forwards;
+  animation:dockLeave 160ms cubic-bezier(0.4, 0, 1, 1) forwards;
 }
 @keyframes dockLeave{
   from{opacity:1;transform:translateY(0) scale(1)}
-  to{opacity:0;transform:translateY(22px) scale(1)}
+  to{opacity:0;transform:translateY(8px) scale(1)}
 }
 .dock.dock-hold{animation:none}
 @media (prefers-reduced-motion: reduce) {
@@ -460,7 +459,7 @@ button.qball:active{transform: translateY(0) scale(0.98)}
 .qball-in b{font-size: 13.5px; font-weight: 700; color: var(--ink); font-variant-numeric: tabular-nums}
 .qball-in i{font-style: normal; font-size: 10px; letter-spacing: .02em; color: var(--ink-2); font-weight: 600}
 
-.qdrawer{ position: fixed; top: 14px; right: 12px; bottom: auto; width: 0; max-height: calc(100vh - 28px - var(--dock-rise, 0px)); overflow: hidden; z-index: var(--z-qdrawer); border-radius: var(--radius); transition: width var(--t-slow) cubic-bezier(0.16, 1, 0.3, 1)}
+.qdrawer{ position: fixed; top: 14px; right: 12px; bottom: auto; width: 0; max-height: calc(100vh - 28px - var(--dock-rise, 0px)); overflow: hidden; z-index: var(--z-qdrawer); border-radius: var(--radius); transition: width 200ms cubic-bezier(0.2, 0, 0, 1)}
 .qdrawer.open{width: var(--qd-w)}
 
 .qdrawer .qdrawer-in{width: var(--qd-w); height: auto; max-height: calc(100vh - 28px - var(--dock-rise, 0px)); margin: 0; display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border-radius: var(--radius); background: color-mix(in srgb, var(--surface) 48%, transparent); background-clip: padding-box; overflow: hidden; backdrop-filter: blur(16px) saturate(1.4); -webkit-backdrop-filter: blur(16px) saturate(1.4); border: 1px solid var(--glass-sheet-edge); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .14), 0 18px 48px rgba(0, 0, 0, .30)}

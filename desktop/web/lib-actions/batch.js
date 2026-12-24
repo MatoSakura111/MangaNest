@@ -138,28 +138,35 @@ var BATCH = {
   batchSetMenu: function (anchorEl) {
     var m = document.getElementById('ctxMenu');
     if (!m) return;
-    var ic = function (n) {
-      return (typeof ICON !== 'undefined' && ICON.has && ICON.has(n)) ? ICON.svg(n, 15) : '';
-    };
-    var makeIc = ic('folder') ? 'folder' : (ic('more') ? 'more' : '');
-    m.innerHTML = '<button type="button" data-setmenu="batchSet">'
-      + ic(makeIc) + '<span>组成合集</span></button>'
-      + '<button type="button" data-setmenu="batchSetOut">'
-      + ic('setout') + '<span>移出合集</span></button>';
-    MHMOTION.showMenu(m);
-    var w = m.offsetWidth, h = m.offsetHeight;
-    var r = anchorEl && anchorEl.getBoundingClientRect ? anchorEl.getBoundingClientRect() : null;
-    var left = r ? r.left : 40;
-    var top = r ? (r.top - h - 8) : (window.innerHeight - h - 80);
-    m.style.left = Math.max(6, Math.min(left, window.innerWidth - w - 8)) + 'px';
-    m.style.top = Math.max(6, Math.min(top, window.innerHeight - h - 8)) + 'px';
-    m.querySelectorAll('button[data-setmenu]').forEach(function (b) {
-      b.onclick = function () {
-        var op = b.getAttribute('data-setmenu');
-        MHMOTION.hideMenu(m);
-        runBatch(op, anchorEl);
+    var openMenu = function () {
+      var ic = function (n) {
+        return (typeof ICON !== 'undefined' && ICON.has && ICON.has(n)) ? ICON.svg(n, 15) : '';
       };
-    });
+      var makeIc = ic('folder') ? 'folder' : (ic('more') ? 'more' : '');
+      m.innerHTML = '<button type="button" data-setmenu="batchSet">'
+        + ic(makeIc) + '<span>组成合集</span></button>'
+        + '<button type="button" data-setmenu="batchSetOut">'
+        + ic('setout') + '<span>移出合集</span></button>';
+      MHMOTION.showMenu(m);
+      var w = m.offsetWidth, h = m.offsetHeight;
+      var r = anchorEl && anchorEl.getBoundingClientRect ? anchorEl.getBoundingClientRect() : null;
+      var left = r ? r.left : 40;
+      var top = r ? (r.top - h - 8) : (window.innerHeight - h - 80);
+      m.style.left = Math.max(6, Math.min(left, window.innerWidth - w - 8)) + 'px';
+      m.style.top = Math.max(6, Math.min(top, window.innerHeight - h - 8)) + 'px';
+      m.querySelectorAll('button[data-setmenu]').forEach(function (b) {
+        b.onclick = function () {
+          var op = b.getAttribute('data-setmenu');
+          MHMOTION.hideMenu(m);
+          runBatch(op, anchorEl);
+        };
+      });
+    };
+    if (window.MHMOTION && MHMOTION.menuRequest) {
+      MHMOTION.menuRequest(m, 'dock:batchSet', openMenu);
+    } else {
+      openMenu();
+    }
   },
   batchSet: async function () {
     if (typeof SETVIEW === 'undefined' || typeof LIBSET === 'undefined') {

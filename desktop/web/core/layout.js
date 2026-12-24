@@ -388,11 +388,22 @@ function renderCats(boxId, list, cur, onPick, opts) {
   }).join('') + (onPins && pins.length
     ? '<button class="catreset" type="button" title="恢复按本数自动排">↺ 恢复自动</button>' : '')
     + '</div>';
+  const prevPanel = box.querySelector('.catpanel');
+  const prevPanelOpen = !!(prevPanel && prevPanel.classList.contains('open'));
   box.innerHTML = chip('', '全部', (list || []).length)
     + '<span class="catchips">'
     + head.map(c => chip(c.name, catShortName(c.name) || label(c), c.n, label(c))).join('')
     + '</span>' + tool + panel;
   box.dataset.cats = String(cats.length);
+  if (prevPanelOpen && prevPanel) {
+    const nextPanel = box.querySelector('.catpanel');
+    if (nextPanel) {
+      /* 已开着的浮层：复用原节点与内容并挂免动画标记，innerHTML 重绘绝不重播入场 */
+      prevPanel.classList.add('catpanel-still');
+      prevPanel.innerHTML = nextPanel.innerHTML;
+      nextPanel.replaceWith(prevPanel);
+    }
+  }
   bindChips();
   bindSwap();
   bindCatNames();
@@ -415,6 +426,7 @@ function renderCats(boxId, list, cur, onPick, opts) {
       const p = box.querySelector('.catpanel');
       if (!p) return;
       const on = p.classList.toggle('open');
+      if (on) p.classList.remove('catpanel-still');
       more.setAttribute('aria-expanded', on ? 'true' : 'false');
       more.textContent = catMoreText(more.dataset.more, on);
       if (on) { fitCatPanel(box); markCatOverflow(box); }  // 夹进可视区 + 名单这时才量得到

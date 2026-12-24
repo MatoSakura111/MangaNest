@@ -114,43 +114,50 @@ function hideCtxMenu() {
 
 function showCtxMenu(x, y, book, rowEl) {
   const m = $('ctxMenu');
-  if (!m) return;
-  ctxTarget = book;
-  const inQueue = (queueItems || []).some(it => it.path === book.path);
-  const exists = !!book.localExists;
+  if (!m || !book) return;
+  const openMenu = () => {
+    ctxTarget = book;
+    const inQueue = (queueItems || []).some(it => it.path === book.path);
+    const exists = !!book.localExists;
 
-  const items = [
-    { id: 'reveal', label: '📂 在资源管理器里打开', disabled: !exists,
-      title: exists ? '' : '本地文件夹不存在' },
-    { id: 'copyPath', label: '📋 复制完整路径' },
-    { id: 'sep' },
-    { id: 'use', label: '▶ 用这本上传（填入上面的路径框）' },
-    { id: 'toQueue', label: inQueue ? '✓ 已在队列中' : '＋ 加入队列', disabled: inQueue },
-    { id: 'rescan', label: '🔄 重新扫描这本' },
-    { id: 'sep' },
- /* .9 合集：把这一本并进已有的合集（新建一套请用勾选 + 底部「组成合集」） */
-    { id: 'addSet', label: '＋ 加入已有合集…' },
-  ];
-  m.innerHTML = items.map(it => it.id === 'sep'
-    ? '<div class="sep"></div>'
-    : `<button data-id="${escAttr(it.id)}" ${it.disabled ? 'disabled' : ''} title="${escAttr(it.title || '')}">${escText(it.label)}</button>`
-  ).join('');
+    const items = [
+      { id: 'reveal', label: '📂 在资源管理器里打开', disabled: !exists,
+        title: exists ? '' : '本地文件夹不存在' },
+      { id: 'copyPath', label: '📋 复制完整路径' },
+      { id: 'sep' },
+      { id: 'use', label: '▶ 用这本上传（填入上面的路径框）' },
+      { id: 'toQueue', label: inQueue ? '✓ 已在队列中' : '＋ 加入队列', disabled: inQueue },
+      { id: 'rescan', label: '🔄 重新扫描这本' },
+      { id: 'sep' },
+   /* .9 合集：把这一本并进已有的合集（新建一套请用勾选 + 底部「组成合集」） */
+      { id: 'addSet', label: '＋ 加入已有合集…' },
+    ];
+    m.innerHTML = items.map(it => it.id === 'sep'
+      ? '<div class="sep"></div>'
+      : `<button data-id="${escAttr(it.id)}" ${it.disabled ? 'disabled' : ''} title="${escAttr(it.title || '')}">${escText(it.label)}</button>`
+    ).join('');
 
-  // 定位（防止超出窗口）
-  MHMOTION.showMenu(m);
-  const w = m.offsetWidth, h = m.offsetHeight;
-  const maxX = window.innerWidth - w - 8;
-  const maxY = window.innerHeight - h - 8;
-  m.style.left = Math.max(6, Math.min(x, maxX)) + 'px';
-  m.style.top = Math.max(6, Math.min(y, maxY)) + 'px';
+    // 定位（防止超出窗口）
+    MHMOTION.showMenu(m);
+    const w = m.offsetWidth, h = m.offsetHeight;
+    const maxX = window.innerWidth - w - 8;
+    const maxY = window.innerHeight - h - 8;
+    m.style.left = Math.max(6, Math.min(x, maxX)) + 'px';
+    m.style.top = Math.max(6, Math.min(y, maxY)) + 'px';
 
-  m.querySelectorAll('button[data-id]').forEach(btn => {
-    btn.onclick = async () => {
-      const id = btn.dataset.id;
-      hideCtxMenu();
-      await runCtxAction(id, book, rowEl);
-    };
-  });
+    m.querySelectorAll('button[data-id]').forEach(btn => {
+      btn.onclick = async () => {
+        const id = btn.dataset.id;
+        hideCtxMenu();
+        await runCtxAction(id, book, rowEl);
+      };
+    });
+  };
+  if (window.MHMOTION && MHMOTION.menuRequest) {
+    MHMOTION.menuRequest(m, 'gen:' + book.path, openMenu, () => hideCtxMenu());
+  } else {
+    openMenu();
+  }
 }
 
 async function runCtxAction(id, book, rowEl) {

@@ -352,19 +352,26 @@ var _ctxBook = null;
 function showLibCtx(x, y, book) {
   var m = get('ctxMenu');
   if (!m) { DIAG.add('缺 #ctxMenu'); return; }
-  _ctxBook = book;
-  var items = actionsFor(book, { context: true });
-  m.innerHTML = items.map(function (it) {
- /* .28：菜单项前面那枚线性图标（原来靠 label 里的 emoji，太塑料） */
-    return '<button data-libact="' + it.id + '"' + (it.disabled ? ' disabled' : '')
-      + ' title="' + escAttr(it.title || '') + '">'
-      + (typeof ICON !== 'undefined' && it.icon ? ICON.svg(it.icon, 15) : '')
-      + '<span>' + escText(it.label) + '</span></button>';
-  }).join('');
-  showPanel(m);
-  var w = m.offsetWidth, h = m.offsetHeight;
-  m.style.left = Math.max(6, Math.min(x, window.innerWidth - w - 8)) + 'px';
-  m.style.top = Math.max(6, Math.min(y, window.innerHeight - h - 8)) + 'px';
+  if (!book) return;
+  var openMenu = function () {
+    _ctxBook = book;
+    var items = actionsFor(book, { context: true });
+    m.innerHTML = items.map(function (it) {
+      return '<button data-libact="' + it.id + '"' + (it.disabled ? ' disabled' : '')
+        + ' title="' + escAttr(it.title || '') + '">'
+        + (typeof ICON !== 'undefined' && it.icon ? ICON.svg(it.icon, 15) : '')
+        + '<span>' + escText(it.label) + '</span></button>';
+    }).join('');
+    MHMOTION.showMenu(m);
+    var w = m.offsetWidth, h = m.offsetHeight;
+    m.style.left = Math.max(6, Math.min(x, window.innerWidth - w - 8)) + 'px';
+    m.style.top = Math.max(6, Math.min(y, window.innerHeight - h - 8)) + 'px';
+  };
+  if (window.MHMOTION && MHMOTION.menuRequest) {
+    MHMOTION.menuRequest(m, 'lib:' + book.id, openMenu, function () { hideLibCtx(); });
+  } else {
+    openMenu();
+  }
 }
 
 function hideLibCtx() {

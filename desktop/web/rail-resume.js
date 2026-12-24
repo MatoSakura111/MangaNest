@@ -372,10 +372,9 @@
     return rrCtx;
   }
 
-  function showRrCtx(x, y, item) {
-    if (!item) return;
+  function showRrCtx(x, y, item, ctxId) {
     var m = ensureRrCtx();
-    rrCtxItem = item;
+    if (!item) return;
     var ico = function (n) { return window.ICON ? ICON.svg(n, 15) : ''; };
     var hasLocalDir = !!(item.dir && !item.online);
     var rows = [
@@ -405,24 +404,33 @@
     rows.push({ id: 'hide', icon: 'close', label: '移出继续观看' });
     rows.push({ id: 'reset', icon: 'trash', label: '重置全部进度', danger: true });
 
-    m.innerHTML = rows.map(function (r) {
-      if (r.sep) return '<div class="sep"></div>';
-      return '<button data-rract="' + r.id + '" type="button"'
-        + (r.danger ? ' class="danger"' : '') + '>'
-        + ico(r.icon) + '<span>' + esc(r.label) + '</span></button>';
-    }).join('');
+    var openMenu = function () {
+      rrCtxItem = item;
+      m.innerHTML = rows.map(function (r) {
+        if (r.sep) return '<div class="sep"></div>';
+        return '<button data-rract="' + r.id + '" type="button"'
+          + (r.danger ? ' class="danger"' : '') + '>'
+          + ico(r.icon) + '<span>' + esc(r.label) + '</span></button>';
+      }).join('');
 
-    m.style.left = '0px';
-    m.style.top = '0px';
-    if (window.MHMOTION) MHMOTION.showMenu(m);
-    else m.classList.add('show');
-    var w = m.offsetWidth || 210, h = m.offsetHeight || 320;
-    var left = Math.min(x, window.innerWidth - w - 8);
-    var top = Math.min(y, window.innerHeight - h - 8);
-    m.style.left = Math.max(6, left) + 'px';
-    m.style.top = Math.max(6, top) + 'px';
-    if (rrCtxEscPop) { rrCtxEscPop(); rrCtxEscPop = null; }
-    if (typeof escPush === 'function') rrCtxEscPop = escPush(hideRrCtx, { modal: true });
+      m.style.left = '0px';
+      m.style.top = '0px';
+      if (window.MHMOTION) MHMOTION.showMenu(m);
+      else m.classList.add('show');
+      var w = m.offsetWidth || 210, h = m.offsetHeight || 320;
+      var left = Math.min(x, window.innerWidth - w - 8);
+      var top = Math.min(y, window.innerHeight - h - 8);
+      m.style.left = Math.max(6, left) + 'px';
+      m.style.top = Math.max(6, top) + 'px';
+      if (rrCtxEscPop) { rrCtxEscPop(); rrCtxEscPop = null; }
+      if (typeof escPush === 'function') rrCtxEscPop = escPush(hideRrCtx, { modal: true });
+    };
+    var key = 'rr:' + String(ctxId || (item.dir || item.name || ''));
+    if (window.MHMOTION && window.MHMOTION.menuRequest) {
+      window.MHMOTION.menuRequest(m, key, openMenu, function () { hideRrCtx(); });
+    } else {
+      openMenu();
+    }
   }
 
   window.addEventListener('click', function (ev) {
@@ -441,7 +449,7 @@
     if (!item) return;
     ev.preventDefault();
     ev.stopPropagation();
-    showRrCtx(ev.clientX, ev.clientY, item);
+    showRrCtx(ev.clientX, ev.clientY, item, 'idx:' + ridx);
   });
 
   box.addEventListener('click', function (ev) {

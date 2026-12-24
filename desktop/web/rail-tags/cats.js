@@ -64,28 +64,35 @@ window.MHRAILTAGS_CATS = function (RC) {
     if (n) items.push({ a: 'move', icon: 'move', label: '搬到别的分类…' });
     items.push({ sep: 1 }, { a: 'more', icon: 'more', label: '更多操作…' },
       { a: 'del', icon: 'trash', label: '删除…', danger: 1 });
-    m.innerHTML = items.map(function (it) {
-      if (it.sep) return '<div class="sep"></div>';
-      return '<button type="button" data-rtact="' + it.a + '"'
-        + (it.danger ? ' class="danger"' : '') + '>'
-        + (window.ICON ? ICON.svg(it.icon, 15) : '')
-        + '<span>' + escText(it.label) + '</span></button>';
-    }).join('');
-    MHMOTION.showMenu(m);
-    var w = m.offsetWidth, h = m.offsetHeight;
-    m.style.left = Math.max(6, Math.min(x, window.innerWidth - w - 8)) + 'px';
-    m.style.top = Math.max(6, Math.min(y, window.innerHeight - h - 8)) + 'px';
-    m.onclick = function (ev) {
-      var b = ev.target.closest ? ev.target.closest('button[data-rtact]') : null;
-      if (!b) return;
-      var a = b.dataset.rtact;
-      rtCloseCtx();
-      if (a === 'pin') return RC.togglePin(name);
-      if (a === 'rename') return rtRename(name);
-      if (a === 'move') return rtMoveCategory(name, n);
-      if (a === 'more') return rtMoreModal(name, n);
-      if (a === 'del') return rtDelete(name, n);
+    var openMenu = function () {
+      m.innerHTML = items.map(function (it) {
+        if (it.sep) return '<div class="sep"></div>';
+        return '<button type="button" data-rtact="' + it.a + '"'
+          + (it.danger ? ' class="danger"' : '') + '>'
+          + (window.ICON ? ICON.svg(it.icon, 15) : '')
+          + '<span>' + escText(it.label) + '</span></button>';
+      }).join('');
+      MHMOTION.showMenu(m);
+      var w = m.offsetWidth, h = m.offsetHeight;
+      m.style.left = Math.max(6, Math.min(x, window.innerWidth - w - 8)) + 'px';
+      m.style.top = Math.max(6, Math.min(y, window.innerHeight - h - 8)) + 'px';
+      m.onclick = function (ev) {
+        var b = ev.target.closest ? ev.target.closest('button[data-rtact]') : null;
+        if (!b) return;
+        var a = b.dataset.rtact;
+        rtCloseCtx();
+        if (a === 'pin') return RC.togglePin(name);
+        if (a === 'rename') return rtRename(name);
+        if (a === 'move') return rtMoveCategory(name, n);
+        if (a === 'more') return rtMoreModal(name, n);
+        if (a === 'del') return rtDelete(name, n);
+      };
     };
+    if (window.MHMOTION && MHMOTION.menuRequest) {
+      MHMOTION.menuRequest(m, 'rt:' + name, openMenu, function () { rtCloseCtx(); });
+    } else {
+      openMenu();
+    }
   }
 
   function rtCloseCtx() {

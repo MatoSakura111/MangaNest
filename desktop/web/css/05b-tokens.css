@@ -319,6 +319,16 @@ body [hidden]{display:none;}#presetGrid[hidden]{display:none;}
 body:not(.has-bg) .modal:not(.page) .modalbox{
   background:var(--surface-3);
 }
+.mh-modal-in{animation:mhModalBgIn 160ms ease-out both}
+.mh-modal-in .modalbox{animation:mhModalBoxIn 170ms cubic-bezier(.2,0,0,1) both}
+@keyframes mhModalBgIn{from{opacity:0}to{opacity:1}}
+@keyframes mhModalBoxIn{from{opacity:0;transform:translateY(6px) scale(.985)}to{opacity:1;transform:none}}
+.mh-modal-out{pointer-events:none;animation:mhModalBgOut 130ms ease-in forwards}
+.mh-modal-out .modalbox{animation:mhModalBoxOut 130ms ease-in forwards}
+@keyframes mhModalBgOut{from{opacity:1}to{opacity:0}}
+@keyframes mhModalBoxOut{from{opacity:1;transform:none}to{opacity:0;transform:translateY(6px)}}
+.mh-modal-hold,.mh-modal-hold .modalbox{animation:none}
+@media (prefers-reduced-motion:reduce){.mh-modal-in,.mh-modal-in .modalbox,.mh-modal-out,.mh-modal-out .modalbox{animation:none}}
 .modal:not(.page) .mhead{
   padding:14px 18px 12px;border-bottom:0;
   box-shadow:inset 0 -1px 0 var(--hair);gap:10px;

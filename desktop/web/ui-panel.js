@@ -229,7 +229,7 @@ var PANEL = (function () {
     }
     /* 抽屉已开着又切到另一类面板：只让主体区轻入场，抽屉外框不重放滑出。 */
     if (wasOpen && !same && window.ANIM && ANIM.paneIn) {
-      ANIM.paneIn(bodyEl, { axis: 'y', dir: 1, dist: 6, ms: 160, from: .3 });
+      ANIM.paneIn(bodyEl, { axis: 'y', dir: 1, dist: 4, ms: 140, from: .75 });
     }
 
     wrap.setAttribute('aria-hidden', 'false');

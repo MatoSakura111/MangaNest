@@ -1,10 +1,10 @@
 /* anim.js — ANIM_215 全站交互动效（C 方案「深度叠化」，2026-10-23 .5）
 
-   为什么单独拆一个文件、为什么全部用 rAF 手写补间：
-   1) WebView2 里 CSS animation 驱动透明度并不可靠 —— 图片解码/排版忙碌的那几帧
-      （阅读器刚好就是这种场景）浏览器会把中间帧合并，实测出现「类挂上了但 opacity
- 从 0 直接跳到 1」，界面看到的还是"啪一下"。.4 的 ENTERANIM_214D 就是
- 因为这个改成 rAF 的，.5 把这套做法提成全站统一件。
+   为什么单独拆一个文件、何时用 rAF 补间、何时用 CSS keyframes：
+   1) 菜单（menuIn / menuOut）与模态框（modalIn / modalOut）已改为纯 CSS keyframes +
+      状态类幂等切换（与 .dock 的 dockSetShown 同一原理）：入场只在不可见→可见时播一次，
+      已打开时幂等不重播；退场播完（animationend + 定时兜底）才隐藏/执行回调，
+      退场途中重开则取消退场并挂 hold 类（animation:none）定在不透明状态。
    2) 只动 transform / opacity：不触发布局，合成层就能做完，240ms 内不掉帧。
    3) prefers-reduced-motion: reduce 时全部退化成瞬时（直接把终态写上），不做任何补间。
    4) 所有入口都做了「拿不到元素就同步执行原逻辑」的保护：动效永远不许是单点故障。
@@ -13,6 +13,7 @@
      tab 切换   → ANIM.switchTab(nextSection)      （core.js 的 nav 点击里调）
      列表进场   → ANIM.armList() + ANIM.listIn(box, sel)（renderLibrary 里调，只播一次）
      阅读器打开 → ANIM.flipOpen(layer, body)        （reader.js 的 readerRender 里调）
+     翻页/跳页/列表与视图切换 → ANIM.tween 系列功能性补间（rAF 仅保留给这些场景）
      翻页       → ANIM.turn(track, outSlot, inSlot, dir, ms, reverse, done)
  大幅跳页 → ANIM.jump(body, ms, swap) （.8：拖动底部进度条 / 跳页码）
      弹层显隐   → ANIM.watchModals()（MutationObserver 盯 #[confirm/color/dirPicker/import]Box 的 hidden）
@@ -141,14 +142,14 @@
     box.style.willChange = 'opacity, transform';
     tween(120, function (e) {
       if (tok !== box.__swapTok) return;
-      box.style.opacity = String(1 - 0.92 * e);
+      box.style.opacity = String(1 - 0.55 * e);
       box.style.transform = 'scale(' + (1 - 0.008 * e).toFixed(4) + ')';
     }, function () {
       if (tok !== box.__swapTok) return;
       try { swap(); } catch (e) { }
       tween(160, function (e) {
         if (tok !== box.__swapTok) return;
-        box.style.opacity = String(0.08 + 0.92 * e);
+        box.style.opacity = String(0.45 + 0.55 * e);
         box.style.transform = 'scale(' + (0.992 + 0.008 * e).toFixed(4) + ')';
       }, function () {
         if (tok !== box.__swapTok) return;
@@ -163,7 +164,7 @@
      与 viewSwap 的分工：viewSwap 是「同一块区域原地换列表形态」（先淡出再淡入，两相）；
      paneIn 是「切页签 / 切模式 / 换源 / 异步内容到达」的单相入场 —— 新内容直接以
      from 透明度 + 极小位移起手，第一帧就有响应，不出现空白帧，也不阻塞输入。
-     参数：{ axis: 'x'|'y'|'none', dir: 1|-1, dist: 8, ms: 180, from: 0.25 }
+     参数：{ axis: 'x'|'y'|'none', dir: 1|-1, dist: 8, ms: 180, from: 0.55（下限 0.55，避免内容透出大片底色闪白） }
      - x：横向切页（设置页签 / 在线源模式 / 面板换类目），dir 与页面方向一致；
      - y：纵向换内容（进/出在线源 / 向导步骤 / 异步结果到达）；
      - none：只淡化（阅读器模式切换等不能碰 transform 的场景）。
@@ -175,7 +176,7 @@
     var dir = o.dir < 0 ? -1 : 1;
     var dist = o.dist == null ? 8 : Number(o.dist);
     var ms = o.ms > 0 ? Number(o.ms) : 180;
-    var from = o.from == null ? 0.25 : Math.max(0, Math.min(1, Number(o.from)));
+    var from = o.from == null ? 0.55 : Math.max(0.55, Math.min(1, Number(o.from)));
     var tok = (el.__floatTok = (el.__floatTok || 0) + 1);
     if (reduced() || !(ms > 0)) {
       el.style.opacity = '';
@@ -372,137 +373,154 @@
     }, easeOutCubic);
   };
 
-  /* ------------------------------------------------------------ 6. 弹层（桌面端 4 个 hidden 浮层）
-     桌面端没有底部动作层，确认框/取色/选目录/导入
-     都是 .modal + hidden 显隐。统一用 MutationObserver 盯 hidden：
-     显示的时候补一个 240ms 的叠化进场；关闭保持瞬间（关闭拖 240ms 会让按钮"粘手"）。 */
-  ANIM.modalIn = function (el) {
-    if (!el) return;
-    /* 停靠页/独立播放器页不是对话框：不能套 240ms 整页叠化。
-       它们的宿主是透明页，整页 opacity 从 0 起跳会把背板和卡片一起变成半透明，
-       只剩下层原生视频是亮的 —— 界面看到的就是「标签页一开就蒙一层暗遮罩」。
-       停靠页有自己的入场动画（anime-detail.js 的 pageIn），这里直接放行。 */
-    if (el.classList && (el.classList.contains('pd-split')
-        || el.classList.contains('pd-full')
-        || el.classList.contains('pdstandalone'))) return;
-    /* 作废正在跑的退场（打开比关闭优先） */
-    el.__mtok = (el.__mtok || 0) + 1;
-    if (reduced()) return;
-    var box = el.querySelector(".modalbox") || el.firstElementChild;
-    if (!box) return;
-    /* 必须**同步**先把初始态写上：MutationObserver 的回调在 microtask 里跑，
-       紧接着就是这一帧的渲染 —— 如果等 tween 的第一帧再写，会先闪一帧全不透明的弹窗。 */
-    var isPage = !!(el.classList && el.classList.contains("page"));
-    if (isPage) {
-      ANIM.floatIn(box, { ms: 340, lift: 22 });
-      return;
-    }
-    el.style.opacity = "0";
-    box.style.opacity = "0";
-    box.style.transform = "scale(1.012)";
-    box.style.transformOrigin = "center center";
-    box.style.willChange = "transform, opacity";
-    tween(DUR, function (e) {
-      el.style.opacity = String(e);
-      box.style.opacity = String(e);
-      box.style.transform = "scale(" + (1.012 - 0.012 * e).toFixed(4) + ")";
-    }, function () {
-      el.style.opacity = "";
-      box.style.opacity = "";
-      box.style.transform = "";
-      box.style.willChange = "";
-      box.style.transformOrigin = "";
-    }, easeOutCubic);
-  };
+  /* 瞬态菜单与模态框：状态驱动的纯 CSS 出入场（与 .dock 的 dockSetShown 同一原理）。
+     入场只在不可见→可见播一次，已打开幂等不重播；退场播完才回调/隐藏；中途重开取消退场并定住。 */
+  var MODAL_OUT_FALLBACK = 180;
+  var MENU_OUT_FALLBACK = 130;
 
-  /* 退场：
-     - 整页（.modal.page，如详情页/搜索页）：与标签页回港、播放器收起统一——立即摘除顶层，
-       让底下的目标页（主库区 section.active 或 .wrap）立刻从下方丝滑上浮进入，无双闪无粘滞；
-     - 小对话框（非 .page）：180ms 微缩放收束。 */
-  var OUT_MS = 180;
-  ANIM.modalOut = function (el, done) {
-    var finish = function () { if (done) done(); };
-    if (!el) { finish(); return; }
-    if (reduced()) { finish(); return; }
-    var isPage = !!(el.classList && el.classList.contains("page"));
-    var box = el.querySelector(".modalbox") || el.firstElementChild;
-    /* 作废正在跑的浮入（floatIn / pageIn）：两边都是 rAF，同时写 opacity/transform
-       会互相覆盖，快速"开→关"时画面会抖一下。token 一加，浮入的 step 就停写。 */
-    el.__floatTok = (el.__floatTok || 0) + 1;
-    if (box) box.__floatTok = (box.__floatTok || 0) + 1;
-    if (isPage) {
-      var others = document.querySelectorAll(".modal.page:not([hidden])");
-      var backToMain = Array.prototype.every.call(others, function (n) { return n === el; });
-      finish();
-      if (backToMain) {
-        var target = document.querySelector("section.active") || document.querySelector(".wrap");
-        if (target) ANIM.floatIn(target, { ms: 400, lift: 24 });
-      }
-      return;
-    }
-    el.style.transition = "none";
-    var tok = (el.__mtok = (el.__mtok || 0) + 1);
-    el.style.pointerEvents = "none";
-    el.style.willChange = "opacity";
-    if (box) {
-      box.style.willChange = "transform, opacity";
-      box.style.transformOrigin = "center center";
-    }
-    tween(OUT_MS, function (e) {
-      if (tok !== el.__mtok) return;
-      el.style.opacity = String(1 - e);
-      if (box) {
-        box.style.opacity = String(1 - e);
-        box.style.transform = "scale(" + (1 - 0.02 * e).toFixed(4) + ")";
-      }
-    }, function () {
-      if (tok !== el.__mtok) { finish(); return; }   // 期间又被打开了
-      el.style.opacity = ""; el.style.pointerEvents = ""; el.style.willChange = "";
-      el.style.transition = "";
-      if (box) { box.style.opacity = ""; box.style.transform = ""; box.style.willChange = ""; }
-      finish();
-    }, easeOutCubic);
-  };
+  function runMotionCbs(el, key) {
+    var list = el[key] || [];
+    el[key] = [];
+    for (var i = 0; i < list.length; i++) { try { list[i](); } catch (e) { } }
+  }
 
-  /* 右键菜单：小件，120ms 进 / 90ms 出，scale(.97) 起手。
-     同样是 rAF（CSS animation 在 WebView2 里会跳帧，见文件头）。 */
-  var MENU_MS = 120, MENU_OUT = 90;
+  function completeMenuOut(el) {
+    el.classList.remove('mh-menu-leave', 'mh-menu-hold', 'show');
+    el.style.pointerEvents = '';
+    runMotionCbs(el, '__mMenuCbs');
+    var after = el.__afterMenuClose;
+    el.__afterMenuClose = null;
+    if (after) { try { after(); } catch (e) { } }
+  }
+
+  function finishMenuOut(el) {
+    if (el.__mMenuT) { clearTimeout(el.__mMenuT); el.__mMenuT = 0; }
+    if (!el.classList.contains('mh-menu-leave')) return;
+    completeMenuOut(el);
+  }
+
+  function bindMenuMotion(el) {
+    if (el.__mMenuBound || !el.addEventListener) return;
+    el.__mMenuBound = true;
+    el.addEventListener('animationend', function (ev) {
+      if (ev.target === el && ev.animationName === 'mhMenuOut') finishMenuOut(el);
+    });
+  }
+
   ANIM.menuIn = function (el) {
     if (!el) return;
+    bindMenuMotion(el);
     el.__mtok = (el.__mtok || 0) + 1;
-    el.classList.add("show");
-    el.style.pointerEvents = "";
-    if (reduced()) return;
-    var tok = el.__mtok;
-    el.style.opacity = "0";
-    el.style.transform = "scale(.97)";
-    el.style.transformOrigin = "top left";
-    el.style.willChange = "transform, opacity";
-    tween(MENU_MS, function (e) {
-      if (tok !== el.__mtok) return;
-      el.style.opacity = String(e);
-      el.style.transform = "scale(" + (1 - 0.03 * (1 - e)).toFixed(4) + ")";
-    }, function () {
-      if (tok !== el.__mtok) return;
-      el.style.opacity = ""; el.style.transform = ""; el.style.willChange = "";
-    }, easeOutCubic);
+    if (el.__mMenuT) { clearTimeout(el.__mMenuT); el.__mMenuT = 0; }
+    el.style.pointerEvents = '';
+    if (el.classList.contains('mh-menu-leave')) {
+      el.classList.remove('mh-menu-leave');
+      el.classList.add('mh-menu-hold');
+      el.classList.add('show');
+      el.__mMenuCbs = [];
+      return;
+    }
+    if (el.classList.contains('show')) return;
+    el.classList.remove('mh-menu-hold');
+    el.classList.add('show');
   };
+
   ANIM.menuOut = function (el, done) {
     var finish = function () { if (done) done(); };
     if (!el) { finish(); return; }
-    if (reduced()) { el.classList.remove("show"); finish(); return; }
-    var tok = (el.__mtok = (el.__mtok || 0) + 1);
-    el.style.pointerEvents = "none";
-    el.style.willChange = "opacity";
-    tween(MENU_OUT, function (e) {
-      if (tok !== el.__mtok) return;
-      el.style.opacity = String(1 - e);
-    }, function () {
-      if (tok !== el.__mtok) { finish(); return; }
-      el.style.opacity = ""; el.style.pointerEvents = ""; el.style.willChange = "";
-      el.classList.remove("show");
+    bindMenuMotion(el);
+    if (!el.classList.contains('show') && !el.classList.contains('mh-menu-leave')) { finish(); return; }
+    if (done) (el.__mMenuCbs = el.__mMenuCbs || []).push(finish);
+    if (reduced()) {
+      if (el.__mMenuT) { clearTimeout(el.__mMenuT); el.__mMenuT = 0; }
+      completeMenuOut(el);
+      return;
+    }
+    el.__mtok = (el.__mtok || 0) + 1;
+    if (el.classList.contains('mh-menu-leave')) return;
+    el.classList.remove('mh-menu-hold');
+    el.classList.add('mh-menu-leave');
+    el.style.pointerEvents = 'none';
+    el.__mMenuT = setTimeout(function () { finishMenuOut(el); }, MENU_OUT_FALLBACK);
+  };
+
+  function finishModalOut(el) {
+    if (el.__mModalT) { clearTimeout(el.__mModalT); el.__mModalT = 0; }
+    if (!el.classList.contains('mh-modal-out')) return;
+    el.classList.remove('mh-modal-out', 'mh-modal-hold', 'mh-modal-in');
+    el.style.opacity = '';
+    el.style.pointerEvents = '';
+    runMotionCbs(el, '__mModalCbs');
+  }
+
+  function bindModalMotion(el) {
+    if (el.__mModalBound || !el.addEventListener) return;
+    el.__mModalBound = true;
+    el.addEventListener('animationend', function (ev) {
+      if (ev.target === el && ev.animationName === 'mhModalBgOut') finishModalOut(el);
+    });
+  }
+
+  ANIM.modalIn = function (el) {
+    if (!el || !el.classList) return;
+    if (el.classList.contains('pd-split') || el.classList.contains('pd-full')
+        || el.classList.contains('pdstandalone')) return;
+    el.__mtok = (el.__mtok || 0) + 1;
+    if (el.classList.contains('page')) {
+      el.hidden = false;
+      var boxP = el.querySelector('.modalbox') || el.firstElementChild;
+      if (boxP && !reduced()) ANIM.floatIn(boxP, { ms: 200, lift: 8 });
+      return;
+    }
+    bindModalMotion(el);
+    var isLeaving = el.classList.contains('mh-modal-out');
+    if (el.__mModalT) { clearTimeout(el.__mModalT); el.__mModalT = 0; }
+    el.style.pointerEvents = '';
+    el.hidden = false;
+    el.style.opacity = '';
+    if (isLeaving) {
+      el.classList.remove('mh-modal-out', 'mh-modal-in');
+      el.classList.add('mh-modal-hold');
+      el.__mModalCbs = [];
+      return;
+    }
+    if (el.classList.contains('mh-modal-in') || el.classList.contains('mh-modal-hold')) return;
+    el.classList.remove('mh-modal-out', 'mh-modal-hold');
+    el.classList.add('mh-modal-in');
+  };
+
+  ANIM.modalOut = function (el, done) {
+    var finish = function () { if (done) done(); };
+    if (!el || !el.classList) { finish(); return; }
+    if (el.classList.contains('page')) {
+      el.__floatTok = (el.__floatTok || 0) + 1;
       finish();
-    }, easeOutCubic);
+      var others = document.querySelectorAll('.modal.page:not([hidden])');
+      var backToMain = Array.prototype.every.call(others, function (n) { return n === el; });
+      if (backToMain) {
+        var target = document.querySelector('section.active') || document.querySelector('.wrap');
+        if (target) ANIM.floatIn(target, { ms: 240, lift: 8 });
+      }
+      return;
+    }
+    bindModalMotion(el);
+    el.__floatTok = (el.__floatTok || 0) + 1;
+    el.__mtok = (el.__mtok || 0) + 1;
+    if (done) (el.__mModalCbs = el.__mModalCbs || []).push(finish);
+    if (reduced() || el.hidden) {
+      if (el.__mModalT) { clearTimeout(el.__mModalT); el.__mModalT = 0; }
+      el.classList.remove('mh-modal-out', 'mh-modal-hold', 'mh-modal-in');
+      el.style.opacity = '';
+      el.style.pointerEvents = '';
+      el.hidden = true;
+      runMotionCbs(el, '__mModalCbs');
+      return;
+    }
+    if (el.classList.contains('mh-modal-out')) return;
+    el.classList.remove('mh-modal-in', 'mh-modal-hold');
+    el.classList.add('mh-modal-out');
+    el.style.pointerEvents = 'none';
+    el.__mModalT = setTimeout(function () { finishModalOut(el); }, MODAL_OUT_FALLBACK);
   };
 
   ANIM.watchModals = function () {

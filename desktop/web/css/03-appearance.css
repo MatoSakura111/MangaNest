@@ -61,8 +61,9 @@ body.has-selbar #libContent{padding-bottom:110px}
   backdrop-filter:blur(max(18px,var(--glass-blur,0px))) saturate(1.45);
   -webkit-backdrop-filter:blur(max(18px,var(--glass-blur,0px))) saturate(1.45)}
 
-@keyframes mhPopSmall{from{opacity:0;transform:translateY(-4px) scale(.985)}to{opacity:1;transform:none}}
+@keyframes mhPopSmall{from{opacity:0;transform:translateY(-3px) scale(.99)}to{opacity:1;transform:none}}
 .catpanel.open{display:grid;animation:mhPopSmall .12s ease-out both}
+.catpanel.open.catpanel-still{animation:none}
 
 .catpanel button{width:100%;max-width:none;justify-content:flex-start;text-align:left;
   align-items:center;white-space:nowrap;gap:6px;

@@ -103,19 +103,28 @@ window.MHANIME_CTX = function (C) {
   var ctxEscPop = null;
 
   function showCtx(x, y, dir) {
-    var m = paintCtx(dir);
-    ctxDir = dir;
-    m.style.left = '0px';
-    m.style.top = '0px';
-    if (window.MHMOTION) MHMOTION.showMenu(m);
-    else m.classList.add('show');
-    var w = m.offsetWidth, h = m.offsetHeight;
-    var left = Math.min(x, window.innerWidth - w - 8);
-    var top = Math.min(y, window.innerHeight - h - 8);
-    m.style.left = Math.max(6, left) + 'px';
-    m.style.top = Math.max(6, top) + 'px';
-    if (ctxEscPop) { ctxEscPop(); ctxEscPop = null; }
-    ctxEscPop = C.escPush(hideCtx, { modal: true });
+    var m = ensureCtx();
+    if (!dir) return;
+    var openMenu = function () {
+      paintCtx(dir);
+      ctxDir = dir;
+      m.style.left = '0px';
+      m.style.top = '0px';
+      if (window.MHMOTION) MHMOTION.showMenu(m);
+      else m.classList.add('show');
+      var w = m.offsetWidth, h = m.offsetHeight;
+      var left = Math.min(x, window.innerWidth - w - 8);
+      var top = Math.min(y, window.innerHeight - h - 8);
+      m.style.left = Math.max(6, left) + 'px';
+      m.style.top = Math.max(6, top) + 'px';
+      if (ctxEscPop) { ctxEscPop(); ctxEscPop = null; }
+      ctxEscPop = C.escPush(hideCtx, { modal: true });
+    };
+    if (window.MHMOTION && window.MHMOTION.menuRequest) {
+      window.MHMOTION.menuRequest(m, 'ani:' + dir, openMenu, function () { hideCtx(); });
+    } else {
+      openMenu();
+    }
   }
 
   function hideCtx() {

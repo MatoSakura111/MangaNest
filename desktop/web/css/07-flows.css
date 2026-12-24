@@ -239,10 +239,10 @@ body.booting main>section{visibility:hidden;}
   -webkit-backdrop-filter:blur(max(18px,var(--glass-blur,0px))) saturate(1.45);
   backdrop-filter:blur(max(18px,var(--glass-blur,0px))) saturate(1.45);
   max-height:288px;overflow:auto;overscroll-behavior:contain;
-  opacity:0;transform:translateY(-6px) scale(.985);transform-origin:top center;
-  transition:opacity var(--t-fast) ease,transform var(--t-mid) cubic-bezier(.2,.85,.3,1);
+  opacity:0;transform:translateY(-4px) scale(.99);transform-origin:top center;
+  transition:opacity var(--t-fast) ease,transform 160ms cubic-bezier(.2,0,0,1);
 }
-.csel-pop.up{transform-origin:bottom center;transform:translateY(6px) scale(.985);}
+.csel-pop.up{transform-origin:bottom center;transform:translateY(4px) scale(.99);}
 .csel-pop.on{opacity:1;transform:none;}
 .csel-opt{
   display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;box-sizing:border-box;
@@ -289,7 +289,7 @@ body.booting main>section{visibility:hidden;}
     0 1px 3px rgba(0,0,0,.34);
   transition:transform var(--t-mid) cubic-bezier(.2,.8,.3,1),box-shadow var(--t-mid) ease;
 }
-.pickdot:hover>.dot{transform:scale(1.14);}
+.pickdot:hover>.dot{transform:scale(1.06);}
 .pickdot:active>.dot{transform:scale(1.02);}
 
 body:not(.dark) .pickdot>.dot{

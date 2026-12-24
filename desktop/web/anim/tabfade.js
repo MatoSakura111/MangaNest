@@ -200,9 +200,8 @@
       return true;
     }
 
-    /* 无壁纸模式没有 backdrop-filter 采样壁纸的亮度跳变问题：
-       不用全屏纯色替身 tabVeil（浅色模式下会像整屏白闪），直接切入并给新页一个
-       从 opacity 0.35 + 10px 轻柔上浮的 200ms 过渡，既无白闪又与全站上浮语言一致。 */
+    /* 无壁纸浅色模式：不空场、不叠页——旧页同帧让位（任意时刻只有一页可见，零重叠感），
+       新页第一帧即以 0.86 不透明度完整就位（不露浅底画布、不闪白），150ms 收满到 1 + 4px 轻落位。 */
     var hasBg = !!(document.body && document.body.classList.contains("has-bg"));
     if (!hasBg) {
       for (i = 0; i < all.length; i++) all[i].classList.remove("active");
@@ -212,15 +211,15 @@
       strip(next);
       main.scrollTop = targetScroll;
       tabCur = next;
-      var lift = 10;
+      var lift = 4, fromOp = 0.86;
       var ftok = (next.__floatTok = (next.__floatTok || 0) + 1);
       next.style.transition = "none";
-      next.style.opacity = "0.35";
+      next.style.opacity = String(fromOp);
       next.style.transform = "translateY(" + lift + "px)";
       next.style.willChange = "opacity, transform";
-      ANIM.tween(200, function (e) {
+      ANIM.tween(150, function (e) {
         if (tok !== tabTok || ftok !== next.__floatTok) return;
-        next.style.opacity = String((0.35 + 0.65 * e).toFixed(3));
+        next.style.opacity = String((fromOp + (1 - fromOp) * e).toFixed(3));
         next.style.transform = "translateY(" + (lift * (1 - e)).toFixed(2) + "px)";
       }, function () {
         if (tok !== tabTok || ftok !== next.__floatTok) return;

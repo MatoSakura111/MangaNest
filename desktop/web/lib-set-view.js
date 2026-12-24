@@ -299,40 +299,56 @@ var SETVIEW = (function () {
   }
 
   /* ---------------- 合集卡右键菜单 ---------------- */
-  function showSetMenu(x, y, set, opts) {
-    hideSetMenu();
-    var m = document.createElement('div');
-    m.className = 'ctxmenu setmenu show';
-    m.innerHTML = '<button data-id="vols">⌄ 逐卷列表</button>'
-      + '<button data-id="rename">改名</button>'
-      + '<button data-id="dissolve">解散合集</button>';
-    m.style.left = Math.min(x, window.innerWidth - 180) + 'px';
-    m.style.top = Math.min(y, window.innerHeight - 140) + 'px';
-    document.body.appendChild(m);
-    m.querySelectorAll('button').forEach(function (btn) {
-      btn.onclick = async function () {
+  var _setMenuEl = null;
+  function ensureSetMenuEl() {
+    if (_setMenuEl && _setMenuEl.parentNode) return _setMenuEl;
+    _setMenuEl = document.createElement('div');
+    _setMenuEl.id = 'setMenu';
+    _setMenuEl.className = 'ctxmenu setmenu';
+    document.body.appendChild(_setMenuEl);
+    window.addEventListener('mousedown', function (ev) {
+      if (_setMenuEl && _setMenuEl.classList.contains('show') && !_setMenuEl.contains(ev.target)) {
         hideSetMenu();
-        var id = btn.dataset.id;
-        if (id === 'vols') return openDrawer(set, opts);
-        if (id === 'rename') {
-          var n = await textDialog('合集改名', '现在的名字', set.name);
-          if (n && LIBSET.rename(set.id, n)) { refreshAll(); toast('已改名'); }
-          return;
-        }
-        if (id === 'dissolve') {
-          if (await appConfirm('解散《' + set.name + '》？\n\n只删这条分组，**不会删任何书**，'
-            + '每卷还是原来的样子（链接、上传记录、阅读页都不动）。')) {
-            LIBSET.remove(set.id); refreshAll(); toast('已解散');
+      }
+    }, true);
+    return _setMenuEl;
+  }
+  function showSetMenu(x, y, set, opts) {
+    var m = ensureSetMenuEl();
+    var openMenu = function () {
+      m.innerHTML = '<button data-id="vols">⌄ 逐卷列表</button>'
+        + '<button data-id="rename">改名</button>'
+        + '<button data-id="dissolve">解散合集</button>';
+      MHMOTION.showMenu(m);
+      m.style.left = Math.min(x, window.innerWidth - 180) + 'px';
+      m.style.top = Math.min(y, window.innerHeight - 140) + 'px';
+      m.querySelectorAll('button').forEach(function (btn) {
+        btn.onclick = async function () {
+          hideSetMenu();
+          var id = btn.dataset.id;
+          if (id === 'vols') return openDrawer(set, opts);
+          if (id === 'rename') {
+            var n = await textDialog('合集改名', '现在的名字', set.name);
+            if (n && LIBSET.rename(set.id, n)) { refreshAll(); toast('已改名'); }
+            return;
           }
-        }
-      };
-    });
-    setTimeout(function () {
-      document.addEventListener('mousedown', hideSetMenu, { once: true });
-    }, 0);
+          if (id === 'dissolve') {
+            if (await appConfirm('解散《' + set.name + '》？\n\n只删这条分组，**不会删任何书**，'
+              + '每卷还是原来的样子（链接、上传记录、阅读页都不动）。')) {
+              LIBSET.remove(set.id); refreshAll(); toast('已解散');
+            }
+          }
+        };
+      });
+    };
+    if (window.MHMOTION && MHMOTION.menuRequest) {
+      MHMOTION.menuRequest(m, 'set:' + (set.id || set.name), openMenu, function () { hideSetMenu(); });
+    } else {
+      openMenu();
+    }
   }
   function hideSetMenu() {
-    document.querySelectorAll('.setmenu').forEach(function (n) { n.remove(); });
+    if (_setMenuEl) MHMOTION.hideMenu(_setMenuEl);
   }
 
   /* ============================ 3. 右侧抽屉 ============================

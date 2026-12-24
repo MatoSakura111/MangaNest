@@ -10,8 +10,8 @@
 
    口径（CSS 那边是同一套 keyframes）：
      · 微（按钮/标签/图标）    90~120ms ease-out，只改背景/边框/颜色，位移 ≤1px
-     · 小（右键菜单/拖拽提示） 120ms，scale(.97) + 淡入；退场 90ms
-     · 中（弹窗/确认框）       180ms 进、130ms 出，translateY(7px) + scale(.985)
+     · 小（右键菜单）           120ms scale(.98) 淡入 / 90ms 淡出
+     · 中（弹窗/确认框）        170ms 进 translateY(6px)+scale(.985) / 130ms 出 translateY(6px)
      · 大（五个页面切换）      已有，别动
    ⚠ 所有"关掉一层"的地方统一走这里：Esc / 取消 / 点外面 / 选完都算。
      直接 removeChild 或 hidden=true 就是硬切 —— 明确要求会漏的就是那些 Esc。
@@ -22,8 +22,8 @@ var MHMOTION = (function () {
   catch (e) { reduce = false; }   // 老 WebView 没有 matchMedia：按"要动画"处理
 
   /** 动态弹层（createElement 出来的 .modal）：先播退场，再摘节点。
-   *  ⚠ 真正的补间在 anim.js（rAF）—— CSS animation 在 WebView2 里会跳帧，
- * 文件头那段 结论仍然有效，别改回 CSS。 */
+   *  菜单与模态框统一走 CSS keyframes + 状态类幂等切换（与 .dock 同原理），
+   *  已打开时重复 enter/showMenu 不重播。 */
   function leave(el, done) {
     if (!el || !el.parentNode) { if (done) done(); return; }
     var drop = function () {
@@ -48,11 +48,12 @@ var MHMOTION = (function () {
     ANIM.modalOut(el, put);
   }
 
-  /** 打开静态弹层（进场由 anim.js 盯 hidden 的那个 MutationObserver 负责）。 */
+  /** 打开静态弹层：幂等（已开不重播，退场中立即恢复）。 */
   function enter(el) {
     if (!el) return;
-    el.__hideTok = (el.__hideTok || 0) + 1;   // 作废还没跑完的退场
+    el.__hideTok = (el.__hideTok || 0) + 1;
     el.hidden = false;
+    if (window.ANIM && ANIM.modalIn) ANIM.modalIn(el);
   }
 
   /* 右键菜单：120ms 进 / 90ms 出（小件，比弹层快一档） */
@@ -62,13 +63,99 @@ var MHMOTION = (function () {
     el.classList.add('show');
   }
   function hideMenu(el) {
-    if (!el || !el.classList.contains('show')) return;
+    if (!el) return;
+    /* 外部主动关闭（Esc / 点外部 / 切页）时取消排队中的「先关后开」，不许稍后自己又弹出来 */
+    if (!el.__ctxInnerClose) {
+      el.__ctxPending = null;
+      el.__afterMenuClose = null;
+    }
+    if (!el.classList.contains('show') && !el.classList.contains('mh-menu-leave')) return;
     if (window.ANIM && ANIM.menuOut) { ANIM.menuOut(el); return; }
     el.classList.remove('show');
   }
 
+  function drainMenuSwitch(el) {
+    var p = el.__ctxPending;
+    el.__ctxPending = null;
+    if (!p || !p.openFn) return;
+    el.__ctxKey = p.key;
+    el.__ctxCloseFn = p.closeFn || null;
+    p.openFn();
+  }
+
+  /* 右键菜单目标请求协调器（限定范围：只协调 .ctxmenu 瞬态菜单）：
+     - 同一目标已开着（同 key）再右键：toggle 关闭（自然淡出）；
+     - 换到不同目标（不同 key）：旧菜单保持旧内容先自然淡出收掉，收完再渲染并打开新目标（严格先关后开）；
+     - 淡出途中连点 A→B→C：只保留最新目标 C，旧菜单收完只开 C；
+     - 淡出途中外部关闭（Esc / 点外部）：__ctxPending 被 hideMenu 清掉，绝不会延迟弹回。 */
+  function menuRequest(el, key, openFn, closeFn) {
+    if (!el || !openFn) return;
+    key = String(key == null ? '' : key);
+    var doClose = closeFn || function () { hideMenu(el); };
+    var innerClose = function (customCloseFn) {
+      el.__ctxInnerClose = true;
+      try { (customCloseFn || doClose)(); } catch (e) { }
+      el.__ctxInnerClose = false;
+      if (el.classList.contains('show') && !el.classList.contains('mh-menu-leave')) {
+        el.__ctxInnerClose = true;
+        try { hideMenu(el); } finally { el.__ctxInnerClose = false; }
+      }
+    };
+    var shown = el.classList.contains('show');
+    var leaving = el.classList.contains('mh-menu-leave');
+    /* 关旧菜单必须用「开旧菜单那一方」自己的 closeFn（各清各的 Esc 栈与状态变量），且带内部关闭保护 */
+    var closeActive = function () { innerClose(el.__ctxCloseFn); };
+
+    if (shown && !leaving && el.__ctxKey === key) {
+      el.__ctxPending = null;
+      el.__afterMenuClose = null;
+      el.__ctxSeq = (el.__ctxSeq || 0) + 1;
+      closeActive();
+      return 'closed';
+    }
+    if (leaving) {
+      if (el.__ctxKey === key) return 'closing';
+      el.__ctxPending = { key: key, openFn: openFn, closeFn: closeFn || null };
+      if (!el.__afterMenuClose) el.__afterMenuClose = function () { drainMenuSwitch(el); };
+      return 'queued';
+    }
+    if (shown) {
+      el.__ctxSeq = (el.__ctxSeq || 0) + 1;
+      el.__ctxPending = { key: key, openFn: openFn, closeFn: closeFn || null };
+      el.__afterMenuClose = function () { drainMenuSwitch(el); };
+      closeActive();
+      return 'switching';
+    }
+    el.__ctxSeq = (el.__ctxSeq || 0) + 1;
+    el.__ctxPending = null;
+    el.__afterMenuClose = null;
+    el.__ctxKey = key;
+    el.__ctxCloseFn = closeFn || null;
+    openFn();
+    return 'opened';
+  }
+
   return { leave: leave, hide: hide, enter: enter,
-           showMenu: showMenu, hideMenu: hideMenu, reduce: reduce };
+           showMenu: showMenu, hideMenu: hideMenu, menuRequest: menuRequest, reduce: reduce };
+})();
+
+/* 右键菜单边界（只管 .ctxmenu 瞬态菜单，不碰阅读器/播放器）：
+   1) 右键点在已打开菜单内部：阻止浏览器原生菜单弹出，菜单保持打开不关；
+   2) 右键点在非菜单目标的空白处：把打开着的 .ctxmenu 菜单自然收起（卡片已处理并 preventDefault 的不插手）。 */
+(function () {
+  document.addEventListener('contextmenu', function (ev) {
+    var t = ev.target;
+    if (!t || !t.closest) return;
+    if (t.closest('.ctxmenu')) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      return;
+    }
+    if (ev.defaultPrevented) return;
+    Array.prototype.forEach.call(document.querySelectorAll('.ctxmenu.show'), function (m) {
+      if (window.MHMOTION) window.MHMOTION.hideMenu(m);
+    });
+  });
 })();
 
 /* 全站唯一 Esc 与模态历史栈分发器：

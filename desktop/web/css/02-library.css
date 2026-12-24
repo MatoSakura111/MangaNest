@@ -237,13 +237,13 @@ body.dark .cloudtag.off{background:rgba(255,255,255,.10)}
 .foot{color:var(--sub)}
 body.has-bg .foot{color:rgba(255,255,255,.85);text-shadow:0 1px 6px rgba(0,0,0,.5)}
 
-#toast{position:fixed;left:50%;bottom:38px;transform:translate(-50%,14px);
+#toast{position:fixed;left:50%;bottom:38px;transform:translate(-50%,6px);
   display:flex;align-items:center;gap:9px;
   background:var(--surface-3);border:1px solid var(--line-strong);
   color:var(--ink);padding:9px 16px;
   font-size:12.5px;font-weight:600;line-height:1.45;
   border-radius:999px;
-  z-index:var(--z-toast);opacity:0;pointer-events:none;transition:var(--t-slow);
+  z-index:var(--z-toast);opacity:0;pointer-events:none;transition:opacity 160ms ease,transform 180ms cubic-bezier(.2,0,0,1);
   backdrop-filter:blur(18px) saturate(1.5);-webkit-backdrop-filter:blur(18px) saturate(1.5);
   box-shadow:var(--shadow-float),var(--glass-rim)}
 #toast::before{content:'';width:6px;height:6px;border-radius:50%;
@@ -259,7 +259,7 @@ body.has-bg .foot{color:rgba(255,255,255,.85);text-shadow:0 1px 6px rgba(0,0,0,.
   color:var(--ink);padding:8px 12px 8px 16px;
   font-size:12.5px;font-weight:600;line-height:1.4;border-radius:999px;
   backdrop-filter:blur(18px) saturate(1.5);-webkit-backdrop-filter:blur(18px) saturate(1.5);
-  box-shadow:var(--shadow-float),var(--glass-rim);opacity:0;transform:translateY(10px);
+  box-shadow:var(--shadow-float),var(--glass-rim);opacity:0;transform:translateY(5px);
   transition:opacity 160ms ease,transform 160ms ease}
 .undo-item.show{opacity:1;transform:translateY(0)}
 .undo-btn{padding:3px 10px;border-radius:999px;border:1px solid var(--ctl-edge);

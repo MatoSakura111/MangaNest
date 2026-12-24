@@ -356,7 +356,7 @@ toast.resume = function () {
    - 退场：show=false 时先加 .dock-leaving 播 dockLeave（下滑+淡出），动画结束才落 hidden=true；
    - 退场途中重新勾选：取消退场并挂 .dock-hold（animation:none）定住，不重播入场、不延迟消失。 */
 window.dockSetShown = (function () {
-  var EXIT_MS = 230;
+  var EXIT_MS = 190;
 
   function finishExit(el) {
     if (el.__dockExitT) { clearTimeout(el.__dockExitT); el.__dockExitT = 0; }

@@ -24,7 +24,8 @@ var PREF = (function () {
      和排序分开存：排序是"顺序"，这是"范围"，清一个不该影响另一个。 */
   var _only = { set: false, offline: false };
   var _onlyReset = false;      // 本次启动是否已经复位过（见 load）
-  var _thumb = null;          // 0..4 具体档位；null/5 = 自动
+  var _thumb = null;          // 旧档位字段（仅兼容 config 读取）
+  var _thumbCols = 5;         // 每行列数：默认固定 5；0 = 自动（滞回），3..8 = 手动固定列数
   var _lastFolder = '';
   var _pins = [];             // 分类条上"换上去"的分类（完整分类名，按显示顺序；空 = 自动排）
 
@@ -61,6 +62,8 @@ var PREF = (function () {
       _view = (cfg.libView === 'card' || cfg.libView === 'thumb') ? cfg.libView : _view;
       _thumb = (cfg.thumbSize === undefined || cfg.thumbSize === null)
         ? null : Number(cfg.thumbSize);
+      _thumbCols = (typeof cfg.thumbCols === "number" && (cfg.thumbCols === 0 || (cfg.thumbCols >= 3 && cfg.thumbCols <= 8)))
+        ? Math.round(cfg.thumbCols) : 5;
       _lastFolder = cfg.lastFolder || '';
       _sort = (['time', 'timeAsc', 'name', 'pages', 'size'].indexOf(cfg.libSort) >= 0)
         ? cfg.libSort : _sort;
@@ -83,6 +86,7 @@ var PREF = (function () {
       }
       // 服务端有 libPins 就用它；没有（老后端会静默忽略这个键）就退回 localStorage 兜底
       _pins = Array.isArray(cfg.libPins) ? cleanPins(cfg.libPins) : readPinsCache();
+      try { if (typeof applyThumbSize === "function") applyThumbSize(); } catch (e) {}
       return { view: _view, thumb: _thumb, pins: _pins };
     },
     get libView() { return _view; },
@@ -122,6 +126,15 @@ var PREF = (function () {
       }
     },
     get thumbSize() { return _thumb; },
+    get thumbCols() { return _thumbCols; },
+    setThumbCols: function (v) {
+      var n = Number(v);
+      if (!isFinite(n) || (n !== 0 && (n < 3 || n > 8))) return;
+      n = (n === 0) ? 0 : Math.round(n);
+      _thumbCols = n;
+      try { post('/api/config', { thumbCols: n }); } catch (e) { }
+      try { if (typeof applyThumbSize === 'function') applyThumbSize(); } catch (e2) { }
+    },
     setThumbSize: function (v) {
       var n = Number(v);
       if (!isFinite(n) || n < 0 || n > 5) return;

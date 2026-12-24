@@ -11,6 +11,25 @@ var READER_BYTES_MAX = 180 * 1024 * 1024;
 var readerByteCache = { map: new Map(), sizes: new Map(), inflight: new Map(), order: [],
                         bytes: 0, hits: 0, miss: 0 };
 
+/** 画质增强开关是否生效（默认关；WebGL2 不可用时安静退回原图）。 */
+function readerEnhanceOn() {
+  return !!(typeof readerPref !== 'undefined' && readerPref && readerPref.enhance
+    && typeof window !== 'undefined' && window.MHENHANCE && window.MHENHANCE.isAvailable());
+}
+
+/** 有效缓存键：开启增强时追加算法版本后缀，与未增强缓存隔离。
+    enhOverride 可选：调用方传入发起请求那一刻的开关快照，保证「按什么开关取图
+    就写进什么开关算的桶」；不传时默认读当前 readerEnhanceOn()（其余调用签名不变）。 */
+function readerCacheKey(p, enhOverride) {
+  var k = readerPageKey(p);
+  if (!k) return "";
+  var enh = (enhOverride === undefined) ? readerEnhanceOn() : !!enhOverride;
+  if (typeof window !== 'undefined' && window.MHENHANCE && window.MHENHANCE.cacheKey) {
+    return window.MHENHANCE.cacheKey(k, enh);
+  }
+  return enh ? k + "|enh1" : k;
+}
+
 /* 稳定 key：**绝不能**用 readerSrc()（命中后它返回 blob: URL，key 会漂移）
 ：在线源用 p.ck（源给的页身份）—— 它的 url 带签名/时效，同一个位置
    两次打开是不同的地址，拿 url 当 key 会让缓存一次都命不中。 */
@@ -40,7 +59,7 @@ function readerSrcOrig(p) {
 }
 
 function readerSrc(p) {
-  var k = readerPageKey(p);
+  var k = readerCacheKey(p);
   if (k) {
     var hit = readerByteCache.map.get(k);
     if (hit) { readerByteCache.hits++; return hit; }
@@ -64,7 +83,7 @@ function readerByteDrop(k) {
    如果还走 readerByteLoad 的 Promise 链，新 <img> 会有一帧没有 src = 空白一闪，
    界面看到的就是"翻完页画面跳一下"。这里给一条同步快路径：命中直接返回 blobURL。 */
 function readerCachePeek(p) {
-  var k = readerPageKey(p);
+  var k = readerCacheKey(p);
   if (!k) return "";
   var u = readerByteCache.map.get(k);
   if (!u) return "";
@@ -87,9 +106,11 @@ function readerByteSweep() {
       var bestDist = -1;
       for (var i = 0; i < readerByteCache.order.length; i++) {
         var kCand = readerByteCache.order[i];
-        var dist = 0;
+        /* 初始 Infinity：不匹配当前开关 key 的旧后缀缓存（切开关前的残留）
+           视为最远，优先淘汰；原先把 0 当默认值会让它被当成「离当前页最近」留到最后。 */
+        var dist = Infinity;
         for (var j = 0; j < pages.length; j++) {
-          if (readerPageKey(pages[j]) === kCand) {
+          if (readerCacheKey(pages[j]) === kCand) {
             dist = Math.abs(j - cur);
             break;
           }
@@ -274,34 +295,13 @@ function readerRetryPageImg(im, p) {
   }, onFail);
 }
 
-/* 取一页字节：命中返回 blobURL；同 key 并发只发一次 */
-function readerByteLoad(p) {
-  var k = readerPageKey(p);
-  if (!k) {
-    /* 没有缓存键：能 resolve 的先解析再预热，其余照旧交给浏览器图片缓存 */
-    if (p && typeof p.resolve === "function") {
-      return readerResolve(p).then(function (q) {
-        var u = readerSrcOrig(q);
-        return u ? readerByteWarmImage(u) : "";
-      }).catch(function () { return ""; });
-    }
-    var orig0 = readerSrcOrig(p);
-    return orig0 ? readerByteWarmImage(orig0) : Promise.resolve("");
-  }
-  var hit = readerByteCache.map.get(k);
-  if (hit) {
-    readerByteCache.hits++;
-    /* LRU 触碰：命中的页挪回队尾，别让正在看的页被新预取的页挤掉 */
-    var oi = readerByteCache.order.indexOf(k);
-    if (oi >= 0 && oi !== readerByteCache.order.length - 1) {
-      readerByteCache.order.splice(oi, 1);
-      readerByteCache.order.push(k);
-    }
-    return Promise.resolve(hit);
-  }
-  var inf = readerByteCache.inflight.get(k);
-  if (inf) return inf;
-  readerByteCache.miss++;
+/* 取一页原始字节（已做 resolve / decrypt / reorder，不读全局 readerState、不叠画质增强）。
+   opts: { serial, online, retries }；下载器直接复用这一条链拿原图。 */
+function readerFetchPageBlob(p, opts) {
+  opts = opts || {};
+  var serial = !!opts.serial;
+  var online = !!opts.online;
+  var retries = (typeof opts.retries === "number") ? opts.retries : 0;
   var fetchOne = function () {
     return readerResolve(p).then(function (q) {
       var orig = readerSrcOrig(q);
@@ -330,27 +330,67 @@ function readerByteLoad(p) {
         });
     });
   };
- /* 抽风重试
-     禁漫天堂这类源站是"时好时坏"，同一个请求隔半秒再打一次往往就过了
-     （「连还是能连的，就是随机抽风，官方 app 也一样」）。
-     只重试**一次**，而且只对在线源 —— 本地书失败就是真失败，重试只是白等；
-     源站真挂了/被限流时，第二次也就多花几秒，换来的是"翻过去就有图"。
-     ⚠ 串行源（ehentai 的 nl 链）也要走 readerSerialRun，否则重试会插队。 */
-  var attempt = function (left) {
-    var run = readerState.serial ? readerSerialRun(fetchOne) : fetchOne();
+  var attempt = function (left, waitMs) {
+    var run = serial ? readerSerialRun(fetchOne) : fetchOne();
     return run.catch(function (e) {
-      if (left <= 0 || !readerState.online) throw e;
+      if (left <= 0 || !online) throw e;
       var prep = (typeof p.onFallback === "function")
         ? Promise.resolve().then(function () { return p.onFallback(); }).catch(function () {})
         : Promise.resolve();
       return prep
-        .then(function () { return new Promise(function (res) { setTimeout(res, 600); }); })
-        .then(function () { return attempt(left - 1); });
+        .then(function () { return new Promise(function (res) { setTimeout(res, waitMs); }); })
+        .then(function () { return attempt(left - 1, waitMs * 3); });
     });
   };
+  return attempt(retries, 600);
+}
+
+/* 取一页字节：命中返回 blobURL；同 key 并发只发一次 */
+function readerByteLoad(p) {
+  /* 开关快照：本请求从发起那一刻起就按 enhNow 决定「增强与否」并算 key，
+     途中用户切开关也不会把增强图写进原图桶（或反之）——取图与入桶一气呵成。 */
+  var enhNow = readerEnhanceOn();
+  var k = readerCacheKey(p, enhNow);
+  if (!k) {
+    /* 没有缓存键：能 resolve 的先解析再预热，其余照旧交给浏览器图片缓存 */
+    if (p && typeof p.resolve === "function") {
+      return readerResolve(p).then(function (q) {
+        var u = readerSrcOrig(q);
+        return u ? readerByteWarmImage(u) : "";
+      }).catch(function () { return ""; });
+    }
+    var orig0 = readerSrcOrig(p);
+    return orig0 ? readerByteWarmImage(orig0) : Promise.resolve("");
+  }
+  var hit = readerByteCache.map.get(k);
+  if (hit) {
+    readerByteCache.hits++;
+    /* LRU 触碰：命中的页挪回队尾，别让正在看的页被新预取的页挤掉 */
+    var oi = readerByteCache.order.indexOf(k);
+    if (oi >= 0 && oi !== readerByteCache.order.length - 1) {
+      readerByteCache.order.splice(oi, 1);
+      readerByteCache.order.push(k);
+    }
+    return Promise.resolve(hit);
+  }
+  var inf = readerByteCache.inflight.get(k);
+  if (inf) return inf;
+  readerByteCache.miss++;
   var pr;
   try {
-    pr = attempt(1)
+    pr = readerFetchPageBlob(p, {
+      serial: !!(readerState && readerState.serial),
+      online: !!(readerState && readerState.online),
+      retries: 1,
+    })
+      .then(function (blob) {
+        /* 画质增强只在阅读器缓存入口叠加：下载器直接调 readerFetchPageBlob 拿原图。
+           用发起时的 enhNow 快照（与 k 同一口径），不读中途可能已翻转的全局开关。 */
+        if (enhNow && typeof window !== 'undefined' && window.MHENHANCE) {
+          return window.MHENHANCE.enhanceBlob(blob, { enabled: true });
+        }
+        return blob;
+      })
       .then(function (blob) {
         var u = URL.createObjectURL(blob);
         var sz = blob.size || 0;

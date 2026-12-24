@@ -57,6 +57,11 @@ fn apply_rec(b: &mut Map<String, Value>, rec: Option<&Map<String, Value>>, ctx: 
         .map(|m| m.values().filter(|v| !v.is_null() && v.as_str() != Some("")).count())
         .unwrap_or(0);
     let file_id = s(rec.get("fileId"));
+    // 传了一半的散页（partial=true 且没有整包 fileId）只是断点进度：
+    // 不能当成「已经在云端库的书」贴标签，否则会出现「Telegram（无链接）」假云书、
+    // 还挡住用户换库重传。进度本身仍保留在账本里供续传。
+    let partial_unfinished = rec.get("partial").and_then(Value::as_bool).unwrap_or(false)
+        && file_id.is_empty();
 
     b.insert("pages".into(), pages.clone());
     b.insert("fileId".into(), json!(file_id.clone()));
@@ -80,12 +85,12 @@ fn apply_rec(b: &mut Map<String, Value>, rec: Option<&Map<String, Value>>, ctx: 
     b.insert("uploadedTotal".into(), json!(total));
     b.insert(
         "full".into(),
-        json!(n_up > 0 && (total <= 0 || n_up as i64 >= total)),
+        json!(!partial_unfinished && n_up > 0 && (total <= 0 || n_up as i64 >= total)),
     );
-    b.insert("diskOnly".into(), json!(n_up == 0));
+    b.insert("diskOnly".into(), json!(n_up == 0 || partial_unfinished));
     b.insert(
         "canDownload".into(),
-        json!(page_files_n > 0 || !file_id.is_empty()),
+        json!(!partial_unfinished && (page_files_n > 0 || !file_id.is_empty())),
     );
     let url = pages
         .as_array()
@@ -113,14 +118,18 @@ fn apply_rec(b: &mut Map<String, Value>, rec: Option<&Map<String, Value>>, ctx: 
     let has_evidence = page_files_n > 0 || !file_id.is_empty()
         || b.get("pages").and_then(Value::as_array).map(|a| !a.is_empty()).unwrap_or(false);
 
-    let row = if !rec_store.is_empty() {
+    let row = if partial_unfinished {
+        None
+    } else if !rec_store.is_empty() {
         ctx.find_store(&rec_store)
     } else if has_evidence {
         ctx.find_store(&ctx.default_store)
     } else {
         None
     };
-    let key = row.map(|r| s(r.get("key"))).filter(|k| !k.is_empty()).unwrap_or(rec_store);
+    let key = row.map(|r| s(r.get("key"))).filter(|k| !k.is_empty()).unwrap_or_else(|| {
+        if partial_unfinished { String::new() } else { rec_store.clone() }
+    });
     let label = row
         .map(|r| s(r.get("label")))
         .filter(|l| !l.is_empty())
@@ -285,6 +294,35 @@ mod tests {
         // 没写 store 但有上传证据 → 落到默认库
         assert_eq!(b["store"], json!("main"));
         assert_eq!(b["storeLabel"], json!("Telegram"));
+    }
+
+    #[test]
+    fn partial_unfinished_upload_is_not_labelled_as_cloud_book() {
+        let mut b = Map::new();
+        b.insert("totalImages".into(), json!(228));
+        b.insert("localExists".into(), json!(true));
+        let mut rec = Map::new();
+        rec.insert("partial".into(), json!(true));
+        rec.insert("pageFiles".into(), json!({"1":"a","2":"b"}));
+        rec.insert("totalCount".into(), json!(228));
+        apply_rec(&mut b, Some(&rec), &ctx_with_default());
+        assert_eq!(b["diskOnly"], json!(true));
+        assert_eq!(b["full"], json!(false));
+        assert_eq!(b["canDownload"], json!(false));
+        assert_eq!(b["store"], json!(""));
+        assert_eq!(b["storeLabel"], json!(""));
+        assert_eq!(b["url"], json!(""));
+
+        // 换库重传完成后（partial=false + 新页链接）恢复正常云端标签
+        let mut done_rec = rec.clone();
+        done_rec.insert("partial".into(), json!(false));
+        done_rec.insert("store".into(), json!("r2"));
+        done_rec.insert("pages".into(), json!([{"url":"https://example.com/p/1","images":228}]));
+        let mut b2 = Map::new();
+        b2.insert("totalImages".into(), json!(228));
+        apply_rec(&mut b2, Some(&done_rec), &ctx_with_default());
+        assert_eq!(b2["diskOnly"], json!(false));
+        assert_eq!(b2["canDownload"], json!(true));
     }
 
     #[test]

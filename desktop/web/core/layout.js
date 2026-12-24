@@ -456,44 +456,68 @@ async function rememberFolder(path) {
    **为什么必须是纯函数**：档位 → 像素这条映射是这个功能唯一的逻辑，
    放进 DOM 就没法在 node 沙盒里断言（test_lib_interact.js 为此而写）。
    var 才能被 vm 沙盒读到（见 ui-library.js 里 LIB_TAP_MS 的说明）。 */
-/* 档位跨度按**真机反馈**调过：原来最大 224px，手机上"特大"一行还是两张，
-   看着跟没调一样（用户："缩略图调节大小功能无法真正使用"）。
-   现在 110 → 420，滑到最右手机上明显变成一行一张。 */
-var THUMB_SIZES = [110, 160, 220, 300, 420, null];
-var THUMB_SIZE_NAMES = ['小', '中', '大', '特大', '巨大', '自动'];
+/* 书架网格列数契约：列数 N 写入根变量 --thumb-cols，CSS 用 repeat(N, minmax(0,1fr)) 铺满整行。 */
+var THUMB_COL_IDEAL_W = 180;
+var _autoCols = 0;
 
-/** 滑条档位（0..5，别的值一律当"自动"）→ 最小列宽 px；自动返回 ''。
- *  注意 `Number(null) === 0`（恰好是"小"档）—— 所以 null/undefined 必须**先挡掉**，
- *  否则用户手改 config.json 写成 null 会意外变成"小"。 */
-function _thumbSizeFor(level) {
-  if (level === null || level === undefined) return '';
-  const n = Number(level);
-  if (!isFinite(n) || n < 0 || n >= THUMB_SIZES.length) return '';
-  const px = THUMB_SIZES[Math.round(n)];
-  return px == null ? '' : px;
+/** Wallpaper Engine 式列数：手动指定 3..8 固定不变；自动模式带 ±30px 滞回死区，
+ *  小幅拖窗口列数 N 不变（卡片只随 1fr 轨道平滑微调），只有跨过真实档位边界才换 N。 */
+function _thumbColsFor(width, manual, prev) {
+  const m = Number(manual);
+  if (manual !== null && manual !== '' && isFinite(m) && m >= 3 && m <= 8) return Math.round(m);
+  const w = Number(width) || 0;
+  if (w <= 0) return 5;
+  const step = THUMB_COL_IDEAL_W;
+  const p = Number(prev);
+  if (isFinite(p) && p >= 3 && p <= 8) {
+    const lo = (p - 0.5) * step - 30;
+    const hi = (p + 0.5) * step + 30;
+    if (w >= lo && w <= hi) return Math.round(p);
+  }
+  return Math.max(3, Math.min(8, Math.round(w / step)));
 }
 
-/** 把当前档位写成 --thumb-min / --thumb-max 行内变量。
- *  · --thumb-min：格子最小宽度（决定"一行几个"）
- *  · --thumb-max：格子**最大**宽度 —— 只在用户显式选了档位时给。
- *    不给的话 `1fr` 会把唯一的列拉满整行，**书少时滑条看着完全没效果**
- *    （实测：库里 1 本书时 110px 和 420px 长得一模一样）。
- *  「自动」档两个都清掉，回到 CSS 默认（原来自适应行为，桌面零回归）。 */
+/** 写入唯一根变量 --thumb-cols；1fr 网格轨道负责铺满整行，不再设卡片 max-width 或像素列宽。 */
 function applyThumbSize() {
   try {
-    const px = _thumbSizeFor(typeof thumbSize !== 'undefined' ? thumbSize : 5);
+    const manual = (typeof PREF !== 'undefined' && PREF && PREF.thumbCols !== undefined && PREF.thumbCols !== null) ? Number(PREF.thumbCols) : 5;
     const d = document.documentElement;
-    if (px) {
-      d.style.setProperty('--thumb-min', px + 'px');
-      // 上限 = min 的 1.6 倍：一列时不至于拉满，多列时也不会互相挤
-      d.style.setProperty('--thumb-max', Math.round(px * 1.6) + 'px');
-    } else {
-      d.style.removeProperty('--thumb-min');
-      d.style.removeProperty('--thumb-max');
+    d.style.removeProperty('--thumb-min');
+    d.style.removeProperty('--thumb-max');
+    let refW = 0;
+    const grids = document.querySelectorAll('.thumbgrid');
+    for (let i = 0; i < grids.length; i++) {
+      if (grids[i].clientWidth > 0) { refW = grids[i].clientWidth; break; }
     }
+    if (!refW) {
+      const mainEl = document.querySelector('main');
+      if (mainEl) refW = mainEl.clientWidth || 0;
+    }
+    if (!refW) refW = (window.innerWidth || 1163) - 190;
+    const cols = _thumbColsFor(refW, manual, _autoCols);
+    if (!manual) _autoCols = cols;
+    d.style.setProperty('--thumb-cols', String(cols));
   } catch (e) { }
 }
 
+(function initThumbCols() {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  let raf = 0;
+  function onResize() {
+    if (raf) return;
+    if (window.requestAnimationFrame) {
+      raf = window.requestAnimationFrame(function () { raf = 0; applyThumbSize(); });
+    } else {
+      raf = setTimeout(function () { raf = 0; applyThumbSize(); }, 60);
+    }
+  }
+  window.addEventListener('resize', onResize);
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', applyThumbSize, { once: true });
+  } else {
+    applyThumbSize();
+  }
+})();
 
 /* ============================================================================
  封面骨架的收尾

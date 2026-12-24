@@ -35,7 +35,7 @@ window.MHONLINE_FAV = function (O) {
   function favListHtml(list, showAll) {
     if (!list.length) {
       return '<div class="on-empty compact"><b>' + (showAll ? '还没有任何收藏' : '这个源还没有收藏') + '</b>'
-        + '<p>在漫画卡片或详情页点 ☆ 收藏，记录保存在本机。</p></div>';
+        + '<p>在漫画卡片或详情页点「收藏」，记录保存在本机。</p></div>';
     }
     var sel = O.S.favSel || {};
     return '<div class="thumbgrid ongrid">' + list.map(function (f) {
@@ -55,10 +55,10 @@ window.MHONLINE_FAV = function (O) {
         + (upN > 0 ? '<b class="onup" title="比上次多 ' + upN + ' 话">+' + upN + '</b>' : '')
         + '</div>'
         + '<div class="tcmeta"><span>' + esc0(favMetaText(f, src, showAll)) + '</span></div>'
-        + '<div class="tchover"><div class="onhacts">'
-        + '<button type="button" class="ghost small" data-fopen="1">打开</button>'
-        + '<button type="button" class="ghost small onfav on" data-fdel="1" title="取消收藏">★</button>'
-        + '</div><div class="tclink">' + esc0(src ? src.name : f.s) + '</div></div>'
+        + '<div class="tchover">'
+        + '<button type="button" class="primary" data-fopen="1">详情</button>'
+        + '<button type="button" data-fdel="1" title="取消收藏">取消收藏</button>'
+        + '</div></div>'
         + '</div>';
     }).join('') + '</div>';
   }
@@ -125,8 +125,7 @@ window.MHONLINE_FAV = function (O) {
 
   function clearFavSel() {
     resetFavSel();
-    var dock = document.getElementById('onBatchActs');
-    if (dock) dock.hidden = true;
+    window.dockSetShown(document.getElementById('onBatchActs'), false);
   }
 
   function syncFavSelUI() {
@@ -144,7 +143,7 @@ window.MHONLINE_FAV = function (O) {
     });
     var dock = document.getElementById('onBatchActs');
     if (dock) {
-      dock.hidden = !(O.S.favOpen && n > 0);
+      window.dockSetShown(dock, !!(O.S.favOpen && n > 0));
       var cnt = document.getElementById('onSelCount');
       if (cnt) cnt.textContent = String(n);
     }
@@ -189,6 +188,7 @@ window.MHONLINE_FAV = function (O) {
           O.renderHome();
           return;
         }
+        if (ev.target.closest('[data-fopen]')) { ev.stopPropagation(); openFav(srcKey, cid); return; }
         openFav(srcKey, cid);
       };
     });

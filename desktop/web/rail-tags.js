@@ -104,6 +104,7 @@
   var curEl = $('rtCur');
 
   var q = '';            // 搜索词（小写；判据交给 core.js 的 bookHit）
+  var UNC_TOKEN = '~uncat~';   /* 「未分类」筛选标识：区分 LIB.category 的 ''（全部） */
   var timer = null;      // 输入防抖句柄
   var lastKey = '';      // 上次渲染的指纹，避免每 800ms 重建 DOM
   var lastTab = '';      // 上次渲染时的页签名（换页要强制重建）
@@ -144,10 +145,9 @@
       ⚠ 那两个是模块级 let，脚本之间同处一个全局作用域才读得到（都是普通 <script>，成立）。 */
   function src() {
     if (tab() === 'lib') {
-      // 漫画库用**合并后**的列表（同名多形态只算一本），否则左栏「全部 N」比网格多几本。
+      // 漫画库用 LIB.pool()：与书架同一套库/离线/合集筛选管道，只不按分类筛。
       // 上传页刻意不合并：那里要把 PDF/RAR 单独选出来上传，合并会让它选不到。
-      var lb = (typeof LIB !== 'undefined' && LIB.books)
-        ? ((typeof LIB.grouped === 'function') ? LIB.grouped() : LIB.books) : [];
+      var lb = (typeof LIB !== 'undefined' && LIB.books) ? ((typeof LIB.pool === 'function') ? LIB.pool() : ((typeof LIB.grouped === 'function') ? LIB.grouped() : LIB.books)) : [];
       return { books: lb, cur: (typeof LIB !== 'undefined' && LIB.category) || '', kind: 'lib' };
     }
     /* 这两个是 ui-generate.js 的模块级 let。用 typeof 探一下就够了 ——
@@ -195,10 +195,25 @@
  // 上传页（.24）：分类**不再筛选**，改成滚到那一组
     // （「左侧栏切换标签从换页变成移动到标签所在位置」）。
     // scanCategory 仍然要写：左栏高亮、以及「全部」回到顶部都靠它。
-    if (typeof scanCategory !== 'undefined') scanCategory = name;
+    var sname = (name === UNC_TOKEN) ? '' : name;
+    if (typeof scanCategory !== 'undefined') scanCategory = sname;
     if (typeof renderScanCats === 'function') renderScanCats();
-    if (typeof scrollToScanCat === 'function') scrollToScanCat(name);
+    if (typeof scrollToScanCat === 'function') scrollToScanCat(sname);
     else if (typeof renderBookList === 'function') renderBookList();
+  }
+
+  /* 根目录下直属的「书目录」被后端当成一级子目录列进 LIB.cats，
+     它其实是一本书而不是分类 —— 不当成空分类 chip 显示。 */
+  function isRootBookDir(catName) {
+    var root = String((typeof LIB !== 'undefined' && LIB.root) || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+    if (!root) return false;
+    var target = root + '/' + String(catName).toLowerCase();
+    var raw = (typeof LIB !== 'undefined' && (LIB.books || [])) || [];
+    for (var i = 0; i < raw.length; i++) {
+      var bp = String(raw[i].path || '').split('#')[0].replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+      if (bp === target) return true;
+    }
+    return false;
   }
 
   function render() {
@@ -238,6 +253,7 @@
       extraCats = extraCats.concat(freshCats);
       extraCats.forEach(function (n) {
         if (!n || haveC[n]) return;
+        if (typeof LIB !== 'undefined' && (LIB.cats || []).indexOf(n) >= 0 && isRootBookDir(n)) return;
         haveC[n] = 1;
         all.push({ name: n, n: 0 });
       });
@@ -269,14 +285,16 @@
     }
 
     // 「全部」永远在第一行（和顶部分类条同构）
-    var html = '<button class="rtchip all' + (cur ? '' : ' on') + '" data-cat="">'
+    var html = '<button class="rtchip all' + (cur === '' ? ' on' : '') + '" data-cat="">'
       + '<span class="rtname">全部</span><span class="rtn">' + total + '</span>'
       + '<span class="rtpin" aria-hidden="true"></span></button>';
     html += all.map(function (c) {
       var nm = shortName(c.name);
-      return '<button class="rtchip' + (cur === c.name ? ' on' : '') + (pinSet[c.name] ? ' pin' : '') + '"'
-        + ' data-cat="' + encodeURIComponent(c.name) + '" data-n="' + c.n + '"'
-        + ' title="' + escAttr(c.name) + '（' + c.n + ' 本）　右键更多操作 · 可拖到别的分类">'
+      var isU = (c.name === '');
+      var onCls = isU ? (cur === UNC_TOKEN ? ' on' : '') : (cur === c.name ? ' on' : '');
+      return '<button class="rtchip' + onCls + (pinSet[c.name] ? ' pin' : '') + '"'
+        + ' data-cat="' + (isU ? '' : encodeURIComponent(c.name)) + '"' + (isU ? ' data-uncat="1"' : '') + ' data-n="' + c.n + '"'
+        + ' title="' + escAttr(isU ? '未分类' : c.name) + '（' + c.n + ' 本）　右键更多操作 · 可拖到别的分类">'
         + '<span class="rtname">' + escText(nm) + '</span>'
         + '<span class="rtn">' + c.n + '</span>'
         + '<span class="rtpin" data-pin="' + encodeURIComponent(c.name) + '" role="button"'
@@ -291,10 +309,11 @@
       b.onclick = function (ev) {
         if (justDragged) return;         // 松手后的那次 click 不算数
         var pin = ev.target.closest ? ev.target.closest('.rtpin') : null;
-        var name = decodeURIComponent(b.dataset.cat || '');
+        var isU = b.getAttribute('data-uncat') === '1';
+        var name = isU ? UNC_TOKEN : decodeURIComponent(b.dataset.cat || '');
         if (pin) {                       // 点图钉 = 常驻/取消常驻，不触发筛选
           ev.stopPropagation();
-          togglePin(name);
+          if (!isU) togglePin(decodeURIComponent(b.dataset.cat || ''));
           return;
         }
         applyCat(name);
@@ -360,7 +379,7 @@
        「书变少是因为筛着/搜着」的地方 —— 有筛选就点一颗 accent 小圆点。
        判据用 DOM（选中行 / 搜索词），不重算 src()：这里 800ms 会被叫一次。 */
     var onChip = listEl.querySelector('.rtchip.on');
-    var filtering = q || (onChip && onChip.getAttribute('data-cat'));
+    var filtering = q || (onChip && (onChip.getAttribute('data-uncat') === '1' || onChip.getAttribute('data-cat')));
     if (document.body && document.body.dataset) {
       document.body.dataset.rtfilter = filtering ? '1' : '';
     }
@@ -381,6 +400,7 @@
 
   function curName() {
     var c = (src().cur || '');
+    if (c === UNC_TOKEN) return '未分类';
     return c ? shortName(c) : '全部';
   }
 
@@ -394,7 +414,10 @@
   function paintOn(cur) {
     if (cur === undefined) cur = src().cur || '';
     Array.prototype.forEach.call(listEl.querySelectorAll('.rtchip'), function (b) {
-      b.classList.toggle('on', decodeURIComponent(b.dataset.cat || '') === cur);
+      var on = b.getAttribute('data-uncat') === '1'
+        ? (cur === UNC_TOKEN)
+        : (cur !== UNC_TOKEN && decodeURIComponent(b.dataset.cat || '') === cur);
+      b.classList.toggle('on', on);
     });
   }
 

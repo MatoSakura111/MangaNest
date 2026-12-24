@@ -48,7 +48,8 @@ function libRenderSig(books) {
     b = books[i] || {};
     p0 = (b.pages && b.pages[0]) || {};
     a.push(String(LIBPURE.libKey(b.id)) + '~' + (b.uploaded || 0) + '~' + (b.totalImages || 0)
-      + '~' + (p0.images || 0) + '~' + (b.state || '') + '~' + (b.full ? 1 : 0));
+      + '~' + (p0.images || 0) + '~' + (b.state || '') + '~' + (b.full ? 1 : 0) + '~' + (b.diskOnly ? 1 : 0)
+      + '~' + (b.storeLabel || '') + '~' + (p0.url || ''));
   }
   return books.length + '#' + a.join(',');
 }
@@ -269,7 +270,7 @@ async function _loadLibraryImpl(force) {
     window.__mhRootNeed = !!(d && d.needConfirm);
  /*：根目录下的一级子目录（含**空**分类）。左栏「分类」面板靠它把刚新建的
        空分类显示出来 —— 只从书单推分类的话，新建完什么都不出现，看着像没生效。 */
-    if (typeof LIB !== 'undefined' && LIB) LIB.cats = (d && d.cats) || [];
+    if (typeof LIB !== 'undefined' && LIB) { LIB.cats = (d && d.cats) || []; LIB.root = (d && d.root) || ''; }
  /*：盘上"认得出、读不了"的包（.rar / .7z …）。后端扫描时跳过它们，
        名单带回来给书架顶上那条提示用 —— 不说一声，用户只会以为"软件没认出我的文件"。 */
     if (typeof LIB !== 'undefined' && LIB) LIB.ignored = (d && d.ignoredArchives) || [];
@@ -305,10 +306,9 @@ async function _loadLibraryImpl(force) {
     if (typeof LIBPURE !== 'undefined' && LIBPURE.isHiddenEntry) {
       books = books.filter(function (b) { return !LIBPURE.isHiddenEntry(b); });
     }
- /* .6：「从库里移除」掉的书（离线书没有上传记录可删，见 lib-state.js
-       的 MHIDDEN）。**必须 await 读完再过滤** —— 第一次进来时名单还在路上，
-       直接过滤等于没过滤，用户会看到"删了又回来"。
-       盘上的文件一个都没动，去「更多 ⋯」→「恢复已移除的书」能找回来。 */
+ /* 「移出书架」的本机忽略名单（MHIDDEN）：只过滤书架展示，盘上的文件、
+    上传账本记录与云端内容都不动（存 config.json 的 hiddenBooks）。
+    注意不能再对有上传记录的书只删账本不加忽略名单，否则扫描器与云同步会把书拉回来。 */
     if (typeof MHIDDEN !== 'undefined') {
       try { if (!MHIDDEN.isLoaded()) await MHIDDEN.load(); } catch (e) { }
       if (seq !== _libLoadSeq) return;

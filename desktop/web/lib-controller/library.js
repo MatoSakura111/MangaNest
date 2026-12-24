@@ -151,13 +151,35 @@ function shortPath(p) {
 /* ---------------- 生成缺失链接 ---------------- */
 var _genTimer = null;
 
+function genMissingBookInfo(b) {
+  b = b || {};
+  var path = String(b.path || b.folder || '');
+  var clean = path.split('#')[0].replace(/\\/g, '/').replace(/\/+$/, '');
+  var base = clean ? (clean.split('/').pop() || '') : '';
+  var rawTitle = String(b.title || '').trim();
+  var opaque = !rawTitle || rawTitle === path || /^cloud:/i.test(rawTitle) || /^\d{8,}$/.test(rawTitle);
+  var title = opaque ? (base || rawTitle || '未命名记录') : rawTitle;
+  if (/^\d{8,}$/.test(title) && base && !/^\d+$/.test(base)) title = base;
+  var count = Number(b.totalImages || b.count || b.uploadedTotal || 0);
+  var store = String(b.storeLabel || b.store || '').trim();
+  var cloudRec = /^cloud:/i.test(path) || b.cloudOnly === true;
+  return { title: title, count: count, store: store, path: path, cloudRec: cloudRec };
+}
+
 async function genMissing() {
   var full = missingBooks();
   if (!full.length) return toast('当前没有「已全部上传、但还没生成链接」的书');
-  var list = full.slice(0, 10).map(function (b) { return '· ' + (b.title || b.folder); }).join('\n');
-  var more = full.length > 10 ? ('\n…还有 ' + (full.length - 10) + ' 本') : '';
-  if (!await ask('为这 ' + full.length + ' 本生成阅读页链接？\n\n' + list + more
-    + '\n\n这些书的图**已经全部上传**，所以只会建页、不会重传任何图片。')) return;
+  var list = full.slice(0, 8).map(function (b, i) {
+    var info = genMissingBookInfo(b);
+    var meta = [];
+    if (info.count > 0) meta.push(info.count + ' 张');
+    if (info.store) meta.push('库：' + info.store);
+    return (i + 1) + '. ' + info.title + (meta.length ? ('（' + meta.join(' · ') + '）') : '')
+      + '\n   ' + (info.cloudRec ? ('云端记录（本地已不在盘上）：' + info.path) : ('位置：' + (info.path || '未知路径')));
+  }).join('\n');
+  var more = full.length > 8 ? ('\n…还有 ' + (full.length - 8) + ' 本') : '';
+  if (!await ask('为这 ' + full.length + ' 本补建缺失的阅读页链接？\n\n' + list + more
+    + '\n\n这些书的图片已全部上传到对应库，本次只在 Telegraph 上补建阅读页链接，不会重传任何图片、不动原图。')) return;
   try {
     var r = await post('/api/library/gen_missing', {
       // **必须用 path**：散装归档书（path 是 .pdf 本身）的 folder 是**父目录**，

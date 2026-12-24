@@ -103,7 +103,7 @@ body.shelled .qdrawer{
   top:calc(var(--shell-h,40px) + 10px);
 }
 
-body.shelled .qdrawer .qdrawer-in{height:100%}
+body.shelled .qdrawer .qdrawer-in{height:auto;max-height:calc(100vh - var(--shell-h,40px) - 28px - var(--dock-rise,0px))}
 
 body.shelled .qdrawer-in{margin-top:0}
 

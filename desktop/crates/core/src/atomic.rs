@@ -77,6 +77,16 @@ pub fn atomic_bytes(path: &Path, payload: &[u8]) -> io::Result<()> {
     result
 }
 
+/// 原子改名（同卷）：调用方保证 `from` 已完整落盘；全仓仍只在这里碰 `fs::rename`。
+pub fn atomic_rename(from: &Path, to: &Path) -> io::Result<()> {
+    if let Some(parent) = to.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)?;
+        }
+    }
+    fs::rename(from, to)
+}
+
 /// 写 JSON。`indent=Some(2)` 对应现版 `indent=2`；`None` 对应 `indent=None`（紧凑）。
 pub fn atomic_json(path: &Path, value: &Value, indent: Option<usize>) -> io::Result<()> {
     let payload = match indent {

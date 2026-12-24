@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use serde_json::{json, Map, Value};
-use super::{BoxFut, DResult, Driver, HttpRequest, PackRef, Transport, Usage};
+use super::{BoxFut, DResult, Driver, HttpRequest, PackRef, PageUploadRef, Transport, Usage};
 
 mod part_a;
 mod part_b;

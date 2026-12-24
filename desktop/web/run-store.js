@@ -24,10 +24,8 @@
    ============================================================================ */
 var RUNSTORE = (function () {
   var list = [];        // /api/channels 的 channels
-  var rules = {};       // 分类 → 库
-  var defKey = '';      // 默认库
-  var cur = '';         // 本次会话选的（'' = 还没定）
-  var saved = '';       // 上次选的（config.json 的 runStore，重启后还在）
+  var rules = {};       // 分类 → 库（设置页分类规则；不再参与上传默认库判定）
+  var defKey = '';      // 默认上传库（唯一真源：config.defaultStore，接口 defaultKey）
   var loaded = false;
   /* 在线源那张卡的假 key。它**不是**库：不进 stores、不参与分类规则、
      也不会被 /api/channels 返回 —— 只是这张网格里的第三条路。 */
@@ -37,22 +35,9 @@ var RUNSTORE = (function () {
 
   function $(id) { return document.getElementById(id); }
 
-  /** 当前分类筛选（上传页那条分类条）。⚠ ui-generate.js 用 `let` 声明，
-   *  在那个脚本求值之前访问会抛 TDZ —— 所以这里兜一层，读不到就当"全部"。 */
-  function curCat() {
-    try { return (typeof scanCategory === 'string') ? scanCategory : ''; }
-    catch (e) { return ''; }
-  }
-
   function rowOf(key) {
     for (var i = 0; i < list.length; i++) if (list[i].key === key) return list[i];
     return null;
-  }
-
-  /* 副标题只写类型，不把频道 ID / 桶名这类配置细节摆到界面上。 */
-  function metaOf(row) {
-    if (!row) return '';
-    return row.provider === 's3' ? '云存储' : 'Telegram';
   }
 
   /* 选库卡片的第三行只说凭据方式；频道 ID、桶名这类配置细节不摆在选择面板里。 */
@@ -61,25 +46,32 @@ var RUNSTORE = (function () {
     return row.cfToken ? '账号 Token · 免密钥' : 'S3 密钥';
   }
 
+  function effKey() {
+    if (defKey && rowOf(defKey)) return defKey;
+    if (defKey) return defKey;
+    return (list[0] && list[0].key) || '';
+  }
+
   function render() {
     var chip = $('runStoreChip');
     var swap = $('runStoreSwap');
-    if (!chip && !swap) return;
-    // 只有一个库 = 没得选，标题栏那枚标签和工具条那颗 ⇄ 都不出现（别让人以为能换）
+    var btn = $('uploadDefaultStoreBtn');
+    if (!chip && !swap && !btn) return;
+    // 只有一个库 = 没得选：入口都藏起来（别摆假按钮）
     var many = list.length >= 2;
     if (chip) chip.hidden = !many;
     if (swap) swap.hidden = !many;
+    if (btn) btn.hidden = !many;
     if (!many) return;
-    // cur 为空 = 没手动指定，按「分类规则 → 上次选的 → 默认库」走（后端也是这么算的）
-    var cat = curCat();
-    var key = cur || rules[cat] || saved || defKey || (list[0] && list[0].key) || '';
-    var byRule = (!cur && !!rules[cat] && rules[cat] === key) ? ' · 按分类规则' : '';
+    // 目标只有一份真源：config.defaultStore → /api/channels 的 defaultKey
+    var key = effKey();
     var r = rowOf(key) || list[0];
     var label = r ? r.label : '还没有选库';
-    if ($('runStoreName')) $('runStoreName').textContent = label;
-    if ($('runStoreMeta')) $('runStoreMeta').textContent = (r ? metaOf(r) : '') + byRule;
- // 标题栏里没有「传到」两个字了（用户：「这两个废物字」），
-    // 所以悬停说明要把话说全；⇄ 那颗同样 —— 光一个图标说不清"换的是什么"。
+    if (btn) {
+      btn.textContent = label;
+      btn.title = '默认上传库：点这里切换（新加入队列的书传到这）';
+      btn.setAttribute('aria-label', '默认上传库：' + label + '（点这里切换）');
+    }
     if (chip) chip.title = '上传目标：' + label + ' · 点这里换一个库';
     if (swap) swap.title = '切换传到哪个库（现在：' + label + '）';
   }
@@ -90,39 +82,19 @@ var RUNSTORE = (function () {
       var d = await api('/api/channels');
       list = (d && d.channels) || [];
       rules = (d && d.channelRules) || {};
-      defKey = (d && d.defaultKey) || '';
-      /* 上次选的那个库（config.json 的 runStore）。
-         读不到就保持原值 —— 不能把"记住了 R2"这种状态清成默认库。 */
-      try {
-        var c = await (window.MHCFG ? MHCFG.get() : api('/api/config'));
-        var cfg = (c && c.config) || c || {};
-        if ('runStore' in cfg) saved = String(cfg.runStore || '');
-      } catch (e) { /* 读不到配置：这一次按默认库走，别因此把库表也弄丢 */ }
+      defKey = (d && (d.defaultKey || d.defaultStore)) || '';
+      if (!rowOf(defKey) && list.length) defKey = list[0].key || '';
       loaded = true;
       render();
     } catch (e) {
-      // 读不到就都不显示 —— 不猜一个库出来（render 见 list 为空会把两处入口一起藏掉）
+      // 读不到就都不显示 —— 不猜一个库出来（render 见 list 为空会把入口一起藏掉）
       list = [];
       render();
     }
   }
 
-  /** 加入队列时带上它。空串 = 让后端按分类规则/默认库算。 */
-  function key() { return cur || rules[curCat()] || saved || ''; }
-
-  /** 选定就记住（「我需要选定后保留设置」）。
-   *  POST /api/config 是合并保存、没有白名单，只发这一个键不会动别的设置；
-   *  存不上不拦路 —— 这一次照样按 cur 传，只是下次重启会回到老目标。 */
-  function persist(k) {
-    saved = k;
-    try {
-      Promise.resolve(post('/api/config', { runStore: k })).catch(function (e) {
-        toast('目标库没能记住：' + ((e && e.message) || e), 5000);
-      });
-    } catch (e) {
-      toast('目标库没能记住：' + ((e && e.message) || e), 5000);
-    }
-  }
+  /** 加入队列时带上它：当前默认上传库的 key（唯一真源 defaultStore）。 */
+  function key() { return effKey(); }
 
   /** 勾了「以后这个分类都用它」才写分类规则 —— 只影响这一次的选择不碰配置。 */
   async function remember(cat, k) {
@@ -163,8 +135,7 @@ var RUNSTORE = (function () {
     opts = opts || {};
     var cat = opts.rememberFor || '';
     // 'current' in opts：'' 是**合法值**（= 全部库），不能当成"没传"再退回上传目标
-    var eff = ('current' in opts) ? opts.current
-      : (cur || rules[cat] || saved || defKey || (list[0] && list[0].key) || '');
+    var eff = ('current' in opts) ? opts.current : effKey();
     return new Promise(function (resolve) {
       var wrap = document.createElement('div');
       wrap.className = 'modal';
@@ -200,7 +171,7 @@ var RUNSTORE = (function () {
           ? '<label class="storechk"><input type="checkbox" id="storeRemember">'
             + '<span>以后「' + esc(cat) + '」这个分类都用它</span></label>'
           : (opts.hint ? '<p class="hint">' + esc(opts.hint) + '</p>'
-            : '<p class="hint">想把某个分类固定传到某个库，先在分类条里选中分类，再点库标签。</p>'))
+            : '<p class="hint">选中的库会作为默认上传库，新加入队列的书都传到它。</p>'))
         + '</div></div>';
       document.body.appendChild(wrap);
 
@@ -235,27 +206,29 @@ var RUNSTORE = (function () {
     });
   }
 
-  /** 上传页那两个入口（标题栏库标签 / 工具条 ⇄）：选完就是"这一次传到它"，
-   *  同时**记住**，下次启动还是它。 */
-  function openPicker() {
-    var cat = curCat();
-    pick({ rememberFor: cat }).then(function (row) {
-      if (!row) return;
-      cur = row.key;
-      if (!row.online) persist(row.key);   // 在线源不是库，别写进 runStore
+  /** 漫画库顶栏的默认上传库按钮：选完立即调 POST /api/channels/default 持久化并刷新。 */
+  async function openPicker() {
+    if (!loaded) { try { await load(false); } catch (e) { } }
+    var row = await pick({ title: '默认上传库', current: effKey() });
+    if (!row || !row.key) return;
+    try {
+      var r = await post('/api/channels/default', { key: row.key });
+      if (r && r.ok === false) throw new Error((r && r.error) || '设置失败');
+      defKey = row.key;
       render();
-      toast('这次传到：' + row.label, 3200);
-    });
+      toast('默认上传库已切换为：' + row.label, 3200);
+      await load(true);
+    } catch (e) {
+      toast('切换默认上传库失败：' + ((e && e.message) || e), 5000);
+      try { await load(true); } catch (e2) { }
+    }
   }
 
   function init() {
+    if ($('uploadDefaultStoreBtn')) $('uploadDefaultStoreBtn').onclick = openPicker;
     if ($('runStoreChip')) $('runStoreChip').onclick = openPicker;
     if ($('runStoreSwap')) $('runStoreSwap').onclick = openPicker;
     load(false);
- /*：这里原来绑的是 `nav button[data-tab="run"]` 的 click ——
-       上传页签删掉之后那个按钮不存在了，querySelector 返回 null，
-       整个 init() 直接抛错，标题栏那颗「传到 ● 库名」就再也没绑上过。
-       现在切页不经过 nav，改成"每次点开面板前重新拉一次库表"（openPicker 里做）。 */
   }
 
   if (document.readyState === 'loading') {
@@ -264,15 +237,15 @@ var RUNSTORE = (function () {
     init();
   }
 
-  /* 对外：key（入队时带上）、pick（选库面板 —— 漫画库批量搬家也用它）、
-     load（设置页改完库要刷新）、open（上传页那两个入口）、_state（自检/调试）。 */
+  /* 对外：key / defaultKey（入队时带上默认上传库）、pick（选库面板 —— 漫画库搬家/加入队列到…也用它）、
+     load（设置页改完库要刷新）、open（顶栏默认上传库按钮）、_state（自检/调试）。 */
   /* ready()：库表有没有加载过。openStorePicker 用它决定"要不要等网络"。 */
-  return { key: key, load: load, open: openPicker, pick: pick,
+  return { key: key, defaultKey: key, load: load, open: openPicker, pick: pick,
            ready: function () { return loaded; },
            /* 在线源那张卡的 key 要能被外面拿到：漫画库要靠它判断"当前是不是在
  在线源"，从而把高亮打在那张卡上。 */
            onlineKey: ONLINE_KEY,
            cloudKey: CLOUD_KEY,
            stores: function () { return list.slice(); },
-           _state: function () { return { list: list, cur: cur, saved: saved }; } };
+           _state: function () { return { list: list, defKey: defKey }; } };
 })();

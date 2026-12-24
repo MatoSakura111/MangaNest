@@ -4,7 +4,7 @@
 //! 或者页面被删过）。这时重跑普通上传会在频道/桶里多出一整套图 —— 撤不回来，
 //! 所以这条路的口径固定为「**一张都不重传**」：只拿账本里已有的引用拼页面。
 //!
-//! 前端只挑 `diskOnly && full` 的书调它（`lib-view.js` 的 `missingBooks()`），
+//! 前端挑「`full === true` 且还没有阅读页 `url`」的书调它（`lib-view/render.js` 的 `missingBooks()`），
 //! 但入参不可信：混进没传完的书要退回完整模式（已传的页会跳过，只补缺的），
 //! 而不是硬按"只建页"跑出一本页数为 0 的书。
 //!
@@ -45,6 +45,9 @@ pub(crate) struct Pick {
     pub path: String,
     /// 空 = 还没传过 / 老记录没写库 → 交给 `store_for_path` 的路径规则
     pub store: String,
+    /// 书名：入队时必须传给 `titles`，否则队列会拿路径尾段当书名
+    /// （纯云端 `cloud:/<库>/<id>` 路径会把一串数字 ID 写成 Telegraph 页标题）。
+    pub title: String,
 }
 
 /// 按书架合成结果分配每一本怎么跑。**纯函数**，对着现版口径写测试。
@@ -72,9 +75,29 @@ pub(crate) fn plan(books: &[Value], folders: &[String]) -> Plan {
             out.skipped += 1; // 已经有阅读页，再建就是重复页面
             continue;
         }
+        let title = {
+            let t = s(b.get("title")).trim().to_string();
+            if !t.is_empty()
+                && !t.starts_with("cloud:")
+                && !t.chars().all(|ch| ch.is_ascii_digit())
+            {
+                t
+            } else {
+                path
+                    .split('#')
+                    .next()
+                    .unwrap_or(&path)
+                    .rsplit(|c| c == '/' || c == '\\')
+                    .next()
+                    .filter(|x| !x.is_empty() && !x.chars().all(|ch| ch.is_ascii_digit()))
+                    .unwrap_or("云端上传记录")
+                    .to_string()
+            }
+        };
         let pick = Pick {
             path,
             store: s(b.get("store")),
+            title,
         };
         if b.get("full").and_then(Value::as_bool).unwrap_or(false) {
             out.link.push(pick);
@@ -90,7 +113,12 @@ pub(crate) fn plan(books: &[Value], folders: &[String]) -> Plan {
 /// 分组而不是逐本 add：`Queue::add` 本身按路径去重、按批落盘，一次一个库
 /// 也省得同一本重复计算 store。
 pub(crate) fn enqueue(state: &AppState, cfg: &Map<String, Value>, plan: &Plan) -> usize {
-    let titles = Map::new();
+    let mut titles = Map::new();
+    for it in plan.link.iter().chain(plan.upload.iter()) {
+        if !it.title.is_empty() {
+            titles.insert(it.path.clone(), json!(it.title));
+        }
+    }
     let mut n = 0;
     for (mode, picks) in [("link", &plan.link), ("pages", &plan.upload)] {
         let mut by_store: std::collections::BTreeMap<String, Vec<String>> =
@@ -221,6 +249,23 @@ mod tests {
     }
 
     #[test]
+    fn plan_falls_back_to_folder_name_when_title_missing_or_cloud_path() {
+        let books = vec![json!({
+            "path": "F:/2077/manga/Screenshots", "full": true, "pages": [],
+            "store": "main", "title": ""
+        })];
+        let got = plan(&books, &["F:/2077/manga/Screenshots".to_string()]);
+        assert_eq!(got.link[0].title, "Screenshots");
+
+        let books2 = vec![json!({
+            "path": "cloud:/main/47729198387849", "full": true, "pages": [],
+            "store": "main", "title": "47729198387849"
+        })];
+        let got2 = plan(&books2, &["cloud:/main/47729198387849".to_string()]);
+        assert_eq!(got2.link[0].title, "云端上传记录", "纯数字 ID 不许直接当 Telegraph 页标题");
+    }
+
+    #[test]
     fn plan_uses_book_path_not_the_raw_input() {
         // 入参可能是 `F:\lib\A`，入队要用书架上那份规范路径（账本键就是它）
         let books = vec![book("F:/lib/A", true, json!([]))];
@@ -271,15 +316,18 @@ mod tests {
                 Pick {
                     path: "F:/lib/A".into(),
                     store: "cloud".into(),
+                    title: "纯云端补链接测试书名".into(),
                 },
                 Pick {
                     path: "F:/lib/B".into(),
                     store: "main".into(),
+                    title: "B".into(),
                 },
             ],
             upload: vec![Pick {
                 path: "F:/lib/C".into(),
                 store: String::new(),
+                title: "C".into(),
             }],
             skipped: 0,
         };
@@ -300,6 +348,7 @@ mod tests {
         };
         assert_eq!(find("A")["store"], "cloud");
         assert_eq!(find("A")["mode"], "link");
+        assert_eq!(find("A")["title"], "纯云端补链接测试书名", "入队书名必须走 titles，不能退化成路径尾段");
         assert_eq!(find("B")["store"], "main");
         assert_eq!(find("B")["mode"], "link");
         // 没写库（还没传过的书）→ 走路径规则，落到默认库

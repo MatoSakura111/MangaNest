@@ -37,12 +37,12 @@ var PANEL = (function () {
 
   /** 底部批量条（dock）的上沿；没有就返回 0。
    *
-   *  dock 有两套：#libBatchActs（漫画库，#libBatchActs[hidden] 表示没书/没勾）、
-   *  #batchBar（上传页）。哪个在屏幕上算哪个 —— 用 getComputedStyle 判可见性，
+   *  底部批量条有 #libBatchActs（漫画库）、#aniBatchActs（动画库）、#onBatchActs（在线收藏）。
+      哪个在屏幕上算哪个 —— 用 getComputedStyle 判可见性，
    *  因为它俩的显隐一头是 hidden 属性、一头是 display:none（页签隔离），
    *  单看 hidden 会漏。 */
   function dockTop() {
-    var sel = ['#libBatchActs', '#onBatchActs', '#batchBar'];
+    var sel = ['#libBatchActs', '#aniBatchActs', '#onBatchActs'];
     var top = 0;
     for (var i = 0; i < sel.length; i++) {
       var el = document.querySelector(sel[i]);
@@ -50,7 +50,7 @@ var PANEL = (function () {
       var cs = null;
       try { cs = window.getComputedStyle(el); } catch (e) { cs = null; }
       if (cs && (cs.display === 'none' || cs.visibility === 'hidden')) continue;
-      if (el.hidden) continue;
+      if (el.hidden || el.classList.contains('dock-leaving')) continue;
       var r = el.getBoundingClientRect();
       if (r.height < 4 || r.bottom < 0) continue;
       if (!top || r.top < top) top = r.top;

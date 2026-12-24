@@ -126,7 +126,7 @@ var READER_BG_LEGACY = {
   black: 'ink', green: 'pine', sepia: 'clay', paper: 'xuan', moss: 'xuan',
   charcoal: 'ink', dusk: 'navy', coffee: 'clay', sage: 'xuan'
 };
-var readerPref = { bg: 'black', full: false };
+var readerPref = { bg: 'black', full: false, enhance: false };
 
 function readerBgOk(k) {
   for (var i = 0; i < READER_BGS.length; i++) if (READER_BGS[i].k === k) return true;
@@ -180,6 +180,7 @@ function readerPrefInit() {
        退出阅读器时退出全屏并还原到进入前的窗口大小。 */
     var _mx = localStorage.getItem('readerMaxOnOpen');
     readerPref.full = (_mx === null || _mx === 'yes');
+    readerPref.enhance = localStorage.getItem('readerEnhance') === '1';
   } catch (e) { }
   readerApplyBg(readerPref.bg);
   try {

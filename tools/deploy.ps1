@@ -28,10 +28,17 @@ param(
     [switch]$WithData,
     [switch]$Force,
     # 只跑断言和计划，不落盘。用于验证产物/目标状态是否可部署。
-    [switch]$DryRun
+    [switch]$DryRun,
+    # 日常代码快更：只换 web 代码（保留 prebaked）/ online_seed / 元数据与可选 exe，不动 vendor。
+    # 仍走暂存 -> 校验 -> 同卷切换 -> 失败回滚，且永不触碰 data\ 与 extras\。
+    [switch]$CodeOnly,
+    # 配合 -CodeOnly：只更新前端代码与资源，不替换 exe、不比较 exe 时间戳。
+    [switch]$NoExe
 )
 
 $ErrorActionPreference = "Stop"
+if ($NoExe -and -not $CodeOnly) { throw "-NoExe 仅可与 -CodeOnly 一起使用。" }
+if ($CodeOnly -and $WithData) { throw "-CodeOnly 不支持 -WithData（首次安装请走完整部署）。" }
 
 $Root = Split-Path $PSScriptRoot -Parent
 if (-not $Source) {
@@ -72,8 +79,16 @@ function Assert-InstallDir([string]$Path) {
     }
 }
 
-Assert-Dist $Source
+if ($CodeOnly) {
+    if (-not (Test-Path (Join-Path $Source "web\index.html"))) { throw "CodeOnly 源缺少 web\index.html：$Source" }
+    if (-not $NoExe -and @(Get-ChildItem $Source -Filter "MangaNest-*.exe" -File).Count -eq 0) { throw "CodeOnly 源缺少 MangaNest-*.exe（纯前端更新请加 -NoExe）：$Source" }
+} else {
+    Assert-Dist $Source
+}
 Assert-InstallDir $Target
+if ($CodeOnly -and -not (Test-Path (Join-Path $Target "web\index.html"))) {
+    throw "目标尚未完整安装过 web，不能走 -CodeOnly，请先做一次完整部署。"
+}
 
 # ---- 1. 进程检查：exe 被占用时移动会失败，宁可提前拒绝 ----
 $running = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -like "MangaNest*" })
@@ -82,10 +97,10 @@ if ($running.Count -gt 0) {
     throw "MangaNest 正在运行：$names。先关掉软件再部署。"
 }
 
-# ---- 2. 版本守护：产物比目标旧就拒绝 ----
+# ---- 2. 版本守护：产物比目标旧就拒绝（CodeOnly -NoExe 不替换 exe，跳过此项） ----
 $srcExe = Get-ChildItem $Source -Filter "MangaNest-*.exe" -File | Select-Object -First 1
 $dstExe = Get-ChildItem $Target -Filter "MangaNest-*.exe" -File -ErrorAction SilentlyContinue | Select-Object -First 1
-if ($dstExe -and -not $Force -and $srcExe.LastWriteTime -lt $dstExe.LastWriteTime) {
+if ($dstExe -and -not $Force -and -not ($CodeOnly -and $NoExe) -and $srcExe.LastWriteTime -lt $dstExe.LastWriteTime) {
     throw ("产物比目标旧：源 {0:yyyy-MM-dd HH:mm} < 目标 {1:yyyy-MM-dd HH:mm}。" -f $srcExe.LastWriteTime, $dstExe.LastWriteTime) +
         "`n这通常说明上次是直接复制 target 里的 exe 热更的，dist 没重新打包。" +
         "`n先跑 tools\build.ps1 -Release，或确认后用 -Force。"
@@ -100,12 +115,115 @@ if ($WithData -and (Test-Path $dstData)) {
 # ---- 4. DryRun：只报计划，不落盘 ----
 if ($DryRun) {
     Write-Host "[DryRun] 产物与目标检查通过，可部署" -ForegroundColor Green
-    $srcSize = (Get-ChildItem $Source -Recurse -File | Measure-Object -Property Length -Sum).Sum
-    Write-Host ("  源：{0}（{1:yyyy-MM-dd HH:mm}，{2:N1} MB）" -f $Source, $srcExe.LastWriteTime, ($srcSize / 1MB))
+    Write-Host "  源：$Source"
     Write-Host ("  目标：{0}" -f $Target)
-    Write-Host "  将替换：exe / web / vendor / online_seed / WebView2Loader.dll / README / BUILD"
+    if ($CodeOnly) {
+        Write-Host "  模式：-CodeOnly（同卷切换 web 代码并保留 prebaked，不动 vendor）"
+        if ($NoExe) { Write-Host "  将保留 exe（-NoExe 纯前端更新）" }
+    } else {
+        Write-Host "  将替换：exe / web / vendor / online_seed / WebView2Loader.dll / README / BUILD"
+    }
     Write-Host "  将保留：data\（索引/进度/密钥）、extras\（插帧引擎）" -ForegroundColor DarkGray
     if ($WithData) { Write-Host "  额外复制：data\（首次安装）" -ForegroundColor Yellow }
+    return
+}
+
+function Invoke-TrackedMove([string]$From, [string]$To, $Journal) {
+    $parent = Split-Path -Parent $To
+    if (-not (Test-Path -LiteralPath $parent)) { New-Item -ItemType Directory -Path $parent -Force | Out-Null }
+    Move-Item -LiteralPath $From -Destination $To
+    [void]$Journal.Add(@($From, $To))
+}
+
+# ---- 4.5 CodeOnly 快路径：prebaked 同卷改名归位零复制，vendor/data/extras 不动 ----
+if ($CodeOnly) {
+    $Source = (Resolve-Path $Source).Path
+    $Target = (Resolve-Path $Target).Path
+    $stamp = [guid]::NewGuid().ToString("N").Substring(0, 8)
+    $stage = Join-Path $Target "_stage-deploy-$stamp"
+    $old = Join-Path $Target "_old-deploy-$stamp"
+    New-Item -ItemType Directory -Path $stage | Out-Null
+    New-Item -ItemType Directory -Path $old | Out-Null
+    $journal = New-Object System.Collections.ArrayList
+    $swapStarted = $false
+    $rollbackOk = $true
+
+    try {
+        robocopy (Join-Path $Source "web") (Join-Path $stage "web") /E /XD prebaked /XF *.bak* /NFL /NDL /NJH /NJS /NP | Out-Null
+        if ($LASTEXITCODE -ge 8) { throw "robocopy 暂存 web 失败（exit=$LASTEXITCODE）" }
+        if (Test-Path (Join-Path $Source "online_seed\index.json")) {
+            robocopy (Join-Path $Source "online_seed") (Join-Path $stage "online_seed") /E /XF *.bak* /NFL /NDL /NJH /NJS /NP | Out-Null
+            if ($LASTEXITCODE -ge 8) { throw "robocopy 暂存 online_seed 失败（exit=$LASTEXITCODE）" }
+        }
+        foreach ($f in @("README.txt", "BUILD.txt")) {
+            $p = Join-Path $Source $f
+            if (Test-Path $p) { Copy-Item $p $stage }
+        }
+        if (-not $NoExe) {
+            Copy-Item $srcExe.FullName $stage
+            $wv = Join-Path $Source "WebView2Loader.dll"
+            if (Test-Path $wv) {
+                Copy-Item $wv $stage
+                $wvItem = Get-Item (Join-Path $stage "WebView2Loader.dll") -Force
+                $wvItem.Attributes = $wvItem.Attributes -bor [System.IO.FileAttributes]::Hidden
+            }
+        }
+        if (-not (Test-Path (Join-Path $stage "web\index.html"))) { throw "暂存校验失败，缺 web\index.html" }
+        if (@(Get-ChildItem $stage -Recurse -File -Filter "*.bak*").Count -gt 0) { throw "暂存里仍有 .bak，拒绝继续" }
+        if (-not $NoExe -and @(Get-ChildItem $stage -Filter "MangaNest-*.exe" -File).Count -eq 0) { throw "暂存里没有 exe" }
+
+        $swapStarted = $true
+        Invoke-TrackedMove (Join-Path $Target "web") (Join-Path $old "web") $journal
+        Invoke-TrackedMove (Join-Path $stage "web") (Join-Path $Target "web") $journal
+        $oldPrebake = Join-Path $old "web\prebaked"
+        if (Test-Path -LiteralPath $oldPrebake) {
+            Invoke-TrackedMove $oldPrebake (Join-Path $Target "web\prebaked") $journal
+        }
+        foreach ($item in @("online_seed", "README.txt", "BUILD.txt", "WebView2Loader.dll")) {
+            $st = Join-Path $stage $item
+            if (Test-Path -LiteralPath $st) {
+                $tg = Join-Path $Target $item
+                if (Test-Path -LiteralPath $tg) { Invoke-TrackedMove $tg (Join-Path $old $item) $journal }
+                Invoke-TrackedMove $st $tg $journal
+            }
+        }
+        if (-not $NoExe) {
+            foreach ($e in @(Get-ChildItem $Target -Filter "MangaNest-*.exe" -File)) {
+                Invoke-TrackedMove $e.FullName (Join-Path $old $e.Name) $journal
+            }
+            foreach ($e in @(Get-ChildItem $stage -Filter "MangaNest-*.exe" -File)) {
+                Invoke-TrackedMove $e.FullName (Join-Path $Target $e.Name) $journal
+            }
+        }
+    } catch {
+        $err = $_
+        if ($swapStarted) {
+            for ($i = $journal.Count - 1; $i -ge 0; $i--) {
+                $pair = $journal[$i]
+                $srcP = $pair[0]
+                $dstP = $pair[1]
+                try {
+                    if (Test-Path -LiteralPath $dstP) { Move-Item -LiteralPath $dstP -Destination $srcP }
+                } catch {
+                    $rollbackOk = $false
+                    Write-Warning "回滚单项失败：$dstP -> $srcP ：$_"
+                }
+            }
+        }
+        if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }
+        if ($rollbackOk -and (Test-Path -LiteralPath $old)) { Remove-Item -LiteralPath $old -Recurse -Force -ErrorAction SilentlyContinue }
+        if (-not $rollbackOk) { throw "CodeOnly 部署失败且部分回滚未完成，请检查 $old ：$err" }
+        throw "CodeOnly 部署失败，已完整回滚：$err"
+    }
+
+    $prev = Join-Path $Target "_prev-deploy"
+    if (Test-Path -LiteralPath $prev) { Remove-Item -LiteralPath $prev -Recurse -Force }
+    Move-Item -LiteralPath $old -Destination $prev
+    if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
+
+    Write-Host ("CodeOnly 部署完成：{0} -> {1}" -f $Source, $Target) -ForegroundColor Green
+    if ($NoExe) { Write-Host "  已更新 web 代码与 online_seed；exe 未替换" } else { Write-Host "  已更新 web 代码、online_seed 与 exe" }
+    Write-Host "  web\prebaked、vendor、data、extras 均未改动；旧代码（不含 prebaked）在 _prev-deploy" -ForegroundColor DarkGray
     return
 }
 

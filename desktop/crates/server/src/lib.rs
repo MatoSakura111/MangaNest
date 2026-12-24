@@ -59,6 +59,7 @@ pub mod misc_api;
 pub mod misc_small;
 pub mod online;
 pub mod online_api;
+pub mod online_dl;
 pub mod onsrc_busy;
 pub mod onsrc_core;
 pub mod onsrc_guard;
@@ -217,6 +218,8 @@ fn routes() -> Router<Arc<AppState>> {
             "/api/channels",
             get(channels_api::get_channels).post(channels_api::post_channels),
         )
+        .route("/api/channels/tg_tidy", post(channels_api::post_tg_tidy))
+        .route("/api/channels/default", post(channels_api::post_default_store))
         .route("/api/reading/resume", get(misc_api::get_reading_resume))
         .route("/api/openurl", post(misc_api::post_openurl))
         // 检查更新：只在用户点击时查 GitHub，启动不自动查。
@@ -259,6 +262,7 @@ fn routes() -> Router<Arc<AppState>> {
         .route("/api/cloud/thumb", get(cloudimg::get_cloud_thumb))
         .route("/api/cloud/import", post(cloud_api::post_import))
         .route("/api/cloud/delete", post(cloud_api::post_delete))
+        .route("/api/cloud/delete/status", get(cloud_api::get_delete_status))
         .route("/api/cloud/backfill", post(cloud_api::post_backfill))
         .route("/api/cloud/img/{store}/{*obj}", get(cloudimg::get_img))
         .route("/api/store/probe", post(cloud_api::post_probe))
@@ -379,6 +383,33 @@ fn tool_routes(r: Router<Arc<AppState>>) -> Router<Arc<AppState>> {
         )
         .route("/api/online/src", get(online_api::get_src))
         .route("/api/online/install", post(online_api::post_install))
+        .route("/api/online/dl/check", post(online_dl::post_check))
+        .route("/api/online/dl/start", post(online_dl::post_start))
+        .route(
+            "/api/online/dl/page",
+            post(online_dl::post_page).layer(axum::extract::DefaultBodyLimit::max(32 * 1024 * 1024)),
+        )
+        .route("/api/online/dl/finish", post(online_dl::post_finish))
+        .route("/api/online/dl/cancel", post(online_dl::post_cancel))
+        .route("/api/online/dl/pending", get(online_dl::get_pending))
+        .route(
+            "/api/online/dl/subs",
+            get(online_dl::get_subs).post(online_dl::post_subs),
+        )
+        // 文档契约路径（下划线别名，行为完全相同）
+        .route("/api/online_dl/check", post(online_dl::post_check))
+        .route("/api/online_dl/start", post(online_dl::post_start))
+        .route(
+            "/api/online_dl/page",
+            post(online_dl::post_page).layer(axum::extract::DefaultBodyLimit::max(32 * 1024 * 1024)),
+        )
+        .route("/api/online_dl/finish", post(online_dl::post_finish))
+        .route("/api/online_dl/cancel", post(online_dl::post_cancel))
+        .route("/api/online_dl/pending", get(online_dl::get_pending))
+        .route(
+            "/api/online_dl/subs",
+            get(online_dl::get_subs).post(online_dl::post_subs),
+        )
         .route("/api/online/remove", post(online_api::post_remove))
         .route(
             "/api/online/remove_many",

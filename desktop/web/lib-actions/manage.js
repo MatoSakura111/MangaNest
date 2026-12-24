@@ -9,6 +9,7 @@
  * 两个按钮的**前半段完全一样**（移出库），差别只在要不要接着删文件。 */
 
 var _libDelBusy = false;      // 一次只跑一轮（双击面板里的按钮不该删两遍）
+var _libCloudBusy = false;    // 云端后台删除任务进行中（独立于本地移出/删文件）
 
 /** 删除面板（漫画库 / 上传页**共用同一个**，.1）。
  *
@@ -31,36 +32,138 @@ function libDeleteFlow(books, opts) {
   var bridge = (window.manganest && window.manganest.api) ? window.manganest.api : null;
   var canRecycle = !!(bridge && typeof bridge.mh_recycle_path === 'function');
 
-  /** 公共前半段：把书从漫画库里移出去，盘上的文件一根汗毛都不动。
-   *  · 离线书 / 登记书（diskOnly 或没有上传记录 id）→ 只能记进忽略名单，
-   *    它们本来就没有可删的上传记录；
-   *  · 有上传记录的 → POST /api/library/delete，**不发 revoke**（频道里的图不动，
-   *    这是第31轮定的口径，别在这里补）。 */
+  /** 公共前半段：把书从书架移出 = 统一记入本机忽略名单 hiddenBooks。
+      不删本地文件、不删上传账本、不动云端：以前对有上传记录的书只调
+      /api/library/delete 删账本却不加忽略名单，结果扫描器把盘上的原文件夹
+      当「未上传新书」扫回来，云同步又把账本以 cloud:/ 虚拟路径拉回书架。 */
   async function removeOnly(list) {
-    var hid = [], rec = [], fail = 0, addedHidden = [], recDone = 0;
+    var paths = [], fail = 0, addedHidden = [];
     list.forEach(function (b) {
       var m = libMeta(b);
- /* .1：上传页传进来的是**扫描条目**，没有 id —— 但它对应的上传记录
-         可能还在索引里。用路径去书架反查一次，查得到就一起删；
-         否则删完文件，顶部会一直挂着「N 处目录可能被移动」的对齐提示。 */
-      var ref = (b.id == null && typeof LIB !== 'undefined' && LIB.byPath)
-        ? LIB.byPath(m.path || m.folder) : b;
-      if (ref && ref.id != null && !libMeta(ref).diskOnly) rec.push(ref);
-      else hid.push(m.path || m.folder);
+      var p = m.path || m.folder;
+      if (p && paths.indexOf(p) < 0) paths.push(p);
     });
-    if (hid.length) {
-      if (typeof MHIDDEN === 'undefined') fail += hid.length;
-      else {
-        var fresh = hid.filter(function (p) { return p && !MHIDDEN.has(p); });
-        try { await MHIDDEN.add(hid); addedHidden = fresh; } catch (e) { fail += hid.length; }
+    if (!paths.length) return { fail: list.length, addedHidden: [], recDone: 0 };
+    if (typeof MHIDDEN === 'undefined') return { fail: paths.length, addedHidden: [], recDone: 0 };
+    try {
+      var fresh = paths.filter(function (p) { return !MHIDDEN.has(p); });
+      await MHIDDEN.add(paths);
+      addedHidden = fresh;
+    } catch (e) { fail = paths.length; }
+    return { fail: fail, addedHidden: addedHidden, recDone: 0 };
+  }
+
+  /* 第三项「从云端删除」：复用云端清单同一套 /api/cloud/delete 后台任务与判定，
+     只删云端图片/对象与阅读页、清对应上传账本；本地漫画文件不动、不藏书架。 */
+  var cloudItems = [], cloudSkip = 0;
+  books.forEach(function (b) {
+    var m = libMeta(b);
+    var ref = (b.id == null && typeof LIB !== 'undefined' && LIB.byPath)
+      ? (LIB.byPath(m.path || m.folder) || b) : b;
+    var r = libMeta(ref);
+    var uploaded = r.diskOnly === false
+      || (r.diskOnly == null && (Number(r.uploaded) > 0 || !!r.url || !!r.fileId));
+    if (ref && ref.id != null && uploaded) cloudItems.push(ref);
+    else cloudSkip++;
+  });
+  var canCloud = cloudItems.length > 0;
+
+  function pollCloudDelStatus(taskId, label) {
+    return new Promise(function (resolve) {
+      var netFails = 0, n = 0;
+      var t = setInterval(async function () {
+        n++;
+        try {
+          var st = await api('/api/cloud/delete/status?id=' + encodeURIComponent(taskId));
+          netFails = 0;
+          if (st && !st.finished) {
+            var d0 = Number(st.done) || 0, t0 = Number(st.total) || 0;
+            toast('正在从云端删除' + (label ? ('《' + label + '》') : '') + (t0 ? ('：已处理 ' + d0 + '/' + t0) : '…') + '（本地文件不动）', 1600);
+          }
+          if (st && st.finished) { clearInterval(t); resolve(st); return; }
+        } catch (e) {
+          netFails++;
+          if (netFails >= 5) {
+            clearInterval(t);
+            resolve({ success: false, finished: true, failed: 1, total: 1, errors: ['查询删除进度连续失败'] });
+            return;
+          }
+        }
+        if (n > 600) {
+          clearInterval(t);
+          resolve({ success: false, finished: true, failed: 1, total: 1, errors: ['云端删除超时未完成'] });
+        }
+      }, 1000);
+    });
+  }
+
+  async function runCloud() {
+    if (_libCloudBusy || !canCloud) return;
+    var names = cloudItems.slice(0, 6).map(function (b) {
+      var m = libMeta(b);
+      var label = m.title || m.folder || m.path || '未命名';
+      var st = m.storeLabel || m.store || '';
+      return '\n· ' + String(label) + (st ? ('（' + st + '）') : '');
+    }).join('');
+    var more = cloudItems.length > 6 ? ('\n…还有 ' + (cloudItems.length - 6) + ' 本') : '';
+    var skipTip = cloudSkip ? ('\n另有 ' + cloudSkip + ' 本还没上传到云端，已自动跳过。') : '';
+    var msg = '从云端删掉这 ' + cloudItems.length + ' 本的上传内容？\n' + names + more
+      + '\n\n频道里有消息 ID 的图 / 桶内图片对象会被真删（早期无消息 ID 的旧图删不掉会留在频道并如实提示），Telegraph 阅读页会改成占位说明。'
+      + '\n本地漫画文件不动、不放进回收站。' + skipTip;
+    var okC = false;
+    try {
+      if (typeof appConfirm === 'function') okC = await appConfirm(msg);
+      else if (typeof ask === 'function') okC = await ask(msg);
+    } catch (e) { okC = false; }
+    if (!okC) return;
+
+    _libCloudBusy = true;
+    _libDelBusy = true;
+    PANEL.close();
+    toast('已开始从云端删除 ' + cloudItems.length + ' 本…（本地文件不动）', 4000);
+    var oks = 0, fails = 0, firstDetail = '', totalGroups = 0;
+    try {
+      var groups = {};
+      cloudItems.forEach(function (b) {
+        var sk = String(b.store || 'main');
+        if (!groups[sk]) groups[sk] = { store: sk, ids: [], titles: [] };
+        groups[sk].ids.push(String(b.id));
+        groups[sk].titles.push(b.title || '');
+      });
+      var gk = Object.keys(groups);
+      totalGroups = gk.length;
+      for (var i = 0; i < gk.length; i++) {
+        var g = groups[gk[i]];
+        var label = gk.length === 1 ? (g.titles.filter(Boolean).join('、') || '所选漫画') : (g.store + '（' + g.ids.length + ' 本）');
+        var got = null;
+        try { got = await post('/api/cloud/delete', { store: g.store, ids: g.ids, keys: [], background: true }); }
+        catch (e) { got = { ok: false, error: (e && e.message) || String(e) }; }
+        if (!got || got.ok === false) {
+          fails++;
+          firstDetail = firstDetail || ((got && got.error) || (got && got.errors && got.errors[0]) || '接口没回话');
+          continue;
+        }
+        var st = got.taskId ? await pollCloudDelStatus(got.taskId, label) : got;
+        var v = (typeof MHCLOUDLIST !== 'undefined' && MHCLOUDLIST.delVerdict)
+          ? MHCLOUDLIST.delVerdict(label, st)
+          : { ok: !!(st && st.success === true && !st.failed), detail: '' };
+        if (v.ok) oks++;
+        else { fails++; firstDetail = firstDetail || v.detail || ''; }
       }
+    } finally {
+      _libCloudBusy = false;
+      _libDelBusy = false;
     }
-    for (var i = 0; i < rec.length; i++) {
-      try { await post('/api/library/delete', { id: rec[i].id }); recDone++; }
-      catch (e) { fail++; }
-      if (rec.length > 3) toast('正在移出 ' + (i + 1) + '/' + rec.length + ' …', 900);
+    if (typeof SEL !== 'undefined' && SEL.clear) SEL.clear();
+    if (typeof loadLibrary === 'function') loadLibrary(true);
+    if (fromUpload) {
+      try { if (typeof selected !== 'undefined' && selected) selected.clear(); } catch (e) { }
+      try { if (typeof renderBookList === 'function') renderBookList(); } catch (e) { }
     }
-    return { fail: fail, addedHidden: addedHidden, recDone: recDone };
+    var summary = fails
+      ? ('云端删除部分失败：成功 ' + oks + ' 组，失败 ' + fails + ' 组' + (firstDetail ? ('（' + firstDetail + '）') : '') + '；本地文件未动')
+      : ('云端删除结束：成功 ' + oks + ' 组（共 ' + totalGroups + ' 组，本地文件未动）');
+    toast(summary, fails ? 8000 : 6000);
   }
 
   async function run(withFiles) {
@@ -98,14 +201,14 @@ function libDeleteFlow(books, opts) {
        那本还在，比报错更让人困惑。 */
     var msg = '已移出 ' + (books.length - rmFail) + ' 本';
     if (withFiles) msg += ' · 删除文件 ' + moved + ' 本';
-    else msg += '（**文件一个都没动**，去「更多 ⋯」→「恢复已移除的书」能找回）';
+    else msg += '（未删除本地文件与云端内容）';
     var bad = rmFail + fileFail;
     if (bad) msg += ' · 失败 ' + bad + ' 本';
     if (denied.length) {
       msg += ' · 《' + denied.slice(0, 2).join('》《') + '》'
         + (denied.length > 2 ? ('等 ' + denied.length + ' 本') : '') + '是分类/根目录，不能删';
     }
-    /* 仅当全部是可逆屏蔽（未动磁盘文件且未删上传索引记录）时提供撤销。 */
+    /* 仅当全部是可逆移出（未动磁盘文件且未删上传索引记录）时提供撤销。 */
     var undoHidden = (!withFiles && !rm.recDone && rm.addedHidden && rm.addedHidden.length)
       ? rm.addedHidden.slice() : null;
     if (undoHidden && window.MHUNDO) {
@@ -133,7 +236,7 @@ function libDeleteFlow(books, opts) {
   }
 
   PANEL.open('libdel', {
-    title: '删除',
+    title: '移出 / 删除',
     badge: books.length > 1 ? ('已选 ' + books.length + ' 部') : '',
     html:
  /* .1：把"这一下会动到哪几本"写在最上面。
@@ -150,31 +253,29 @@ function libDeleteFlow(books, opts) {
       + '</p>'
       + '<div class="spgroup">'
       + '<button class="spitem" data-d="out" data-tipsub type="button">'
-      + '<b>只移出漫画（屏蔽）</b>'
- /* .1：忽略名单现在**两页都生效**（上传页的 genFilterItems 也按它过滤），
-         所以这句可以直说"哪一页都不再列"。旧文案只敢提漫画，是因为上传页当时
-         根本不看 hiddenBooks —— 于是从上传页点"只移出"，刷新一下它又回来了。 */
-      + '<span>文件一个都不动，只是不再列出来（漫画和上传页都会跳过它）；'
-      + '「更多 ⋯」→「恢复已移除的书」能找回</span></button>'
+      + '<b>移出书架</b>'
+      + '<span>不删漫画文件，云端内容也不动</span></button>'
       + '<button class="spitem" data-d="both" data-tipsub type="button"'
       + (canRecycle ? '' : ' disabled') + '>'
-      + '<b>移出并删除本地文件（放进系统回收站）</b>'
+      + '<b>删除文件</b>'
  /*：「就是桌面上那个」是错的 —— 回收站里装的是
          所有被删的东西，桌面只是其中一个入口。删掉这半句，别替用户解释回收站在哪。 */
       + '<span>' + (canRecycle
-        ? '先把书移出库，再把文件丢进 Windows 回收站，误删能还原'
+        ? '本地文件放进 Windows 回收站，云端内容不动'
         : '仅桌面程序可用') + '</span></button>'
-      + '</div>'
-      + '<p class="hint" style="margin:6px 0 0">'
-      + '只影响本机：频道里已经上传的图一条都不动。'
-      + (fromUpload ? '<br>从上传页进来也一样：动的就是同一本书，两页共用这份忽略名单。' : '')
-      + '</p>',
+      + '<button class="spitem" data-d="cloud" data-tipsub type="button"'
+      + (canCloud ? '' : ' disabled') + '>'
+      + '<b>从云端删除</b>'
+      + '<span>' + (canCloud
+        ? (cloudSkip ? ('删云端已传图片与阅读页，本地文件不动（跳过 ' + cloudSkip + ' 本未上传）') : '删云端已传图片与阅读页，本地漫画文件不动')
+        : '所选的书还没上传到云端') + '</span></button>'
+      + '</div>',
     onMount: function (host) {
       host.querySelectorAll('[data-d]').forEach(function (btn) {
         if (btn.disabled) return;        // 浏览器预览里"删文件"这颗点不动
         btn.onclick = function () {
           btn.disabled = true;
-          var p = run(btn.dataset.d === 'both');
+          var p = (btn.dataset.d === 'cloud') ? runCloud() : run(btn.dataset.d === 'both');
           if (p && p.catch) p.catch(function (e) {
             _libDelBusy = false;
             toast('删除失败：' + ((e && e.message) || e), 5000);

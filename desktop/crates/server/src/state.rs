@@ -67,6 +67,8 @@ pub struct AppState {
     /// 在线漫画源：脚本存取 + 代发 HTTP + 代取图片。
     /// **不执行 JS** —— 源脚本在前端 `online-engine.js` 里跑。
     pub online: Arc<crate::online::Online>,
+    /// 在线漫画一键下载入库的暂存任务。
+    pub online_dl: Arc<crate::online_dl::OnlineDl>,
     /// 网页版的令牌认证。只监听回环时是关着的。
     pub auth: crate::auth::Auth,
     /// 封面缩略图磁盘缓存（P2c 起）。
@@ -219,6 +221,7 @@ impl AppState {
         let reads = ThumbCache::new(data_dir.join("cache").join("read"));
         let sync = Arc::new(crate::sync_api::SyncRuntime::new(&data_dir));
 
+        let online_dl = Arc::new(crate::online_dl::OnlineDl::new(&data_dir));
         Arc::new(Self {
             web_root,
             data_dir,
@@ -235,6 +238,7 @@ impl AppState {
             queue,
             downloads: Arc::new(crate::downloads::Downloads::new()),
             online,
+            online_dl,
             auth,
             thumbs,
             reads,

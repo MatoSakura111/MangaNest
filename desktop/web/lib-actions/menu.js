@@ -413,6 +413,27 @@ function libDlMenu(anchorEl, onPick) {
    低频 + 危险的两个动作（认领上传记录 / 删除记录）从这里进右侧抽屉，
    用的是与队列 / 合集 / 自检同一套 PANEL —— 
    「确定更多的那个选项能用到统一的侧边栏」。 */
+/** 书库/动画库「⋯」抽屉共用：每行列数选择（自动滞回 或 固定 4~7 列）。 */
+function libPickThumbCols() {
+  if (typeof appChoose !== 'function') return;
+  var cur = (typeof PREF !== 'undefined' && PREF.thumbCols) ? Number(PREF.thumbCols) : 0;
+  var opts = [
+    { label: '自动', value: '0' },
+    { label: '每行 4 个', value: '4' },
+    { label: '每行 5 个', value: '5' },
+    { label: '每行 6 个', value: '6' },
+    { label: '每行 7 个', value: '7' }
+  ].map(function (o) {
+    o.primary = (cur === Number(o.value));
+    return o;
+  });
+  appChoose('每行列数', '自动模式下小幅拖动窗口列数不变、整行铺满；手动指定后固定列数。',
+    opts).then(function (v) {
+      if (v === 'cancel' || v == null) return;
+      if (typeof PREF !== 'undefined' && PREF.setThumbCols) PREF.setThumbCols(Number(v));
+    });
+}
+
 function openLibMore() {
   if (typeof PANEL === 'undefined') return;
   var n = SEL.size;
@@ -447,6 +468,9 @@ function openLibMore() {
       + '<span class="anmicobox">' + ic('queue') + '</span><b>选择漫画加入队列</b><span class="anmarr">›</span></button>'
       + '<button class="anmrow" data-a="movestore" type="button" title="' + (n ? ('把选中的 ' + n + ' 本转移到另一个云端仓库') : '选择漫画转移仓库') + '">'
       + '<span class="anmicobox">' + ic('move') + '</span><b>选择漫画转移仓库</b><span class="anmarr">›</span></button>'
+      + '<div class="anmgt" style="margin-top:14px">显示</div>'
+      + '<button class="anmrow" data-a="thumbcols" type="button" title="设置网格视图每行显示的数量">'
+      + '<span class="anmicobox">' + ic('folder') + '</span><b>每行列数</b><span class="anmarr">›</span></button>'
       + '</div>',
  /* .3：原来这里还有一组「清理 → 回收站（N）」。回收站已经**置顶到左栏最上面**了
        （「置顶在侧边栏的上面，换位置懂吗」），抽屉里不再留第二条入口 ——
@@ -466,6 +490,7 @@ function openLibMore() {
           }
           if (a === 'queue') return BATCH.batchQueue();
           if (a === 'movestore') return BATCH.batchMoveStore();
+          if (a === 'thumbcols') return libPickThumbCols();
           if (a === 'retry') {
             return (typeof retryMissing === 'function') ? retryMissing()
               : toast('这条只在桌面程序里可用');

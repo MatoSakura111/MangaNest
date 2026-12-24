@@ -367,7 +367,7 @@
           <button type="button" class="rtonlybtn" data-only="set"
                   data-tip="合集" data-tipsub="只显示合集卡（一套多卷只占一格的那种）">合集</button>
           <button type="button" class="rtonlybtn" data-only="offline"
-                  data-tip="离线" data-tipsub="只显示本地文件还在的">离线</button>
+                  data-tip="离线" data-tipsub="只显示还没上传云端的书">离线</button>
         </div>
         <div class="rth">
           <b>分类</b>
@@ -406,6 +406,8 @@
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.4 5.4 8 2.5l5.6 2.9L8 8.3 2.4 5.4Z"/><path d="M2.4 8.3 8 11.2l5.6-2.9"/><path d="M2.4 11.2 8 14.1l5.6-2.9"/></svg>
           <span id="libStoreName">库</span>
         </button>
+        <button id="uploadDefaultStoreBtn" class="ghost small storetab" type="button" hidden
+                title="默认上传库：点这里切换（新加入队列的书传到这）">库</button>
         <button id="libCloudTab" class="ghost small cloudtab" type="button" hidden
                 title="看云端库里实际有什么（能取回本机）">
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.7 12.3h6.7a2.8 2.8 0 0 0 .3-5.6 3.9 3.9 0 0 0-7.5-.6 2.55 2.55 0 0 0 .5 6.2Z"/></svg>
@@ -1071,6 +1073,7 @@
                     <button id="chanUsage" class="ghost small" type="button">刷新容量</button>
                     <button id="chanAudit" class="ghost small" type="button">云端体检</button>
                     <button id="chanImport" class="ghost small" type="button" title="粘 telegra.ph 链接，把图集导回书库（只登记 file_id，不下载图片）">从链接导入</button>
+                    <button id="chanTidy" class="ghost small" type="button" title="新建一个同 Bot 的 TG 相册库，把旧频道里的书按相册格式搬过去（原阅读页链接不变）">整理 TG 旧仓库</button>
                     <span class="hint chan-note" id="chanNote"></span>
                   </div>
                   <div id="chanAuditBox" class="chanaudit" hidden></div>
@@ -1463,7 +1466,6 @@
               title="选中当前显示的全部；已全选时再点=全不选（Ctrl+A）">全选 / 全不选</button>
       <span class="dockn">已选 <b id="aniSelCount">0</b> 部</span>
       <span class="sp"></span>
-      <button class="ghost small" data-aniop="play">播放第一集</button>
       <button class="ghost small" data-aniop="dir">打开所在目录</button>
       <button class="ghost small" data-aniop="finish">已看完</button>
       <button class="ghost small" data-aniop="unfinish">未看完</button>
@@ -1476,17 +1478,15 @@
             title="选中当前显示的全部；已全选时再点=全不选（Ctrl+A）">全选 / 全不选</button>
     <span class="dockn">已选 <b id="libSelCount">0</b> 本</span>
     <span class="sp"></span>
-    <button class="ghost small" data-libop="batchSet"
-            title="把勾选的几本收成一套合集（每卷仍然各自上传、各自一个阅读页）">组成合集</button>
-    <button class="ghost small" data-libop="batchSetOut"
-            title="把勾选的这几本从它们所在的合集里移出（书本身不动）">移出合集</button>
-    <button id="libBatchMeta" class="ghost small"
-            title="给勾选的这几本统一改作者 / 标签 / 简介，或从文件名批量提取作者">元数据</button>
-    <button class="ghost small" data-libop="batchCopy">复制链接</button>
+    <button class="ghost small" data-libop="batchSetMenu" type="button"
+            title="把勾选的书组成合集，或从所在合集移出">合集 ▾</button>
+    <button class="ghost small" data-libop="batchCopy" type="button">复制链接</button>
     <button class="ghost small" data-libop="batchDownload"
             title="选择下载成什么：图集目录 / zip / PDF">下载 ▾</button>
     <button class="danger small" data-libop="batchDel"
             title="删上传记录（本机文件不动）">删除</button>
+    <button class="ghost small" data-libop="batchQueueTo" type="button"
+            title="选择目标库，把勾选的这几本加入上传队列并开始">上传到…</button>
     <button class="primary small" data-libop="batchQueue"
             title="把勾选的这几本加入上传队列并开始">上传</button>
     <button class="ghost small" id="libClearSel" title="取消选择" aria-label="取消选择">✕</button>
@@ -1520,7 +1520,7 @@
       <span class="sp"></span>
       <button class="ghost small iconbtn" id="qClose" type="button" data-icon="close" title="收起" aria-label="收起"></button>
     </div>
-    <div id="queueBox" class="panel" hidden></div>
+    <div id="queueBox" hidden></div>
     <div id="dlBox" class="dlbox" hidden></div>
     <div class="qd-empty" id="qdEmpty">
       <span class="qd-empty-ico" data-icon="download" data-icon-size="34"></span>
@@ -1690,6 +1690,7 @@
 <script src="/anim.js"></script>
 <script src="/anim/tabfade.js"></script>
 <script src="/reader.js"></script>
+<script src="/reader/enhance.js"></script>
 <script src="/reader/source.js"></script>
 <script src="/reader/load-ui.js"></script>
 <script src="/reader/session.js"></script>
@@ -1706,7 +1707,6 @@
 <script src="/lib-actions/batch-download.js"></script>
 <script src="/lib-actions/batch.js"></script>
 <script src="/lib-meta.js"></script>
-<script src="/lib-batchmeta.js"></script>
 <script src="/lib-view.js"></script>
 <script src="/lib-view/render.js"></script>
 <script src="/lib-view/cloud-list.js"></script>
@@ -1746,6 +1746,7 @@
 <script src="/online-src/detail.js"></script>
 <script src="/online-src/sandbox.js"></script>
 <script src="/online-src/runtime.js"></script>
+<script src="/online-src/download.js"></script>
 <script src="/online-src.js"></script>
 <script src="/ui-generate.js"></script>
 <script src="/ui-generate/books.js"></script>

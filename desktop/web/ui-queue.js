@@ -19,7 +19,10 @@ async function queueAction(action, body) {
     return null;
   }
   // 没带 queue 的响应（老接口）不许拿去重画：renderQueue(undefined) 会把抽屉藏掉
-  if (r && r.queue) renderQueue(r.queue);
+  if (r && r.queue) {
+    renderQueue(r.queue);
+    if (typeof window.libApplyQueue === 'function') window.libApplyQueue(r.queue);
+  }
   return r;
 }
 
@@ -36,10 +39,14 @@ async function queueRetryOne(path) {
 
 /** 单项「移除」：只移出队列，已上传的图 / 账本 / 页面全都不动。 */
 async function queueRemoveOne(path) {
+  const item = queueItems.find(it => it.path === path);
+  const wasRunning = !!(item && item.status === 'running');
   const r = await queueAction('remove', { path: path });
   if (!r) return;
-  if (!r.removed) return toast('没删掉：这本可能正在处理中', 3600);
+  if (!r.removed) return toast('没删掉：这本已经不在队列里了', 3200);
   qSel.delete(path);
+  toast(wasRunning ? '已移除：正在停止上传并保留已传进度…' : '已移出队列（已上传的图和页面保留）', 3600);
+  try { if (typeof window.loadLibrary === 'function') window.loadLibrary(true); } catch (e) { }
 }
 
 /** .6：队列的「暂停」必须连**眼前正在传的这一本**一起停。
@@ -66,16 +73,24 @@ async function queueResumeAll() {
   if (typeof poll === 'function') poll();
 }
 
-/** 「停止这本」= 只中断当前这一本，队列里别的书不动（队列里那本会被标成取消/待跑）。
- *  为什么单独要一颗：队列面板以前只有「暂停」，用户想要的是"把这本停了"。 */
-async function queueStopCurrent() {
+/** 「停止全部」= 取消整个队列（已传进度保留，点继续可续传）。
+ *  注意它不是"只停当前这一本"——按钮文案必须说清楚。 */
+async function queueStopAll() {
   let r = null;
   try { r = await post('/api/cancel', {}); }
   catch (e) { return toast('停止失败：' + e.message, 4000); }
   if (r && r.ok === false) toast('现在没有在跑的任务', 4000);
-  else toast((r && r.message) || '正在停止这本（停在下一张图的边界）…', 5000);
+  else toast('正在停止上传并保留已传进度…', 5000);
   if (typeof poll === 'function') poll();
   try { pollQueue(); } catch (e) { }
+}
+
+/** 当前默认上传库 key（单一真源 config.defaultStore → RUNSTORE.defaultKey / key）。 */
+function queueDefaultStoreKey() {
+  if (!window.RUNSTORE) return '';
+  if (typeof RUNSTORE.defaultKey === 'function') return RUNSTORE.defaultKey() || '';
+  if (typeof RUNSTORE.key === 'function') return RUNSTORE.key() || '';
+  return '';
 }
 
 async function queueSelected() {
@@ -84,7 +99,7 @@ async function queueSelected() {
  // 重传保护（.8）：勾选批量是最常见的入口，先去掉"线上已经齐了"的
   if (typeof reupGuard === 'function') { paths = await reupGuard(paths); if (!paths || !paths.length) return; }
   const res = await post('/api/queue/add', {
-      store: (window.RUNSTORE ? RUNSTORE.key() : ''),
+    store: queueDefaultStoreKey(),
     paths,
   });
   // 防护：如果选中项里混进了分类目录/根目录，后端会拒绝展开并回报。
@@ -145,98 +160,126 @@ function queueSafeUrl(u) {
   } catch (e) { return ''; }
 }
 
+function queueLocalOpenIcon() {
+  if (typeof ICON !== 'undefined' && ICON && typeof ICON.svg === 'function'
+      && typeof ICON.has === 'function' && ICON.has('folder')) {
+    return ICON.svg('folder', 14);
+  }
+  return '📁';
+}
+
 function renderQueue(q) {
   const box = $('queueBox');
   queueItems = (q && q.items) || [];      // 右键菜单要判断"是否已在队列"
-  if (!q || !q.items || !q.items.length) { box.hidden = true; qSel.clear(); _lastQueueSig = ''; return; }
+  const onAniTab = !!(typeof document !== 'undefined' && document.body && document.body.dataset && document.body.dataset.tab === 'anime');
+  if (onAniTab || !q || !q.items || !q.items.length) { box.hidden = true; if (!onAniTab) { qSel.clear(); _lastQueueSig = ''; } return; }
   // 已不在队列里的路径要从勾选集合里剔掉（否则计数虚高、删除时白跑一趟）
   const live = new Set(queueItems.map(i => i.path));
   [...qSel].forEach(p => { if (!live.has(p)) qSel.delete(p); });
   const sig = JSON.stringify([
-    !!q.running, !!q.paused, q.error || 0, q.current || '', qSel.size,
+    !!q.running, !!q.paused, q.error || 0, q.done || 0, qSel.size, [...qSel].sort().join(','),
     q.items.map(it => [it.path, it.status, it.uploaded || 0, it.count || 0, (it.pages || []).length, it.note || '', it.error || '']),
   ]);
   if (sig === _lastQueueSig) { box.hidden = false; return; }
   _lastQueueSig = sig;
   box.hidden = false;
   const state = {
-    pending: ['·', '待跑'], running: ['▶', '进行中'], done: ['✓', '完成'],
-    error: ['✗', '失败'], skipped: ['–', '跳过'],
+    pending: ['pending', '排队中'], running: ['running', '进行中'], done: ['done', '✓ 已完成'],
+    error: ['error', '失败'], skipped: ['skipped', '跳过'],
   };
   const rows = q.items.map(it => {
-    const st = state[it.status] || ['?', it.status];
-    const pages = (it.pages || []).length;
+    const status = it.status || 'pending';
+    const st = state[status] || ['?', status];
     const first = queueSafeUrl((it.pages || [])[0] || '');
     const enc = encodeURIComponent(it.path);
-    // 重启后未完成的项：显示"已传 n/m"，这样能看出进度其实被保存了
-    // （上传记录每张都落 SQLite，进程被杀也不丢）
     const up = Number(it.uploaded || 0);
     const cnt = Number(it.count || 0);
-    const prog = (up > 0 && it.status !== 'done' && cnt > 0)
-      ? ` <span class="muted">已传 ${up}/${cnt}</span>` : '';
-    // 每行自己的进度条：看得出这一本传到哪了（顶上的总进度条只管"当前这一本"）。
-    // 数据来源：queue.snapshot() 对 pending/running/error 已经算好 uploaded；
-    // done 视为 100%；其余按 uploaded/count。
-    const pct = it.status === 'done' ? 100
+    const pct = status === 'done' ? 100
       : (cnt > 0 ? Math.max(0, Math.min(100, Math.round(up / cnt * 100))) : 0);
-    const barCls = it.status === 'error' ? 'qbar qbar-err' : 'qbar';
-    // 归档项（it.archiveFile）没有「张」的概念 → 不写「N 张」，文案走 archQueueText。
-    // B1：归档项的 count 已由后端改成真实总数，所以归档行**也画进度条** ——
-    // 算法与图集是同一份（上面的 pct，up/cnt），不另算一套口径。
-    const metaCell = (it.archiveFile ? archQueueText(it) : `${it.count} 张${prog}`)
-      + `<div class="${barCls}" title="${pct}%"><i style="width:${pct}%"></i></div>`;
-    // 正在跑的那本不给勾选（后端也会跳过，避免删到一半状态错乱）
-    const canPick = it.status !== 'running';
-    const box = canPick
-      ? `<input type="checkbox" class="qPick" data-p="${enc}"${qSel.has(it.path) ? ' checked' : ''}>`
-      : '<span class="muted" title="正在处理中，不能移除">处理中</span>';
-    return `<tr>
-      <td>${box}</td>
-      <td>${st[0]}</td>
-      <td>${esc(it.name)}</td>
-      <td class="muted">${metaCell}</td>
-      <td class="muted">${esc(st[1])}${pages ? ' · ' + pages + ' 页' : ''}${it.note ? ' · ' + esc(it.note) : ''}${it.error ? ' · ' + esc(it.error) : ''}</td>
-      <td>${first ? `<a href="${esc(first)}" target="_blank" rel="noreferrer">打开</a> ` : ''}
-          ${it.status === 'error' ? `<button class="mini retryOne" data-p="${enc}">重试</button> ` : ''}
-          <button class="mini rmOne" data-p="${enc}">移除</button></td>
-    </tr>`;
+    let stateText = st[1];
+    if (status === 'running' && cnt > 0) stateText += ' · 已传 ' + up + '/' + cnt + ' 张';
+    else if (status === 'pending' && cnt > 0 && up > 0) stateText += ' · 已传 ' + up + '/' + cnt + ' 张';
+    else if (it.archiveFile && status !== 'done' && status !== 'error') stateText += ' · ' + archQueueText(it);
+    const meta = `<span class="qstate st-${st[0]}">${esc(stateText)}</span>`;
+    const barCls = status === 'error' ? 'qbar qbar-err' : 'qbar';
+    const progRow = (status !== 'done' && cnt > 0)
+      ? `<div class="qprog"><span class="${barCls}" title="${pct}%"><i style="width:${pct}%"></i></span>`
+        + `<span class="qpct">${pct}%</span></div>`
+      : '';
+    const pick = `<input type="checkbox" class="qPick" data-p="${enc}" aria-label="选择 ${esc(it.name || '')}"${qSel.has(it.path) ? ' checked' : ''}>`;
+    const openBtn = first
+      ? `<button class="ghost small openLink" type="button" data-u="${esc(first)}">打开</button>`
+      : (it.path ? `<button class="ghost iconbtn openPath" type="button" data-p="${enc}" title="在资源管理器里打开本地位置" aria-label="打开本地位置">${queueLocalOpenIcon()}</button>` : '');
+    const retryBtn = status === 'error'
+      ? `<button class="ghost small retryOne" type="button" data-p="${enc}">重试</button>` : '';
+    const rmBtn = `<button class="ghost small rmOne" type="button" data-p="${enc}" title="移出队列；若正在传会停止这本并保留已传进度，后面的书继续">移除</button>`;
+    const detail = [it.note, it.error].filter(Boolean).map(esc).join(' · ');
+    const noteRow = detail
+      ? `<div class="qnote${status === 'error' ? ' qerr' : ''}">${detail}</div>` : '';
+    return `<div class="qitem qrow-${st[0]}">
+      ${pick}
+      <b class="qname" title="${esc(it.name || '')}">${esc(it.name || '')}</b>
+      <div class="qacts">${openBtn}${retryBtn}${rmBtn}</div>
+      <div class="qmeta">${meta}</div>
+      ${progRow}
+      ${noteRow}
+    </div>`;
   }).join('');
+  const pendingN = q.items.filter(i => i.status === 'pending').length;
+  const canResume = !!(q.running || pendingN > 0 || q.paused);
+  const doneN = q.items.filter(i => i.status === 'done').length;
   box.innerHTML = `
-    <div class="queue-head">
-      <span style="flex:1"></span>
-      <button class="mini" id="qSelAll">全选</button>
-      <button class="mini" id="qDelSel">删除选中（${qSel.size}）</button>
-      ${q.error ? `<button class="mini primary" id="qRetryFail">重试失败（${q.error}）</button>` : ''}
-      ${q.running && !q.paused ? '<button class="mini" id="qPause">暂停</button>'
-                               : '<button class="mini" id="qStart">继续</button>'}
-      ${q.running ? '<button class="mini" id="qStop">停止这本</button>' : ''}
-      <button class="mini" id="qClear">清除已完成</button>
+    <div class="qhead">
+      ${q.error ? `<button class="ghost small" id="qRetryFail" type="button">重试失败（${q.error}）</button>` : ''}
+      ${q.running && !q.paused ? '<button class="ghost small" id="qPause" type="button">暂停</button>'
+        : `<button class="ghost small" id="qStart" type="button"${canResume ? '' : ' disabled'} title="${canResume ? '继续跑队列里没传的书' : '当前没有待上传的书'}">继续</button>`}
+      ${q.running ? '<button class="ghost small" id="qStop" type="button" title="停止整个队列，已传进度保留，点继续可续传">停止全部</button>' : ''}
+      <span class="sp"></span>
+      <button class="ghost small" id="qSelAll" type="button">全选</button>
+      <button class="ghost small" id="qDelSel" type="button"${qSel.size ? '' : ' hidden'}>删除选中(${qSel.size})</button>
+      ${doneN > 0 ? '<button class="ghost small" id="qClear" type="button">清除已完成</button>' : ''}
     </div>
-    ${q.current ? `<div class="hint">正在处理：${esc(q.current)}</div>` : ''}
-    <table class="rtable">${rows}</table>`;
+    <div class="qlist">${rows}</div>`;
 
   const bind = (sel, fn) => box.querySelectorAll(sel).forEach(b => b.onclick = fn);
   if ($('qPause')) $('qPause').onclick = () => queuePauseAll();
   if ($('qStart')) $('qStart').onclick = () => queueResumeAll();
-  if ($('qStop')) $('qStop').onclick = () => queueStopCurrent();
+  if ($('qStop')) $('qStop').onclick = () => queueStopAll();
   // 一键重试队列里失败的书（后端把它们重置为待跑后重新开跑；
   // 每本内部已传过的图走索引秒过，只补真正失败的那几张）
   if ($('qRetryFail')) $('qRetryFail').onclick = () => retryFailedInQueue();
-  $('qClear').onclick = () => queueAction('clear');
+  if ($('qClear')) $('qClear').onclick = () => queueAction('clear');
   bind('.rmOne', e => queueRemoveOne(decodeURIComponent(e.target.dataset.p)));
   bind('.retryOne', e => queueRetryOne(decodeURIComponent(e.target.dataset.p)));
+  bind('.openLink', e => {
+    const u = queueSafeUrl(e.target.dataset.u || '');
+    if (!u) return;
+    if (typeof openExternal === 'function') openExternal(u);
+    else try { window.open(u, '_blank', 'noopener,noreferrer'); } catch (err) { }
+  });
+  bind('.openPath', async e => {
+    const p = decodeURIComponent(e.target.dataset.p || '');
+    if (!p) return;
+    try {
+      const r = await post('/api/reveal', { path: p });
+      if (r && r.ok === false) toast('打开失败：' + (r.error || ''), 3600);
+    } catch (err) { toast('打开失败：' + ((err && err.message) || err), 3600); }
+  });
   // 勾选：状态记在 qSel 里，跨轮询渲染保持（renderQueue 会重建 DOM）
   box.querySelectorAll('.qPick').forEach(cb => {
     cb.onchange = () => {
       const p = decodeURIComponent(cb.dataset.p);
       if (cb.checked) qSel.add(p); else qSel.delete(p);
       const btn = $('qDelSel');
-      if (btn) btn.textContent = `删除选中（${qSel.size}）`;
+      if (btn) {
+        btn.hidden = !qSel.size;
+        btn.textContent = `删除选中(${qSel.size})`;
+      }
     };
   });
   if ($('qSelAll')) {
     $('qSelAll').onclick = () => {
-      const pickable = q.items.filter(i => i.status !== 'running');
+      const pickable = q.items.slice();
       const allOn = pickable.length > 0 && pickable.every(i => qSel.has(i.path));
       qSel.clear();
       if (!allOn) pickable.forEach(i => qSel.add(i.path));
@@ -245,16 +288,15 @@ function renderQueue(q) {
   }
   if ($('qDelSel')) {
     $('qDelSel').onclick = async () => {
-      if (!qSel.size) return toast('先勾选要删除的条目');
+      if (!qSel.size) return toast('先勾选要移出队列的条目');
       const n = qSel.size;
-      // 以前这里是**裸 confirm()**（不是 window.confirm），上一轮"全换掉"漏了它，
-      // 连守卫也只盯 window.confirm 跟着漏。现在统一走 appConfirm（守卫已加强）。
-      if (!await appConfirm(`确定从队列删除这 ${n} 本吗？\n（只是移出队列，已上传的图和已建页面都保留）`)) return;
+      if (!await appConfirm(`确定从队列移出这 ${n} 本吗？\n（只是移出队列，已上传的图和已建页面都保留）`)) return;
       const res = await queueAction('remove_many', { paths: [...qSel] });
       if (!res) return;
       /* 勾选集合由 renderQueue 顶部按"还在队列里"自动清理（正在跑的那本会留下），
          这里不再 clear() —— 那会把没删掉的也一起清空。 */
-      toast(`已删除 ${res.removed} 本（图、账本、页面都还在）`, 3200);
+      toast(`已移出 ${res.removed} 项（已上传的图和页面保留）`, 3200);
+      try { if (typeof window.loadLibrary === 'function') window.loadLibrary(true); } catch (e) { }
     };
   }
 }

@@ -193,9 +193,6 @@ window.MHANIME_EVENTS = function (AC) {
       } else if (op === 'dir') {
         var s = AC.byDir(dirs[0]);
         if (s) AC.reveal(s.dir, s.online);
-      } else if (op === 'AC.play') {
-        var s2 = AC.byDir(dirs[0]);
-        if (s2) AC.play((s2.eps && s2.eps[0] || {}).path, null);
       } else if (op === 'finish') {
         if (!dirs.length) return;
         AC.setSeriesFinishedBatch(dirs, true);
@@ -338,6 +335,10 @@ window.MHANIME_EVENTS = function (AC) {
         + '<button class="anmrow" data-am="scan" type="button">'
         + '<span class="anmicobox">' + (window.ICON ? ICON.svg('refresh', 17) : '') + '</span>'
         + '<b>重新扫描</b><span class="anmarr">›</span></button>'
+        + '<div class="anmgt" style="margin-top:14px">显示</div>'
+        + '<button class="anmrow" data-am="thumbcols" type="button">'
+        + '<span class="anmicobox">' + (window.ICON ? ICON.svg('folder', 17) : '') + '</span>'
+        + '<b>每行列数</b><span class="anmarr">›</span></button>'
         + '</div>',
       onMount: function (box) {
         /* 侧边栏 body 是复用的同一个节点：这里必须用 onclick 覆盖。
@@ -349,6 +350,7 @@ window.MHANIME_EVENTS = function (AC) {
           PANEL.close();
           if (a === 'update') AC.openUpdates();
           else if (a === 'scan') AC.startScan();
+          else if (a === 'thumbcols' && typeof window.libPickThumbCols === 'function') window.libPickThumbCols();
         };
       }
     });

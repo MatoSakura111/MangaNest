@@ -233,6 +233,30 @@ const UP_LIMIT: usize = 9 * 1024 * 1024;
 ///
 /// **已经是 JPEG 且尺寸没超的直接原样返回**：重压一次只会掉画质。
 /// 库里大半是 webp/gif，`sendPhoto` 只稳定认 JPEG/PNG，所以必须转。
+/// 完整解码校验（在线下载拦假图用）：只验能不能解，不重新编码。
+pub fn decode_ok(data: &[u8]) -> bool {
+    decode_dims(data).is_some()
+}
+
+/// 解码取宽高（在线下载拦 1×1 信标与假图）。
+pub fn decode_dims(data: &[u8]) -> Option<(u32, u32)> {
+    if data.is_empty() {
+        return None;
+    }
+    let img = image::load_from_memory(data).ok()?;
+    Some((img.width(), img.height()))
+}
+
+/// 非 JPEG/PNG 的图（webp/gif/avif/bmp）统一转高质量 JPEG（不缩放）。
+pub fn reencode_jpeg(data: &[u8], quality: u8) -> Option<Vec<u8>> {
+    let img = image::load_from_memory(data).ok()?;
+    let rgb = image::DynamicImage::ImageRgb8(img.to_rgb8());
+    let mut buf = Vec::new();
+    let enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buf, quality);
+    rgb.write_with_encoder(enc).ok()?;
+    Some(buf)
+}
+
 pub fn to_jpeg(data: &[u8], max_side: u32, quality: u8) -> Option<Vec<u8>> {
     if data.is_empty() {
         return None;

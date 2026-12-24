@@ -328,6 +328,8 @@ async function copyDiagnostics() {
   if (use) use.onclick = chanLoadUsage;
   const auditBtn = $('chanAudit');
   if (auditBtn) auditBtn.onclick = chanAudit;
+  const tidyBtn = $('chanTidy');
+  if (tidyBtn) tidyBtn.onclick = chanTidyOpen;
  /* 右键菜单：只有「全部显示」一颗（默认就是全显示，恢复默认 = 同一件事） */
   const ctxAll = $('ctxPickAll');
   if (ctxAll) ctxAll.onclick = function () { return setCtxAll(true); };

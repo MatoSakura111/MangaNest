@@ -500,7 +500,7 @@ function syncSelChrome() {
  /* .19 /：文案固定为「全选 / 全不选」；悬浮条勾了才浮出来，
      取消选择就收回。全选入口是 Ctrl+A 与上传页那颗按钮。 */
   var acts = get('libBatchActs');
-  if (acts) acts.hidden = SEL.size === 0;
+  window.dockSetShown(acts, SEL.size > 0);
   /* 批量条的显隐会改变抽屉的可用高度（D 方案：抽屉底边停在它上沿）——
      最后一本书被移除、dock 消失时要让抽屉落下来填满。 */
   try { if (typeof window.syncDrawerLock === 'function') window.syncDrawerLock(); } catch (e) { }
@@ -541,9 +541,9 @@ function syncGenBtn() {
   var full = missingBooks();
   if (!full.length) { btn.hidden = true; return; }
   btn.hidden = false;
-  btn.textContent = '生成缺失链接 (' + full.length + ')';
+  btn.textContent = '补齐阅读页链接 (' + full.length + ')';
   var partial = LIB.visible().filter(function (b) { return !b.full; }).length;
-  btn.title = '找出「图已全部上传、但还没有阅读页」的图集，一次性生成链接（只会建页，不会重传图片）'
+  btn.title = '找出「图已全部上传、但还没有阅读页链接」的书（确认弹窗会列出每本的书名、位置和所在库），只补建 Telegraph 页面、不重传图片'
     + (partial ? ('\n另有 ' + partial + ' 本还没传完，不在这次范围内') : '');
 }
 

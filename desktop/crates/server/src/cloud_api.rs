@@ -7,13 +7,19 @@
 //! 2. **key 必须真的存在**：拿一个还没保存的 key 去测，若退回默认库会回"通了"。
 //!    假绿比不测更坏，所以这里先 `store.store(key).is_none()` 直接拒绝。
 
-use std::sync::Arc;
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock, Mutex};
 
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::response::{IntoResponse, Response};
 use serde_json::{json, Map, Value};
 
 use crate::state::AppState;
+use crate::cloudlist::{
+    collect_telegraph_targets, collect_tg_plan, reconcile_s3_ledger, reconcile_tg_ledger,
+    remove_ledger_records, update_telegraph_placeholders,
+};
 
 use mh_core::store::s;
 
@@ -521,6 +527,65 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn post_delete_background_reports_progress_and_clears_ledger() {
+        let xml = "<ListBucketResult><IsTruncated>false</IsTruncated>\
+            <Contents><Key>mh/b1/1.jpg</Key><Size>1</Size></Contents>\
+            <Contents><Key>mh/b1/2.jpg</Key><Size>1</Size></Contents></ListBucketResult>"
+            .to_string();
+        let fake = Fake::new(vec![
+            Ok(HttpResponse {
+                status: 200,
+                body: xml.into_bytes(),
+            }),
+            Ok(HttpResponse {
+                status: 200,
+                body: Vec::new(),
+            }),
+            Ok(HttpResponse {
+                status: 200,
+                body: Vec::new(),
+            }),
+        ]);
+        let (state, _g) = make_isolated_state("delbg", s3_cfg(), fake);
+        std::fs::write(state.data_dir.join("cloud_cache.json"), b"{}").unwrap();
+        put_rec(
+            &state.index,
+            "cloud:/r2/b1",
+            json!({"path":"cloud:/r2/b1","cloudId":"b1","store":"r2","title":"Screenshots"}),
+        );
+        let mut body = Map::new();
+        body.insert("store".into(), json!("r2"));
+        body.insert("ids".into(), json!(["b1"]));
+        body.insert("background".into(), json!(true));
+        let got = body_json(post_delete(State(state.clone()), axum::Json(body)).await).await;
+        assert_eq!(got["ok"], json!(true), "{got}");
+        assert_eq!(got["background"], json!(true));
+        let id = got["taskId"].as_str().expect("taskId").to_string();
+        let mut last = Value::Null;
+        for _ in 0..200 {
+            let mut q = HashMap::new();
+            q.insert("id".to_string(), id.clone());
+            let v = body_json(get_delete_status(State(state.clone()), Query(q)).await).await;
+            if v.get("finished") == Some(&json!(true)) {
+                last = v;
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert_eq!(last["finished"], json!(true), "{last}");
+        assert_eq!(last["success"], json!(true), "{last}");
+        assert_eq!(last["deleted"], json!(2));
+        assert_eq!(last["ledger"], json!(1));
+        assert_eq!(last["total"], json!(2));
+        assert_eq!(last["done"], json!(2));
+        assert!(state.index.get("cloud:/r2/b1").is_none(), "账本要清掉");
+        assert!(
+            !state.data_dir.join("cloud_cache.json").exists(),
+            "删完必须清掉云端清单缓存"
+        );
+    }
+
+    #[tokio::test]
     async fn post_backfill_handles_unknown_store_and_list_error() {
         let fake = Fake::new(Vec::new());
         let (state, _g) = make_isolated_state("bf1", tg_cfg(), fake.clone());
@@ -593,6 +658,424 @@ mod tests {
         assert_eq!(got.get("failed"), Some(&json!([])));
         assert_eq!(fake.count(), 3);
     }
+
+    fn raw_books(state: &Arc<AppState>, entries: Vec<(&str, Value)>) {
+        let mut books = Map::new();
+        for (key, v) in entries {
+            books.insert(key.to_string(), v);
+        }
+        state.index.replace_books(books).unwrap();
+    }
+
+    async fn wait_job(state: &Arc<AppState>, id: &str) -> Value {
+        let mut last = Value::Null;
+        for _ in 0..200 {
+            let mut q = HashMap::new();
+            q.insert("id".to_string(), id.to_string());
+            let v = body_json(get_delete_status(State(state.clone()), Query(q)).await).await;
+            if v.get("finished") == Some(&json!(true)) {
+                last = v;
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        last
+    }
+
+    #[tokio::test]
+    async fn delete_ledger_matches_finish_pages_shape_without_path_field() {
+        let cfg = json!({
+            "stores": [
+                {"key": "main", "label": "TG", "provider": "telegram",
+                 "chatId": "-100", "botToken": "T", "workersBase": "https://w.dev"},
+                {"key": "other", "label": "TG2", "provider": "telegram",
+                 "chatId": "-200", "botToken": "T2", "workersBase": "https://w2.dev"}
+            ],
+            "defaultStore": "main"
+        });
+        let fake = Fake::new(Vec::new());
+        let (state, _g) = make_isolated_state("delshape", cfg, fake.clone());
+        let key = "d:/lib/real_book";
+        let bid = mh_core::bookid::book_id_str(key);
+        raw_books(
+            &state,
+            vec![
+                (
+                    key,
+                    json!({
+                        "title": "真实上传", "channel": "-100", "store": "main",
+                        "kind": "photo", "mode": "pages",
+                        "pages": [{"num": 1, "url": "https://pub.example.com/x", "images": 2}],
+                        "pageFiles": {"1": "F1", "2": "F2"},
+                        "pageNames": {"1": "001.jpg", "2": "002.jpg"},
+                        "pageMsgIds": {"1": 11, "2": 12},
+                        "cloudId": "cid-real", "uploadedCount": 2, "totalCount": 2,
+                        "partial": false
+                    }),
+                ),
+                (
+                    "d:/lib/other_store_same_cid",
+                    json!({
+                        "title": "别库同 cid", "store": "other",
+                        "pageFiles": {"1": "O1"}, "cloudId": "cid-real"
+                    }),
+                ),
+            ],
+        );
+        let mut body = Map::new();
+        body.insert("store".into(), json!("main"));
+        body.insert("ids".into(), json!([bid]));
+        let got = body_json(post_delete(State(state.clone()), axum::Json(body)).await).await;
+        assert_eq!(got.get("ok"), Some(&json!(true)), "{got}");
+        assert_eq!(got.get("ledger"), Some(&json!(1)), "无 path 的真实记录也要能删掉：{got}");
+        assert_eq!(state.index.len(), 1, "别的库同 id 不许误删");
+        assert_eq!(fake.count(), 0, "同步清理账本不联网");
+    }
+
+    #[tokio::test]
+    async fn post_delete_background_partial_s3_failure_reconciles_refs_and_keeps_record() {
+        let xml = "<ListBucketResult><IsTruncated>false</IsTruncated>\
+            <Contents><Key>mh/b1part/p0001.jpg</Key><Size>1</Size></Contents>\
+            <Contents><Key>mh/b1part/p0002.jpg</Key><Size>1</Size></Contents>\
+            <Contents><Key>mh/b1part/p0003.jpg</Key><Size>1</Size></Contents></ListBucketResult>"
+            .to_string();
+        let fake = Fake::new(vec![
+            Ok(HttpResponse { status: 200, body: xml.into_bytes() }),
+            Ok(HttpResponse { status: 200, body: Vec::new() }),
+            Ok(HttpResponse { status: 500, body: b"boom".to_vec() }),
+            Ok(HttpResponse { status: 200, body: Vec::new() }),
+        ]);
+        let (state, _g) = make_isolated_state("delpart", s3_cfg(), fake);
+        raw_books(
+            &state,
+            vec![(
+                "cloud:/r2/b1part",
+                json!({
+                    "title": "部分失败", "store": "r2", "cloudId": "b1part",
+                    "pageFiles": {
+                        "1": "mh/b1part/p0001.jpg",
+                        "2": "mh/b1part/p0002.jpg",
+                        "3": "mh/b1part/p0003.jpg"
+                    },
+                    "pageNames": {"1": "1.jpg", "2": "2.jpg", "3": "3.jpg"},
+                    "pageMsgIds": {"1": 1, "2": 2, "3": 3},
+                    "pages": [{"url": "https://pub.example.com/p1", "images": 3}],
+                    "uploadedCount": 3, "totalCount": 3
+                }),
+            )],
+        );
+        let mut body = Map::new();
+        body.insert("store".into(), json!("r2"));
+        body.insert("ids".into(), json!(["b1part"]));
+        body.insert("background".into(), json!(true));
+        let got = body_json(post_delete(State(state.clone()), axum::Json(body)).await).await;
+        let id = got["taskId"].as_str().expect("taskId").to_string();
+        let last = wait_job(&state, &id).await;
+        assert_eq!(last["finished"], json!(true), "{last}");
+        assert_eq!(last["success"], json!(false), "{last}");
+        assert_eq!(last["failed"], json!(1), "{last}");
+        assert_eq!(last["deleted"], json!(2), "{last}");
+        assert_eq!(last["total"], json!(3), "{last}");
+        assert_eq!(last["done"], json!(3), "{last}");
+        assert_eq!(last["ledger"], json!(0), "有失败绝不能清整条账本");
+        let rec = state.index.get("cloud:/r2/b1part").expect("记录还在");
+        assert_eq!(rec["pageFiles"], json!({"2": "mh/b1part/p0002.jpg"}), "失败的页要留着供重试：{rec:?}");
+        assert_eq!(rec["pageNames"], json!({"2": "2.jpg"}));
+        assert_eq!(rec["pageMsgIds"], json!({"2": 2}));
+        assert_eq!(rec["uploadedCount"], json!(1));
+        assert_eq!(
+            mh_core::index::uploaded_count(&rec),
+            1,
+            "重传时已删页不会再被当成已传跳过"
+        );
+    }
+
+    #[tokio::test]
+    async fn post_delete_background_tg_deletes_messages_and_cleans_ledger() {
+        let fake = Fake::new(vec![
+            Ok(HttpResponse {
+                status: 200,
+                body: br#"{"ok":false,"description":"Bad Request: message can't be deleted"}"#.to_vec(),
+            }),
+            Ok(HttpResponse {
+                status: 200,
+                body: br#"{"ok":true,"result":true}"#.to_vec(),
+            }),
+            Ok(HttpResponse {
+                status: 200,
+                body: br#"{"ok":false,"description":"Bad Request: message to delete not found"}"#.to_vec(),
+            }),
+            Ok(HttpResponse {
+                status: 200,
+                body: br#"{"ok":true,"result":true}"#.to_vec(),
+            }),
+        ]);
+        let (state, _g) = make_isolated_state("deltgjob", tg_cfg(), fake.clone());
+        let k1 = "d:/lib/tg_book";
+        let bid1 = mh_core::bookid::book_id_str(k1);
+        let k2 = "d:/lib/tg_old";
+        let bid2 = mh_core::bookid::book_id_str(k2);
+        raw_books(
+            &state,
+            vec![
+                (
+                    k1,
+                    json!({
+                        "title": "TG 新书", "store": "main", "kind": "photo", "mode": "pages",
+                        "pageFiles": {"1": "F1", "2": "F2", "3": "F3"},
+                        "pageNames": {"1": "1.jpg", "2": "2.jpg", "3": "3.jpg"},
+                        "pageMsgIds": {"1": 101, "2": 102, "3": 103},
+                        "pages": [], "uploadedCount": 3, "totalCount": 3
+                    }),
+                ),
+                (
+                    k2,
+                    json!({
+                        "title": "TG 老书", "store": "main", "kind": "photo", "mode": "pages",
+                        "pageFiles": {"1": "OLDF1"}, "pages": [], "totalCount": 1
+                    }),
+                ),
+            ],
+        );
+        let mut body = Map::new();
+        body.insert("store".into(), json!("main"));
+        body.insert("ids".into(), json!([bid1, bid2]));
+        body.insert("background".into(), json!(true));
+        let got = body_json(post_delete(State(state.clone()), axum::Json(body)).await).await;
+        assert_eq!(got["ok"], json!(true), "{got}");
+        let id = got["taskId"].as_str().expect("taskId").to_string();
+        let last = wait_job(&state, &id).await;
+        assert_eq!(last["finished"], json!(true), "{last}");
+        assert_eq!(last["success"], json!(true), "{last}");
+        assert_eq!(last["messages"], json!(true), "{last}");
+        assert_eq!(last["deleted"], json!(3), "成功 + not found 都算删掉：{last}");
+        assert_eq!(last["total"], json!(4), "3 条消息 + 1 张无 id 老图：{last}");
+        assert_eq!(last["done"], json!(4), "{last}");
+        assert_eq!(last["ledger"], json!(2), "{last}");
+        assert_eq!(last["noMessageId"], json!(1), "{last}");
+        let notes = last["notes"].to_string();
+        assert!(notes.contains("早期未记录消息 ID"), "{notes}");
+        assert!(notes.contains("1 张"), "{notes}");
+        assert_eq!(fake.count(), 4, "1 次批量 deleteMessages + 批内失败退回 3 次 deleteMessage");
+        {
+            let urls: Vec<String> = fake.seen.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|r| r.url.clone()).collect();
+            assert!(urls[0].ends_with("/botT/deleteMessages"), "{:?}", urls);
+            for u in &urls[1..] {
+                assert!(u.ends_with("/botT/deleteMessage"), "{u}");
+            }
+        }
+        assert_eq!(state.index.len(), 0, "账本要清掉，卡片回到未上传");
+    }
+
+    #[tokio::test]
+    async fn post_delete_background_tg_partial_failure_keeps_failed_page() {
+        let fake = Fake::new(vec![
+            Ok(HttpResponse {
+                status: 200,
+                body: br#"{"ok":false,"description":"Bad Request: message can't be deleted"}"#.to_vec(),
+            }),
+            Ok(HttpResponse {
+                status: 200,
+                body: br#"{"ok":true,"result":true}"#.to_vec(),
+            }),
+            Ok(HttpResponse {
+                status: 200,
+                body: br#"{"ok":false,"description":"Bad Request: message can't be deleted"}"#.to_vec(),
+            }),
+        ]);
+        let (state, _g) = make_isolated_state("deltgpart", tg_cfg(), fake);
+        let key = "d:/lib/tg_part";
+        let bid = mh_core::bookid::book_id_str(key);
+        raw_books(
+            &state,
+            vec![(
+                key,
+                json!({
+                    "title": "TG 部分失败", "store": "main",
+                    "pageFiles": {"1": "F1", "2": "F2"},
+                    "pageNames": {"1": "1.jpg", "2": "2.jpg"},
+                    "pageMsgIds": {"1": 201, "2": 202},
+                    "pages": [], "uploadedCount": 2, "totalCount": 2
+                }),
+            )],
+        );
+        let mut body = Map::new();
+        body.insert("store".into(), json!("main"));
+        body.insert("ids".into(), json!([bid]));
+        body.insert("background".into(), json!(true));
+        let got = body_json(post_delete(State(state.clone()), axum::Json(body)).await).await;
+        let id = got["taskId"].as_str().expect("taskId").to_string();
+        let last = wait_job(&state, &id).await;
+        assert_eq!(last["finished"], json!(true), "{last}");
+        assert_eq!(last["success"], json!(false), "{last}");
+        assert_eq!(last["failed"], json!(1), "{last}");
+        assert_eq!(last["deleted"], json!(1), "{last}");
+        assert_eq!(last["ledger"], json!(0), "{last}");
+        let rec = state.index.get(key).expect("部分失败记录要留着");
+        assert_eq!(rec["pageMsgIds"], json!({"2": 202}));
+        assert_eq!(rec["pageFiles"], json!({"2": "F2"}));
+        assert_eq!(rec["uploadedCount"], json!(1));
+    }
+
+    #[tokio::test]
+    async fn post_delete_background_same_target_returns_already_running() {
+        let fake = Fake::new(Vec::new());
+        let (state, _g) = make_isolated_state("deldup", tg_cfg(), fake.clone());
+        {
+            let mut map = DEL_JOBS.lock().unwrap_or_else(|e| e.into_inner());
+            map.insert(
+                "cd-test-dup".to_string(),
+                DelJob {
+                    id: "cd-test-dup".into(),
+                    store: "main".into(),
+                    targets: vec!["dupbook".into()],
+                    key_targets: Vec::new(),
+                    finished: false,
+                    success: true,
+                    done: 1,
+                    total: 5,
+                    deleted: 0,
+                    ledger: 0,
+                    failed: 0,
+                    messages: true,
+                    no_message_id: 0,
+                    notes: Vec::new(),
+                    errors: Vec::new(),
+                },
+            );
+        }
+        let mut body = Map::new();
+        body.insert("store".into(), json!("main"));
+        body.insert("ids".into(), json!(["dupbook"]));
+        body.insert("background".into(), json!(true));
+        let got = body_json(post_delete(State(state), axum::Json(body)).await).await;
+        assert_eq!(got["ok"], json!(true), "{got}");
+        assert_eq!(got["alreadyRunning"], json!(true), "{got}");
+        assert_eq!(got["taskId"], json!("cd-test-dup"), "{got}");
+        assert_eq!(got["total"], json!(5), "{got}");
+        assert_eq!(fake.count(), 0, "防重入：不重复起任务");
+        DEL_JOBS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove("cd-test-dup");
+    }
+
+    #[test]
+    fn collect_telegraph_targets_filters_telegra_ph_only_and_dedupes() {
+        let rec = json!({
+            "title": "旧书",
+            "pages": [
+                {"url": "https://telegra.ph/Book-01?x=1", "images": 2},
+                {"url": "https://telegra.ph/Book-01", "images": 2},
+                {"url": "https://pub.example.com/i/F1", "images": 1},
+                {"url": "https://cdn.example.com/x.jpg"},
+                {"url": "http://telegra.ph/Book-02#frag", "images": 1},
+                {"url": "not a url"}
+            ]
+        });
+        let recs = vec![rec.as_object().unwrap().clone()];
+        let got = crate::cloudlist::collect_telegraph_targets(&recs);
+        let paths: Vec<&str> = got.iter().map(|(p, _)| p.as_str()).collect();
+        assert_eq!(paths, vec!["Book-01", "Book-02"]);
+        assert!(got.iter().all(|(_, t)| t == "旧书"));
+        assert_eq!(
+            crate::cloudlist::telegraph_path_from_url("https://telegra.ph/Only-Me"),
+            Some("Only-Me".to_string())
+        );
+        assert_eq!(
+            crate::cloudlist::telegraph_path_from_url("https://r2.dev/i/F1"),
+            None
+        );
+        assert_eq!(
+            crate::cloudlist::placeholder_content()[0]["children"][0]["text"],
+            json!("云端图集已删除。")
+        );
+    }
+
+    #[tokio::test]
+    async fn telegraph_placeholder_failure_does_not_block_s3_ledger_cleanup() {
+        let xml = "<ListBucketResult><IsTruncated>false</IsTruncated>\\
+            <Contents><Key>mh/telegraph1/p0001.jpg</Key><Size>1</Size></Contents></ListBucketResult>"
+            .to_string();
+        let fake = Fake::new(vec![
+            Ok(HttpResponse { status: 200, body: xml.into_bytes() }),
+            Ok(HttpResponse { status: 200, body: Vec::new() }),
+            Ok(HttpResponse {
+                status: 200,
+                body: br#"{"ok":false,"error":"PATH_ACCESS_DENIED"}"#.to_vec(),
+            }),
+        ]);
+        let mut cfg = s3_cfg();
+        cfg["telegraphToken"] = json!("TK");
+        let (state, _g) = make_isolated_state("deltele", cfg, fake.clone());
+        raw_books(
+            &state,
+            vec![(
+                "cloud:/r2/telegraph1",
+                json!({
+                    "title": "旧页书", "store": "r2", "cloudId": "telegraph1",
+                    "pageFiles": {"1": "mh/telegraph1/p0001.jpg"},
+                    "pages": [{"url": "https://telegra.ph/Old-Page-01", "images": 1}]
+                }),
+            )],
+        );
+        let mut body = Map::new();
+        body.insert("store".into(), json!("r2"));
+        body.insert("ids".into(), json!(["telegraph1"]));
+        body.insert("background".into(), json!(true));
+        let got = body_json(post_delete(State(state.clone()), axum::Json(body)).await).await;
+        let id = got["taskId"].as_str().expect("taskId").to_string();
+        let last = wait_job(&state, &id).await;
+        assert_eq!(last["finished"], json!(true), "{last}");
+        assert_eq!(last["success"], json!(true), "旧页占位失败不能算对象删除失败：{last}");
+        assert_eq!(last["ledger"], json!(1), "对象都删了就该清账：{last}");
+        assert_eq!(last["deleted"], json!(1), "{last}");
+        assert_eq!(state.index.len(), 0);
+        assert!(
+            last["notes"].to_string().contains("Telegraph 旧页占位更新失败"),
+            "{last}"
+        );
+        assert_eq!(fake.count(), 3, "列桶 + 删对象 + editPage 占位");
+        let req = &fake.seen.lock().unwrap_or_else(|e| e.into_inner())[2];
+        assert!(req.url.ends_with("/editPage"), "{}", req.url);
+        let req_body = String::from_utf8_lossy(&req.body);
+        assert!(req_body.contains("path=Old-Page-01"), "{req_body}");
+        assert!(req_body.contains("access_token=TK"), "{req_body}");
+    }
+
+    #[tokio::test]
+    async fn post_delete_sync_partial_s3_failure_reconciles_ledger_refs() {
+        let xml = "<ListBucketResult><IsTruncated>false</IsTruncated>\\
+            <Contents><Key>mh/syncp/1.jpg</Key><Size>1</Size></Contents>\\
+            <Contents><Key>mh/syncp/2.jpg</Key><Size>1</Size></Contents></ListBucketResult>"
+            .to_string();
+        let fake = Fake::new(vec![
+            Ok(HttpResponse { status: 200, body: xml.into_bytes() }),
+            Ok(HttpResponse { status: 200, body: Vec::new() }),
+            Ok(HttpResponse { status: 500, body: b"fail".to_vec() }),
+        ]);
+        let (state, _g) = make_isolated_state("delsyncp", s3_cfg(), fake);
+        raw_books(
+            &state,
+            vec![(
+                "cloud:/r2/syncp",
+                json!({
+                    "title": "同步部分失败", "store": "r2", "cloudId": "syncp",
+                    "pageFiles": {"1": "mh/syncp/1.jpg", "2": "mh/syncp/2.jpg"},
+                    "pages": [{"url": "https://pub.example.com/x", "images": 2}]
+                }),
+            )],
+        );
+        let mut body = Map::new();
+        body.insert("store".into(), json!("r2"));
+        body.insert("ids".into(), json!(["syncp"]));
+        let got = body_json(post_delete(State(state.clone()), axum::Json(body)).await).await;
+        assert_eq!(got.get("ok"), Some(&json!(false)), "{got}");
+        assert_eq!(got.get("deleted"), Some(&json!(1)), "{got}");
+        assert_eq!(got.get("ledger"), Some(&json!(0)), "{got}");
+        let rec = state.index.get("cloud:/r2/syncp").expect("记录保留");
+        assert_eq!(rec["pageFiles"], json!({"2": "mh/syncp/2.jpg"}));
+    }
 }
 
 /// `GET /api/cloud/list[?fresh=1]` —— 云端页的全部数据。
@@ -638,13 +1121,13 @@ pub async fn post_import(
     axum::Json(crate::cloudlist::import(&state, &store, &ids).await).into_response()
 }
 
-async fn delete_objects(
+/// 列出要删的 key（按 id 列前缀）。返回 `(keys, 列不出来的错误)`。
+async fn collect_delete_keys(
     driver: &dyn crate::cloud::Driver,
     prefix: &str,
     ids: &[String],
-    keys: &[String],
-) -> (usize, Vec<String>) {
-    let mut deleted = 0;
+) -> (Vec<String>, Vec<String>) {
+    let mut keys = Vec::new();
     let mut errors = Vec::new();
     for id in ids {
         let head = if prefix.is_empty() {
@@ -653,15 +1136,7 @@ async fn delete_objects(
             format!("{prefix}/{id}/")
         };
         match driver.list_prefix(&head, 100_000).await {
-            Ok(rows) => {
-                for (key, _) in rows {
-                    match driver.delete(&key).await {
-                        Ok(_) => deleted += 1,
-                        Err(e) => errors
-                            .push(format!("{key}：{}", e.chars().take(60).collect::<String>())),
-                    }
-                }
-            }
+            Ok(rows) => keys.extend(rows.into_iter().map(|(k, _)| k)),
             Err(e) => errors.push(format!(
                 "{}：列不出来（{}）",
                 id.chars().take(12).collect::<String>(),
@@ -669,59 +1144,429 @@ async fn delete_objects(
             )),
         }
     }
-    for key in keys {
-        match driver.delete(key).await {
-            Ok(_) => deleted += 1,
-            Err(e) => errors.push(format!("{key}：{}", e.chars().take(60).collect::<String>())),
-        }
+    (keys, errors)
+}
+
+/// 逐 key 删除；每删完一个回调 `(成功?, 已处理数)`，给后台任务报进度。
+async fn delete_keys<F: FnMut(bool, usize)>(
+    driver: &dyn crate::cloud::Driver,
+    keys: &[String],
+    mut on_each: F,
+) -> (usize, Vec<String>) {
+    let mut deleted = 0;
+    let mut errors = Vec::new();
+    for (i, key) in keys.iter().enumerate() {
+        let ok = match driver.delete(key).await {
+            Ok(_) => {
+                deleted += 1;
+                true
+            }
+            Err(e) => {
+                errors.push(format!("{}：{}", key, e.chars().take(60).collect::<String>()));
+                false
+            }
+        };
+        on_each(ok, i + 1);
     }
     (deleted, errors)
 }
 
-fn remove_ledger(
-    state: &Arc<AppState>,
-    default_store: &str,
-    store: &str,
+async fn delete_objects(
+    driver: &dyn crate::cloud::Driver,
+    prefix: &str,
     ids: &[String],
+    keys: &[String],
 ) -> (usize, Vec<String>) {
-    let mut removed = 0;
-    let mut errors = Vec::new();
-    for record in state.index.all() {
-        let path = record.get("path").and_then(Value::as_str).unwrap_or("");
-        if path.is_empty() {
-            continue;
-        }
-        let id = mh_core::bookid::book_id_str(path);
-        let cloud_id = record.get("cloudId").and_then(Value::as_str).unwrap_or("");
-        if !ids.contains(&id) && !ids.contains(&cloud_id.to_string()) {
-            continue;
-        }
-        let record_store = record
-            .get("store")
-            .and_then(Value::as_str)
-            .filter(|x| !x.is_empty())
-            .unwrap_or(default_store);
-        if record_store != store {
-            continue;
-        }
-        match state.index.remove(path) {
-            Ok(true) => removed += 1,
-            Ok(false) => {}
+    let (deleted, errors, _) = delete_objects_tracked(driver, prefix, ids, keys).await;
+    (deleted, errors)
+}
+
+/// 同 `delete_objects`，额外返回删成功的 key 集合（部分失败时用来对账本做精确剔除）。
+async fn delete_objects_tracked(
+    driver: &dyn crate::cloud::Driver,
+    prefix: &str,
+    ids: &[String],
+    keys: &[String],
+) -> (usize, Vec<String>, HashSet<String>) {
+    let (mut all, mut errors) = collect_delete_keys(driver, prefix, ids).await;
+    all.extend(keys.iter().cloned());
+    let mut deleted = 0usize;
+    let mut ok_keys = HashSet::new();
+    for key in &all {
+        match driver.delete(key).await {
+            Ok(_) => {
+                deleted += 1;
+                ok_keys.insert(key.clone());
+            }
             Err(e) => errors.push(format!(
-                "账本：{}",
-                e.to_string().chars().take(60).collect::<String>()
+                "{}：{}",
+                key,
+                trunc_chars(&e, 60)
             )),
         }
     }
-    (removed, errors)
+    (deleted, errors, ok_keys)
 }
 
-/// `POST /api/cloud/delete  {store, ids?, keys?}` —— 从云端删书。
+/// 云端/账本有删改后：清云端清单缓存 + 书库扫描缓存，必要时标同步脏。
+fn invalidate_after_delete(state: &Arc<AppState>, removed: usize) {
+    crate::cloudlist::invalidate_cache(state);
+    state.library.invalidate_all();
+    if removed > 0 {
+        state.sync.mark_dirty(false);
+    }
+}
+
+/// 后台删除任务。前端点完立即有反馈，再轮询进度；删完顺手清缓存与书库记录。
+#[derive(Clone)]
+struct DelJob {
+    id: String,
+    store: String,
+    targets: Vec<String>,
+    key_targets: Vec<String>,
+    finished: bool,
+    success: bool,
+    done: usize,
+    total: usize,
+    deleted: usize,
+    ledger: usize,
+    failed: usize,
+    messages: bool,
+    no_message_id: usize,
+    notes: Vec<String>,
+    errors: Vec<String>,
+}
+
+static DEL_JOBS: LazyLock<Mutex<HashMap<String, DelJob>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+static DEL_SEQ: AtomicU64 = AtomicU64::new(1);
+
+fn del_job_json(j: &DelJob) -> Value {
+    json!({
+        "ok": true,
+        "id": j.id,
+        "store": j.store,
+        "finished": j.finished,
+        "success": j.success,
+        "done": j.done,
+        "total": j.total,
+        "deleted": j.deleted,
+        "ledger": j.ledger,
+        "failed": j.failed,
+        "messages": j.messages,
+        "noMessageId": j.no_message_id,
+        "notes": j.notes.iter().take(6).collect::<Vec<_>>(),
+        "errors": j.errors.iter().take(6).collect::<Vec<_>>(),
+    })
+}
+
+fn prune_jobs(map: &mut HashMap<String, DelJob>) {
+    if map.len() <= 48 {
+        return;
+    }
+    let finished: Vec<String> = map
+        .iter()
+        .filter(|(_, j)| j.finished)
+        .map(|(k, _)| k.clone())
+        .collect();
+    for k in finished.into_iter().take(map.len().saturating_sub(32)) {
+        map.remove(&k);
+    }
+}
+
+fn trunc_chars(s: &str, max: usize) -> String {
+    s.chars().take(max).collect()
+}
+
+fn with_job<F: FnOnce(&mut DelJob)>(job_id: &str, f: F) {
+    let mut map = DEL_JOBS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(j) = map.get_mut(job_id) {
+        f(j);
+    }
+}
+
+fn find_running_job(store: &str, ids: &[String], keys: &[String]) -> Option<String> {
+    let guard = DEL_JOBS.lock().unwrap_or_else(|e| e.into_inner());
+    guard
+        .values()
+        .filter(|j| !j.finished && j.store == store)
+        .find(|j| {
+            j.targets.iter().any(|t| ids.iter().any(|x| x == t))
+                || j.key_targets.iter().any(|t| keys.iter().any(|x| x == t))
+        })
+        .map(|j| j.id.clone())
+}
+
+/// `GET /api/cloud/delete/status?id=…` —— 查后台删除进度。
+pub async fn get_delete_status(
+    State(_state): State<Arc<AppState>>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
+    let id = q
+        .get("id")
+        .or_else(|| q.get("taskId"))
+        .cloned()
+        .unwrap_or_default();
+    let guard = DEL_JOBS.lock().unwrap_or_else(|e| e.into_inner());
+    match guard.get(&id) {
+        Some(j) => axum::Json(del_job_json(j)).into_response(),
+        None => axum::Json(json!({"ok": false, "error": "任务不存在或已清理"})).into_response(),
+    }
+}
+
+/// 与 cloudlist::store_of 同口径：老记录没有 store 一律当 main，
+/// 不能拿「当前默认库」兜底（默认库换成 r2 后会永远删不到老记录）。
+async fn run_tg_delete_job(
+    st: Arc<AppState>,
+    job_id: String,
+    drv: Arc<dyn crate::cloud::Driver>,
+    cfg: Map<String, Value>,
+    store: String,
+    ids: Vec<String>,
+) {
+    let plan = collect_tg_plan(&st, &store, &ids);
+    let total = (plan.all_ids.len() + plan.no_message_id).max(1);
+    with_job(&job_id, |j| {
+        j.total = total;
+        j.messages = true;
+        j.no_message_id = plan.no_message_id;
+    });
+    let mut errors = Vec::new();
+    let mut deleted = 0usize;
+    let mut failed_set: HashSet<u64> = HashSet::new();
+    if !plan.all_ids.is_empty() {
+        match (drv.tg_client(), drv.channel()) {
+            (Some(cli), ch) if !ch.trim().is_empty() => {
+                let jid = job_id.clone();
+                let cb: std::sync::Arc<dyn Fn(usize, usize, usize) + Send + Sync> =
+                    std::sync::Arc::new(move |d, del, f| {
+                        with_job(&jid, |j| {
+                            j.done = d;
+                            j.deleted = del;
+                            j.failed = f;
+                        });
+                    });
+                let got = cli
+                    .delete_messages_progress(ch, &plan.all_ids, 200, Some(cb))
+                    .await;
+                deleted = got.deleted;
+                failed_set.extend(got.failed_ids.iter().copied());
+                errors.extend(got.errors);
+                if got.failed_ids.len() > 10 || !errors.is_empty() {
+                    // 网络/批量失败作废代理探测缓存，下次重试重新选路
+                    crate::cloud::proxy::invalidate();
+                }
+            }
+            (_, ch) if ch.trim().is_empty() => {
+                errors.push("库没填频道 ID，删不了频道消息".to_string());
+                failed_set.extend(plan.all_ids.iter().copied());
+            }
+            _ => {
+                errors.push("这个库不支持 Telegram 消息删除".to_string());
+                failed_set.extend(plan.all_ids.iter().copied());
+            }
+        }
+    }
+    let succeeded: HashSet<u64> = plan
+        .all_ids
+        .iter()
+        .filter(|id| !failed_set.contains(id))
+        .copied()
+        .collect();
+    let err_n = errors.len();
+    with_job(&job_id, |j| {
+        j.done = plan.all_ids.len();
+        j.deleted = deleted;
+        j.failed = err_n;
+    });
+    if failed_set.len() > errors.len() {
+        errors.push(format!("共 {} 条消息未删成（已保留记录可重试）", failed_set.len()));
+    }
+    let (removed, changed, recs, mut ledger_errors) =
+        reconcile_tg_ledger(&st, &store, &ids, &plan, &succeeded);
+    errors.append(&mut ledger_errors);
+    let mut notes = update_telegraph_placeholders(
+        &st,
+        &cfg,
+        &collect_telegraph_targets(&recs),
+    )
+    .await;
+    if plan.no_message_id > 0 {
+        notes.insert(
+            0,
+            format!(
+                "已删新图消息 {} 张；早期未记录消息 ID 的 {} 张原图保留在频道中",
+                deleted, plan.no_message_id
+            ),
+        );
+    } else if deleted > 0 {
+        notes.insert(0, format!("已删新图消息 {} 张", deleted));
+    }
+    let fail_n = failed_set.len().max(errors.len());
+    invalidate_after_delete(&st, removed + changed);
+    finish_job(
+        &job_id,
+        FinishArgs {
+            total,
+            done: total,
+            deleted,
+            ledger: removed,
+            failed: fail_n,
+            messages: true,
+            no_message_id: plan.no_message_id,
+            errors,
+            notes,
+        },
+    );
+}
+
+async fn run_ledger_only_job(
+    st: Arc<AppState>,
+    job_id: String,
+    cfg: Map<String, Value>,
+    want: String,
+    ids: Vec<String>,
+    keys: Vec<String>,
+) {
+    let total = ids.len().max(keys.len()).max(1);
+    let mut removed = 0usize;
+    let mut errors = Vec::new();
+    let mut notes = Vec::new();
+    if !ids.is_empty() {
+        let r = remove_ledger_records(&st, &want, &ids);
+        removed = r.removed;
+        errors = r.errors;
+        let targets = collect_telegraph_targets(&r.records);
+        notes = update_telegraph_placeholders(&st, &cfg, &targets).await;
+    }
+    invalidate_after_delete(&st, removed);
+    finish_job(
+        &job_id,
+        FinishArgs {
+            total,
+            done: total,
+            deleted: 0,
+            ledger: removed,
+            failed: errors.len(),
+            messages: false,
+            no_message_id: 0,
+            errors,
+            notes,
+        },
+    );
+}
+
+async fn run_s3_delete_job(
+    st: Arc<AppState>,
+    job_id: String,
+    drv: Arc<dyn crate::cloud::Driver>,
+    cfg: Map<String, Value>,
+    want: String,
+    prefix: String,
+    ids: Vec<String>,
+    keys: Vec<String>,
+    can_delete: bool,
+) {
+    let mut errors = Vec::new();
+    let mut all_keys: Vec<String> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    for id in &ids {
+        match list_book_keys(drv.as_ref(), &prefix, id).await {
+            Ok(ks) => {
+                for k in ks {
+                    if seen.insert(k.clone()) {
+                        all_keys.push(k);
+                    }
+                }
+            }
+            Err(e) => errors.push(format!(
+                "{}：列不出来（{}）",
+                trunc_chars(id, 12),
+                trunc_chars(&e, 60)
+            )),
+        }
+    }
+    for k in &keys {
+        if seen.insert(k.clone()) {
+            all_keys.push(k.clone());
+        }
+    }
+    let mut total = all_keys.len() + errors.len();
+    if total == 0 {
+        total = 1;
+    }
+    let mut done = errors.len().min(total);
+    with_job(&job_id, |j| {
+        j.total = total;
+        j.done = done;
+        j.messages = can_delete;
+    });
+    let mut deleted = 0usize;
+    let mut ok_keys: HashSet<String> = HashSet::new();
+    for key in &all_keys {
+        match drv.delete(key).await {
+            Ok(_) => {
+                deleted += 1;
+                ok_keys.insert(key.clone());
+            }
+            Err(e) => errors.push(format!("{}：{}", key, trunc_chars(&e, 60))),
+        }
+        done += 1;
+        let err_n = errors.len();
+        with_job(&job_id, |j| {
+            j.done = done;
+            j.deleted = deleted;
+            j.failed = err_n;
+        });
+    }
+    let all_ok = errors.is_empty();
+    let (removed, changed, recs, mut ledger_errors) =
+        reconcile_s3_ledger(&st, &want, &ids, &ok_keys, all_ok);
+    errors.append(&mut ledger_errors);
+    let notes = update_telegraph_placeholders(&st, &cfg, &collect_telegraph_targets(&recs)).await;
+    invalidate_after_delete(&st, removed + changed);
+    if done == 0 {
+        done = total;
+    }
+    finish_job(
+        &job_id,
+        FinishArgs {
+            total,
+            done,
+            deleted,
+            ledger: removed,
+            failed: errors.len(),
+            messages: can_delete,
+            no_message_id: 0,
+            errors,
+            notes,
+        },
+    );
+}
+
+/// 列一本（id）前缀下的所有对象 key。
+async fn list_book_keys(
+    driver: &dyn crate::cloud::Driver,
+    prefix: &str,
+    id: &str,
+) -> Result<Vec<String>, String> {
+    let head = if prefix.is_empty() {
+        format!("{id}/")
+    } else {
+        format!("{prefix}/{id}/")
+    };
+    driver
+        .list_prefix(&head, 100_000)
+        .await
+        .map(|rows| rows.into_iter().map(|(k, _)| k).collect())
+}
+
+/// `POST /api/cloud/delete  {store, ids?, keys?, background?}` —— 从云端删书。
 ///
 /// 两条边界必须照实说（不许假成功）：
 /// - **本机文件一个都不动**；
-/// - Telegram 频道里的消息删不掉（Bot API 没有这个能力），那种库只清账本，
-///   返回 `messages:false`，前端照实写。
+/// - 后台任务按库类型分派：S3 删对象，Telegram 真调 Bot API `deleteMessage`
+///   删频道图（早期没有记 message_id 的旧图删不掉，如实写进 notes）。
 pub async fn post_delete(
     State(state): State<Arc<AppState>>,
     axum::Json(body): axum::Json<Map<String, Value>>,
@@ -771,29 +1616,207 @@ pub async fn post_delete(
         .trim_matches('/')
         .to_string();
     let can_delete = drv.supports_delete();
-    let (deleted, mut errors) = if can_delete {
-        delete_objects(drv.as_ref(), &prefix, &ids, &keys).await
-    } else {
-        (0, Vec::new())
-    };
-    // 只删散对象时不动账本；按 id 删除时同时清理同库记录。
-    let (removed, mut ledger_errors) = if ids.is_empty() {
-        (0, Vec::new())
-    } else {
-        remove_ledger(&state, &def, &want, &ids)
-    };
-    errors.append(&mut ledger_errors);
-    if removed > 0 {
-        state.sync.mark_dirty(false);
+    let is_tg = drv.provider() == "telegram";
+    let background = body
+        .get("background")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if background {
+        if let Some(task_id) = find_running_job(&want, &ids, &keys) {
+            let (done, total) = {
+                let guard = DEL_JOBS.lock().unwrap_or_else(|e| e.into_inner());
+                guard
+                    .get(&task_id)
+                    .map(|j| (j.done, j.total))
+                    .unwrap_or((0, 0))
+            };
+            return axum::Json(json!({
+                "ok": true,
+                "background": true,
+                "taskId": task_id,
+                "store": want,
+                "done": done,
+                "total": total,
+                "alreadyRunning": true,
+            }))
+            .into_response();
+        }
+        let id = spawn_delete_job(
+            Arc::clone(&state),
+            cfg.clone(),
+            want.clone(),
+            prefix.clone(),
+            ids.clone(),
+            keys.clone(),
+            is_tg,
+            can_delete,
+        );
+        return axum::Json(json!({
+            "ok": true,
+            "background": true,
+            "taskId": id,
+            "store": want,
+            "total": 0,
+        }))
+        .into_response();
     }
+    let (deleted, mut errors, ok_keys) = if can_delete {
+        delete_objects_tracked(drv.as_ref(), &prefix, &ids, &keys).await
+    } else {
+        (0, Vec::new(), HashSet::new())
+    };
+    let removed_changed_notes = sync_delete_cleanup(
+        &state, &cfg, &want, &ids, can_delete, ok_keys, &mut errors,
+    )
+    .await;
+    let (removed, changed, notes) = removed_changed_notes;
+    invalidate_after_delete(&state, removed + changed);
     axum::Json(json!({
         "ok": errors.is_empty(),
         "deleted": deleted,
         "ledger": removed,
         "messages": can_delete,
+        "notes": notes,
         "errors": errors.into_iter().take(6).collect::<Vec<_>>(),
     }))
     .into_response()
+}
+
+/// 同步删除收尾：全部成功清整条账本；部分失败只做精确剔除并保留残留记录。
+async fn sync_delete_cleanup(
+    state: &Arc<AppState>,
+    cfg: &Map<String, Value>,
+    want: &str,
+    ids: &[String],
+    can_delete: bool,
+    ok_keys: HashSet<String>,
+    errors: &mut Vec<String>,
+) -> (usize, usize, Vec<String>) {
+    let mut removed = 0usize;
+    let mut changed = 0usize;
+    let mut records = Vec::new();
+    if !ids.is_empty() {
+        if !can_delete || errors.is_empty() {
+            let r = remove_ledger_records(state, want, ids);
+            errors.extend(r.errors);
+            removed = r.removed;
+            records = r.records;
+        } else {
+            let (rm, ch, recs, mut lerr) =
+                reconcile_s3_ledger(state, want, ids, &ok_keys, false);
+            removed = rm;
+            changed = ch;
+            errors.append(&mut lerr);
+            records = recs;
+        }
+    }
+    let notes = update_telegraph_placeholders(
+        state,
+        cfg,
+        &collect_telegraph_targets(&records),
+    )
+    .await;
+    (removed, changed, notes)
+}
+
+/// 建后台删除任务并 spawn；返回 taskId。逻辑独立出来，避免 post_delete 超长。
+fn spawn_delete_job(
+    st: Arc<AppState>,
+    cfg: Map<String, Value>,
+    want: String,
+    prefix: String,
+    ids: Vec<String>,
+    keys: Vec<String>,
+    is_tg: bool,
+    can_delete: bool,
+) -> String {
+    let id = format!("cd{}", DEL_SEQ.fetch_add(1, Ordering::Relaxed));
+    {
+        let mut map = DEL_JOBS.lock().unwrap_or_else(|e| e.into_inner());
+        prune_jobs(&mut map);
+        map.insert(
+            id.clone(),
+            DelJob {
+                id: id.clone(),
+                store: want.clone(),
+                targets: ids.clone(),
+                key_targets: keys.clone(),
+                finished: false,
+                success: true,
+                done: 0,
+                total: 0,
+                deleted: 0,
+                ledger: 0,
+                failed: 0,
+                messages: can_delete || is_tg,
+                no_message_id: 0,
+                notes: Vec::new(),
+                errors: Vec::new(),
+            },
+        );
+    }
+    let job_id = id.clone();
+    tokio::spawn(async move {
+        let drv2 = match st.cloud.driver(&cfg, &want).await {
+            Ok(d) => d,
+            Err(e) => {
+                finish_job(
+                    &job_id,
+                    FinishArgs {
+                        total: 1,
+                        done: 1,
+                        failed: 1,
+                        messages: can_delete || is_tg,
+                        errors: vec![e],
+                        ..FinishArgs::default()
+                    },
+                );
+                return;
+            }
+        };
+        if is_tg || drv2.provider() == "telegram" {
+            run_tg_delete_job(st.clone(), job_id.clone(), drv2, cfg.clone(), want.clone(), ids.clone())
+                .await;
+            return;
+        }
+        if !drv2.supports_delete() {
+            run_ledger_only_job(st, job_id, cfg, want, ids, keys).await;
+            return;
+        }
+        run_s3_delete_job(st, job_id, drv2, cfg, want, prefix, ids, keys, can_delete).await;
+    });
+    id
+}
+
+#[derive(Default)]
+struct FinishArgs {
+    total: usize,
+    done: usize,
+    deleted: usize,
+    ledger: usize,
+    failed: usize,
+    messages: bool,
+    no_message_id: usize,
+    errors: Vec<String>,
+    notes: Vec<String>,
+}
+
+/// 把后台任务收尾写进表：`done` 是已处理数，`success` 只在完全没有错误时为 true。
+fn finish_job(job_id: &str, a: FinishArgs) {
+    let mut map = DEL_JOBS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(j) = map.get_mut(job_id) {
+        j.finished = true;
+        j.success = a.errors.is_empty();
+        j.total = a.total;
+        j.done = a.done;
+        j.deleted = a.deleted;
+        j.ledger = a.ledger;
+        j.failed = a.failed.max(if a.errors.is_empty() { 0 } else { 1 });
+        j.messages = a.messages;
+        j.no_message_id = a.no_message_id;
+        j.errors = a.errors;
+        j.notes = a.notes;
+    }
 }
 
 /// `POST /api/cloud/backfill  {store}` —— 把本机账本里的书名写到云端。

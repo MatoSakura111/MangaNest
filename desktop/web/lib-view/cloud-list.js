@@ -12,6 +12,11 @@
  * ============================================================================ */
 var _cloudSeq = 0;
 var _cloudAfterPull = 0;   /* 下载结束后自动重列清单的定时器 */
+/* 正在进行的后台删除任务：key = store + '|' + cid → {taskId, cid, store, label, done, total}
+   渲染按钮/切 tab 重绘时查它，所以重绘后按钮仍显示「删除中 done/total」且 disabled。 */
+var _cloudDelJobs = {};
+var _cloudDelTimer = 0;
+var _cloudDelPollBusy = false;
 
 /** 云端清单的加载态（三点 + 一句），与书库 `.libload` 同一套。 */
 function cloudLoadingHtml() {
@@ -193,11 +198,7 @@ function cloudAct(b, store) {
   store = store || '';
  /* 删除按钮：云端这一页原来只能进、不能出 —— 删了账本桶里还在，
      S3 按量计费就是白花钱。删除只动云端那一份，本机文件不受影响。 */
-  var del = (b.kind === 'legacy') ? ''
-    : '<button class="ghost small danger cdel" type="button" data-cloudop="del"'
-      + ' data-cid="' + escAttr(b.id) + '" data-store="' + escAttr(store) + '"'
-      + ' data-title="' + escAttr(cloudTitle(b)) + '" data-missing="' + (b.missing ? '1' : '') + '"'
-      + ' title="从云端删掉这一本（本机文件不动）">删除</button>';
+  var del = (b.kind === 'legacy') ? '' : cloudDelBtnHtml(b, store);
   if (b.kind === 'legacy') {
     return b.url
       ? '<button class="ghost small" data-cloudop="open" data-url="' + escAttr(b.url)
@@ -311,6 +312,206 @@ function drawCloud(box) {
   }
 }
 
+/** 删除状态 key：同一本书在同一库只允许一个后台删除任务。 */
+function cloudDelKey(store, cid) {
+  return String(store || '') + '|' + String(cid == null ? '' : cid);
+}
+
+/** 按钮文案：统一由活跃任务状态派生，不依赖旧闭包里的 DOM。 */
+function cloudDelBtnText(job) {
+  if (!job) return '删除';
+  return '删除中 ' + (Number(job.done) || 0) + '/' + (Number(job.total) || 0);
+}
+
+function cloudDelBtnHtml(b, store) {
+  var key = cloudDelKey(store, b.id);
+  var job = _cloudDelJobs[key] || null;
+  var label = job ? cloudDelBtnText(job) : '删除';
+  return '<button class="ghost small danger cdel" type="button" data-cloudop="del"'
+    + (job ? ' disabled' : '')
+    + ' data-cid="' + escAttr(b.id) + '" data-store="' + escAttr(store) + '"'
+    + ' data-title="' + escAttr(cloudTitle(b)) + '" data-missing="' + (b.missing ? '1' : '') + '"'
+    + ' title="' + escAttr(job ? label : '从云端删掉这一本（本机文件不动）') + '">'
+    + escText(label) + '</button>';
+}
+
+/** 合并一次状态轮询结果。纯函数：不碰 DOM，方便 Node 测试。 */
+function cloudDelApplyStatus(job, st) {
+  if (!job) return { keep: false, finished: false, status: null, gone: true };
+  if (!st || st.ok === false) {
+    return { keep: false, finished: false, status: null, gone: true, job: job };
+  }
+  var next = {
+    taskId: job.taskId,
+    cid: job.cid,
+    store: job.store,
+    label: job.label,
+    done: Math.max(0, Number(st.done) || 0),
+    total: Math.max(0, Number(st.total) || 0),
+  };
+  if (st.finished) return { keep: false, finished: true, status: st, job: next };
+  return { keep: true, finished: false, status: st, job: next };
+}
+
+/** 收尾文案：全部成功才说「已从云端删除」；有失败说「部分删除失败（成功 X / 共 N）」。 */
+function cloudDeleteVerdict(name, st) {
+  var total = Math.max(0, Number(st && st.total) || 0);
+  var done = Math.max(0, Number(st && st.done) || 0);
+  var deleted = Math.max(0, Number(st && st.deleted) || 0);
+  var failed = (st && st.failed != null)
+    ? Math.max(0, Number(st.failed) || 0)
+    : (st && Array.isArray(st.errors) ? st.errors.length : 0);
+  var ok = !!(st && st.success === true && failed === 0);
+  var errs = (st && Array.isArray(st.errors)) ? st.errors : [];
+  if (!ok) {
+    var succ = deleted > 0 ? deleted : Math.max(0, done - failed);
+    return {
+      ok: false,
+      finished: true,
+      text: '部分删除失败（成功 ' + succ + ' / 共 ' + total + '，已保留重试记录）',
+      detail: errs.length ? ('原因：' + errs[0]) : '',
+      refresh: true,
+    };
+  }
+  var bits = [];
+  if (deleted) bits.push('删掉 ' + deleted + ' 个对象');
+  if (st.ledger) bits.push('清理 ' + st.ledger + ' 条书库记录');
+  if (st.messages === false) bits.push('频道消息还在');
+  var notes = (st && Array.isArray(st.notes)) ? st.notes.filter(Boolean) : [];
+  var extra = notes.length ? '；' + notes.join('；') : '';
+  return {
+    ok: true,
+    finished: true,
+    text: '已从云端删除《' + (name || '') + '》'
+      + (bits.length ? '：' + bits.join('，') : '') + extra,
+    detail: '',
+    refresh: true,
+  };
+}
+
+function setCloudDelButtons(key) {
+  if (typeof document === 'undefined' || !document.querySelectorAll) return;
+  var nodes = document.querySelectorAll('.cdel');
+  Array.prototype.forEach.call(nodes, function (b) {
+    if (cloudDelKey(b.getAttribute('data-store'), b.getAttribute('data-cid')) !== key) return;
+    var job = _cloudDelJobs[key];
+    if (job) {
+      b.disabled = true;
+      b.textContent = cloudDelBtnText(job);
+      b.setAttribute('title', cloudDelBtnText(job));
+    } else {
+      b.disabled = false;
+      b.textContent = '删除';
+      b.setAttribute('title', '从云端删掉这一本（本机文件不动）');
+    }
+  });
+}
+
+function restoreCloudDelButtons() {
+  if (typeof document === 'undefined' || !document.querySelectorAll) return;
+  var nodes = document.querySelectorAll('.cdel');
+  Array.prototype.forEach.call(nodes, function (b) {
+    var key = cloudDelKey(b.getAttribute('data-store'), b.getAttribute('data-cid'));
+    var job = _cloudDelJobs[key];
+    if (job) {
+      b.disabled = true;
+      b.textContent = cloudDelBtnText(job);
+      b.setAttribute('title', cloudDelBtnText(job));
+    } else {
+      b.disabled = false;
+      b.textContent = '删除';
+      b.setAttribute('title', '从云端删掉这一本（本机文件不动）');
+    }
+  });
+}
+
+function ensureCloudDelPoll() {
+  if (_cloudDelTimer) return;
+  _cloudDelTimer = setInterval(function () {
+    pollCloudDelJobs().catch(function () { });
+  }, 700);
+}
+
+function stopCloudDelPollIfIdle() {
+  if (Object.keys(_cloudDelJobs).length === 0 && _cloudDelTimer) {
+    clearInterval(_cloudDelTimer);
+    _cloudDelTimer = 0;
+  }
+}
+
+function handleCloudDelDone(key, job, st, goneReason) {
+  delete _cloudDelJobs[key];
+  var name = (job && job.label) || (job && job.cid) || '';
+  if (st && st.finished) {
+    var v = cloudDeleteVerdict(name, st);
+    toast(v.text, v.ok ? 6000 : 8000);
+    if (!v.ok && v.detail) toast(v.detail, 7000);
+  } else {
+    toast('删除任务查不到或已结束' + (goneReason ? '：' + goneReason : '') + '，请刷新查看', 6000);
+  }
+  restoreCloudDelButtons();
+  stopCloudDelPollIfIdle();
+  if (typeof LIB !== 'undefined' && LIB.cloudMode) {
+    var box = (typeof document !== 'undefined' && document.getElementById)
+      ? document.getElementById('libContent') : null;
+    if (box) refreshAfterCloudDelete(box).catch(function () { });
+  }
+}
+
+async function pollCloudDelJobs() {
+  if (_cloudDelPollBusy) return;
+  var keys = Object.keys(_cloudDelJobs);
+  if (!keys.length) {
+    stopCloudDelPollIfIdle();
+    return;
+  }
+  _cloudDelPollBusy = true;
+  try {
+    for (var i = 0; i < keys.length; i++) {
+      var key = keys[i];
+      var job = _cloudDelJobs[key];
+      if (!job || !job.taskId) continue;
+      var st = null;
+      try {
+        st = await api('/api/cloud/delete/status?id=' + encodeURIComponent(job.taskId));
+        job._netFails = 0;
+      } catch (e) {
+        job._netFails = (Number(job._netFails) || 0) + 1;
+        if (job._netFails >= 5) {
+          handleCloudDelDone(key, job, null, '网络连续失败');
+        }
+        continue;
+      }
+      var res = cloudDelApplyStatus(job, st);
+      if (!res.keep) {
+        if (res.finished) {
+          handleCloudDelDone(key, res.job || job, res.status, '');
+        } else {
+          handleCloudDelDone(key, job, null, (st && st.error) || '任务不存在或已清理');
+        }
+      } else {
+        res.job._netFails = 0;
+        _cloudDelJobs[key] = res.job;
+        setCloudDelButtons(key);
+      }
+    }
+  } finally {
+    _cloudDelPollBusy = false;
+  }
+  stopCloudDelPollIfIdle();
+}
+
+/** 删完云端：云端清单与本机书库都要重画 —— 账本记录没了，本地那张卡也得消失。 */
+async function refreshAfterCloudDelete(box) {
+  try { _cloudData = null; } catch (e) { }
+  try { if (typeof loadLibrary === 'function') await loadLibrary(true); } catch (e) { }
+  try {
+    if (typeof LIB !== 'undefined' && LIB.cloudMode) {
+      await renderCloudList(mustGet('libContent'), true);
+    }
+  } catch (e) { }
+}
+
 async function cloudOp(op, d, box) {
   d = d || {};
   var cid = d.cid || '';
@@ -321,24 +522,58 @@ async function cloudOp(op, d, box) {
       return x.key === (d.store || '');
     })[0];
     var isS3 = !!(st && st.provider === 's3');
+    var isTg = !!(st && st.provider === 'telegram');
     var name = d.title || d.cid;
     var msg = d.missing
       ? '清掉《' + name + '》这条云端记录？\n\n账本里记着它，但桶里已经没有对象了 —— 只删记录，不动别的。'
       : (isS3
         ? '从云端删掉《' + name + '》？\n\n**桶里的图会一起删掉，删了找不回来。**\n本机文件不受影响。'
-        : '从云端删掉《' + name + '》？\n\n频道里的消息**删不掉**（Bot API 没有这个能力），只清掉本机账本记录。\n本机文件不受影响。');
+        : (isTg
+          ? '从云端删掉《' + name + '》？\n\n频道里的图会一起删掉（早期没有记录消息 ID 的旧图删不掉，会留在频道里），删了找不回来。\n本机文件不受影响。'
+          : '从云端删掉《' + name + '》？\n\n只清掉本机账本记录，本机文件不受影响。'));
     if (!await appConfirm(msg)) return;
-    var got = await post('/api/cloud/delete',
-      { store: d.store || '', ids: [d.cid], keys: [] });
+    var delKey = cloudDelKey(d.store || '', cid);
+    if (_cloudDelJobs[delKey]) {
+      toast('这本已经在删除中了', 3200);
+      return;
+    }
+    var job = {
+      taskId: '', cid: cid, store: d.store || '', label: name, done: 0, total: 0
+    };
+    _cloudDelJobs[delKey] = job;
+    setCloudDelButtons(delKey);
+    var got = null;
+    try {
+      got = await post('/api/cloud/delete',
+        { store: d.store || '', ids: [cid], keys: [], background: true });
+    } catch (e) {
+      got = { ok: false, error: (e && e.message) || String(e) };
+    }
     if (!got || got.ok === false) {
+      delete _cloudDelJobs[delKey];
+      setCloudDelButtons(delKey);
       toast('没删成：' + ((got && got.errors && got.errors[0])
         || (got && got.error) || '接口没回话'), 6000);
       return;
     }
-    toast('已从云端删除' + (got.deleted ? '（' + got.deleted + ' 个对象）' : '')
-      + (got.messages ? '' : '，频道消息还在'), 5000);
-    _cloudData = null;
-    return renderCloudList(box);
+    if (!got.taskId) {
+      delete _cloudDelJobs[delKey];
+      var synVerdict = cloudDeleteVerdict(name, got);
+      toast(synVerdict.text, synVerdict.ok ? 6000 : 8000);
+      if (!synVerdict.ok && synVerdict.detail) toast(synVerdict.detail, 7000);
+      if (box) return refreshAfterCloudDelete(box);
+      return;
+    }
+    job.taskId = got.taskId;
+    job.done = Number(got.done) || 0;
+    job.total = Number(got.total) || 0;
+    _cloudDelJobs[delKey] = job;
+    setCloudDelButtons(delKey);
+    toast(got.alreadyRunning
+      ? '这本已经在删除中，继续显示进度'
+      : '已开始后台删除《' + name + '》，可以继续做别的', 3600);
+    ensureCloudDelPoll();
+    return;
   }
   /* 「放进书库 / 全部放进书库 / 写清单」——实现和首启提示在 cloud-restore.js
      （同一件事只有一份：写账本的接口、失败怎么说、放完怎么重画）。 */
@@ -372,3 +607,21 @@ async function cloudOp(op, d, box) {
   }
 }
 
+/* 纯状态函数导出（Node 测试用；浏览器下挂在 window 上不影响现有全局函数）。 */
+if (typeof window !== 'undefined') {
+  window.MHCLOUDLIST = {
+    delKey: cloudDelKey,
+    delBtnText: cloudDelBtnText,
+    delApplyStatus: cloudDelApplyStatus,
+    delVerdict: cloudDeleteVerdict,
+  };
+}
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = {
+    cloudDelKey: cloudDelKey,
+    cloudDelBtnText: cloudDelBtnText,
+    cloudDelApplyStatus: cloudDelApplyStatus,
+    cloudDeleteVerdict: cloudDeleteVerdict,
+    _jobs: function () { return _cloudDelJobs; },
+  };
+}

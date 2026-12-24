@@ -172,6 +172,270 @@ impl TgClient {
         .await
     }
 
+    /// 调一次 `deleteMessage` 并按 telegram 语义归类（不自动重试，由 `delete_messages` 控制）。
+    pub(crate) async fn delete_message_once(&self, chat_id: &str, message_id: u64) -> DelMsgOutcome {
+        let params = [
+            ("chat_id".to_string(), chat_id.to_string()),
+            ("message_id".to_string(), message_id.to_string()),
+        ];
+        let body = params
+            .iter()
+            .map(|(k, v)| format!("{}={}", form_encode(k), form_encode(v)))
+            .collect::<Vec<_>>()
+            .join("&")
+            .into_bytes();
+        let req = HttpRequest {
+            method: "POST".to_string(),
+            url: self.url("deleteMessage"),
+            headers: vec![(
+                "content-type".to_string(),
+                "application/x-www-form-urlencoded".to_string(),
+            )],
+            body,
+        };
+        let resp = match self.transport.send(req).await {
+            Ok(r) => r,
+            Err(e) => return DelMsgOutcome::NetErr(e),
+        };
+        let got = match parse_json(&resp.body) {
+            Ok(v) => v,
+            Err(e) => return DelMsgOutcome::NetErr(e),
+        };
+        if got.get("ok").and_then(Value::as_bool) == Some(true) {
+            return DelMsgOutcome::Done;
+        }
+        let desc = got
+            .get("description")
+            .and_then(Value::as_str)
+            .unwrap_or("Telegram 返回 ok=false")
+            .to_string();
+        let low = desc.to_lowercase();
+        if low.contains("message to delete not found") || low.contains("message_id_invalid") {
+            return DelMsgOutcome::Gone;
+        }
+        if let Some(secs) = got
+            .pointer("/parameters/retry_after")
+            .and_then(Value::as_u64)
+            .or_else(|| retry_after_secs(&desc))
+        {
+            return DelMsgOutcome::RateLimit(secs);
+        }
+        DelMsgOutcome::Failed(desc)
+    }
+
+    /// 调一次官方批量 `deleteMessages`（Telegram 允许每次最多 100 条同一聊天消息）。
+    pub(crate) async fn delete_messages_batch_once(&self, chat_id: &str, ids: &[u64]) -> DelMsgOutcome {
+        let list = ids.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(",");
+        let params = [
+            ("chat_id".to_string(), chat_id.to_string()),
+            ("message_ids".to_string(), format!("[{list}]")),
+        ];
+        let body = params
+            .iter()
+            .map(|(k, v)| format!("{}={}", form_encode(k), form_encode(v)))
+            .collect::<Vec<_>>()
+            .join("&")
+            .into_bytes();
+        let req = HttpRequest {
+            method: "POST".to_string(),
+            url: self.url("deleteMessages"),
+            headers: vec![(
+                "content-type".to_string(),
+                "application/x-www-form-urlencoded".to_string(),
+            )],
+            body,
+        };
+        let resp = match self.transport.send(req).await {
+            Ok(r) => r,
+            Err(e) => return DelMsgOutcome::NetErr(e),
+        };
+        let got = match parse_json(&resp.body) {
+            Ok(v) => v,
+            Err(e) => return DelMsgOutcome::NetErr(e),
+        };
+        if got.get("ok").and_then(Value::as_bool) == Some(true) {
+            return DelMsgOutcome::Done;
+        }
+        let desc = got
+            .get("description")
+            .and_then(Value::as_str)
+            .unwrap_or("Telegram 返回 ok=false")
+            .to_string();
+        if let Some(secs) = got
+            .pointer("/parameters/retry_after")
+            .and_then(Value::as_u64)
+            .or_else(|| retry_after_secs(&desc))
+        {
+            return DelMsgOutcome::RateLimit(secs);
+        }
+        DelMsgOutcome::Failed(desc)
+    }
+
+    /// 批量删频道消息：优先用官方 `deleteMessages` 每批 50 条一次请求；某批存在删不动的旧消息时
+    /// 仅对该批退回逐条 `deleteMessage` 精确区分已删/不可删。连续网络超时/断连达到熔断阈值立即中止，
+    /// 并把未处理的 id 全部放进 `failed_ids`（绝不把未删成的误算成成功去清账本）。
+    #[cfg(test)]
+    pub(crate) async fn delete_messages(
+        &self,
+        chat_id: &str,
+        message_ids: &[u64],
+        gap_ms: u64,
+    ) -> DeleteMsgsResult {
+        self.delete_messages_progress(chat_id, message_ids, gap_ms, None)
+            .await
+    }
+
+    /// 单批（<=50 条）逐条精确删除与 429/网络重试；连续 3 次网络失败返回 Err 交上层熔断。
+    async fn delete_chunk_sequential(
+        &self,
+        chat_id: &str,
+        chunk: &[u64],
+        gap_ms: u64,
+        out: &mut DeleteMsgsResult,
+        done: &mut usize,
+        on_progress: &Option<Arc<dyn Fn(usize, usize, usize) + Send + Sync>>,
+    ) -> Result<(), String> {
+        let mut net_streak = 0u32;
+        for id in chunk {
+            let mut retried = false;
+            loop {
+                match self.delete_message_once(chat_id, *id).await {
+                    DelMsgOutcome::Done | DelMsgOutcome::Gone => {
+                        out.deleted += 1;
+                        net_streak = 0;
+                        break;
+                    }
+                    DelMsgOutcome::RateLimit(secs) if !retried => {
+                        retried = true;
+                        self.wait(secs.clamp(1, 60)).await;
+                    }
+                    DelMsgOutcome::RateLimit(secs) => {
+                        out.failed_ids.push(*id);
+                        out.errors.push(format!("消息 {id}：Telegram 限流（retry after {secs}s）"));
+                        net_streak = 0;
+                        break;
+                    }
+                    DelMsgOutcome::Failed(err) => {
+                        out.failed_ids.push(*id);
+                        out.errors.push(format!("消息 {id}：{}", err.chars().take(60).collect::<String>()));
+                        net_streak = 0;
+                        break;
+                    }
+                    DelMsgOutcome::NetErr(err) => {
+                        net_streak += 1;
+                        if net_streak >= 3 {
+                            return Err(format!("网络连接 Telegram 连续失败（{err}），已中止剩余删除，请检查代理后重试"));
+                        }
+                        self.wait(1).await;
+                    }
+                }
+            }
+            *done += 1;
+            if let Some(cb) = on_progress {
+                cb(*done, out.deleted, out.failed_ids.len());
+            }
+            if gap_ms > 0 {
+                tokio::time::sleep(Duration::from_millis(gap_ms)).await;
+            }
+        }
+        Ok(())
+    }
+
+    async fn delete_messages_batch_retry(&self, chat_id: &str, chunk: &[u64]) -> DelMsgOutcome {
+        let mut retried_429 = false;
+        let mut retried_net = false;
+        loop {
+            let got = self.delete_messages_batch_once(chat_id, chunk).await;
+            match &got {
+                DelMsgOutcome::RateLimit(secs) if !retried_429 => {
+                    retried_429 = true;
+                    self.wait((*secs).clamp(1, 60)).await;
+                }
+                DelMsgOutcome::NetErr(_) if !retried_net => {
+                    retried_net = true;
+                    self.wait(1).await;
+                }
+                _ => return got,
+            }
+        }
+    }
+
+    pub(crate) async fn delete_messages_progress(
+        &self,
+        chat_id: &str,
+        message_ids: &[u64],
+        gap_ms: u64,
+        on_progress: Option<Arc<dyn Fn(usize, usize, usize) + Send + Sync>>,
+    ) -> DeleteMsgsResult {
+        let mut uniq = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for id in message_ids {
+            if seen.insert(*id) {
+                uniq.push(*id);
+            }
+        }
+        let total_n = uniq.len();
+        let mut out = DeleteMsgsResult::default();
+        let mut done = 0usize;
+
+        macro_rules! notify {
+            () => {
+                if let Some(cb) = &on_progress {
+                    cb(done, out.deleted, out.failed_ids.len());
+                }
+            };
+        }
+        macro_rules! abort_net {
+            ( $err:expr ) => {{
+                for rem in uniq.iter().skip(done) {
+                    if !out.failed_ids.contains(rem) {
+                        out.failed_ids.push(*rem);
+                    }
+                }
+                out.errors.push($err);
+                notify!();
+            }};
+        }
+
+        for (ci, chunk) in uniq.chunks(50).enumerate() {
+            match self.delete_messages_batch_retry(chat_id, chunk).await {
+                DelMsgOutcome::Done | DelMsgOutcome::Gone => {
+                    out.deleted += chunk.len();
+                    done += chunk.len();
+                    notify!();
+                }
+                DelMsgOutcome::RateLimit(secs) => {
+                    for id in chunk {
+                        out.failed_ids.push(*id);
+                    }
+                    out.errors.push(format!(
+                        "批量删除被 Telegram 限流（retry after {secs}s），本批 {} 条未删",
+                        chunk.len()
+                    ));
+                    done += chunk.len();
+                    notify!();
+                }
+                DelMsgOutcome::NetErr(e) => {
+                    abort_net!(format!("网络连接 Telegram 连续失败（{e}），已中止剩余删除，请检查代理后重试"));
+                    break;
+                }
+                DelMsgOutcome::Failed(_) => {
+                    if let Err(msg) = self
+                        .delete_chunk_sequential(chat_id, chunk, gap_ms, &mut out, &mut done, &on_progress)
+                        .await
+                    {
+                        abort_net!(msg);
+                        break;
+                    }
+                }
+            }
+            if (ci + 1) * 50 < total_n {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+        }
+        out
+    }
+
     pub async fn send_photo(
         &self,
         chat_id: &str,
@@ -188,40 +452,94 @@ impl TgClient {
         }
         let files = vec![("photo".to_string(), filename.to_string(), data)];
         let res = self.call("sendPhoto", &params, Some(&files)).await?;
-        let photos = res
+        let fid = largest_photo_file_id(&res)
+            .ok_or_else(|| "sendPhoto 没拿到 file_id".to_string())?;
+        let size = res
             .get("photo")
             .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        if photos.is_empty() {
-            return Err("sendPhoto 成功但没回 photo 数组".to_string());
-        }
-        // 多档尺寸里挑**最大**的一档：file_id 每档不同，挑错了手机上就是糊的。
-        let best = photos
-            .iter()
-            .max_by_key(|p| {
-                let w = p.get("width").and_then(Value::as_u64).unwrap_or(0);
-                let h = p.get("height").and_then(Value::as_u64).unwrap_or(0);
-                (
-                    w * h,
-                    p.get("file_size").and_then(Value::as_u64).unwrap_or(0),
-                )
+            .and_then(|photos| {
+                photos.iter().max_by_key(|p| {
+                    let w = p.get("width").and_then(Value::as_u64).unwrap_or(0);
+                    let h = p.get("height").and_then(Value::as_u64).unwrap_or(0);
+                    (
+                        w * h,
+                        p.get("file_size").and_then(Value::as_u64).unwrap_or(0),
+                    )
+                })
             })
-            .cloned()
-            .unwrap_or(Value::Null);
-        let fid = best
-            .get("file_id")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        if fid.is_empty() {
-            return Err("sendPhoto 没拿到 file_id".to_string());
-        }
+            .and_then(|p| p.get("file_size").and_then(Value::as_u64))
+            .unwrap_or(0);
         Ok(PhotoRef {
             file_id: fid,
             message_id: res.get("message_id").and_then(Value::as_u64),
-            size: best.get("file_size").and_then(Value::as_u64).unwrap_or(0),
+            size,
         })
+    }
+
+    /// 把 2..=10 张照片作为一个相册发出，返回与 `photos` 同序的引用。
+    pub async fn send_media_group(
+        &self,
+        chat_id: &str,
+        photos: Vec<(String, Vec<u8>)>,
+        caption: &str,
+    ) -> DResult<Vec<PhotoRef>> {
+        if photos.len() < 2 || photos.len() > 10 {
+            return Err("sendMediaGroup 需要 2..=10 张照片".to_string());
+        }
+        let cap = clip(caption, 1000);
+        let mut media = Vec::with_capacity(photos.len());
+        for (i, _) in photos.iter().enumerate() {
+            let mut item = json!({"type": "photo", "media": format!("attach://mn{i}")});
+            if i == 0 && !cap.is_empty() {
+                item["caption"] = json!(cap);
+            }
+            media.push(item);
+        }
+        let media_json = serde_json::to_string(&media)
+            .map_err(|e| format!("media 序列化失败：{e}"))?;
+        let params = vec![
+            ("chat_id".to_string(), chat_id.to_string()),
+            ("media".to_string(), media_json),
+        ];
+        let files: Vec<(String, String, Vec<u8>)> = photos
+            .into_iter()
+            .enumerate()
+            .map(|(i, (name, data))| (format!("mn{i}"), name, data))
+            .collect();
+        let res = self.call("sendMediaGroup", &params, Some(&files)).await?;
+        let arr = res
+            .as_array()
+            .ok_or_else(|| "sendMediaGroup 返回的不是数组".to_string())?;
+        if arr.len() != files.len() {
+            return Err(format!(
+                "sendMediaGroup 返回条数不符：发 {} 条回 {} 条",
+                files.len(),
+                arr.len()
+            ));
+        }
+        let mut out = Vec::with_capacity(arr.len());
+        for msg in arr {
+            let fid = largest_photo_file_id(msg)
+                .ok_or_else(|| "sendMediaGroup 有照片没拿到 file_id".to_string())?;
+            let size = msg
+                .get("photo")
+                .and_then(Value::as_array)
+                .and_then(|ps| {
+                    ps.iter().max_by_key(|p| {
+                        let w = p.get("width").and_then(Value::as_u64).unwrap_or(0);
+                        let h = p.get("height").and_then(Value::as_u64).unwrap_or(0);
+                        (w * h, p.get("file_size").and_then(Value::as_u64).unwrap_or(0))
+                    })
+                })
+                .and_then(|p| p.get("file_size").and_then(Value::as_u64))
+                .unwrap_or(0);
+            out.push(PhotoRef {
+                file_id: fid,
+                message_id: msg.get("message_id").and_then(Value::as_u64),
+                size,
+            });
+        }
+        Ok(out)
     }
 
     pub async fn send_document(
@@ -294,11 +612,48 @@ impl TgClient {
     }
 }
 
+/// 从一条含 `photo` 数组的消息里挑像素最大的一档 `file_id`。
+pub(super) fn largest_photo_file_id(msg: &Value) -> Option<String> {
+    let photos = msg.get("photo").and_then(Value::as_array)?;
+    let best = photos.iter().max_by_key(|p| {
+        let w = p.get("width").and_then(Value::as_u64).unwrap_or(0);
+        let h = p.get("height").and_then(Value::as_u64).unwrap_or(0);
+        (
+            w * h,
+            p.get("file_size").and_then(Value::as_u64).unwrap_or(0),
+        )
+    })?;
+    let fid = best.get("file_id").and_then(Value::as_str).unwrap_or("");
+    if fid.is_empty() {
+        None
+    } else {
+        Some(fid.to_string())
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct PhotoRef {
     pub file_id: String,
     pub message_id: Option<u64>,
     pub size: u64,
+}
+
+/// 单条 `deleteMessage` 的结果归类。
+pub(crate) enum DelMsgOutcome {
+    Done,
+    Gone,
+    RateLimit(u64),
+    Failed(String),
+    /// 网络层失败（连接超时/重置/非 JSON 代理页）：可触发连续失败熔断
+    NetErr(String),
+}
+
+/// 批量删消息的结果（`failed_ids` 是要保留在账本 `pageMsgIds` 里的 id）。
+#[derive(Debug, Clone, Default)]
+pub(crate) struct DeleteMsgsResult {
+    pub(crate) deleted: usize,
+    pub(crate) failed_ids: Vec<u64>,
+    pub(crate) errors: Vec<String>,
 }
 
 pub(crate) fn clip(s: &str, max: usize) -> String {

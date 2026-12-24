@@ -1,8 +1,77 @@
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+
+const activeSessions = new Set();
+let hooksInstalled = false;
+
+// msedge.exe launched via spawn() may re-launch itself and exit immediately,
+// so proc.pid is often already dead. Match every process of the instance by the
+// unique userDataDir token in its command line instead of relying on proc.pid.
+function tokenPsFilter(token) {
+  return `Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" | Where-Object { $_.CommandLine -like '*${token}*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`;
+}
+
+function killInstanceSync(token, pid) {
+  if (pid) {
+    try { spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore' }); } catch { }
+  }
+  if (!token) return;
+  try {
+    spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', tokenPsFilter(token)], { stdio: 'ignore', timeout: 15000 });
+  } catch { }
+}
+
+function killInstanceAsync(token, pid) {
+  return new Promise((resolve) => {
+    const args = pid ? ['/pid', String(pid), '/T', '/F'] : null;
+    const finish = () => {
+      if (!token) { resolve(); return; }
+      const timer = setTimeout(resolve, 15000);
+      timer.unref?.();
+      try {
+        const ps = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', tokenPsFilter(token)], { stdio: 'ignore' });
+        ps.once('exit', () => { clearTimeout(timer); resolve(); });
+        ps.once('error', () => { clearTimeout(timer); resolve(); });
+      } catch { clearTimeout(timer); resolve(); }
+    };
+    if (!args) { finish(); return; }
+    try {
+      const tk = spawn('taskkill', args, { stdio: 'ignore' });
+      tk.once('exit', finish);
+      tk.once('error', finish);
+    } catch { finish(); }
+  });
+}
+
+function cleanupSync(s) {
+  killInstanceSync(s.token, s.proc?.pid);
+  try { s.ws?.close(); } catch { }
+  try { fs.rmSync(s.userDataDir, { recursive: true, force: true }); } catch { }
+}
+
+function installExitHooks() {
+  if (hooksInstalled) return;
+  hooksInstalled = true;
+  process.on('exit', () => {
+    for (const s of activeSessions) {
+      if (!s.closed) cleanupSync(s);
+    }
+  });
+  const onSignal = (sig) => {
+    const code = sig === 'SIGINT' ? 130 : sig === 'SIGTERM' ? 143 : 129;
+    const timer = setTimeout(() => process.exit(code), 8000);
+    timer.unref?.();
+    Promise.allSettled([...activeSessions].map((s) => s.close())).finally(() => {
+      process.exit(code);
+    });
+  };
+  for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+    process.on(sig, () => onSignal(sig));
+  }
+}
 
 export function findEdge() {
   const candidates = [
@@ -33,37 +102,55 @@ export async function launchEdge({ headless = true, proxy = null, extraArgs = []
     'about:blank',
   ];
 
+  installExitHooks();
   const proc = spawn(edgePath, args, { stdio: ['ignore', 'pipe', 'pipe'] });
-  const portFile = path.join(userDataDir, 'DevToolsActivePort');
-  let port = null;
-  for (let i = 0; i < 60; i += 1) {
-    if (fs.existsSync(portFile)) {
-      const lines = fs.readFileSync(portFile, 'utf8').trim().split(/\r?\n/);
-      if (lines[0]) {
-        port = Number(lines[0]);
-        break;
+  let ws = null;
+  let closed = false;
+
+  const token = path.basename(userDataDir);
+  const close = async () => {
+    if (closed) return;
+    closed = true;
+    activeSessions.delete(session);
+    try { ws?.close(); } catch { }
+    try { proc.kill(); } catch { }
+    await killInstanceAsync(token, proc.pid);
+    try { fs.rmSync(userDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }); } catch { }
+  };
+
+  const session = { proc, ws: null, userDataDir, token, close, get closed() { return closed; } };
+  activeSessions.add(session);
+
+  try {
+    const portFile = path.join(userDataDir, 'DevToolsActivePort');
+    let port = null;
+    for (let i = 0; i < 60; i += 1) {
+      if (fs.existsSync(portFile)) {
+        const lines = fs.readFileSync(portFile, 'utf8').trim().split(/\r?\n/);
+        if (lines[0]) {
+          port = Number(lines[0]);
+          break;
+        }
       }
+      await new Promise((r) => setTimeout(r, 100));
     }
-    await new Promise((r) => setTimeout(r, 100));
-  }
-  if (!port) {
-    try { proc.kill(); } catch { }
-    throw new Error('Edge DevToolsActivePort timeout');
-  }
+    if (!port) throw new Error('Edge DevToolsActivePort timeout');
 
-  const res = await fetch(`http://127.0.0.1:${port}/json/list`);
-  const pages = await res.json();
-  const page = pages.find((p) => p.type === 'page') || pages[0];
-  if (!page || !page.webSocketDebuggerUrl) {
-    try { proc.kill(); } catch { }
-    throw new Error('No CDP page target found');
-  }
+    const res = await fetch(`http://127.0.0.1:${port}/json/list`);
+    const pages = await res.json();
+    const page = pages.find((p) => p.type === 'page') || pages[0];
+    if (!page || !page.webSocketDebuggerUrl) throw new Error('No CDP page target found');
 
-  const ws = new WebSocket(page.webSocketDebuggerUrl);
-  await new Promise((resolve, reject) => {
-    ws.addEventListener('open', resolve, { once: true });
-    ws.addEventListener('error', reject, { once: true });
-  });
+    ws = new WebSocket(page.webSocketDebuggerUrl);
+    session.ws = ws;
+    await new Promise((resolve, reject) => {
+      ws.addEventListener('open', resolve, { once: true });
+      ws.addEventListener('error', reject, { once: true });
+    });
+  } catch (err) {
+    await close();
+    throw err;
+  }
 
   let seq = 0;
   const pending = new Map();
@@ -80,9 +167,17 @@ export async function launchEdge({ headless = true, proxy = null, extraArgs = []
     }
   });
 
-  const cdp = (method, params = {}) => new Promise((resolve, reject) => {
+  const cdp = (method, params = {}, timeoutMs = 60000) => new Promise((resolve, reject) => {
     const id = ++seq;
-    pending.set(id, { resolve, reject });
+    const timer = setTimeout(() => {
+      pending.delete(id);
+      reject(new Error(`CDP timeout: ${method} (${timeoutMs}ms)`));
+    }, timeoutMs);
+    timer.unref?.();
+    pending.set(id, {
+      resolve: (v) => { clearTimeout(timer); resolve(v); },
+      reject: (e) => { clearTimeout(timer); reject(e); },
+    });
     ws.send(JSON.stringify({ id, method, params }));
   });
 
@@ -97,15 +192,7 @@ export async function launchEdge({ headless = true, proxy = null, extraArgs = []
     fs.writeFileSync(outPath, Buffer.from(data, 'base64'));
   };
 
-  const close = async () => {
-    try { ws.close(); } catch { }
-    const exitP = new Promise((r) => proc.once('exit', r));
-    try { proc.kill(); } catch { }
-    await Promise.race([exitP, new Promise((r) => setTimeout(r, 3000))]);
-    try { fs.rmSync(userDataDir, { recursive: true, force: true }); } catch { }
-  };
-
-  return { proc, ws, cdp, on, screenshot, close };
+  return { proc, get ws() { return ws; }, cdp, on, screenshot, close };
 }
 
 const MIME_TYPES = {

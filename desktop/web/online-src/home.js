@@ -9,6 +9,16 @@ window.MHONLINE_HOME = function (O) {
     return /^(?:https?:\/\/|data:image\/|\/(?!\/))/i.test(s) ? s : '';
   }
 
+  function iconText(name, label, size) {
+    return (window.ICON && typeof window.ICON.text === 'function') ? window.ICON.text(name, label, size || 15) : label;
+  }
+
+  function isWeb() {
+    if (typeof document !== 'undefined' && document.body && document.body.classList
+      && document.body.classList.contains('mh-web')) return true;
+    return typeof window !== 'undefined' && typeof window.MHWEB === 'object' && !!window.MHWEB;
+  }
+
   function tabsHtml() {
     if (O.S.favOpen || O.S.histOpen) return '';
     var ex = (O.S.inst && O.S.inst.explore) || [];
@@ -57,13 +67,10 @@ window.MHONLINE_HOME = function (O) {
       + '<div class="tcname">' + esc0(c.title || '（没有书名）') + '</div>'
       + '<div class="tcmeta"><span>' + esc0(sub) + '</span></div>'
       + '<div class="tchover">'
-      + '<div class="onhacts">'
-      + '<button type="button" class="ghost small" data-read="' + esc0(c.id) + '">阅读</button>'
-      + '<button type="button" class="ghost small onfav' + (fav ? ' on' : '') + '"'
-      + ' data-fav="' + esc0(c.id) + '" title="' + (fav ? '取消收藏' : '收藏') + '">'
-      + (fav ? '★' : '☆') + '</button>'
-      + '</div>'
-      + '<div class="tclink">' + esc0(sub || '查看详情与章节') + '</div>'
+      + '<button type="button" class="primary" data-read="' + esc0(c.id) + '">' + iconText('read', '阅读', 15) + '</button>'
+      + (isWeb() ? '' : '<button type="button" data-dl="' + esc0(c.id) + '">' + iconText('download', '下载入库', 15) + '</button>')
+      + '<button type="button" class="onfavbtn" data-fav="' + esc0(c.id) + '" title="' + (fav ? '取消收藏' : '收藏') + '">'
+      + (fav ? '已收藏' : '收藏') + '</button>'
       + '</div></div>';
   }
 
@@ -190,7 +197,7 @@ window.MHONLINE_HOME = function (O) {
         + emptyStateHtml();
       O.wireStoreBtn();
       var dk0 = document.getElementById('onBatchActs');
-      if (dk0) dk0.hidden = true;
+      window.dockSetShown(dk0, false);
       var quick = document.getElementById('onQuickRec');
       if (quick) quick.onclick = function () {
         quick.disabled = true; quick.textContent = '正在启用…';
@@ -300,6 +307,13 @@ window.MHONLINE_HOME = function (O) {
       el.onclick = function (ev) {
         var rd = ev.target.closest('[data-read]');
         if (rd) { ev.stopPropagation(); O.openComic(rd.getAttribute('data-read'), true); return; }
+        var dlb = ev.target.closest('[data-dl]');
+        if (dlb) {
+          ev.stopPropagation();
+          var dcom = findComic(dlb.getAttribute('data-dl'));
+          if (typeof O.openDownloadDialog === 'function') O.openDownloadDialog({ id: dlb.getAttribute('data-dl'), title: (dcom && dcom.title) || '' });
+          return;
+        }
         var fv2 = ev.target.closest('[data-fav]');
         if (fv2) {
           ev.stopPropagation();

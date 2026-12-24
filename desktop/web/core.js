@@ -350,3 +350,52 @@ toast.resume = function () {
   };
 })();
 
+/* 底部批量悬浮条唯一显隐入口（本机漫画 / 动画库 / 在线收藏三处共用，别绕过它直接改 hidden）：
+   - 入场：hidden 由 true 变 false 时 CSS dockPop 自动播一次（缩放弹出+淡入）；
+   - 已显示时反复调 show=true 不碰任何属性/类名，加减勾选绝不重播动画；
+   - 退场：show=false 时先加 .dock-leaving 播 dockLeave（下滑+淡出），动画结束才落 hidden=true；
+   - 退场途中重新勾选：取消退场并挂 .dock-hold（animation:none）定住，不重播入场、不延迟消失。 */
+window.dockSetShown = (function () {
+  var EXIT_MS = 230;
+
+  function finishExit(el) {
+    if (el.__dockExitT) { clearTimeout(el.__dockExitT); el.__dockExitT = 0; }
+    if (!el.classList.contains('dock-leaving')) return;
+    el.classList.remove('dock-leaving');
+    el.classList.remove('dock-hold');
+    el.hidden = true;
+  }
+
+  return function (el, show) {
+    if (!el) return;
+    if (!el.__dockEvtBound) {
+      el.__dockEvtBound = true;
+      el.addEventListener('animationend', function (ev) {
+        if (ev.target === el && ev.animationName === 'dockLeave') finishExit(el);
+      });
+    }
+    if (show) {
+      if (el.__dockExitT) { clearTimeout(el.__dockExitT); el.__dockExitT = 0; }
+      if (el.classList.contains('dock-leaving')) {
+        el.classList.remove('dock-leaving');
+        el.classList.add('dock-hold');
+      }
+      if (el.hidden) {
+        el.classList.remove('dock-hold');
+        el.hidden = false;
+      }
+      return;
+    }
+    if (el.hidden) {
+      if (el.__dockExitT) { clearTimeout(el.__dockExitT); el.__dockExitT = 0; }
+      el.classList.remove('dock-leaving');
+      el.classList.remove('dock-hold');
+      return;
+    }
+    if (el.classList.contains('dock-leaving')) return;
+    el.classList.remove('dock-hold');
+    el.classList.add('dock-leaving');
+    el.__dockExitT = setTimeout(function () { finishExit(el); }, EXIT_MS);
+  };
+})();
+

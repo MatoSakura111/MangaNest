@@ -560,7 +560,7 @@ pub(super) fn img_key(url: &str, referer: &str, extra: &[(String, String)]) -> S
     sha1_hex(&sig)
 }
 
-pub(super) fn sniff_mime(raw: &[u8]) -> &'static str {
+pub(crate) fn sniff_mime(raw: &[u8]) -> &'static str {
     if raw.starts_with(b"\x89PNG\r\n\x1a\n") {
         "image/png"
     } else if raw.starts_with(&[0xff, 0xd8, 0xff]) {
@@ -582,7 +582,7 @@ pub(super) fn sniff_mime(raw: &[u8]) -> &'static str {
 }
 
 /// 过滤被 CDN 200 返回的 HTML/JSON 错误页，避免毒化本地图片缓存。
-pub(super) fn is_image_bytes(raw: &[u8]) -> bool {
+pub(crate) fn is_image_bytes(raw: &[u8]) -> bool {
     if raw.is_empty() {
         return false;
     }

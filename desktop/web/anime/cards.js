@@ -476,7 +476,7 @@ window.MHANIME_CARDS = function (AC) {
     document.body.classList.toggle('has-anisel', n > 0);
     var bar = document.getElementById('aniBatchActs');
     if (!bar) return;
-    bar.hidden = n === 0;
+    window.dockSetShown(bar, n > 0);
     var cnt = document.getElementById('aniSelCount');
     if (cnt) cnt.textContent = String(n);
   }

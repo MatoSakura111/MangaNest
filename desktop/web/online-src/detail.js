@@ -26,6 +26,11 @@ window.MHONLINE_DETAIL = function (O) {
     else if (w.parentNode) w.parentNode.removeChild(w);
   }
 
+  function isWebClient() {
+    return (typeof window.MHWEB === 'object' && !!window.MHWEB)
+      || !!(document.body && document.body.classList.contains('mh-web'));
+  }
+
   function renderDetail() {
     var d = O.S.detail || {};
     var cid = comicIdOf(d);
@@ -97,7 +102,16 @@ window.MHONLINE_DETAIL = function (O) {
           : (list.length ? '<button class="primary" type="button" id="onReadFirst">从第 1 话开始</button>' : '')))
       + '<button class="ghost small ondfav' + (fav ? ' on' : '') + '" type="button" id="onDFav">'
       + (fav ? '★ 已收藏' : '☆ 收藏') + '</button>'
-      + '</div>';
+      + (!isWebClient() ? '<button class="ghost small" type="button" id="onDLBtn" title="把选中的话下载成 zip 放进漫画库">下载入库</button>' : '')
+      + '</div>'
+      + (!isWebClient()
+        ? '<div class="ondl-auto">'
+          + '<button class="ghost small onautotgl" type="button" id="onAutoTgl" title="每天最多自动检查一次新话">自动追新</button>'
+          + '<label class="ondl-auto-c"><input type="checkbox" id="onAutoCloud"> <span id="onAutoCloudTxt">同步传到默认仓库并生成链接</span></label>'
+          + '<button class="ghost small" type="button" id="onAutoNow" title="立刻检查一次（30 秒防抖）">立即检查</button>'
+          + '</div><div class="hint ondl-autostat" id="onAutoStat"></div>'
+          + '<div class="hint ondl-auto-tip">提示：TG 库需已配置阅读页 Worker 地址（workersBase）才会生成 Telegraph 阅读页；未配置时图仍会传进库但不会生成阅读页。</div>'
+        : '');
 
     var chHtml = list.length
       ? '<div class="dlrightnav">'
@@ -174,6 +188,11 @@ window.MHONLINE_DETAIL = function (O) {
       renderDetail();
       O.renderHome();
     };
+    var dlBtn = wrap.querySelector('#onDLBtn');
+    if (dlBtn) dlBtn.onclick = function () {
+      if (typeof O.openDownloadDialog === 'function') O.openDownloadDialog();
+    };
+    if (typeof O.bindDetailAuto === 'function') O.bindDetailAuto(cid, d);
     var resumeBtn = wrap.querySelector('#onReadResume');
     if (resumeBtn && lastCh) resumeBtn.onclick = function () { readChapter(lastCh.id); };
     var first = wrap.querySelector('#onReadFirst');
@@ -250,8 +269,8 @@ window.MHONLINE_DETAIL = function (O) {
       .catch(function () { img.classList.remove('skel'); });
   }
 
-  function imageCfg(raw, comicId, epId, nl) {
-    var c = O.S.inst && O.S.inst.comic;
+  function imageCfg(raw, comicId, epId, nl, inst) {
+    var c = (inst || O.S.inst) && (inst || O.S.inst).comic;
     if (!c || typeof c.onImageLoad !== 'function') {
       return Promise.resolve({ url: raw, headers: {} });
     }
@@ -272,6 +291,62 @@ window.MHONLINE_DETAIL = function (O) {
     } catch (e) {
       return Promise.resolve({ url: raw, headers: {} });
     }
+  }
+
+  /** 把一话的原始图地址列表组装成阅读器/下载器共用的页对象（resolve/decrypt/reorder/onFallback）。 */
+  function buildChapterPages(srcKey, id, epKey, imgs, inst) {
+    var fn = inst && inst.comic && inst.comic.onImageLoad;
+    var chained = typeof fn === 'function' && fn.length >= 4;
+    var nl = '';
+    var pages = (imgs || []).map(function (raw, i) {
+      var page = {
+        ck: [srcKey, id, epKey == null ? '' : epKey, i].join('|'),
+        url: '',
+        resolve: function () {
+          return imageCfg(raw, id, epKey, chained ? nl : '', inst).then(function (cfg) {
+            if (chained && cfg.nl) nl = cfg.nl;
+            if (typeof cfg.onResponse === 'function') page.decrypt = cfg.onResponse;
+            if (cfg.modifyImage) {
+              var mm = /const\s+num\s*=\s*(\d+)/.exec(String(cfg.modifyImage));
+              if (mm) page.reorder = Number(mm[1]);
+            }
+            if (typeof cfg.onLoadFailed === 'function') {
+              var triedFb = false;
+              page.onFallback = function () {
+                if (triedFb) return Promise.resolve(false);
+                triedFb = true;
+                return Promise.resolve().then(function () { return cfg.onLoadFailed(); }).then(function (fb) {
+                  var nextUrl = typeof fb === 'string' ? fb : (fb && fb.url);
+                  if (!nextUrl) return false;
+                  var fbHeaders = (fb && fb.headers) || cfg.headers;
+                  page.url = O.imgUrl(nextUrl, O.refererOf(fbHeaders),
+                    { i: i, total: imgs.length, headers: fbHeaders }, srcKey);
+                  return true;
+                }).catch(function () { return false; });
+              };
+            }
+            var src = O.imgUrl(cfg.url, O.refererOf(cfg.headers),
+              { i: i, total: imgs.length, headers: cfg.headers }, srcKey);
+            page.url = src;
+            return { url: src };
+          });
+        }
+      };
+      return page;
+    });
+    return { pages: pages, chained: chained };
+  }
+
+  /** 阅读器打开一话与下载器取页列表的**唯一入口**。 */
+  function loadChapterPagesFor(inst, srcKey, id, epKey) {
+    if (!inst || !inst.comic) return Promise.reject(new Error('源还没准备好'));
+    return Promise.resolve(inst.comic.loadEp(id, epKey)).then(function (r) {
+      var imgs = (r && r.images) || [];
+      if (!imgs.length) throw new Error('这一话没有图');
+      var built = buildChapterPages(srcKey, id, epKey, imgs, inst);
+      built.imgs = imgs;
+      return built;
+    });
   }
 
   function readChapter(epKey, forcePg) {
@@ -297,10 +372,9 @@ window.MHONLINE_DETAIL = function (O) {
       : (prevHist && String(prevHist.ep) === String(key == null ? '' : key) ? (Number(prevHist.page) || 0) : 0);
 
     toast('正在加载这一话…', 1200);
-    Promise.resolve(inst.comic.loadEp(id, key)).then(function (r) {
+    loadChapterPagesFor(inst, srcKey, id, key).then(function (built) {
       if ((O.S.flowGen || 0) !== gen || O.S.cur !== srcKey) return;
-      var imgs = (r && r.images) || [];
-      if (!imgs.length) throw new Error('这一话没有图');
+      var pages = built.pages;
       O.histTouch({
         s: srcKey,
         id: id,
@@ -310,46 +384,7 @@ window.MHONLINE_DETAIL = function (O) {
         ep: key == null ? '' : String(key),
         epTitle: ch ? (ch.title || ('第 ' + (chIdx + 1) + ' 话')) : '',
         page: initPg,
-        total: imgs.length
-      });
-      var fn = inst.comic.onImageLoad;
-      var chained = typeof fn === 'function' && fn.length >= 4;
-      var nl = '';
-      var pages = imgs.map(function (raw, i) {
-        var page = {
-          ck: [srcKey, id, key == null ? '' : key, i].join('|'),
-          url: '',
-          resolve: function () {
-            return imageCfg(raw, id, key, chained ? nl : '').then(function (cfg) {
-              if (chained && cfg.nl) nl = cfg.nl;
-              if (typeof cfg.onResponse === 'function') page.decrypt = cfg.onResponse;
-              if (cfg.modifyImage) {
-                var mm = /const\s+num\s*=\s*(\d+)/.exec(String(cfg.modifyImage));
-                if (mm) page.reorder = Number(mm[1]);
-              }
-              if (typeof cfg.onLoadFailed === 'function') {
-                var triedFb = false;
-                page.onFallback = function () {
-                  if (triedFb) return Promise.resolve(false);
-                  triedFb = true;
-                  return Promise.resolve().then(function () { return cfg.onLoadFailed(); }).then(function (fb) {
-                    var nextUrl = typeof fb === 'string' ? fb : (fb && fb.url);
-                    if (!nextUrl) return false;
-                    var fbHeaders = (fb && fb.headers) || cfg.headers;
-                    page.url = O.imgUrl(nextUrl, O.refererOf(fbHeaders),
-                      { i: i, total: imgs.length, headers: fbHeaders }, srcKey);
-                    return true;
-                  }).catch(function () { return false; });
-                };
-              }
-              var src = O.imgUrl(cfg.url, O.refererOf(cfg.headers),
-                { i: i, total: imgs.length, headers: cfg.headers }, srcKey);
-              page.url = src;
-              return { url: src };
-            });
-          }
-        };
-        return page;
+        total: pages.length
       });
       var chapterOpts = chList.length > 1 ? {
         unit: '话',
@@ -365,7 +400,7 @@ window.MHONLINE_DETAIL = function (O) {
         key: 'online:' + [srcKey, id, key == null ? '' : key].join('|'),
         title: O.S.readTitle,
         pages: pages,
-        serial: chained,
+        serial: built.chained,
         initialPage: initPg,
         chapters: chapterOpts,
         onProgress: function (cur, tot) {
@@ -545,9 +580,11 @@ window.MHONLINE_DETAIL = function (O) {
   }, true);
 
   return {
+    buildChapterPages: buildChapterPages,
     closeDetail: closeDetail,
     enter: enter,
     imageCfg: imageCfg,
+    loadChapterPagesFor: loadChapterPagesFor,
     leave: leave,
     loadInst: loadInst,
     paintDetailCover: paintDetailCover,

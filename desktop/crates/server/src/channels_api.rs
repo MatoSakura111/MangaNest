@@ -10,17 +10,286 @@
 //! 向导、自检、老前端都还在读它们。
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use axum::extract::State;
 use axum::response::{IntoResponse, Response};
 use serde_json::{json, Map, Value};
 
+use mh_core::paths::norm_path;
 use mh_core::store::{is_masked, mask_secret, S3_FIELDS, SECRET_FIELDS, TG_FIELDS};
 
 use crate::state::AppState;
 
 use mh_core::store::s;
+
+/// `POST /api/channels/default {key}` —— 切换默认上传库（没匹配分类规则的书都进它）。
+/// 同时清掉 `runStore` 的旧手动选择，避免上次记住的库继续压过默认库。
+pub async fn post_default_store(
+    State(state): State<Arc<AppState>>,
+    axum::Json(body): axum::Json<Map<String, Value>>,
+) -> Response {
+    let key = s(body.get("key")).trim().to_string();
+    if key.is_empty() {
+        return crate::json_fail("缺少库 key");
+    }
+    let rows = state.store.stores();
+    if !rows.iter().any(|r| s(r.get("key")) == key) {
+        return crate::json_fail(format!("库不存在：{key}"));
+    }
+    let mut patch = Map::new();
+    patch.insert("defaultStore".into(), json!(key));
+    patch.insert("runStore".into(), json!(""));
+    state.store.save_config(&patch);
+    axum::Json(json!({ "ok": true, "defaultKey": key })).into_response()
+}
+
+static TIDY_BUSY: AtomicBool = AtomicBool::new(false);
+
+struct TidyGuard;
+
+impl Drop for TidyGuard {
+    fn drop(&mut self) {
+        TIDY_BUSY.store(false, Ordering::Release);
+    }
+}
+
+fn tidy_begin() -> Option<TidyGuard> {
+    if TIDY_BUSY
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_ok()
+    {
+        Some(TidyGuard)
+    } else {
+        None
+    }
+}
+
+/// 队列里只要还有待跑/运行中的搬家任务，就拒绝再建新仓库（防重复点出一堆孤儿库）。
+fn tidy_has_active_move(state: &AppState) -> bool {
+    let snap = state.queue.snapshot();
+    let Some(items) = snap.get("items").and_then(Value::as_array) else {
+        return false;
+    };
+    items.iter().any(|it| {
+        it.get("move").and_then(Value::as_bool).unwrap_or(false)
+            && matches!(s(it.get("status")).as_str(), "pending" | "running")
+    })
+}
+
+fn tidy_queue_paths(state: &AppState) -> HashSet<String> {
+    let snap = state.queue.snapshot();
+    snap.get("items")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|it| {
+                    let p = s(it.get("path"));
+                    if p.is_empty() {
+                        None
+                    } else {
+                        Some(norm_path(&p))
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn tidy_paths(state: &AppState, from: &str) -> (Vec<String>, Map<String, Value>) {
+    let mut paths: Vec<String> = Vec::new();
+    let mut titles = Map::new();
+    for rec in state.index.all() {
+        if s(rec.get("store")) != from {
+            continue;
+        }
+        let has_pages = rec
+            .get("pageFiles")
+            .and_then(Value::as_object)
+            .map(|m| !m.is_empty())
+            .unwrap_or(false);
+        if !has_pages {
+            continue;
+        }
+        let path = s(rec.get("path"));
+        if path.is_empty() {
+            continue;
+        }
+        let title = {
+            let t = s(rec.get("title"));
+            if t.is_empty() { "未命名".to_string() } else { t }
+        };
+        titles.insert(path.clone(), json!(title));
+        paths.push(path);
+    }
+    (paths, titles)
+}
+
+/// `POST /api/channels/tg_tidy` —— 新建同 Bot 的新 TG 频道库，并把旧库里的书全部搬过去。
+///
+/// 只支持「沿用旧仓库的 Bot Token / Worker 地址」：换 Bot 会让旧 file_id 失效。
+pub async fn post_tg_tidy(
+    State(state): State<Arc<AppState>>,
+    axum::Json(body): axum::Json<Map<String, Value>>,
+) -> Response {
+    let Some(_guard) = tidy_begin() else {
+        return crate::json_fail("已有整理任务正在进行");
+    };
+    if tidy_has_active_move(&state) {
+        return crate::json_fail("已有整理任务正在进行");
+    }
+    let cfg = state.config();
+    let from = match tidy_source_key(&state, &body) {
+        Ok(v) => v,
+        Err(e) => return crate::json_fail(e),
+    };
+    let Some(old) = state.store.store(&from) else {
+        return crate::json_fail(format!("旧仓库不存在：{from}"));
+    };
+    if s(old.get("provider")) != "telegram" {
+        return crate::json_fail("只能整理 Telegram 仓库");
+    }
+    let chat_id = s(body.get("chatId")).trim().to_string();
+    if chat_id.is_empty() {
+        return crate::json_fail("请填写新频道 ID（-100… 或 @频道名）");
+    }
+    if chat_id == s(old.get("chatId")) {
+        return crate::json_fail("新频道不能和旧仓库是同一个频道");
+    }
+    let token = s(old.get("botToken"));
+    if token.is_empty() {
+        return crate::json_fail("旧仓库没有 Bot Token，无法沿用同一个 Bot");
+    }
+    let workers = {
+        let w = s(old.get("workersBase"));
+        if w.is_empty() { s(cfg.get("workersBase")) } else { w }
+    };
+    if workers.trim().is_empty() {
+        return crate::json_fail("旧仓库没配 Worker 出图地址，搬过去页面会全是坏图");
+    }
+    if let Err(e) = tidy_check_admin(&state, &cfg, &from, &chat_id).await {
+        return crate::json_fail(e);
+    }
+    let rows = state.store.stores();
+    let key = tidy_new_key(&rows);
+    let label = {
+        let l = s(body.get("label")).trim().to_string();
+        if l.is_empty() { "TG 相册库".to_string() } else { l }
+    };
+    let mut new_row = Map::new();
+    new_row.insert("key".into(), json!(key));
+    new_row.insert("label".into(), json!(label));
+    new_row.insert("provider".into(), json!("telegram"));
+    new_row.insert("kind".into(), json!("pages"));
+    new_row.insert("chatId".into(), json!(chat_id));
+    new_row.insert("botToken".into(), json!(token));
+    new_row.insert("workersBase".into(), json!(workers));
+    let mut all: Vec<Value> = rows.into_iter().map(Value::Object).collect();
+    all.push(Value::Object(new_row));
+    let (paths, titles) = tidy_paths(&state, &from);
+    let total = paths.len();
+    let before = tidy_queue_paths(&state);
+    let fresh: Vec<String> = paths
+        .iter()
+        .filter(|p| !before.contains(&norm_path(p)))
+        .cloned()
+        .collect();
+    let expected = fresh.len();
+    let mut cfg_add = cfg.clone();
+    cfg_add.insert("stores".into(), Value::Array(all.clone()));
+    let added = state.queue.add_move(&paths, &titles, &key, &cfg_add);
+    if added != expected {
+        state.queue.remove(&fresh);
+        return crate::json_fail(format!(
+            "整理任务入队失败：成功 {added} / 预期 {expected}，新仓库未保存"
+        ));
+    }
+    let mut patch = Map::new();
+    patch.insert("stores".into(), Value::Array(all));
+    patch.insert("defaultStore".into(), json!(key));
+    patch.insert("runStore".into(), json!(""));
+    state.store.save_config(&patch);
+    let started = if added > 0 {
+        state.queue.start(Arc::clone(&state))
+    } else {
+        false
+    };
+    axum::Json(json!({
+        "ok": true,
+        "storeKey": key,
+        "label": label,
+        "total": total,
+        "added": added,
+        "skipped": total - added,
+        "started": started,
+        "defaultStore": key,
+        "defaultChanged": true,
+        "paths": paths,
+        "queue": state.queue.snapshot(),
+    }))
+    .into_response()
+}
+
+fn tidy_source_key(state: &AppState, body: &Map<String, Value>) -> Result<String, String> {
+    let want = s(body.get("from")).trim().to_string();
+    if !want.is_empty() {
+        return Ok(want);
+    }
+    let rows = state.store.stores();
+    rows.iter()
+        .find(|r| s(r.get("provider")) == "telegram" && !s(r.get("botToken")).is_empty())
+        .map(|r| s(r.get("key")))
+        .ok_or_else(|| "没有可用的 Telegram 仓库".to_string())
+}
+
+async fn tidy_check_admin(
+    state: &Arc<AppState>,
+    cfg: &Map<String, Value>,
+    from: &str,
+    chat_id: &str,
+) -> Result<(), String> {
+    let drv = state
+        .cloud
+        .driver(cfg, from)
+        .await
+        .map_err(|e| format!("旧仓库现在用不了：{e}"))?;
+    let Some(cli) = drv.tg_client() else {
+        return Err("旧仓库没有 Telegram 客户端".to_string());
+    };
+    let me = cli.get_me().await.map_err(|e| format!("查机器人身份失败：{e}"))?;
+    let bot_id = me.get("id").and_then(Value::as_i64).unwrap_or(0);
+    if bot_id <= 0 {
+        return Err("查不到机器人 ID，无法确认新频道管理员身份".to_string());
+    }
+    cli.get_chat(chat_id)
+        .await
+        .map_err(|_| "找不到新频道：请确认频道 ID 正确，且已把机器人设为管理员".to_string())?;
+    let mem = cli
+        .get_chat_member(chat_id, bot_id)
+        .await
+        .map_err(|e| format!("查新频道管理员身份失败：{e}"))?;
+    let st = s(mem.get("status"));
+    if st != "administrator" && st != "creator" {
+        return Err("机器人不是新频道管理员：请在频道设置里设为管理员并开启「发送消息」".to_string());
+    }
+    Ok(())
+}
+
+fn tidy_new_key(rows: &[Map<String, Value>]) -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let mut key = format!("tg_album_{secs}");
+    let mut n = 2u32;
+    while rows.iter().any(|r| s(r.get("key")) == key) {
+        key = format!("tg_album_{secs}_{n}");
+        n += 1;
+    }
+    key
+}
 
 fn channels_body(state: &AppState) -> Value {
     let cfg = state.config();
@@ -40,7 +309,7 @@ fn channels_body(state: &AppState) -> Value {
     json!({
         "ok": true,
         "channels": channels,
-        "defaultKey": state.store.default_store(),
+        "defaultKey": crate::cloud::default_key(&cfg),
         "channelRules": cfg.get("channelRules").cloned().unwrap_or(json!({})),
         "apiBase": cfg
             .get("tgApiBase")
@@ -266,7 +535,7 @@ fn pick_default(
 ) -> String {
     let mut default = s(body.get("defaultKey"));
     if default.is_empty() {
-        default = state.store.default_store();
+        default = crate::cloud::default_key(&state.config());
     }
     if !kept.contains(&default) {
         default = out
@@ -344,6 +613,69 @@ mod tests {
             .await
             .unwrap_or_default();
         serde_json::from_slice(&bytes).unwrap_or(Value::Null)
+    }
+
+    #[tokio::test]
+    async fn default_store_can_be_switched_and_clears_run_override() {
+        let (st, d) = state("defswitch");
+        let mut old = Map::new();
+        old.insert("runStore".into(), json!("main"));
+        st.store.save_config(&old);
+        let mut body = Map::new();
+        body.insert("key".into(), json!("cloud"));
+        let v = body_json(post_default_store(State(Arc::clone(&st)), axum::Json(body)).await).await;
+        assert_eq!(v["ok"], true, "{v}");
+        assert_eq!(v["defaultKey"], "cloud");
+        assert_eq!(st.store.default_store(), "cloud");
+        assert_eq!(s(st.store.config().get("runStore")), "", "旧 runStore 要清掉");
+        let mut bad = Map::new();
+        bad.insert("key".into(), json!("nope"));
+        let v = body_json(post_default_store(State(Arc::clone(&st)), axum::Json(bad)).await).await;
+        assert_eq!(v["ok"], false, "{v}");
+        assert_eq!(st.store.default_store(), "cloud", "不存在的库不能改默认");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[tokio::test]
+    async fn tg_tidy_rejects_while_another_move_is_active() {
+        let (st, d) = state("tidyrun");
+        let cfg = st.config();
+        let path = r"D:\lib\bookA".to_string();
+        let added = st.queue.add_move(&[path], &Map::new(), "main", &cfg);
+        assert_eq!(added, 1);
+        let mut body = Map::new();
+        body.insert("from".into(), json!("main"));
+        body.insert("chatId".into(), json!("-100999"));
+        let v = body_json(post_tg_tidy(State(Arc::clone(&st)), axum::Json(body)).await).await;
+        assert_eq!(v["ok"], json!(false), "{v}");
+        assert!(s(v.get("error")).contains("已有整理任务正在进行"), "{v}");
+        assert_eq!(st.store.stores().len(), 2, "已有整理任务时不能新建孤儿仓库");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[tokio::test]
+    async fn tg_tidy_rejects_bad_input_before_network() {
+        let (st, d) = state("tidycheck");
+        let mut empty_chat = Map::new();
+        empty_chat.insert("chatId".into(), json!(""));
+        let v = body_json(post_tg_tidy(State(Arc::clone(&st)), axum::Json(empty_chat)).await).await;
+        assert_eq!(v["ok"], json!(false));
+
+        let mut same_chat = Map::new();
+        same_chat.insert("from".into(), json!("main"));
+        same_chat.insert("chatId".into(), json!("-100"));
+        let v = body_json(post_tg_tidy(State(Arc::clone(&st)), axum::Json(same_chat)).await).await;
+        assert_eq!(v["ok"], json!(false));
+        assert!(s(v.get("error")).contains("同一个频道"), "{v}");
+
+        let mut not_tg = Map::new();
+        not_tg.insert("from".into(), json!("cloud"));
+        not_tg.insert("chatId".into(), json!("-100999"));
+        let v = body_json(post_tg_tidy(State(Arc::clone(&st)), axum::Json(not_tg)).await).await;
+        assert_eq!(v["ok"], json!(false));
+        assert!(s(v.get("error")).contains("Telegram"), "{v}");
+        assert_eq!(st.store.stores().len(), 2, "失败时不能多出半成品库");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[tokio::test]

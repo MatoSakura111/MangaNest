@@ -67,24 +67,6 @@
 .setcard .input-row button{height:32px;font-size:12.5px;}
 .setcard details.exp>summary{font-size:11.5px;padding:3px 0;}
 
-#queueBox .queue-head{
-  display:grid;
-  grid-template-columns:1fr 1fr;
-  gap:5px;
-  margin:0 0 8px;
-  padding-top:8px;
-}
-#queueBox .queue-head>span{display:none;}
-#queueBox .queue-head>button.mini{
-  width:100%;
-  height:26px;
-  padding:0 6px;
-  font-size:10.5px;
-}
-#queueBox .queue-head>#qClear{grid-column:1 / -1;}
-
-#queueBox>.hint{margin:0 0 7px;font-size:10.5px;color:var(--ink-2);}
-
 .book .ring svg,.book .ringslot svg{width:36px;height:36px;}
 .book .ringtrack{stroke:var(--hair-2);stroke-width:4.6;}
 .book .ringarc{stroke:var(--accent);stroke-width:4.6;stroke-linecap:round;}
@@ -164,9 +146,6 @@ body.dark .book{
 
 select{color-scheme:light}
 body.dark,body.dark select{color-scheme:dark}
-
-#queueBox .rtable tr{transition:background-color var(--t-fast) ease;}
-#queueBox .rtable tr:hover{background-color:var(--hover);}
 
 #bgTint{pointer-events:none;z-index:1;}
 #bgLayer{z-index:0;}
@@ -406,7 +385,5 @@ body.dark main{
   background-image:none;
 }
 
-.qd-head>b,.qd-head>#qdCount{display:inline-block;}
-.qd-head>b{font-size:13.5px;}
 
 *{box-sizing:border-box;margin:0;padding:0}

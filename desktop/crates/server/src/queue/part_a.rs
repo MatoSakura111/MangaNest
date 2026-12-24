@@ -277,11 +277,23 @@ impl Queue {
         let want: Vec<String> = paths.iter().map(|p| norm_path(p)).collect();
         let mut items = self.lock();
         let before = items.len();
-        items.retain(|it| it.status == "running" || !want.contains(&norm_path(&it.path)));
+        let mut removed_running = false;
+        items.retain(|it| {
+            let hit = want.contains(&norm_path(&it.path));
+            if hit && it.status == "running" {
+                removed_running = true;
+            }
+            !hit
+        });
         let dropped = before - items.len();
         drop(items);
         if dropped > 0 {
             self.save();
+        }
+        if removed_running {
+            // 移除正在跑的这本：立刻从列表消失，并让上传循环在下一页边界停住。
+            self.flags.cancel.store(true, Ordering::Relaxed);
+            self.set_message("已移除正在处理的任务，正在停止（当前这一页传完就停）…");
         }
         dropped
     }
@@ -506,6 +518,12 @@ pub(super) async fn run(state: Arc<AppState>, q: Arc<Queue>) {
         let Some(item) = q.pick() else { break };
         let outcome = process(&state, &q, item.id, &item).await;
         q.save();
+        // 移除「正在跑的这一本」会请求 cancel：它已经不在队列里了，
+        // 这时清掉 cancel 继续跑剩下的，不要把整条队列一起停掉。
+        if outcome == Outcome::Cancelled && !q.lock().iter().any(|i| i.id == item.id) {
+            q.flags.cancel.store(false, Ordering::Relaxed);
+            continue;
+        }
         if matches!(outcome, Outcome::Paused | Outcome::Cancelled) {
             message = if outcome == Outcome::Paused {
                 "已暂停"

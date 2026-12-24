@@ -197,7 +197,7 @@ function readerRenderBody() {
       var pg = readerState.pages[i];
  /*：在线源的地址要现算（异步签名 / 加密图），不能在这一帧就写 src。
          交给 readerLazyFill 按视口喂 —— 一页一页解析，不会一次打 500 个请求。 */
-      if (readerPageDeferred(pg)) im.dataset.defer = "1";
+      if (readerPageDeferred(pg) || readerEnhanceOn()) im.dataset.defer = "1";
       else im.src = readerSrc(pg);
       readerTrackSize(im, pg);
       frag.appendChild(im);
@@ -337,14 +337,14 @@ function readerLazyFill(body) {
     var i = Number(im.dataset.idx);
     var p = pages[i];
     if (!p) return;
-    var k = readerPageKey(p);
+    var k = readerCacheKey(p);
     var evictedBlob = im.dataset.pf === "1" && im.src && im.src.indexOf("blob:") === 0 && k && !readerByteCache.map.has(k);
     if (im.dataset.pf === "1" && !evictedBlob) return;
     im.dataset.pf = "1";
     /* 归档页只需要一个 URL，**不要走 readerByteLoad**：
        readerByteCache 只留 48 条，199 页的条漫滚到 50 页时前面的 blob 就被 revoke 了，
        回头再看是裂图。直接给 src，让浏览器自己的图片缓存兜 —— 同一页滚回来是 0 请求。 */
-    if (p.arch && typeof p.resolve !== "function" && typeof p.decrypt !== "function") {
+    if (p.arch && typeof p.resolve !== "function" && typeof p.decrypt !== "function" && !readerEnhanceOn()) {
       if (!im.getAttribute("src")) im.src = readerSrc(p);
       return;
     }
@@ -378,7 +378,7 @@ function readerLazyFill(body) {
       if (!row.isIntersecting) return;
       var target = row.target;
       var p = pages[Number(target.dataset.idx)];
-      if (p && p.arch && typeof p.resolve !== "function" && typeof p.decrypt !== "function") {
+      if (p && p.arch && typeof p.resolve !== "function" && typeof p.decrypt !== "function" && !readerEnhanceOn()) {
         io.unobserve(target);
       }
       fire(target);

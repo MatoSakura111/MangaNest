@@ -91,6 +91,9 @@ impl Index {
     /// `null` 表示**删掉这个键**（现版 `Index.put` 用 `None` 表达同一件事）。
     pub fn patch(&self, path: &str, patch: Map<String, Value>) -> std::io::Result<()> {
         let key = norm_path(path);
+        // path 冗余存一份便于遍历（云端删除/清单都按它对 id），查找仍以 pairs 的 key 为准。
+        // patch 显式传 `"path": null` 表示删掉这个字段，此时不许自愈写回。
+        let path_deleted = patch.get("path").map(Value::is_null).unwrap_or(false);
         {
             let mut g = self.data.write().unwrap_or_else(|e| e.into_inner());
             if !g.is_object() {
@@ -113,6 +116,14 @@ impl Index {
                         } else {
                             rec.insert(k, v);
                         }
+                    }
+                    let has_path = rec
+                        .get("path")
+                        .and_then(Value::as_str)
+                        .map(|s| !s.is_empty())
+                        .unwrap_or(false);
+                    if !path_deleted && !has_path {
+                        rec.insert("path".into(), Value::String(path.to_string()));
                     }
                     m.insert(key, Value::Object(rec));
                 }
@@ -201,8 +212,17 @@ impl Index {
     }
 
     /// 写一条（合并）。
-    pub fn put(&self, path: &str, rec: Map<String, Value>) -> std::io::Result<()> {
+    pub fn put(&self, path: &str, mut rec: Map<String, Value>) -> std::io::Result<()> {
         let key = norm_path(path);
+        // path 冗余存一份便于遍历，查找仍以 pairs 的 key 为准（缺了或为空就补上）。
+        let has_path = rec
+            .get("path")
+            .and_then(Value::as_str)
+            .map(|s| !s.is_empty())
+            .unwrap_or(false);
+        if !has_path {
+            rec.insert("path".into(), Value::String(path.to_string()));
+        }
         {
             let mut g = self.data.write().unwrap_or_else(|e| e.into_inner());
             if !g.is_object() {
@@ -360,6 +380,30 @@ mod patch_tests {
         del.insert("pages".into(), Value::Null);
         idx.patch("F:/lib/a", del).unwrap();
         assert!(idx.get("F:/lib/a").unwrap().get("pages").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn patch_and_put_heal_missing_path_but_honour_path_null() {
+        let dir = std::env::temp_dir().join(format!("mh-idxpath-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let idx = Index::new(&dir);
+        let mut p = Map::new();
+        p.insert("title".into(), serde_json::json!("书"));
+        idx.patch("D:\\lib\\Heal", p).unwrap();
+        let rec = idx.get("d:/lib/heal").expect("记录应当存在");
+        assert_eq!(rec["path"], serde_json::json!("D:\\lib\\Heal"));
+        let mut q = Map::new();
+        q.insert("title".into(), serde_json::json!("书2"));
+        idx.put("D:\\lib\\PutHeal", q).unwrap();
+        assert_eq!(
+            idx.get("d:/lib/putheal").unwrap()["path"],
+            serde_json::json!("D:\\lib\\PutHeal")
+        );
+        let mut del = Map::new();
+        del.insert("path".into(), Value::Null);
+        idx.patch("D:\\lib\\Heal", del).unwrap();
+        assert!(idx.get("d:/lib/heal").unwrap().get("path").is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -30,25 +30,9 @@ pub(super) async fn process(state: &Arc<AppState>, q: &Arc<Queue>, idx: u64, ite
         return crate::queue_move::move_book(state, q, idx, item, drv, &cfg).await;
     }
 
-    // 一本书的页不能一半在 A 库、一半在 B 库（引用只在各自的库里有效）
-    let rec = state.index.get(&item.path).unwrap_or_default();
-    let prev = s_of(rec.get("store"));
-    let has_refs = rec
-        .get("pageFiles")
-        .and_then(Value::as_object)
-        .map(|m| !m.is_empty())
-        .unwrap_or(false)
-        || !s_of(rec.get("fileId")).is_empty();
-    if !prev.is_empty() && prev != drv.key() && has_refs {
-        return fail(
-            q,
-            idx,
-            format!(
-                "这本书的图已经在「{prev}」库里了，不能接着传到「{}」；要换库请先「删除记录」重传",
-                drv.key()
-            ),
-        );
-    }
+    // 显式换库重传（「加入队列到…」选了别的库）：允许，不再要求先删记录。
+    // 旧库已完整的记录会走 pages() 的暂存区（moveFiles）重传到目标库，
+    // 新库完整提交前旧库的 store/pageFiles/pages 一律不动，失败还能回旧库看。
 
     let outcome = if item.path.contains('#') || mode != "pack" {
         pages(state, q, idx, item, drv, &cfg, mode == "link", None, false).await
@@ -67,9 +51,32 @@ pub(super) struct Progress {
     pub(super) refs: Vec<PageRef>,
     pub(super) pf: BTreeMap<usize, String>,
     pub(super) names: BTreeMap<usize, String>,
+    pub(super) pm: BTreeMap<usize, u64>,
     pub(super) total: usize,
-    /// 这是「搬家」：进度记在 `moveFiles/moveNames`，老引用一个都不动
+    /// 进度暂存在 `moveFiles/moveNames/moveMsgIds`（搬家，或跨库重传还没提交）
+    pub(super) staged: bool,
+    /// 这是「搬家」：完成后要删源库
     pub(super) mv: bool,
+}
+
+/// 账本里是否已经是一本可用的完整云书（有库、有引用、没有标 partial）。
+pub(super) fn is_complete_cloud(rec: &Map<String, Value>) -> bool {
+    let partial = rec.get("partial").and_then(Value::as_bool).unwrap_or(false);
+    if partial || s_of(rec.get("store")).is_empty() {
+        return false;
+    }
+    let has_pages = rec
+        .get("pageFiles")
+        .and_then(Value::as_object)
+        .map(|m| !m.is_empty())
+        .unwrap_or(false);
+    let has_pack = !s_of(rec.get("fileId")).is_empty();
+    let has_urls = rec
+        .get("pages")
+        .and_then(Value::as_array)
+        .map(|a| !a.is_empty())
+        .unwrap_or(false);
+    has_pages || has_pack || has_urls
 }
 
 /// 读账本里的进度 + 盘上的页清单。**不联网**。
@@ -82,6 +89,7 @@ pub(super) fn load_progress(
     link_only_mode: bool,
     root_override: Option<&Path>,
     mv: bool,
+    store_key: &str,
 ) -> Result<Progress, String> {
     let src = item.path.clone();
     let root = match root_override {
@@ -89,10 +97,13 @@ pub(super) fn load_progress(
         None => src.split('#').next().unwrap_or(&src).to_string(),
     };
     let rec = state.index.get(&src).unwrap_or_default();
-    let (files_key, names_key) = if mv {
-        ("moveFiles", "moveNames")
+    let committed = s_of(rec.get("store"));
+    // 跨库重传：旧库是完整云书时，目标库的进度先写暂存字段，旧库引用原封不动。
+    let staged = mv || (!committed.is_empty() && committed != store_key && is_complete_cloud(&rec));
+    let (files_key, names_key, msg_key) = if staged {
+        ("moveFiles", "moveNames", "moveMsgIds")
     } else {
-        ("pageFiles", "pageNames")
+        ("pageFiles", "pageNames", "pageMsgIds")
     };
     let pf: BTreeMap<usize, String> = rec
         .get(files_key)
@@ -116,12 +127,21 @@ pub(super) fn load_progress(
                 .collect()
         })
         .unwrap_or_default();
+    let pm: BTreeMap<usize, u64> = rec
+        .get(msg_key)
+        .and_then(Value::as_object)
+        .map(|m| {
+            m.iter()
+                .filter_map(|(k, v)| Some((k.parse::<usize>().ok()?, v.as_u64()?)))
+                .collect()
+        })
+        .unwrap_or_default();
 
     let mut link_only = link_only_mode;
     if !Path::new(&root).exists() {
-        if mv {
-            // 搬家绝不"只补链接"：那会把页面指向源库，store 却换成了目标库。
-            return Err(format!("本地文件不在了：{src}（搬家必须先把图取回来）"));
+        if staged {
+            // 搬家/跨库重传绝不"只补链接"：那会把页面指向旧库，store 却换成了新库。
+            return Err(format!("本地文件不在了：{src}（换库重传必须先把图取回来）"));
         }
         if pf.is_empty() {
             return Err(format!("本地文件不在了：{src}"));
@@ -146,7 +166,9 @@ pub(super) fn load_progress(
         refs,
         pf,
         names,
+        pm,
         total,
+        staged,
         mv,
     })
 }
@@ -160,21 +182,29 @@ pub(super) async fn upload_missing(
     drv: &Arc<dyn Driver>,
     p: &mut Progress,
 ) -> Result<(), Outcome> {
-    let src = item.path.clone();
     if p.link_only {
         return Ok(());
     }
+    if drv.provider() != "telegram" {
+        return upload_missing_single(state, q, idx, item, drv, p).await;
+    }
+    upload_missing_tg(state, q, idx, item, drv, p).await
+}
+
+/// 非 Telegram 库保持原来的逐页串行路径（R2/S3 行为不变）。
+async fn upload_missing_single(
+    state: &Arc<AppState>,
+    q: &Arc<Queue>,
+    idx: u64,
+    item: &Item,
+    drv: &Arc<dyn Driver>,
+    p: &mut Progress,
+) -> Result<(), Outcome> {
+    let src = item.path.clone();
     let book = book_id_str(&src);
-    // Telegram 逐页发**必须留间隔**：频道的 sendPhoto 限得很死（默认 1 秒/张），
-    // 一口气发 60 张会一路 429。对象存储没有这个限制，白等只是变慢。
-    let gap = if drv.provider() == "telegram" {
-        cfg_gap(state)
-    } else {
-        0
-    };
     for page in &p.refs {
         if q.cancelled() || q.paused() {
-            save_progress(state, &src, &p.pf, &p.names, p.mv);
+            save_progress_full(state, &src, &p.pf, &p.names, &p.pm, drv.key(), p.staged);
             q.update(idx, |it| it.status = "pending".into());
             return Err(if q.cancelled() {
                 Outcome::Cancelled
@@ -204,19 +234,141 @@ pub(super) async fn upload_missing(
                 p.names.insert(page.no, page.name.clone());
                 q.update(idx, |it| it.uploaded = p.pf.len());
                 if p.pf.len() % 10 == 0 {
-                    save_progress(state, &src, &p.pf, &p.names, p.mv);
-                }
-                if gap > 0 {
-                    tokio::time::sleep(std::time::Duration::from_secs(gap)).await;
+                    save_progress_full(state, &src, &p.pf, &p.names, &p.pm, drv.key(), p.staged);
                 }
             }
             Err(e) => {
-                save_progress(state, &src, &p.pf, &p.names, p.mv);
+                save_progress_full(state, &src, &p.pf, &p.names, &p.pm, drv.key(), p.staged);
                 return Err(fail(q, idx, format!("第 {} 张上传失败：{e}", page.no)));
             }
         }
     }
-    save_progress(state, &src, &p.pf, &p.names, p.mv);
+    save_progress_full(state, &src, &p.pf, &p.names, &p.pm, drv.key(), p.staged);
+    Ok(())
+}
+
+/// 批次之间的节流等待：每 200ms 醒一次看取消/暂停，用户点移除不用空等半分钟。
+/// 返回 true = 被取消或暂停。总时长仍严格等于 `secs`（0 秒不睡）。
+async fn wait_between_batches(q: &Queue, secs: u64) -> bool {
+    if secs == 0 {
+        return q.cancelled() || q.paused();
+    }
+    let deadline = Instant::now() + std::time::Duration::from_secs(secs);
+    loop {
+        if q.cancelled() || q.paused() {
+            return true;
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            return false;
+        }
+        let left = deadline.saturating_duration_since(now);
+        let step = left.min(std::time::Duration::from_millis(200));
+        tokio::time::sleep(step).await;
+    }
+}
+
+/// Telegram：未传页按 10 张一组打相册，整批成功后才写账本；批次间隔按张数节流。
+async fn upload_missing_tg(
+    state: &Arc<AppState>,
+    q: &Arc<Queue>,
+    idx: u64,
+    item: &Item,
+    drv: &Arc<dyn Driver>,
+    p: &mut Progress,
+) -> Result<(), Outcome> {
+    let src = item.path.clone();
+    let book = book_id_str(&src);
+    let gap = cfg_gap(state);
+    let pending: Vec<&PageRef> = p
+        .refs
+        .iter()
+        .filter(|page| !p.pf.contains_key(&page.no))
+        .collect();
+    let batches = pending.len().div_ceil(10);
+    for (bi, chunk) in pending.chunks(10).enumerate() {
+        if q.cancelled() || q.paused() {
+            save_progress_full(state, &src, &p.pf, &p.names, &p.pm, drv.key(), p.staged);
+            q.update(idx, |it| it.status = "pending".into());
+            return Err(if q.cancelled() {
+                Outcome::Cancelled
+            } else {
+                Outcome::Paused
+            });
+        }
+        let first_no = chunk.first().map(|pg| pg.no).unwrap_or(0);
+        let last_no = chunk.last().map(|pg| pg.no).unwrap_or(0);
+        let mut batch_items: Vec<(usize, Vec<u8>)> = Vec::with_capacity(chunk.len());
+        for page in chunk {
+            let Some(raw) = read_page(&p.root, &page.src) else {
+                save_progress_full(state, &src, &p.pf, &p.names, &p.pm, drv.key(), p.staged);
+                return Err(fail(q, idx, format!("第 {} 张读不出来：{}", page.no, page.name)));
+            };
+            let Some(data) = render::to_jpeg(&raw, render::UP_MAX, render::UP_QUALITY) else {
+                save_progress_full(state, &src, &p.pf, &p.names, &p.pm, drv.key(), p.staged);
+                return Err(fail(
+                    q,
+                    idx,
+                    format!("第 {} 张转不了 JPEG：{}", page.no, page.name),
+                ));
+            };
+            batch_items.push((page.no, data));
+        }
+        let caption = if chunk.len() > 1 {
+            format!("{} · 第 {}–{} 页 / 共 {} 页", item.title, first_no, last_no, p.total)
+        } else {
+            format!("{} · 第 {} 页 / 共 {} 页", item.title, first_no, p.total)
+        };
+        q.update(idx, |it| {
+            it.stage = format!("上传相册 {}/{} 张", last_no, p.total)
+        });
+        q.set_current(&format!("{} · 第 {}/{} 张", item.name, last_no, p.total));
+        let got = drv.put_pages_batch(batch_items, &book, &caption).await;
+        let refs = match got {
+            Ok(v) if v.len() == chunk.len() => v,
+            Ok(v) => {
+                save_progress_full(state, &src, &p.pf, &p.names, &p.pm, drv.key(), p.staged);
+                let why = format!(
+                    "第 {}–{} 张上传失败：返回 {} 条，期望 {} 条",
+                    first_no,
+                    last_no,
+                    v.len(),
+                    chunk.len()
+                );
+                return Err(fail(q, idx, why));
+            }
+            Err(e) => {
+                save_progress_full(state, &src, &p.pf, &p.names, &p.pm, drv.key(), p.staged);
+                return Err(fail(
+                    q,
+                    idx,
+                    format!("第 {}–{} 张上传失败：{e}", first_no, last_no),
+                ));
+            }
+        };
+        for (page, rf) in chunk.iter().zip(refs.into_iter()) {
+            p.pf.insert(page.no, rf.file_id);
+            p.names.insert(page.no, page.name.clone());
+            if let Some(mid) = rf.message_id {
+                p.pm.insert(page.no, mid);
+            }
+        }
+        save_progress_full(state, &src, &p.pf, &p.names, &p.pm, drv.key(), p.staged);
+        q.update(idx, |it| it.uploaded = p.pf.len());
+        if bi + 1 < batches && gap > 0 {
+            let wait_secs = gap.saturating_mul(chunk.len() as u64);
+            if wait_between_batches(q, wait_secs).await {
+                save_progress_full(state, &src, &p.pf, &p.names, &p.pm, drv.key(), p.staged);
+                q.update(idx, |it| it.status = "pending".into());
+                return Err(if q.cancelled() {
+                    Outcome::Cancelled
+                } else {
+                    Outcome::Paused
+                });
+            }
+        }
+    }
+    save_progress_full(state, &src, &p.pf, &p.names, &p.pm, drv.key(), p.staged);
     Ok(())
 }
 
@@ -231,10 +383,23 @@ pub(crate) async fn pages(
     root_override: Option<&Path>,
     mv: bool,
 ) -> Outcome {
-    let mut p = match load_progress(state, item, link_only_mode, root_override, mv) {
+    let mut p = match load_progress(state, item, link_only_mode, root_override, mv, drv.key()) {
         Ok(p) => p,
         Err(e) => return fail(q, idx, e),
     };
+    // 半拉子进度的来源库与本次目标库不同：绝不能把旧库已传页号当成「已传过」
+    // 跳过，否则会把 A 库前 10 页 + B 库后 218 页拼成一本错库书。换库即重头传。
+    let part_store = state
+        .index
+        .get(&item.path)
+        .map(|r| s_of(r.get("uploadingStore")))
+        .unwrap_or_default();
+    if !mv && !part_store.is_empty() && part_store != drv.key() {
+        p.pf.clear();
+        p.names.clear();
+        p.pm.clear();
+        q.update(idx, |it| it.uploaded = 0);
+    }
     q.update(idx, |it| {
         it.count = p.total;
         it.uploaded = p.pf.len();
@@ -275,28 +440,20 @@ pub(super) async fn finish_pages(
                 ),
             );
         }
-        if drv.provider() == "telegram" {
-            return fail(
-                q,
-                idx,
-                format!(
-                    "库「{}」没填「出图 Worker 地址」，页面里的图会全是坏图，所以先不建页",
-                    drv.label()
-                ),
-            );
-        }
+        // 页图已经传成功了就不能报 error：没配公开阅读页地址只是建不了页面。
+        // 统一走 done + 明确 note（TG 没填 Worker 地址也适用），空 pages 如实呈现。
         q.update(idx, |it| {
-            it.note = "图都传上去了，但这个库没配公开访问地址，建不了阅读页".into()
+            it.note = "图已传至目标库；未配置公开阅读页地址，未生成阅读页（补好地址后可在队列里重试生成）".into()
         });
     } else {
-        // 搬家：页面张数没变也得**改原页面**，把图地址换成新库前缀。
+        // 搬家/跨库重传：页面张数没变也得**改原页面**，把图地址换成新库前缀。
         // 不 force 的话 `make_pages` 会直接复用旧页面，图还指向源库。
-        match make_pages(state, &src, &item.title, &p.pf, &base, cfg, p.mv).await {
+        match make_pages(state, &src, &item.title, &p.pf, &base, cfg, p.staged).await {
             Ok(v) => urls = v,
             Err(e) => {
-                if drv.provider() == "telegram" || p.mv {
-                    // 搬家时建页失败 = 页面里的图还是源库地址、store 却要换 →
-                    // 直接判失败，账本退回原样（源库那份还留着，重试就行）
+                if drv.provider() == "telegram" || p.staged {
+                    // 搬家/换库时建页失败 = 页面里的图还是旧库地址、store 却要换 →
+                    // 直接判失败，账本退回原样（旧库那份还留着，重试就行）
                     return fail(q, idx, format!("阅读页没建成：{e}"));
                 }
                 q.update(idx, |it| it.note = format!("图都传上去了，阅读页没建成：{e}"));
@@ -313,14 +470,19 @@ pub(super) async fn finish_pages(
     rec_out.insert("pages".into(), Value::Array(urls.clone()));
     rec_out.insert("pageFiles".into(), str_map(&p.pf));
     rec_out.insert("pageNames".into(), str_map(&p.names));
+    if !p.pm.is_empty() {
+        rec_out.insert("pageMsgIds".into(), u64_map(&p.pm));
+    }
     rec_out.insert("uploadedCount".into(), json!(p.pf.len()));
     rec_out.insert("totalCount".into(), json!(p.total));
     rec_out.insert("partial".into(), json!(false));
-    if p.mv {
-        // 搬完了：进度字段没用了。`patch` 里 null = 删键，别留一堆
+    rec_out.insert("uploadingStore".into(), Value::Null);
+    if p.staged {
+        // 暂存进度提交完了：`patch` 里 null = 删键，别留一堆
         // 已经换成正式引用的副本（下次搬家会把它当成"还没传"）。
         rec_out.insert("moveFiles".into(), Value::Null);
         rec_out.insert("moveNames".into(), Value::Null);
+        rec_out.insert("moveMsgIds".into(), Value::Null);
     }
     if let Err(e) = state.index.patch(&src, rec_out) {
         return fail(q, idx, format!("账本写不进去：{e}"));
@@ -355,27 +517,50 @@ pub(super) fn str_map(m: &BTreeMap<usize, String>) -> Value {
     Value::Object(out)
 }
 
-pub(super) fn save_progress(
+pub(super) fn save_progress_full(
     state: &Arc<AppState>,
     src: &str,
     pf: &BTreeMap<usize, String>,
     names: &BTreeMap<usize, String>,
-    mv: bool,
+    pm: &BTreeMap<usize, u64>,
+    store_key: &str,
+    staged: bool,
 ) {
-    // 搬家传到一半：**只存进度**。store / channel / pageFiles 一个都不许动 ——
- // 书还挂在原来的库上，读起来跟没搬过一样（就是这里出了事）。
-    let (files_key, names_key) = if mv {
-        ("moveFiles", "moveNames")
+    // 搬家/跨库重传传到一半：**只存暂存进度**。store / channel / pageFiles 一个都不许动 —
+    // 书还挂在原来的库上，读起来跟没搬过一样（就是这里出了事）。
+    let (files_key, names_key, msg_key) = if staged {
+        ("moveFiles", "moveNames", "moveMsgIds")
     } else {
-        ("pageFiles", "pageNames")
+        ("pageFiles", "pageNames", "pageMsgIds")
     };
+    // 原本已经是完整云书的，重传中途失败也不能降级成 partial（否则 catalog 当成本地书）。
+    // 只有首次新传、还没传完的记录才记 partial:true。
+    let was_complete = state
+        .index
+        .get(src)
+        .map(|r| is_complete_cloud(&r))
+        .unwrap_or(false);
     let mut rec = Map::new();
+    rec.insert("uploadingStore".into(), json!(store_key));
     rec.insert(files_key.into(), str_map(pf));
     rec.insert(names_key.into(), str_map(names));
-    rec.insert("partial".into(), json!(true));
+    if !pm.is_empty() {
+        rec.insert(msg_key.into(), u64_map(pm));
+    }
+    if !was_complete {
+        rec.insert("partial".into(), json!(true));
+    }
     if let Err(e) = state.index.patch(src, rec) {
         tracing::warn!(error = %e, "上传进度落盘失败");
     }
+}
+
+pub(super) fn u64_map(m: &BTreeMap<usize, u64>) -> Value {
+    let mut out = Map::new();
+    for (k, v) in m {
+        out.insert(k.to_string(), json!(v));
+    }
+    Value::Object(out)
 }
 
 pub(super) async fn make_pages(

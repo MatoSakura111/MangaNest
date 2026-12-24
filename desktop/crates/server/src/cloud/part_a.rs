@@ -232,6 +232,13 @@ impl Usage {
     }
 }
 
+/// 一页上传后的引用与可选消息 ID（TG 有 message_id，S3 恒 None）。
+#[derive(Clone, Debug)]
+pub struct PageUploadRef {
+    pub file_id: String,
+    pub message_id: Option<u64>,
+}
+
 /// 一个云端库。五种动作 + 三个"物理上可能没有"的能力。
 pub trait Driver: Send + Sync {
     fn key(&self) -> &str;
@@ -284,6 +291,33 @@ pub trait Driver: Send + Sync {
         page_no: usize,
         caption: &'a str,
     ) -> BoxFut<'a, DResult<String>>;
+
+    /// 批量上传页（按页号升序，长度 1..=10）。默认逐页串行调用 `put_page`，
+    /// 对象存储无需额外实现；Telegram 覆写为相册上传。
+    fn put_pages_batch<'a>(
+        &'a self,
+        items: Vec<(usize, Vec<u8>)>,
+        book_id: &'a str,
+        caption: &'a str,
+    ) -> BoxFut<'a, DResult<Vec<PageUploadRef>>>
+    where
+        Self: Sync,
+    {
+        Box::pin(async move {
+            let mut out = Vec::with_capacity(items.len());
+            for (no, data) in items {
+                let fid = self.put_page(data, book_id, no, caption).await?;
+                if fid.is_empty() {
+                    return Err("put_page 返回空引用".into());
+                }
+                out.push(PageUploadRef {
+                    file_id: fid,
+                    message_id: None,
+                });
+            }
+            Ok(out)
+        })
+    }
 
     fn put_pack<'a>(
         &'a self,
@@ -355,11 +389,22 @@ pub fn rows(cfg: &Map<String, Value>) -> Vec<Map<String, Value>> {
 }
 
 /// 默认库的 key（与 `Store::default_store` 同一个口径，但这里不依赖 Store 实例）。
+/// 未显式设置（或旧值指向不存在的库）时，优先选 S3 兼容桶里的 R2（key = r2），
+/// 没有 R2 就取第一个 S3 库；只有 Telegram 时才退回第一个库。
 pub fn default_key(cfg: &Map<String, Value>) -> String {
-    let want = s(cfg.get("defaultStore"));
     let rows = rows(cfg);
+    let want = s(cfg.get("defaultStore"));
     if !want.is_empty() && rows.iter().any(|r| s(r.get("key")) == want) {
         return want;
+    }
+    if let Some(r) = rows
+        .iter()
+        .find(|r| s(r.get("provider")) == "s3" && s(r.get("key")) == "r2")
+    {
+        return s(r.get("key"));
+    }
+    if let Some(r) = rows.iter().find(|r| s(r.get("provider")) == "s3") {
+        return s(r.get("key"));
     }
     rows.first()
         .map(|r| s(r.get("key")))
@@ -481,5 +526,62 @@ pub fn store_for_path(cfg: &Map<String, Value>, path: &str) -> String {
         }
     }
     def
+}
+
+#[cfg(test)]
+mod default_key_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn cfg(stores: Value, default_store: Option<&str>) -> Map<String, Value> {
+        let mut m = Map::new();
+        m.insert("stores".into(), stores);
+        if let Some(k) = default_store {
+            m.insert("defaultStore".into(), json!(k));
+        }
+        m
+    }
+
+    #[test]
+    fn r2_preferred_when_default_store_missing() {
+        let c = cfg(
+            json!([
+                {"key": "main", "provider": "telegram", "chatId": "1", "botToken": "t"},
+                {"key": "b2", "provider": "s3", "bucket": "b"},
+                {"key": "r2", "provider": "s3", "bucket": "r"}
+            ]),
+            None,
+        );
+        assert_eq!(default_key(&c), "r2");
+        let c2 = cfg(
+            json!([
+                {"key": "main", "provider": "telegram", "chatId": "1", "botToken": "t"},
+                {"key": "cloud", "provider": "s3", "bucket": "b"}
+            ]),
+            Some(""),
+        );
+        assert_eq!(default_key(&c2), "cloud");
+    }
+
+    #[test]
+    fn explicit_telegram_default_is_respected() {
+        let c = cfg(
+            json!([
+                {"key": "main", "provider": "telegram", "chatId": "1", "botToken": "t"},
+                {"key": "r2", "provider": "s3", "bucket": "r"}
+            ]),
+            Some("main"),
+        );
+        assert_eq!(default_key(&c), "main");
+    }
+
+    #[test]
+    fn only_telegram_falls_back_to_it() {
+        let c = cfg(
+            json!([{"key": "main", "provider": "telegram", "chatId": "1", "botToken": "t"}]),
+            None,
+        );
+        assert_eq!(default_key(&c), "main");
+    }
 }
 

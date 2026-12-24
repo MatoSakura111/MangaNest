@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { launchEdge } from './cdp-helper.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const WEB_DIR = path.join(ROOT, 'desktop', 'web');
+const WEB_DIR = process.env.MANGANEST_WEB_DIR ? path.resolve(process.env.MANGANEST_WEB_DIR) : path.join(ROOT, 'desktop', 'web');
 const ARTIFACT_DIR = path.join(ROOT, 'artifacts', 'e2e');
 
 // Minimal valid 1x1 JPEG
@@ -25,10 +25,9 @@ function findMhServer() {
     path.join(ROOT, 'desktop', 'target', 'debug', 'mh-server.exe'),
     path.join(ROOT, 'desktop', 'target', 'release', 'mh-server.exe'),
   ].filter(Boolean);
-  for (const p of candidates) {
-    if (fs.existsSync(p)) return p;
-  }
-  return null;
+  const existing = candidates.filter((p) => fs.existsSync(p));
+  if (!existing.length) return null;
+  return existing.sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0];
 }
 
 async function getFreePort() {
@@ -150,9 +149,51 @@ async function main() {
     await cdp('Page.enable');
     await cdp('Runtime.enable');
     on('Runtime.exceptionThrown', (p) => consoleErrors.push(p.exceptionDetails?.text || 'exception'));
+    on('Runtime.consoleAPICalled', (p) => {
+      if (p.type === 'error') {
+        const msg = (p.args || []).map((a) => a.value ?? a.description ?? '').join(' ');
+        consoleErrors.push(msg || 'console.error');
+      }
+    });
 
     await cdp('Page.navigate', { url: baseUrl });
     await waitFor(() => evalJs(cdp, 'typeof BATCH !== "undefined" && typeof BATCH.openDownload === "function" && typeof LIB !== "undefined" && Array.isArray(LIB.books) && LIB.books.length === 3'));
+
+    // 1.5. 真跑页面 loadConfig()（boot.js 会 catch 后弹 toast，无 exception 无 console.error，必须显式抓出）
+    console.log('[e2e] 1.5 boot loadConfig() / 启动无异常 toast / 阅读器菜单紧凑统一检查');
+    const hasLoadConfig = await evalJs(cdp, 'typeof loadConfig === "function"');
+    if (!hasLoadConfig) {
+      throw new Error('boot loadConfig() 运行失败: typeof loadConfig !== "function"');
+    }
+    try {
+      await evalJs(cdp, 'loadConfig().then(() => true)');
+    } catch (e) {
+      throw new Error('boot loadConfig() 运行失败: ' + (e && e.message || e));
+    }
+    const toastTxt = await evalJs(cdp, `Array.from(document.querySelectorAll('#toast, .toast, [id*="toast"]')).map(e => e.textContent || '').join(' | ')`);
+    assert.ok(!/初始化失败|is not defined/.test(toastTxt), '启动出现异常 toast: ' + toastTxt);
+    assert.equal(await evalJs(cdp, 'document.getElementById("libGenMissing") ? document.getElementById("libGenMissing").hidden : true'), true);
+    const menuRes = await evalJs(cdp, `(() => {
+      let m = document.getElementById('readerMenu');
+      let temp = false;
+      if (!m) { m = document.createElement('div'); m.id = 'readerMenu'; m.hidden = true; document.body.appendChild(m); temp = true; }
+      readerBuildMenu();
+      m.hidden = false;
+      const prevW = m.style.width; m.style.width = '284px';
+      const h = m.getBoundingClientRect().height || m.scrollHeight;
+      const hasWide = !!m.querySelector('.rmode-wide');
+      const ids = ['readerEnhToggle', 'readerMaxToggle', 'readerJumpBtn', 'readerShortcutsBtn'];
+      const clsOk = ids.every((id) => { const b = document.getElementById(id); return !!b && b.classList.contains('rmode') && !b.classList.contains('rmenu-btn'); });
+      const dotsInMenu = m.querySelectorAll('.rbgdot').length;
+      m.style.width = prevW; m.hidden = true;
+      if (temp) m.remove();
+      return { h, hasWide, clsOk, dotsInMenu };
+    })()`);
+    assert.ok(menuRes.h > 0 && menuRes.h <= 290, '阅读器菜单高度异常: ' + menuRes.h);
+    assert.equal(menuRes.hasWide, false, '阅读器菜单不应含 .rmode-wide');
+    assert.equal(menuRes.clsOk, true, '阅读器菜单按钮 class 未统一为 .rmode');
+    assert.equal(menuRes.dotsInMenu, 6, '阅读器菜单背景色点数量应为 6');
+    console.log('[e2e] 1.5 boot loadConfig() / 启动无异常 toast / 阅读器菜单紧凑统一 ok');
 
     const geomRes = await evalJs(cdp, `(async () => {
       const books = LIB.books.slice().sort((a, b) => a.title.localeCompare(b.title));

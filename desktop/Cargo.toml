@@ -58,3 +58,12 @@ opt-level = 3
 
 [profile.release.package.blake2]
 opt-level = 3
+
+# 日常本机迭代专用：保持接近 release 的运行优化，避免 fat LTO 单代码单元拖慢链接。
+# 正式发版与对外交付仍使用上方 release（fat LTO / codegen-units = 1）。
+[profile.dev-opt]
+inherits = "release"
+opt-level = 2
+lto = "thin"
+codegen-units = 16
+incremental = true

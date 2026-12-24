@@ -250,50 +250,43 @@ input[type=checkbox]:disabled{opacity:.48;cursor:not-allowed;}
 .ctxpick .ctxrow input[type=checkbox],
 .dlpick input[type=checkbox],
 .linkrow.setrow input[type=checkbox],
-.bmcheck input[type=checkbox],
-.bmplanrow input[type=checkbox],
 .storechk input[type=checkbox],
 .importopt input[type=checkbox],
-#tab-recycle .rcRow input[type=checkbox],
-#queueBox .rtable input[type=checkbox]{
+#tab-recycle .rcRow input[type=checkbox]{
   width:28px;height:16px;
 }
 .cacherow input[type=checkbox]::after,
 .ctxpick .ctxrow input[type=checkbox]::after,
 .dlpick input[type=checkbox]::after,
 .linkrow.setrow input[type=checkbox]::after,
-.bmcheck input[type=checkbox]::after,
-.bmplanrow input[type=checkbox]::after,
 .storechk input[type=checkbox]::after,
 .importopt input[type=checkbox]::after,
-#tab-recycle .rcRow input[type=checkbox]::after,
-#queueBox .rtable input[type=checkbox]::after{
+#tab-recycle .rcRow input[type=checkbox]::after{
   width:10px;height:10px;left:2px;top:2px;
 }
 .cacherow input[type=checkbox]:checked::after,
 .ctxpick .ctxrow input[type=checkbox]:checked::after,
 .dlpick input[type=checkbox]:checked::after,
 .linkrow.setrow input[type=checkbox]:checked::after,
-.bmcheck input[type=checkbox]:checked::after,
-.bmplanrow input[type=checkbox]:checked::after,
 .storechk input[type=checkbox]:checked::after,
 .importopt input[type=checkbox]:checked::after,
-#tab-recycle .rcRow input[type=checkbox]:checked::after,
-#queueBox .rtable input[type=checkbox]:checked::after{
+#tab-recycle .rcRow input[type=checkbox]:checked::after{
   transform:translateX(12px);
 }
 
 /* 仅漫画/动画/扫描书卡保留勾选框。 */
 .cellchk input[type=checkbox],
 .rowchk input[type=checkbox],
-.book .chk input[type=checkbox]{
+.book .chk input[type=checkbox],
+#queueBox .qPick{
   width:16px;height:16px;border-radius:5px;
   border:1.5px solid var(--line-strong);background:var(--input);
   box-shadow:none;
 }
 .cellchk input[type=checkbox]::after,
 .rowchk input[type=checkbox]::after,
-.book .chk input[type=checkbox]::after{
+.book .chk input[type=checkbox]::after,
+#queueBox .qPick::after{
   content:"";position:absolute;left:4.5px;top:1px;width:4px;height:8px;
   border-radius:0;background:transparent;box-shadow:none;
   border:solid #fff;border-width:0 2px 2px 0;
@@ -302,7 +295,8 @@ input[type=checkbox]:disabled{opacity:.48;cursor:not-allowed;}
 }
 .cellchk input[type=checkbox]:checked::after,
 .rowchk input[type=checkbox]:checked::after,
-.book .chk input[type=checkbox]:checked::after{
+.book .chk input[type=checkbox]:checked::after,
+#queueBox .qPick:checked::after{
   opacity:1;transform:rotate(45deg) scale(1);
 }
 @media (prefers-reduced-motion:reduce){
@@ -408,16 +402,17 @@ input.dirty{border-color:var(--warn);box-shadow:0 0 0 3px var(--warn-soft)}
 .savenote b{display:block;margin-bottom:4px;color:var(--ink)}
 
 .libhead {
-  display:flex;align-items:center;gap:10px;
+  display:flex;align-items:center;flex-wrap:nowrap;gap:10px;
   margin:0 0 14px;padding-bottom:10px;
   border-bottom:1px solid var(--hair);
 }
+.libhead > .storetab,.libhead > .cloudtab,.libhead > #libCatBtn{flex:0 0 auto}
 
 #tab-lib .libhead #libCount {
-  display:inline-flex;align-items:center;height:20px;
+  display:block;height:20px;
   padding:0 0 0 11px;margin:0 0 0 2px;
-  flex:0 0 auto;white-space:nowrap;
-  font-size:12px;font-weight:500;line-height:1;
+  flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  font-size:12px;font-weight:500;line-height:20px;
   color:var(--ink-2);
   background:none;border:0;border-left:1px solid var(--line-strong);border-radius:0;
   letter-spacing:.01em;
@@ -437,7 +432,7 @@ input.dirty{border-color:var(--warn);box-shadow:0 0 0 3px var(--warn-soft)}
 .libhead .storetab[hidden] {display:none}
 #libStoreName{display:inline-block;max-width:5.5em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
-.libhead .libbar {margin-left:auto;display:flex;align-items:center;gap:var(--sp-2);flex-wrap:nowrap;}
+.libhead .libbar {margin-left:auto;display:flex;align-items:center;gap:var(--sp-2);flex-wrap:nowrap;flex:0 0 auto;}
 
 .libicons {display:flex;align-items:center;gap:6px;}
 .libicons .iconbtn {
@@ -452,22 +447,14 @@ input.dirty{border-color:var(--warn);box-shadow:0 0 0 3px var(--warn-soft)}
 .libcats .n {opacity:.7;font-weight:500;margin-left:5px;font-variant-numeric:tabular-nums;}
 #libCats {flex:1 1 auto;min-width:0;margin:0;}
 
-:root{--thumb-auto:130px}
-@media (min-width:820px){ :root{--thumb-auto:132px} }
-@media (min-width:1100px){ :root{--thumb-auto:140px} }
-@media (min-width:1350px){ :root{--thumb-auto:152px} }
-@media (min-width:1600px){ :root{--thumb-auto:185px} }
-@media (min-width:2000px){ :root{--thumb-auto:205px} }
-@media (min-width:2700px){ :root{--thumb-auto:230px} }
-
 .thumbgrid {
   display:grid;gap:16px;
-  --thumb-w: var(--thumb-min, var(--thumb-auto, 162px));
-  grid-template-columns:repeat(auto-fill,minmax(min(var(--thumb-w),100%),min(calc(var(--thumb-w) * 1.1),100%)));
-  justify-content:start;
+  grid-template-columns:repeat(var(--thumb-cols, 5),minmax(0,1fr));
+  justify-content:stretch;
   user-select:none;-webkit-user-select:none;
 }
-.thumbgrid > .thumbcell {max-width:var(--thumb-max, none);}
+.thumbgrid > .thumbcell {max-width:none;min-width:0;}
+.thumbcell {max-width:var(--thumb-max, none);}
 .thumbcell {
   display:flex;flex-direction:column;position:relative;
   border:1px solid var(--hair);border-radius:var(--radius);overflow:hidden;

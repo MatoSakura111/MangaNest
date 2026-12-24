@@ -34,3 +34,4 @@ mod tests;
 pub use part_a::*;
 pub use part_b::*;
 pub use tests::*;
+pub use part_a::invalidate_cache;

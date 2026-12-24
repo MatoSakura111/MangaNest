@@ -13,6 +13,9 @@
   - [G5] tools/*.ps1 含非 ASCII 却丢失 UTF-8 BOM（PowerShell 5.1 会按 GBK 解析报错）
   - [B4] desktop/crates/core/Cargo.toml 引入 tauri 窗口壳依赖
   - [C5/C6] desktop/web/css 回退出现 --p-menu-solid 或 --pd-bar-floor
+  - [Z6] desktop/web/css 同一规则块内重复定义同一属性（零容忍，必须原地合并为最终值）
+  - [Z7] 跨 CSS 文件重复选择器只减不增、禁止扩散到新文件（基线集合比较）
+  - [Z8] 禁止新增 part_x.rs 式按行数机械切分文件（按职责域命名子模块）
   - [RATCHET] fs::rename（atomic.rs 外）、.mh-mobile（desktop/web）、scrollbar-width: thin、
     裸 fetch(、keydown 监听、裸数字 z-index、allowlist 外 blur(max( 不得高于基线
   - 新增/修改 JS 语法错误（有 node 时）
@@ -49,6 +52,13 @@ RAW_FETCH = re.compile(r"(?<![\w$.])fetch\s*\(")
 KEYDOWN_LISTENER = re.compile(r"""addEventListener\s*\(\s*['"]keydown['"]""")
 NUMERIC_Z_INDEX = re.compile(r"(?<!-)z-index\s*:\s*(-?\d+)")
 
+PART_RS_NAME = re.compile(r"(?:^|/)part_[a-z]+\.rs$")
+CSS_BLOCK_RE = re.compile(r"([^{}@]+)\{([^{}]*)\}")
+CSS_KEYFRAMES_START = re.compile(r"@(?:-webkit-|-moz-)?keyframes\b")
+CSS_KEYFRAME_SEL = re.compile(r"^(?:from|to)\b", re.I)
+CSS_KEYFRAME_PCT = re.compile(r"^\d+(\.\d+)?%$")
+CSS_SELECTOR_SKIP = {":root", "*", "html"}
+
 ATOMIC_RS = "desktop/crates/core/src/atomic.rs"
 BLUR_MAX_OVERLAY_ALLOWLIST = {
     "desktop/web/css/03-appearance.css",
@@ -68,6 +78,72 @@ RATCHET_KEYS = (
     ("numeric_z_index", "裸数字 z-index"),
     ("blur_max_outside_allowlist", "allowlist 外 blur(max("),
 )
+
+
+# 文档同步检查：这些文档里引用的代码路径必须真实存在，行数不得超上限。
+SYNC_DOC_REL_PATHS = (
+    "AGENTS.md",
+    "desktop/web/AGENTS.md",
+    "desktop/crates/AGENTS.md",
+    "desktop/src-tauri/AGENTS.md",
+    "extension/AGENTS.md",
+    "tools/AGENTS.md",
+    "webapp/AGENTS.md",
+    "docs/约束.md",
+    "docs/前端约束.md",
+    "docs/交付口径.md",
+    "docs/build-deploy.md",
+    "docs/README.md",
+    "docs/仓库与发布.md",
+)
+DOC_MAX_LINES = {
+    "AGENTS.md": 165,
+    "docs/约束.md": 185,
+    "docs/前端约束.md": 300,
+    "docs/交付口径.md": 185,
+    "docs/build-deploy.md": 160,
+}
+DOC_CODE_REF = re.compile(
+    r"`((?:desktop|tools|webapp|extension|crates)/[^`\s*<>]+\.(?:js|mjs|py|rs|ps1|css|html))(?::[0-9][0-9,\-]*)?`"
+)
+
+
+def doc_sync_problems(rel: str, text: str, exists) -> list[str]:
+    """检查单份约束文档：行数不超上限、反引号里的代码文件路径真实存在（纯函数，可注入 exists 测试）。"""
+    problems: list[str] = []
+    lines = text.splitlines()
+    cap = DOC_MAX_LINES.get(rel)
+    if cap is not None and len(lines) > cap:
+        problems.append(
+            f"[D2] {rel} 行数 {len(lines)} 超过上限 {cap}：改口径请原地小改对应条款或删旧条款，不要在文末只加不改"
+        )
+    in_fence = False
+    for ln, line in enumerate(lines, 1):
+        if line.strip().startswith("```"):
+            in_fence = not in_fence
+            continue
+        if in_fence or "已删除" in line or "已废弃" in line or "不再存在" in line:
+            continue
+        for m in DOC_CODE_REF.finditer(line):
+            raw = m.group(1)
+            target = ("desktop/" + raw) if raw.startswith("crates/") else raw
+            p = Path(target)
+            if not exists(p):
+                problems.append(
+                    f"[D1] {rel}:{ln} 引用了不存在的代码路径 '{raw}'：请原地小改文档路径/模块名与现行代码一致（或删除该过时条款）"
+                )
+    return problems
+
+
+def lint_docs_sync() -> list[str]:
+    problems: list[str] = []
+    for rel in SYNC_DOC_REL_PATHS:
+        f = ROOT / rel
+        if not f.is_file():
+            continue
+        text = f.read_text(encoding="utf-8", errors="ignore")
+        problems.extend(doc_sync_problems(rel, text, lambda p: (ROOT / p).is_file()))
+    return problems
 
 
 def git(*args: str) -> str:
@@ -161,6 +237,161 @@ def _repo_files_for_hygiene() -> list[str]:
     return [line.strip().replace("\\", "/") for line in out.splitlines() if line.strip()]
 
 
+def _tracked_css_rels() -> list[str]:
+    """git 索引里 desktop/web/css 与 webapp 下的 CSS 相对路径。"""
+    try:
+        out = git("ls-files", "desktop/web/css", "webapp")
+    except subprocess.CalledProcessError:
+        return []
+    rels: list[str] = []
+    for line in out.splitlines():
+        rel = line.strip().replace("\\", "/")
+        if not rel or not rel.endswith(".css"):
+            continue
+        parts = rel.split("/")
+        if "dist" in parts or "node_modules" in parts:
+            continue
+        rels.append(rel)
+    return rels
+
+
+def _blank_preserve_newlines(seg: str) -> str:
+    return re.sub(r"[^\n]", " ", seg)
+
+
+def _strip_keyframes(text: str) -> str:
+    """整体剔除 @keyframes 块（用大括号深度匹配），保留换行以稳住行号。"""
+    out: list[str] = []
+    i = 0
+    while True:
+        m = CSS_KEYFRAMES_START.search(text, i)
+        if not m:
+            out.append(text[i:])
+            break
+        out.append(text[i:m.start()])
+        j = text.find("{", m.end())
+        if j == -1:
+            out.append(_blank_preserve_newlines(text[m.start():]))
+            break
+        depth = 0
+        k = j
+        end_k = len(text) - 1
+        while k < len(text):
+            if text[k] == "{":
+                depth += 1
+            elif text[k] == "}":
+                depth -= 1
+                if depth == 0:
+                    end_k = k
+                    break
+            k += 1
+        out.append(_blank_preserve_newlines(text[m.start():end_k + 1]))
+        i = end_k + 1
+    return "".join(out)
+
+
+def iter_css_blocks(text: str) -> list[tuple[str, str, int]]:
+    """解析 CSS 最内层规则块，返回 (归一化单个选择器, body, 行号) 列表（纯函数）。"""
+    cleaned = re.sub(r"/\*.*?\*/", lambda m: _blank_preserve_newlines(m.group(0)), text, flags=re.S)
+    cleaned = _strip_keyframes(cleaned)
+    blocks: list[tuple[str, str, int]] = []
+    for m in CSS_BLOCK_RE.finditer(cleaned):
+        sel_raw = m.group(1).strip()
+        if not sel_raw:
+            continue
+        if CSS_KEYFRAME_SEL.search(sel_raw) or CSS_KEYFRAME_PCT.match(sel_raw):
+            continue
+        ln = cleaned.count("\n", 0, m.start(1) + (len(m.group(1)) - len(m.group(1).lstrip()))) + 1
+        body = m.group(2)
+        for part in sel_raw.split(","):
+            sel = " ".join(part.split())
+            if sel:
+                blocks.append((sel, body, ln))
+    return blocks
+
+
+def css_dup_prop_problems(rel: str, text: str) -> list[str]:
+    """[Z6] 同一规则块内重复定义同一属性（桌面 CSS 零容忍，纯函数）。"""
+    problems: list[str] = []
+    for sel, body, ln in iter_css_blocks(text):
+        seen: set[str] = set()
+        for decl in body.split(";"):
+            if ":" not in decl:
+                continue
+            prop = decl.split(":", 1)[0].strip().lower()
+            if not prop or prop.startswith("--"):
+                continue
+            if prop in seen:
+                problems.append(
+                    f"{rel}:{ln}: [Z6] 选择器 '{sel}' 同一规则块内重复定义属性 '{prop}'："
+                    "请原地合并为最终值，不要写覆盖自己的补丁属性"
+                )
+            else:
+                seen.add(prop)
+    return problems
+
+
+def css_selector_file_map(texts: dict[str, str]) -> dict[str, set[str]]:
+    """选择器 -> 定义它的文件相对路径集合（纯函数）。"""
+    out: dict[str, set[str]] = {}
+    for rel, text in texts.items():
+        for sel, _body, _ln in iter_css_blocks(text):
+            if sel in CSS_SELECTOR_SKIP:
+                continue
+            out.setdefault(sel, set()).add(rel)
+    return out
+
+
+def cross_file_dup_entries(file_map: dict[str, set[str]]) -> list[str]:
+    """跨文件重复选择器的规范化条目（唯一、排序，纯函数）。"""
+    entries = [
+        f"{sel} -> {', '.join(sorted(files))}"
+        for sel, files in file_map.items()
+        if len(files) > 1
+    ]
+    return sorted(set(entries))
+
+
+def staged_cross_file_problems(
+    head_texts: dict[str, str],
+    staged_texts: dict[str, str],
+    changed_css_rels: list[str],
+) -> list[str]:
+    """[Z7] 暂存区改动的 CSS 文件是否把某选择器新增扩散为跨文件重复（纯函数）。"""
+    problems: list[str] = []
+    head_map = css_selector_file_map(head_texts)
+    now_map = css_selector_file_map(staged_texts)
+    for rel in changed_css_rels:
+        text = staged_texts.get(rel)
+        if text is None:
+            continue
+        sels = sorted({sel for sel, _body, _ln in iter_css_blocks(text)})
+        for sel in sels:
+            files = now_map.get(sel, set())
+            if len(files) > 1 and rel not in head_map.get(sel, set()):
+                others = ", ".join(sorted(files - {rel}))
+                problems.append(
+                    f"{rel}: [Z7] 跨文件新增重复选择器 '{sel}'（同时定义于 {others}）："
+                    "请到归属 CSS 文件的原规则块原地修改，不要跨文件覆盖"
+                )
+    return problems
+
+
+def part_rs_problems(rel_paths: list[str], allowed: set[str]) -> list[str]:
+    """[Z8] 禁止新增 part_x.rs 式按行数机械切分文件（纯函数）。"""
+    out: list[str] = []
+    for rel in sorted(set(rel_paths)):
+        if not rel.startswith(("desktop/crates/", "desktop/src-tauri/src/")):
+            continue
+        if not PART_RS_NAME.search(rel) or rel in allowed:
+            continue
+        out.append(
+            f"{rel}: [Z8] 禁止新增 part_x.rs 式按行数机械切分文件："
+            "请按职责域命名子模块（如 delete.rs）并显式导出符号，不要再用 pub use part_x::* 通配重导出"
+        )
+    return out
+
+
 def lint_invariants() -> list[str]:
     """低成本全仓结构红线（<50ms），--full 与 --staged 均执行。"""
     problems: list[str] = []
@@ -175,10 +406,18 @@ def lint_invariants() -> list[str]:
                     f"[G5] {rel} 含非 ASCII 字符但缺少 UTF-8 BOM（EF BB BF），PowerShell 5.1 会按 GBK 解析报错；请以 UTF-8 with BOM 保存"
                 )
 
-    for rel in _repo_files_for_hygiene():
+    repo_files = _repo_files_for_hygiene()
+    for rel in repo_files:
         name = Path(rel).name
         if BAD_FILE.search(name) or rel.startswith("data/logs/"):
             problems.append(f"{rel}: [G13] 禁止存在的备份/日志文件，请删除")
+
+    allowed_part_rs: set[str] = set()
+    try:
+        allowed_part_rs = set(json.loads(BASELINE.read_text(encoding="utf-8")).get("part_rs_files", []))
+    except (OSError, ValueError):
+        allowed_part_rs = set()
+    problems.extend(part_rs_problems(repo_files, allowed_part_rs))
 
     core_toml = ROOT / "desktop" / "crates" / "core" / "Cargo.toml"
     if core_toml.exists():
@@ -196,6 +435,7 @@ def lint_invariants() -> list[str]:
             for token, msg in FORBIDDEN_CSS_TOKENS:
                 if token in text:
                     problems.append(f"{rel}: {msg}")
+            problems.extend(css_dup_prop_problems(rel, text))
 
     for p in _css_files():
         rel = p.relative_to(ROOT).as_posix()
@@ -203,6 +443,7 @@ def lint_invariants() -> list[str]:
             if HTML_BODY.search(line):
                 problems.append(f"{rel}:{ln}: [Z4] 禁止 html body 权重战选择器")
 
+    problems.extend(lint_docs_sync())
     return problems
 
 
@@ -240,6 +481,23 @@ def lint_staged() -> list[str]:
                     problems.append(f"{p.relative_to(ROOT).as_posix()}: node --check 失败\n{r.stderr.strip()}")
         else:
             print("[rules] 未找到 node，跳过 JS 语法检查", file=sys.stderr)
+
+    changed_css_rels = sorted(
+        {p.relative_to(ROOT).as_posix() for p in staged_files() if p.suffix == ".css"}
+    )
+    if changed_css_rels:
+        head_texts: dict[str, str] = {}
+        staged_texts: dict[str, str] = {}
+        for rel in sorted(set(_tracked_css_rels()) | set(changed_css_rels)):
+            try:
+                head_texts[rel] = git("show", f"HEAD:{rel}")
+            except subprocess.CalledProcessError:
+                pass
+            try:
+                staged_texts[rel] = git("show", f":{rel}")
+            except subprocess.CalledProcessError:
+                pass
+        problems.extend(staged_cross_file_problems(head_texts, staged_texts, changed_css_rels))
     return problems
 
 
@@ -335,6 +593,12 @@ def count_full() -> dict:
         "keydown_listeners": keydown_listeners,
         "numeric_z_index": numeric_z,
         "blur_max_outside_allowlist": blur_max_outside,
+        "css_cross_file_dups": cross_file_dup_entries(
+            css_selector_file_map({
+                p.relative_to(ROOT).as_posix(): p.read_text(encoding="utf-8", errors="ignore")
+                for p in css
+            })
+        ),
     }
 
 
@@ -354,6 +618,12 @@ def lint_full(check_node: bool = True) -> list[str]:
     extra = [p for p in now["patch_layers"] if p not in allowed]
     if extra:
         problems.append("[Z4] 新增补丁层：" + ", ".join(extra))
+    dup_base = set(base.get("css_cross_file_dups", []))
+    for entry in now["css_cross_file_dups"]:
+        if entry not in dup_base:
+            problems.append(
+                f"[Z7] 新增跨文件重复选择器：{entry}（到原归属 CSS 文件原地改规则块，禁止跨文件再定义覆盖）"
+            )
     for key, label in RATCHET_KEYS:
         if key not in base:
             problems.append(f"[RATCHET] rules_baseline.json 缺少字段 {key}（当前={now[key]}）")

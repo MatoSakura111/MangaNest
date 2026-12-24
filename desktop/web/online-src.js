@@ -281,6 +281,7 @@ var ONLINE = (function () {
   Object.assign(O, window.MHONLINE_PICKER(O));
   Object.assign(O, window.MHONLINE_FLOW(O));
   Object.assign(O, window.MHONLINE_DETAIL(O));
+  if (typeof window.MHONLINE_DOWNLOAD === 'function') Object.assign(O, window.MHONLINE_DOWNLOAD(O));
   var curSource = O.curSource, esc0 = O.esc0, sourceMenu = O.sourceMenu, enter = O.enter,
       leave = O.leave, renderHome = O.renderHome, flatChapters = O.flatChapters,
       runSearch = O.runSearch, optionsFrom = O.optionsFrom, instantiate = O.instantiate;

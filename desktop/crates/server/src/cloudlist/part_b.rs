@@ -498,5 +498,31 @@ mod tests {
         assert_eq!(got.len(), 1, "已有引用的不算 legacy");
         assert_eq!(got[0]["pages"], 5);
     }
+
+    #[test]
+    fn ledger_build_uses_pairs_key_when_path_field_missing() {
+        let dir = std::env::temp_dir().join(format!("mh-cloudlist-ledger-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let idx = mh_core::index::Index::new(&dir);
+        let mut books = Map::new();
+        books.insert(
+            "f:/lib/book".to_string(),
+            json!({
+                "title": "上传书",
+                "store": "main",
+                "pageFiles": {"1": "F1"},
+                "totalCount": 1
+            }),
+        );
+        idx.replace_books(books).unwrap();
+        let led = Ledger::build(&idx);
+        let bid = book_id_str("f:/lib/book");
+        assert!(led.rec(&bid).is_some(), "没有 path 字段也要按 pairs 键建立映射");
+        assert_eq!(led.uniq().len(), 1);
+        let rec = led.rec(&bid).unwrap();
+        assert_eq!(store_of(rec), "main");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 

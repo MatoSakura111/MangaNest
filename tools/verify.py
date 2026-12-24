@@ -9,6 +9,7 @@
   python tools/verify.py --fast          # 日常快检：只检 git 改动涉及的 JS/MJS/RS + 廉价结构检查
   python tools/verify.py --js            # 前端：manifest + css_dead(--strict) + freevar + rules + node-check + node-test
   python tools/verify.py --rs            # Rust：cargo check + rs_size + rs_panic(--strict)
+  python tools/verify.py --rs-pkg mh-server # 编码中途单包快检：只 check 指定包 lib + 规则检查
   python tools/verify.py --e2e           # 只跑本地 E2E（Edge CDP，不连外网，串行）
   python tools/verify.py --allow-missing # 缺少外部工具时跳过而非失败
   python tools/verify.py --quiet         # 只输出失败项与总结果
@@ -108,6 +109,23 @@ def py(script: str, *args: str) -> list[str]:
     return [sys.executable, str(ROOT / "tools" / script), *args]
 
 
+def node_test_step(allow_missing: bool = False) -> list[tuple[str, list[str], Path]]:
+    """收集 webapp/desktop/tools 下的 *.test.* 并组装成 node --test 步骤。"""
+    test_files: list[str] = []
+    for pat in ("webapp/tests/*.test.mjs", "desktop/web/**/*.test.js", "tools/*.test.js"):
+        for p in sorted(ROOT.glob(pat)):
+            if any(part in ("vendor", "dist", "node_modules") for part in p.parts):
+                continue
+            test_files.append(str(p))
+    if not test_files:
+        return []
+    if shutil.which("node"):
+        return [("node-test", ["node", "--test", *test_files], ROOT)]
+    if allow_missing:
+        return []
+    return [("node-test", ["node", "--version"], ROOT)]
+
+
 def meta_steps() -> list[tuple[str, list[str], Path]]:
     # 只放 git 跟踪、干净 clone 必然存在的元检查；AGENTS.md/repo_map 属本机私有约定，
     # 由本机手工或独立包装脚本检查，不进 verify.py 默认链路。
@@ -122,6 +140,7 @@ def js_steps(allow_missing: bool = False) -> list[tuple[str, list[str], Path]]:
     # node --check 是语法检查，拦不住 ReferenceError。
     steps.append(("freevar", py("freevar_check.py"), ROOT))
     steps.append(("rules", py("rules_check.py", "--full", "--no-node"), ROOT))
+    steps.append(("rules-test", py("test_rules_check.py"), ROOT))
     # node --check 覆盖所有改得动的 JS/MJS（含 Pages Functions / SW / 工具脚本）。
     js_dirs = ["desktop/web", "webapp/web-shim", "webapp/functions", "tools", "extension"]
     files: list[str] = []
@@ -146,17 +165,7 @@ def js_steps(allow_missing: bool = False) -> list[tuple[str, list[str], Path]]:
         elif not allow_missing:
             steps.append(("node-check", ["node", "--version"], ROOT))
     # 单测也是提交/发版前必跑项：验证全过但单测已红的情况不能再漏。
-    test_files: list[str] = []
-    for pat in ("webapp/tests/*.test.mjs", "desktop/web/**/*.test.js", "tools/*.test.js"):
-        for p in sorted(ROOT.glob(pat)):
-            if any(part in ("vendor", "dist", "node_modules") for part in p.parts):
-                continue
-            test_files.append(str(p))
-    if test_files:
-        if has_node:
-            steps.append(("node-test", ["node", "--test", *test_files], ROOT))
-        elif not allow_missing:
-            steps.append(("node-test", ["node", "--version"], ROOT))
+    steps.extend(node_test_step(allow_missing=allow_missing))
     return steps
 
 
@@ -210,12 +219,13 @@ def changed_files() -> list[Path]:
 
 
 def fast_steps(allow_missing: bool = False) -> list[tuple[str, list[str], Path]]:
-    """日常快检：只跑廉价结构检查 + 改动涉及的 JS/MJS/RS 检查（提交前仍需全量）。"""
+    """日常快检：廉价结构检查 + 改动涉及的 JS/MJS/RS 检查 + 全部 node 单测（提交前仍需全量）。"""
     changed = changed_files()
     steps: list[tuple[str, list[str], Path]] = [
         ("manifest", py("web_manifest_check.py"), ROOT),
         ("freevar", py("freevar_check.py"), ROOT),
         ("rules", py("rules_check.py", "--full", "--no-node"), ROOT),
+        ("rules-test", py("test_rules_check.py"), ROOT),
     ]
     js_changed = [
         str(p) for p in changed
@@ -232,6 +242,7 @@ def fast_steps(allow_missing: bool = False) -> list[tuple[str, list[str], Path]]
     )
     if rs_touched:
         steps.extend(rs_steps(allow_missing=allow_missing))
+    steps.extend(node_test_step(allow_missing=allow_missing))
     return steps
 
 
@@ -248,6 +259,31 @@ def rs_steps(allow_missing: bool = False) -> list[tuple[str, list[str], Path]]:
     return steps
 
 
+def rs_pkg_steps(pkg: str, allow_missing: bool = False) -> list[tuple[str, list[str], Path]]:
+    """编码中途单包快检：避免为单个 crates 业务改动 check 整个 workspace 与 Tauri 壳。
+
+    仅替代中途自检；阶段收尾仍须按目录 AGENTS.md 跑 --rs 或全量 verify.py。
+    """
+    steps: list[tuple[str, list[str], Path]] = []
+    desktop = ROOT / "desktop"
+    has_cargo = bool(shutil.which("cargo") or (mingw_bin() and (mingw_bin() / "cargo.exe").exists()))
+    if has_cargo:
+        steps.append(("cargo-check-pkg", ["cargo", "check", "-p", pkg, "--lib"], desktop))
+    elif not allow_missing:
+        steps.append(("cargo-check-pkg", ["cargo", "--version"], desktop))
+    steps.append(("rs_size", py("rs_size_check.py"), ROOT))
+    steps.append(("rs_panic", py("rs_panic_audit.py", "--strict"), ROOT))
+    return steps
+
+
+def desktop_fixture_step(allow_missing: bool = False) -> list[tuple[str, list[str], Path]]:
+    extra = ["--allow-skip"] if allow_missing else []
+    return [
+        ("e2e-desktop", ["node", str(ROOT / "tools" / "e2e" / "desktop-fixture.mjs")] + extra, ROOT),
+        ("e2e-library", ["node", str(ROOT / "tools" / "e2e" / "desktop-library-filter.mjs")], ROOT),
+    ]
+
+
 def e2e_steps(allow_missing: bool = False) -> list[tuple[str, list[str], Path]]:
     if not shutil.which("node"):
         if allow_missing:
@@ -255,16 +291,16 @@ def e2e_steps(allow_missing: bool = False) -> list[tuple[str, list[str], Path]]:
         return [("e2e", ["node", "--version"], ROOT)]
     return [
         ("e2e-web", ["node", str(ROOT / "tools" / "e2e" / "web-smoke.mjs")], ROOT),
-        ("e2e-desktop", ["node", str(ROOT / "tools" / "e2e" / "desktop-fixture.mjs")], ROOT),
-    ]
+    ] + desktop_fixture_step(allow_missing=allow_missing)
 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
     g = ap.add_mutually_exclusive_group()
-    g.add_argument("--fast", action="store_true", help="日常快检：只查改动涉及的 JS/MJS/RS + 廉价结构检查")
+    g.add_argument("--fast", action="store_true", help="日常快检：改动涉及的 JS/MJS/RS + 廉价结构检查 + 全部 node 单测")
     g.add_argument("--js", action="store_true", help="只跑前端相关")
     g.add_argument("--rs", action="store_true", help="只跑 Rust 相关")
+    g.add_argument("--rs-pkg", metavar="PKG", help="编码中途单包快检：cargo check -p PKG --lib + rs_size/rs_panic")
     g.add_argument("--e2e", action="store_true", help="跑本地 Edge CDP 端到端测试")
     ap.add_argument("--allow-missing", action="store_true", help="外部命令缺失时跳过而非失败")
     ap.add_argument("--quiet", action="store_true", help="只输出失败项")
@@ -276,10 +312,13 @@ def main() -> int:
         steps = js_steps(allow_missing=args.allow_missing)
     elif args.rs:
         steps = rs_steps(allow_missing=args.allow_missing)
+    elif args.rs_pkg:
+        steps = rs_pkg_steps(args.rs_pkg, allow_missing=args.allow_missing)
     elif args.e2e:
         steps = e2e_steps(allow_missing=args.allow_missing)
     else:
-        steps = js_steps(allow_missing=args.allow_missing) + meta_steps() + rs_steps(allow_missing=args.allow_missing)
+        # 默认全量包含桌面 E2E（js_steps 已含全部 node 单测）。
+        steps = js_steps(allow_missing=args.allow_missing) + meta_steps() + rs_steps(allow_missing=args.allow_missing) + desktop_fixture_step(allow_missing=args.allow_missing)
 
     env = env_with_mingw()
     if args.e2e or len(steps) <= 1:

@@ -236,25 +236,23 @@ function readerBuildMenu() {
   m.innerHTML = [
     '<div class="rmenu-sec"><div class="rmenu-title">阅读模式</div>',
       '<div class="rmenu-modes">' + modeBtns + '</div></div>',
-    '<div class="rmenu-sec"><div class="rmenu-title">底色</div>',
+    '<div class="rmenu-sec"><div class="rmenu-inline">',
+      '<span class="rmenu-lab">底色</span>',
       '<div class="rbgpicker">' + READER_BGS.map(function (b) {
-        return '<button class="rbgdot" data-rbgpick="' + b.k + '" title="' + b.name + '">'
-          + '<i style="background:' + b.c + '"></i><span>' + b.name + '</span></button>';
-      }).join('') + '</div></div>',
-    '<div class="rmenu-sec"><div class="rmenu-title">跳页</div>',
-      '<div class="rmenu-row">',
-        '<input id="readerJump" type="text" inputmode="numeric" placeholder="页码">',
-        '<button id="readerJumpBtn" class="rmenu-btn">跳转</button>',
-      '</div>',
-    '</div>',
-    '<div class="rmenu-sec"><div class="rmenu-title">窗口</div>',
-      '<div class="rmenu-row">',
-        '<button id="readerMaxToggle" class="rmenu-btn">进入时全屏</button>',
-        '<button id="readerShortcutsBtn" class="rmenu-btn">快捷键（?）</button>',
-      '</div>',
-    '</div>',
+        return '<button type="button" class="rbgdot" data-rbgpick="' + b.k + '" title="' + b.name + '">'
+          + '<i style="background:' + b.c + '"></i></button>';
+      }).join('') + '</div></div></div>',
+    '<div class="rmenu-sec"><div class="rmenu-modes">',
+      '<button type="button" id="readerEnhToggle" class="rmode">画质增强</button>',
+      '<button type="button" id="readerMaxToggle" class="rmode">进入时全屏</button>',
+    '</div></div>',
+    '<div class="rmenu-sec"><div class="rmenu-row">',
+      '<input id="readerJump" type="text" inputmode="numeric" placeholder="页码">',
+      '<button type="button" id="readerJumpBtn" class="rmode">跳转</button>',
+      '<button type="button" id="readerShortcutsBtn" class="rmode">快捷键 ?</button>',
+    '</div></div>',
   ].join("");
-  m.querySelectorAll(".rmode").forEach(function (b) {
+  m.querySelectorAll(".rmode[data-mode]").forEach(function (b) {
     b.onclick = function (ev) { ev.stopPropagation(); readerSetMode(b.dataset.mode); };
   });
   m.querySelectorAll("[data-rbgpick]").forEach(function (b) {
@@ -279,6 +277,17 @@ function readerBuildMenu() {
       readerPref.full = !readerPref.full;
       try { localStorage.setItem('readerMaxOnOpen', readerPref.full ? 'yes' : 'no'); } catch (e) { }
       mxt.classList.toggle("on", !!readerPref.full);
+    };
+  }
+  var enh = readerEl("readerEnhToggle");
+  if (enh) {
+    readerApplyEnhanceMenuState();
+    enh.onclick = function (ev) {
+      ev.stopPropagation();
+      readerPref.enhance = !readerPref.enhance;
+      readerPrefSave('readerEnhance', readerPref.enhance ? '1' : '0');
+      readerApplyEnhanceMenuState();
+      readerRefreshEnhanceNow();
     };
   }
   var rsc = readerEl("readerShortcutsBtn");
@@ -315,11 +324,93 @@ function readerToggleMenu(force) {
   var btn = readerEl("readerMenuBtn");
   if (btn) btn.classList.toggle("on", want);
   if (want) {
-    m.querySelectorAll(".rmode").forEach(function (b) {
+    m.querySelectorAll(".rmode[data-mode]").forEach(function (b) {
       b.classList.toggle("on", b.dataset.mode === readerState.mode);
     });
     readerApplyZoom();
     var j = readerEl("readerJump"); if (j) j.value = "";   /* 点开即清空，不保留上次数字 */
+  }
+}
+
+/* ---------------------------------------------------------------- 画质增强 */
+
+function readerApplyEnhanceMenuState() {
+  var b = readerEl("readerEnhToggle");
+  if (b) b.classList.toggle("on", !!(readerPref && readerPref.enhance));
+}
+
+var readerEnhRefreshGen = 0;
+var readerEnhObs = null;
+
+function readerEnhStopObs() {
+  if (readerEnhObs) { try { readerEnhObs.disconnect(); } catch (e) { } readerEnhObs = null; }
+}
+
+/** 切开关后原地换图：不重建 DOM、不调 readerRenderBody/readerGoPage、不碰 zoom/pan/scrollTop。
+    旧图继续显示旧像素（绝不置空 src、绝不先换占位），新 URL 就绪后再原地换 src；
+    只刷新当前在 DOM 里的 <img>：条漫里 DOM 挂着全书 img，视口内立即换，
+    视口外已显示的等滚到附近（IO 240px 提前量）再原地换，还没取图的留给懒加载按新 key 取。 */
+function readerRefreshEnhanceNow() {
+  var gen = ++readerEnhRefreshGen;
+  readerEnhStopObs();
+  var body = readerEl("readerBody");
+  if (!body) return;
+  var vertical = readerIsVertical();
+  var br = vertical ? body.getBoundingClientRect() : null;
+  var watch = [];
+  var refreshOne = function (el, pg, key) {
+    var hit = readerCachePeek(pg);
+    if (hit) {
+      /* 新开关对应缓存已有现成图：同步换 src（blob 已就绪，无需再解码网络图） */
+      if (el.getAttribute("src") !== hit) el.src = hit;
+      return;
+    }
+    readerByteLoad(pg).then(function (u) {
+      if (!u) return;
+      if (gen !== readerEnhRefreshGen) return;       /* 途中又切了一次开关：旧回调作废 */
+      if (!el.isConnected || !el.parentNode) return; /* 节点已被翻页/换模式重建 */
+      if (String(el.dataset.idx) !== key) return;    /* 同一 img 已被别的页复用 */
+      if (el.getAttribute("src") !== u) el.src = u;
+    });
+  };
+  var imgs = body.querySelectorAll("img.rpage[data-idx]");
+  for (var i = 0; i < imgs.length; i++) {
+    var im = imgs[i];
+    var idx = String(im.dataset.idx);
+    var p = readerState.pages[Number(idx)];
+    if (!p) continue;
+    if (vertical && br) {
+      var r = im.getBoundingClientRect();
+      if (r.bottom < br.top - 240 || r.top > br.bottom + 240) {
+        if (im.getAttribute("src")) watch.push(im);
+        continue;
+      }
+    }
+    (function (el, pg, key) { refreshOne(el, pg, key); })(im, p, idx);
+  }
+  if (watch.length && typeof IntersectionObserver === "function") {
+    var jobs = new Map();
+    var io = new IntersectionObserver(function (rows) {
+      rows.forEach(function (row) {
+        if (!row.isIntersecting) return;
+        var el = row.target;
+        var job = jobs.get(el);
+        io.unobserve(el);
+        jobs.delete(el);
+        if (job && gen === readerEnhRefreshGen && el.isConnected) {
+          refreshOne(el, job.pg, job.key);
+        }
+      });
+    }, { root: body, rootMargin: "240px 0px" });
+    for (var w = 0; w < watch.length; w++) {
+      var wel = watch[w];
+      var widx = String(wel.dataset.idx);
+      var wp = readerState.pages[Number(widx)];
+      if (!wp) continue;
+      jobs.set(wel, { pg: wp, key: widx });
+      io.observe(wel);
+    }
+    readerEnhObs = io;
   }
 }
 
@@ -359,7 +450,7 @@ function readerSetMode(m) {
   readerUpdatePos();
   var menu = readerEl("readerMenu");
   if (menu) {
-    menu.querySelectorAll(".rmode").forEach(function (b) {
+    menu.querySelectorAll(".rmode[data-mode]").forEach(function (b) {
       b.classList.toggle("on", b.dataset.mode === m);
     });
   }

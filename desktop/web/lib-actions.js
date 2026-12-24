@@ -296,7 +296,9 @@ var ACTIONS = [
     run: async function (b, m) {
       try {
         var r = await post('/api/queue/add', {
-      store: (window.RUNSTORE ? RUNSTORE.key() : ''), paths: [m.path] });
+          store: (window.RUNSTORE ? ((typeof RUNSTORE.defaultKey === 'function' ? RUNSTORE.defaultKey() : RUNSTORE.key()) || '') : ''),
+          paths: [m.path]
+        });
         var added = (r && r.added) || 0, already = (r && r.already) || 0;
         await callDep('queueStartRun');
         queueShowRunning();
@@ -305,6 +307,33 @@ var ACTIONS = [
             : '没能加入队列（目录里没有图片？）'), 6000);
         setTimeout(loadLibrary, 1500);
       } catch (e) { toast('加入失败：' + ((e && e.message) || e)); }
+    }
+  },
+  {
+    id: 'queueTo', label: '加入队列到…', icon: 'queue', ctx: true, panel: false,
+    off: function (m) { return !m.folder; },
+    title: function () { return '先选目标库，再把这一本加入上传队列并开始'; },
+    run: async function (b, m) {
+      if (typeof RUNSTORE === 'undefined' || typeof RUNSTORE.pick !== 'function') {
+        return toast('库列表还没加载出来，等一下再试', 4000);
+      }
+      if (typeof RUNSTORE.load === 'function') {
+        try { await RUNSTORE.load(true); } catch (e) { }
+      }
+      var list = (typeof RUNSTORE.stores === 'function') ? RUNSTORE.stores() : [];
+      if (!list.length) return toast('还没有可选的云端库，先去设置页添加一个', 5000);
+      var row = await RUNSTORE.pick({ title: '加入队列到哪个库' });
+      if (!row || !row.key) return;          // 取消：不发 add、不启动
+      try {
+        var r = await post('/api/queue/add', { store: row.key, paths: [m.path] });
+        var added = (r && r.added) || 0, already = (r && r.already) || 0;
+        await callDep('queueStartRun');
+        queueShowRunning();
+        toast(added ? ('已加入 ' + added + ' 本，传到 ' + row.label)
+          : (already ? ('这本本来就在队列里，已把队列跑起来（原目标：' + row.label + '）')
+            : '没能加入队列（目录里没有图片？）'), 6000);
+        setTimeout(loadLibrary, 1500);
+      } catch (e) { toast('加入队列到「' + row.label + '」失败：' + ((e && e.message) || e)); }
     }
   },
   {

@@ -92,6 +92,19 @@ window.MHQ_MIRROR = function (C) {
   function dlRunning() {
     try { return !!(window.MHDL && window.MHDL.running); } catch (e) { return false; }
   }
+  function curTab() {
+    try { return (document.body && document.body.dataset && document.body.dataset.tab) || 'lib'; }
+    catch (e) { return 'lib'; }
+  }
+  function isAniScope() { return curTab() === 'anime'; }
+  /** 当前页签范围内的可见下载：漫画库显示漫画「下载到本地」，动画库显示动画 BT；
+      已完成的（done）不再渲染行，因此标题/计数/空态都与可见行严格一致。 */
+  function dlScoped() {
+    return isAniScope() ? [] : dlAll().filter(function (i) { return i && i.status !== 'done'; });
+  }
+  function aniScoped() {
+    return isAniScope() ? aniAll().filter(function (t) { return t && !t.done; }) : [];
+  }
   /** 还没结束的（done / error / cancelled 都算结束） */
   function dlLive() {
     return dlAll().filter(function (i) {
@@ -142,15 +155,15 @@ window.MHQ_MIRROR = function (C) {
 
   function renderDl() {
     if (!dlBox) return;
-    var all = dlAll();
-    var ani = aniAll();
+    var all = dlScoped();
+    var ani = aniScoped();
     if (!all.length && !ani.length) {
       if (last.dl !== '') { last.dl = ''; dlBox.hidden = true; dlBox.innerHTML = ''; }
       return;
     }
     /* 同一份内容不重画：这块每 700ms 被 tick() 喊一次，重画会打断按钮的按下态。
        摘要变了才动 DOM（标题/状态/第几页/落点都在摘要里）。 */
-    var digest = all.map(function (i) {
+    var digest = (isAniScope() ? 'A|' : 'L|') + all.map(function (i) {
       return [i.title, i.status, i.done, i.pages, i.out].join('\u0001');
     }).join('\u0002') + '|' + (dlRunning() ? '1' : '0')
       + '|' + ((window.MHDL && window.MHDL.dest) || '')
@@ -180,7 +193,7 @@ window.MHQ_MIRROR = function (C) {
       var pct = Math.max(0, Math.min(100, Math.round((Number(t.progress) || 0) * 100)));
       var stuck = !t.done && !Number(t.speed)
         && (t.engine || '') !== 'librqbit' && !Number(t.seeds);
-      return '<div class="dlrow dl-bt' + (t.done ? ' dl-done' : '')
+      return '<div class="dlrow dl-bt'
         + (stuck ? ' dl-stall' : '') + '">'
         + '<div class="dlrow-t"><b>' + esc(t.name || '') + '</b>'
         + '<span class="muted">BT · ' + pct + '%</span>'
@@ -234,7 +247,7 @@ window.MHQ_MIRROR = function (C) {
   window.syncDownloadUI = function () { renderDl(); tick(); };
 
   function tick() {
-    var items = readItems();
+    var items = isAniScope() ? [] : readItems();
     var total = 0, done = 0, bad = 0, i, it;
     for (i = 0; i < items.length; i++) {
       it = items[i] || {};
@@ -243,14 +256,13 @@ window.MHQ_MIRROR = function (C) {
       else if (it.status === 'error') bad++;
     }
     var live = total - done - bad; // 未完成条数
-    var dl = dlAll();
-    var dlLiveN = dlLive().length;
+    var dl = dlScoped();
+    var aniLiveArr = aniScoped();
+    var dlLiveN = dl.filter(function (i) { var s = i.status; return s !== 'error' && s !== 'cancelled'; }).length;
  /*：先刷一次动画下载（poll 自带 2.5 秒节流），再把它们的未完成数并进球的
        数字 —— 要的"球上那个数 = 还有多少事在跑"，分两处看等于没有。 */
     try { if (window.ANIDL && window.ANIDL.poll) window.ANIDL.poll(); } catch (e) { /* 未加载 */ }
-    var btLiveN = aniAll().filter(function (t) {
-      return t && !t.done && Number(t.progress || 0) < 1;
-    }).length;
+    var btLiveN = aniLiveArr.length;
     var liveAll = live + dlLiveN + btLiveN;
 
     if (C.qballNum && liveAll !== last.num) {
@@ -258,7 +270,7 @@ window.MHQ_MIRROR = function (C) {
       C.qballNum.textContent = String(liveAll);
     }
 
-    var btN = aniAll().length;
+    var btN = aniLiveArr.length;
     /* 空态不写字：下面已经有一块居中的空状态，标题行只留标题。
        统计只拼**真有的**那几段 —— 全零的段落在窄抽屉里会把整行截成省略号。 */
     var bits = [];
@@ -320,6 +332,7 @@ window.MHQ_MIRROR = function (C) {
     else ensureTick();
   });
   window.addEventListener('mh:queueactive', ensureTick);
+  window.addEventListener('mh:tabchange', function () { last.dl = ''; tick(); ensureTick(); });
   ensureTick();
   return { ensureTick: ensureTick, stopTick: stopTick, tick: tick, renderDl: renderDl };
 };

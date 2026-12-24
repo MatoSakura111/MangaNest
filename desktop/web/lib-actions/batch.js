@@ -97,6 +97,27 @@ function queueShowRunning() {
   if (typeof openDrawer === 'function') openDrawer();
 }
 
+/** 批量入队共用的书单收集：图集取 path、归档取 .zip/.pdf、合集展成各卷、跳过容器目录。 */
+function batchQueuePaths() {
+  var paths = [];
+  var done = 0;          // 已经传完、没必要再进的
+  var nofile = 0;        // 本地没文件的（纯云端书）
+  /* take 收**原始书对象**（libComplete 读的是 b.uploaded / b.totalImages，
+     libMeta 返回的 m 上没有这些字段）。 */
+  var take = function (raw) {
+    var m = libMeta(raw);
+    if (!m.path || m.container) { nofile++; return; }
+    if (typeof libComplete === 'function' && libComplete(raw)) { done++; return; }
+    paths.push(m.path);
+  };
+  SEL.selectedBooks().forEach(function (b) {
+    var mem = (b && b._set && b._setMembers) || [];
+    if (mem.length) { mem.forEach(take); return; }
+    take(b);
+  });
+  return { paths: paths, done: done, nofile: nofile };
+}
+
 var BATCH = {
   /** 旧入口名留成别名 —— 真正的实现在 openRecycle（整页叠加层，见下）。 */
   restoreHidden: function () { return openRecycle(); },
@@ -112,6 +133,34 @@ var BATCH = {
        · 卷序按书名自然序（卷2 在卷10 前面），之后可在抽屉里拖拽调；
        · 勾中的如果是合集卡，SEL.selectedBooks() 会先摊成每一卷 ——
          于是"勾一套再点组成合集"会得到"这几本已经在《X》里"的提示，不会套娃。 */
+  /** 批量条「合集 ▾」：共用全站 #ctxMenu（自带 MHMOTION 开合动画、Esc 栈与点外部关闭），
+   *  不新建菜单节点、不挂额外 document 监听；菜单项用 data-setmenu 避开 [data-libact] 分发。 */
+  batchSetMenu: function (anchorEl) {
+    var m = document.getElementById('ctxMenu');
+    if (!m) return;
+    var ic = function (n) {
+      return (typeof ICON !== 'undefined' && ICON.has && ICON.has(n)) ? ICON.svg(n, 15) : '';
+    };
+    var makeIc = ic('folder') ? 'folder' : (ic('more') ? 'more' : '');
+    m.innerHTML = '<button type="button" data-setmenu="batchSet">'
+      + ic(makeIc) + '<span>组成合集</span></button>'
+      + '<button type="button" data-setmenu="batchSetOut">'
+      + ic('setout') + '<span>移出合集</span></button>';
+    MHMOTION.showMenu(m);
+    var w = m.offsetWidth, h = m.offsetHeight;
+    var r = anchorEl && anchorEl.getBoundingClientRect ? anchorEl.getBoundingClientRect() : null;
+    var left = r ? r.left : 40;
+    var top = r ? (r.top - h - 8) : (window.innerHeight - h - 80);
+    m.style.left = Math.max(6, Math.min(left, window.innerWidth - w - 8)) + 'px';
+    m.style.top = Math.max(6, Math.min(top, window.innerHeight - h - 8)) + 'px';
+    m.querySelectorAll('button[data-setmenu]').forEach(function (b) {
+      b.onclick = function () {
+        var op = b.getAttribute('data-setmenu');
+        MHMOTION.hideMenu(m);
+        runBatch(op, anchorEl);
+      };
+    });
+  },
   batchSet: async function () {
     if (typeof SETVIEW === 'undefined' || typeof LIBSET === 'undefined') {
       return toast('合集功能没加载出来，刷新一下试试');
@@ -211,41 +260,18 @@ var BATCH = {
     toast(ok ? ('已复制 ' + lines.length + ' 条（每条都带分类话题）') : '复制失败，请手动选择');
   },
   batchQueue: async function () {
- /* ⚠ 修一个大 bug：这里原来取的是 `libMeta(b).folder` —— **folder 是父目录**。
-       选中「纯爱」分类下的书 → 传的是整个「纯爱」目录；选合集卡 → 传的是它上一层。
-       队列里那两条「好朋友的女冒险者系列 / 纯爱 · 0 张 · 失败：没有可上传的图片」
-       就是这么来的。libMeta 里 83 行旁边早就写着「用 folder 会把整个父目录当成
-       这本书，加队列就变成"整库展开"」，这个方法自己没照做。
-
-       现在：图集取书自己的目录、归档取 .zip/.pdf（都是 m.path）；
-       合集卡**展开成各卷**分别入队（每卷本来就是独立一本书）；
-       「整库/容器」那种 path 是分类目录本身的，直接跳过 —— 后端也会 skip，
-       但前端先挑掉能少一条无意义的请求。 */
-    var paths = [];
-    var done = 0;          // 已经传完、没必要再进的
-    var nofile = 0;        // 本地没文件的（纯云端书）
-    /* take 收**原始书对象**（libComplete 读的是 b.uploaded / b.totalImages，
-       libMeta 返回的 m 上没有这些字段）。 */
-    var take = function (raw) {
-      var m = libMeta(raw);
-      if (!m.path || m.container) { nofile++; return; }
-      if (typeof libComplete === 'function' && libComplete(raw)) { done++; return; }
-      paths.push(m.path);
-    };
-    SEL.selectedBooks().forEach(function (b) {
-      var mem = (b && b._set && b._setMembers) || [];
-      if (mem.length) { mem.forEach(take); return; }
-      take(b);
-    });
-    /* 已经传完的不发请求（ 截图：勾了三本、其中两本库里早就有了，
-       结果队列里冒出两条「失败 · 这本书里没有可上传的图片」—— 明明只是没东西可传）。 */
+    var col = batchQueuePaths();
+    var paths = col.paths;
+    var done = col.done;
     if (!paths.length) {
       if (done) return toast('选中的 ' + done + ' 本都传完了，没什么可传的', 5000);
       return toast('选中的书没有本地文件，无法加入队列', 5000);
     }
     try {
       var r = await post('/api/queue/add', {
-      store: (window.RUNSTORE ? RUNSTORE.key() : ''), paths: paths });
+        store: (window.RUNSTORE ? ((typeof RUNSTORE.defaultKey === 'function' ? RUNSTORE.defaultKey() : RUNSTORE.key()) || '') : ''),
+        paths: paths
+      });
       var added = (r && r.added) || 0, already = (r && r.already) || 0;
       var skipped = (r && r.skippedContainers) || [];
       await callDep('queueStartRun');
@@ -262,6 +288,42 @@ var BATCH = {
       SEL.clear();
       setTimeout(loadLibrary, 1500);
     } catch (e) { toast('加入队列失败：' + ((e && e.message) || e)); }
+  },
+  /** 批量「加入队列到…」：先让用户选目标库；取消不发 add、不启动。 */
+  batchQueueTo: async function () {
+    if (typeof RUNSTORE === 'undefined' || typeof RUNSTORE.pick !== 'function') {
+      return toast('库列表还没加载出来，等一下再点', 5000);
+    }
+    try { if (typeof RUNSTORE.load === 'function') await RUNSTORE.load(true); } catch (e) { }
+    var stores = (typeof RUNSTORE.stores === 'function') ? RUNSTORE.stores() : [];
+    if (!stores.length) return toast('还没有可选的云端库，先去设置页添加一个', 5000);
+    var got = await RUNSTORE.pick({ title: '加入队列到哪个库' });
+    if (!got || !got.key) return;          // 用户取消：什么都不发
+    var col = batchQueuePaths();
+    var paths = col.paths;
+    var done = col.done;
+    if (!paths.length) {
+      if (done) return toast('选中的 ' + done + ' 本都传完了，没什么可传的', 5000);
+      return toast('选中的书没有本地文件，无法加入队列', 5000);
+    }
+    try {
+      var r = await post('/api/queue/add', { store: got.key, paths: paths });
+      var added = (r && r.added) || 0, already = (r && r.already) || 0;
+      var skipped = (r && r.skippedContainers) || [];
+      await callDep('queueStartRun');
+      queueShowRunning();
+      var msg;
+      if (added) msg = '已加入 ' + added + ' 本，传到 ' + got.label;
+      else if (already) msg = '这 ' + already + ' 本本来就在队列里，已把队列跑起来（原目标：' + got.label + '）';
+      else if (skipped.length) msg = '没能加入：' + skipped.length + ' 个是分类目录而不是单本（请点进去选具体那本）';
+      else msg = '没能加入队列（选中的目录里没有图片？）';
+      if (added && already) msg += '；另有 ' + already + ' 本本来就在队列里';
+      if (added && skipped.length) msg += '；跳过 ' + skipped.length + ' 个分类目录';
+      if (done) msg += (added ? '；' : '') + done + ' 本已经传完，跳过';
+      toast(msg, 6000);
+      SEL.clear();
+      setTimeout(loadLibrary, 1500);
+    } catch (e) { toast('加入队列到「' + got.label + '」失败：' + ((e && e.message) || e)); }
   },
  /*：整本搬到另一个云端库（入口在「更多」抽屉里，用户指定）。
      跨库没有"改个指向"的捷径 —— 账本里存的是 file_id / 对象键，换库就作废。

@@ -339,39 +339,8 @@ a.tclinkdot svg{width:11px;height:11px;fill:none;stroke:currentColor;stroke-widt
   stroke-linecap:round;stroke-linejoin:round}
 a.tclinkdot:hover{color:var(--accent);opacity:1}
 
-.batchmeta .modalbox{width:var(--modal-w-lg);height:var(--modal-h-lg)}
 .setpick .modalbox{width:var(--modal-w-md);height:var(--modal-h-sm)}
 .setpick [data-note]{min-height:2.8em}
-.bmrow{display:flex;align-items:center;gap:10px;margin:0 0 10px}
-.bmrow.bmcol{flex-direction:column;align-items:stretch;gap:6px}
-.bmcheck{display:flex;align-items:center;gap:6px;flex:0 0 76px;
-  font-size:13.5px;cursor:pointer;user-select:none}
-.bmrow input[type=text],.bmrow textarea,.bmrow select{flex:1;min-width:0}
-.bmrow textarea{resize:vertical}
-.bmplan{display:flex;align-items:center;gap:10px;flex-wrap:wrap;
-  margin:14px 0 0;padding-top:12px;border-top:1px solid var(--line)}
-.bmplan .hint{margin:0}
-.bmplanlist{margin-top:10px;max-height:min(300px,38vh);overflow:auto;
-  border:1px solid var(--line);border-radius:var(--radius-sm)}
-.bmplanhead{position:sticky;top:0;z-index:1;display:flex;align-items:center;
-  justify-content:space-between;gap:10px;padding:8px 10px;background:var(--btn);
-  border-bottom:1px solid var(--line);font-size:13px}
-.bmplanrow{display:flex;align-items:center;gap:var(--sp-2);padding:7px 10px;
-  
-  border-bottom:1px solid var(--line);font-size:13px;cursor:pointer}
-.bmplanrow:last-child{border-bottom:0}
-.bmplanrow:hover{background:var(--hover)}
-.bmplanrow.blocked{opacity:.62;cursor:default}
-.bmplanrow .bmtitle{color:var(--sub);flex:1;min-width:0;overflow:hidden;
-  text-overflow:ellipsis;white-space:nowrap}
-.bmplanrow .hint{margin:0;flex:0 0 auto}
-.bmfootbtns{display:flex;gap:var(--sp-2)}
-@media (max-width:560px){
-  .bmrow{flex-wrap:wrap}
-  .bmcheck{flex:0 0 100%}
-  .bmplanhead .small{padding:0 10px}
-}
-
 .btcachebox .field select,
 .btcachebox .field .csel > .csel-face{height:32px;min-height:32px;padding:0 9px;border:1px solid var(--line);
   border-radius:var(--radius-sm);background:var(--btn);color:var(--text);

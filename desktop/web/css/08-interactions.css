@@ -238,9 +238,6 @@ body.dark .wz-note.warn{border-color:rgba(240,180,41,.45);background:rgba(240,18
 body.marquee-drag,body.marquee-drag *{user-select:none;cursor:crosshair}
 body.marquee-drag .book:hover,body.marquee-drag .thumbcell:hover{transform:none}
 
-body.marquee-drag #libBatchActs,body.marquee-drag #aniBatchActs{
-  visibility:hidden;pointer-events:none}
-
 .guardbox .mfoot{justify-content:flex-end;gap:var(--sp-2)}
 .guard-list{margin:10px 0 0;padding:0;list-style:none;max-height:34vh;overflow:auto;
   border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--hover)}

@@ -1449,8 +1449,9 @@ test('动画库多选与漫画库同款：框选复用 MARQUEE，不再自造划
   assert.equal(js.includes('suppressClick'), false);
   assert.equal(js.includes('body.classList.add(\'dragsel\')'), false);
   assert.equal(flows.includes('.anibody.dragsel'), false);
-  // 拖动中的同款外围：body.marquee-drag 下禁用选中、批量条让位
-  assert.equal(css.includes('body.marquee-drag #aniBatchActs'), true);
+  // 拖动中的同款外围：body.marquee-drag 下禁用选中；悬浮条绝不让位（只有全部取消选中才收回）
+  assert.equal(css.includes('body.marquee-drag #aniBatchActs'), false);
+  assert.equal(css.includes('body.marquee-drag #libBatchActs'), false);
   assert.equal(css.includes('#libContent,#aniBody{user-select:none'), true);
 });
 

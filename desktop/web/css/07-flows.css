@@ -52,8 +52,6 @@
 
 .linkfoot{display:flex;justify-content:flex-end;gap:var(--sp-2);margin-top:8px;}
 
-@keyframes dockRise{from{transform:translateY(14px);opacity:0}to{transform:none;opacity:1}}
-
 body.dark .dock{
   border-color:var(--line-strong);
   background-color:var(--surface-3);

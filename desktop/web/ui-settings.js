@@ -519,8 +519,8 @@ if ($('startTab') && !['lib', 'anime', 'look', 'set'].includes($('startTab').val
     // Telegraph 的 token 可以**自动回填**（匿名建页时 Telegraph 会给一个新账号，
     // 软件把它存下来）—— 状态行要说清这件事，不然用户以为"必须自己搞一个 token"。
     const autoTg = (k === 'telegraphToken');
+    const saved = !!String(c[k] || '').trim();
     if (st) {
-      const saved = !!String(c[k] || '').trim();
       st.textContent = saved
         ? ('已保存：' + c[k] + '（留空则不改动）' + (autoTg ? ' · 建页时也会自动回填' : ''))
         : (autoTg ? '还没填 —— 留空也能用：第一次建页会自动创建并回填到这里' : '未保存');

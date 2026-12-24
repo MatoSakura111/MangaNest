@@ -6,6 +6,14 @@ param(
     [switch]$ForceBuild,
     [switch]$NoLaunch,
     [switch]$DryRun,
+    # 显式声明本次改动范围：frontend 强制不重编 Rust；auto 按未提交 diff 推断。
+    [ValidateSet("auto", "frontend", "rust")]
+    [string]$Kind = "auto",
+    # 日常快速更新：只更新自用版（除非 -AlsoClean）、走 -CodeOnly、跳过预烘焙与 data 复制；
+    # Rust 改动默认用 dev-opt profile，传 -FullRelease 可改用正式 release profile。
+    [switch]$Fast,
+    [switch]$AlsoClean,
+    [switch]$FullRelease,
     [string]$FullTarget = "D:\MangaNest-3.0.0",
     [string]$CleanTarget = "D:\MangaNest-3.0.0-纯净版",
     [string]$FullData = "D:\MangaNest-3.0.0\data"
@@ -48,6 +56,8 @@ function Test-RustChanged([string]$RepoRoot) {
     return $false
 }
 
+$updateClean = (-not $Fast) -or [bool]$AlsoClean
+
 $needBuild = $true
 if ($ForceBuild) {
     $needBuild = $true
@@ -55,25 +65,58 @@ if ($ForceBuild) {
 } elseif ($SkipBuild) {
     $needBuild = $false
     $reason = "指定了 -SkipBuild"
+} elseif ($Kind -eq "frontend") {
+    $needBuild = $false
+    $reason = "指定 -Kind frontend，跳过 cargo build"
+} elseif ($Kind -eq "rust") {
+    $needBuild = $true
+    $reason = "指定 -Kind rust，重编 Rust"
 } else {
     $rustDirty = Test-RustChanged $Root
     $needBuild = $rustDirty
-    $reason = if ($rustDirty) { "检测到 Rust/Tauri/Cargo 改动" } else { "未检测到 Rust/Tauri/Cargo 改动，自动跳过 cargo build" }
+    $reason = if ($rustDirty) { "检测到 Rust/Tauri/Cargo 改动（跨阶段残留请用 -Kind 显式声明）" } else { "未检测到 Rust/Tauri/Cargo 改动，自动跳过 cargo build" }
 }
 
-$fullBuildArgs = @("-ExecutionPolicy", "Bypass", "-File", $BuildScript, "-Release", "-Full", "-FullData", $FullData)
+# 仅在真正重编 Rust 的 Fast 构建下使用 dev-opt；纯前端/跳过重编复用现有 release 二进制，避免要求 dev-opt 已编译。
+$profileArgs = @("-Release")
+if ($needBuild -and $Fast -and -not $FullRelease) { $profileArgs = @("-BuildProfile", "dev-opt") }
+
+# 正式路径不复用上次 -Fast 组装留下的 dev-opt 产物，避免 dev-opt 二进制混入正式交付。
+if (-not $Fast -and -not $needBuild -and -not $ForceBuild) {
+    $lastBuildTxt = Join-Path $Root "dist-full\BUILD.txt"
+    if (Test-Path $lastBuildTxt) {
+        $lastProfileLine = Get-Content $lastBuildTxt -Encoding UTF8 | Where-Object { $_ -like "profile=*" } | Select-Object -First 1
+        if ($lastProfileLine -and $lastProfileLine -ne "profile=release") {
+            $needBuild = $true
+            $reason = "上次组装为非正式 profile（$lastProfileLine），正式路径强制重编 release"
+        }
+    }
+}
+
+$fullBuildArgs = @("-ExecutionPolicy", "Bypass", "-File", $BuildScript) + $profileArgs + @("-Full", "-FullData", $FullData)
 if (-not $needBuild) { $fullBuildArgs += "-SkipBuild" }
-$cleanBuildArgs = @("-ExecutionPolicy", "Bypass", "-File", $BuildScript, "-Release", "-Clean", "-SkipBuild", "-FullData", $FullData)
+if ($Fast) { $fullBuildArgs += @("-SkipPrebake", "-SkipDataStage") }
+$cleanBuildArgs = @("-ExecutionPolicy", "Bypass", "-File", $BuildScript) + $profileArgs + @("-Clean", "-SkipBuild", "-FullData", $FullData)
+if ($Fast) { $cleanBuildArgs += @("-SkipPrebake", "-SkipDataStage") }
 $fullDeployArgs = @("-ExecutionPolicy", "Bypass", "-File", $DeployScript, "-Edition", "full", "-Target", $FullTarget)
 $cleanDeployArgs = @("-ExecutionPolicy", "Bypass", "-File", $DeployScript, "-Edition", "clean", "-Target", $CleanTarget)
+if ($Fast) {
+    $fullDeployArgs += "-CodeOnly"
+    $cleanDeployArgs += "-CodeOnly"
+    if (-not $needBuild) {
+        $fullDeployArgs += "-NoExe"
+        $cleanDeployArgs += "-NoExe"
+    }
+}
 $launchExe = Join-Path $FullTarget "MangaNest-自用版.exe"
 
 Write-Host "== 路径 A 更新计划 ==" -ForegroundColor Cyan
-Write-Host ("  构建决策：{0}（{1}）" -f $(if ($needBuild) { "执行 cargo build" } else { "跳过 build" }), $reason)
+Write-Host ("  模式：{0}" -f $(if ($Fast) { "Fast 日常快更（CodeOnly + SkipPrebake + SkipDataStage）" } else { "标准完整交付" }))
+Write-Host ("  构建决策：{0}（{1}）" -f $(if ($needBuild) { "执行 cargo build（" + ($profileArgs -join ' ') + "）" } else { "跳过 build" }), $reason)
 Write-Host "  1. powershell $($fullBuildArgs -join ' ')"
-Write-Host "  2. powershell $($cleanBuildArgs -join ' ')"
+if ($updateClean) { Write-Host "  2. powershell $($cleanBuildArgs -join ' ')" }
 Write-Host "  3. powershell $($fullDeployArgs -join ' ')"
-Write-Host "  4. powershell $($cleanDeployArgs -join ' ')"
+if ($updateClean) { Write-Host "  4. powershell $($cleanDeployArgs -join ' ')" } else { Write-Host "  - 纯净版本次不同步（传 -AlsoClean 可一并更新）" -ForegroundColor DarkGray }
 if (-not $NoLaunch) {
     Write-Host "  5. 启动 $launchExe"
 } else {
@@ -91,21 +134,25 @@ if ($running.Count -gt 0) {
     throw "MangaNest 正在运行：$names。请先关闭后再运行 update_desktop.ps1。"
 }
 
-Write-Host "== 1/4 组装自用版 ==" -ForegroundColor Cyan
+Write-Host "== 组装自用版 ==" -ForegroundColor Cyan
 & powershell @fullBuildArgs
 if ($LASTEXITCODE -ne 0) { throw "自用版 build.ps1 失败（exit=$LASTEXITCODE）" }
 
-Write-Host "== 2/4 组装纯净版（复用同一 exe） ==" -ForegroundColor Cyan
-& powershell @cleanBuildArgs
-if ($LASTEXITCODE -ne 0) { throw "纯净版 build.ps1 失败（exit=$LASTEXITCODE）" }
+if ($updateClean) {
+    Write-Host "== 组装纯净版（复用同一 exe） ==" -ForegroundColor Cyan
+    & powershell @cleanBuildArgs
+    if ($LASTEXITCODE -ne 0) { throw "纯净版 build.ps1 失败（exit=$LASTEXITCODE）" }
+}
 
-Write-Host "== 3/4 部署自用版 ==" -ForegroundColor Cyan
+Write-Host "== 部署自用版 ==" -ForegroundColor Cyan
 & powershell @fullDeployArgs
 if ($LASTEXITCODE -ne 0) { throw "自用版 deploy.ps1 失败（exit=$LASTEXITCODE）" }
 
-Write-Host "== 4/4 部署纯净版 ==" -ForegroundColor Cyan
-& powershell @cleanDeployArgs
-if ($LASTEXITCODE -ne 0) { throw "纯净版 deploy.ps1 失败（exit=$LASTEXITCODE）" }
+if ($updateClean) {
+    Write-Host "== 部署纯净版 ==" -ForegroundColor Cyan
+    & powershell @cleanDeployArgs
+    if ($LASTEXITCODE -ne 0) { throw "纯净版 deploy.ps1 失败（exit=$LASTEXITCODE）" }
+}
 
 if (-not $NoLaunch) {
     if (-not (Test-Path $launchExe)) { throw "部署完成但找不到启动文件：$launchExe" }

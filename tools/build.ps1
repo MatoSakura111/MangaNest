@@ -28,15 +28,21 @@ param(
     # 是同一份程序。用法：build -Full 之后 build -Clean -SkipBuild。
     [switch]$SkipBuild,
     # 可选：用 esbuild 把暂存目录 dist*\web 的 JS 与 CSS @import 打成单文件（省略 dev-qa-hud.js）。
-    [switch]$BundleWeb
+    [switch]$BundleWeb,
+    # 日常快速更新跳过联网预烘焙；目标已有的 web\prebaked 在 CodeOnly 部署中原样保留。
+    [switch]$SkipPrebake,
+    # 日常桌面更新跳过把 FullData 整份复制进 dist-full\data（deploy 默认不部署 data）。
+    [switch]$SkipDataStage,
+    # 指定 Cargo 自定义 profile（如 dev-opt）；非空时优先于 -Release，输出目录取同名 profile。
+    [string]$BuildProfile = ""
 )
 
 $ErrorActionPreference = "Stop"
 $Root = Split-Path $PSScriptRoot -Parent
 # esbuild 统一走 tools/package-lock.json 锁定的本地版本（禁止裸 npx --yes 拉最新版）。
 $EsbuildExe = Join-Path $Root "tools\node_modules\.bin\esbuild.cmd"
-if (-not (Test-Path $EsbuildExe)) {
-    throw "未找到锁定版 esbuild：请先运行 npm ci --prefix tools（期望路径 $EsbuildExe）"
+if ($BuildProfile -and $BuildProfile -notmatch '^[A-Za-z0-9_-]+$') {
+    throw "-BuildProfile 只允许字母、数字、下划线与连字符：$BuildProfile"
 }
 $DesktopRoot = Join-Path $Root "desktop"
 
@@ -77,32 +83,37 @@ if (-not $FullData -and $mode -eq "full") {
     $FullData = Join-Path $env:LOCALAPPDATA "MangaNest\data"
 }
 
-# MinGW 必须在 PATH 前面：否则会撞上 Git 自带的 `link.exe`（coreutils 的 link）
-$mingwCmd = Get-Command "x86_64-w64-mingw32-gcc.exe" -ErrorAction SilentlyContinue
-if (-not $mingwCmd) {
-    throw "PATH 里找不到 x86_64-w64-mingw32-gcc.exe，请先安装 MinGW-w64 并加入 PATH"
-}
-$mingwBin = Split-Path $mingwCmd.Source
-$env:PATH = "$mingwBin;$env:PATH"
+# MinGW 必须在 PATH 前面：否则会撞上 Git 自带的 `link.exe`（coreutils 的 link）。
+# -SkipBuild 不调用 cargo/gcc，无需强制 MinGW 在 PATH（CodeOnly 前端快更依赖这一点）。
+if (-not $SkipBuild) {
+    $mingwCmd = Get-Command "x86_64-w64-mingw32-gcc.exe" -ErrorAction SilentlyContinue
+    if (-not $mingwCmd) {
+        throw "PATH 里找不到 x86_64-w64-mingw32-gcc.exe，请先安装 MinGW-w64 并加入 PATH"
+    }
+    $mingwBin = Split-Path $mingwCmd.Source
+    $env:PATH = "$mingwBin;$env:PATH"
 
-# librqbit 的 C 依赖要找带 target 前缀的 ar/ranlib；MinGW 只给了不带前缀的那份。
-foreach ($tool in @("ar", "ranlib")) {
-    $prefixed = Join-Path $mingwBin "x86_64-w64-mingw32-$tool.exe"
-    $plain = Join-Path $mingwBin "$tool.exe"
-    if (-not (Test-Path $prefixed) -and (Test-Path $plain)) {
-        Copy-Item $plain $prefixed
-        Write-Host "  已补 $prefixed（librqbit 的 C 依赖需要）" -ForegroundColor Yellow
+    # librqbit 的 C 依赖要找带 target 前缀的 ar/ranlib；MinGW 只给了不带前缀的那份。
+    foreach ($tool in @("ar", "ranlib")) {
+        $prefixed = Join-Path $mingwBin "x86_64-w64-mingw32-$tool.exe"
+        $plain = Join-Path $mingwBin "$tool.exe"
+        if (-not (Test-Path $prefixed) -and (Test-Path $plain)) {
+            Copy-Item $plain $prefixed
+            Write-Host "  已补 $prefixed（librqbit 的 C 依赖需要）" -ForegroundColor Yellow
+        }
     }
 }
 
 Set-Location $DesktopRoot
 
-$profile = if ($Release) { "release" } else { "debug" }
+$profile = if ($BuildProfile) { $BuildProfile } elseif ($Release) { "release" } else { "debug" }
 Write-Host "== 构建 $profile ==" -ForegroundColor Cyan
 if ($SkipBuild) {
     Write-Host "  -SkipBuild：复用现有 target 产物（保证两版是同一份 exe）" -ForegroundColor Yellow
 } else {
-    if ($Release) {
+    if ($BuildProfile) {
+        cargo build --profile $BuildProfile -p manganest
+    } elseif ($Release) {
         cargo build --release -p manganest
     } else {
         cargo build -p manganest
@@ -166,6 +177,9 @@ $distStyle = Join-Path $distWeb "style.css"
 $distIndex = Join-Path $distWeb "index.html"
 $webBundleState = "raw"
 if ($BundleWeb) {
+    if (-not (Test-Path $EsbuildExe)) {
+        throw "未找到锁定版 esbuild：请先运行 npm ci --prefix tools（期望路径 $EsbuildExe）"
+    }
     Write-Host "== 打包暂存 web（-BundleWeb / esbuild）==" -ForegroundColor Cyan
     function Get-BundleShortHash([string]$FilePath) {
         $sha = [System.Security.Cryptography.SHA256]::Create()
@@ -285,22 +299,27 @@ if ($BundleWeb) {
 }
 
 # 预烘焙 Bangumi 季度表与三榜（0ms 首屏兜底；离线构包时静默跳过，不阻塞构建）
-$prebakeScript = Join-Path $PSScriptRoot "prebake_bgm.mjs"
+# 日常代码更新传 -SkipPrebake（或 MH_SKIP_PREBAKE=1）跳过联网抓取，正式打包默认仍执行。
 $prebakeOut = Join-Path $OutDir "web\prebaked"
-if (Test-Path $prebakeScript) {
-    try {
-        node $prebakeScript $prebakeOut
-    } catch {
-        Write-Warning "  prebake_bgm 跳过：$_"
+if ($SkipPrebake -or $env:MH_SKIP_PREBAKE) {
+    Write-Host "  -SkipPrebake：跳过预烘焙生成（CodeOnly 部署保留目标已有 web\prebaked）" -ForegroundColor Yellow
+} else {
+    $prebakeScript = Join-Path $PSScriptRoot "prebake_bgm.mjs"
+    if (Test-Path $prebakeScript) {
+        try {
+            node $prebakeScript $prebakeOut
+        } catch {
+            Write-Warning "  prebake_bgm 跳过：$_"
+        }
     }
-}
 
-$danmakuScript = Join-Path $PSScriptRoot "prebake_danmaku.mjs"
-if ((Test-Path $danmakuScript) -and (-not $env:MH_SKIP_DM_PREBAKE)) {
-    try {
-        node $danmakuScript (Join-Path $prebakeOut "danmaku")
-    } catch {
-        Write-Warning "  prebake_danmaku 跳过：$_"
+    $danmakuScript = Join-Path $PSScriptRoot "prebake_danmaku.mjs"
+    if ((Test-Path $danmakuScript) -and (-not $env:MH_SKIP_DM_PREBAKE)) {
+        try {
+            node $danmakuScript (Join-Path $prebakeOut "danmaku")
+        } catch {
+            Write-Warning "  prebake_danmaku 跳过：$_"
+        }
     }
 }
 
@@ -351,25 +370,31 @@ Write-Host "  插帧走原生 vf_rife；引擎由插帧包下载（不进主包�
 # 旧索引里可能混有测试目录，首启按排除规则重扫一遍更干净。
 $dataKind = $mode
 if ($mode -eq "full") {
-    if (-not (Test-Path $FullData)) { throw "找不到自用构建的数据目录：$FullData" }
     $dataDst = Join-Path $OutDir "data"
     New-Item -ItemType Directory -Path $dataDst -Force | Out-Null
-    # 口径：自用构建 = 整份 data 副本，不做白名单。
-    # 索引、封面缓存、合集、进度全都要带，否则打开就是空书架。
-    # 只排除运行期缓存，其余逐文件复制。
-    $excludeDirs = @("cache", "logs", "tmp", "backups",
-        (Join-Path $FullData "online\cache"), (Join-Path $FullData "bt\dht"))
-    # 备份/半成品配置/缓存索引不进包：`config.json.bak-2641-rail` 这种是调界面时
-    # 留下的，用户看到一堆怪名字只会以为包坏了。发布包里一个 .bak 都不要。
-    $excludeFiles = @("*.log", "*.bak", "*.bak-*", "*.bak.*", "config.json.tmp-*",
-        "scan-cache-*.json", "cloud_cache.json")
-    $rc = 0
-    robocopy $FullData $dataDst /E /XD $excludeDirs /XF $excludeFiles /NFL /NDL /NJH /NJS /NP
-    $rc = $LASTEXITCODE
-    if ($rc -ge 8) { throw "robocopy 复制 data 失败（exit=$rc）" }
-    $dataKind = "full"
-    Write-Host "  自用构建 data 来源：$FullData（整份复制，排除 cache/logs/tmp）" -ForegroundColor Yellow
-    Write-Host "  含个人配置与密钥：只可自用，不要公开分发" -ForegroundColor Yellow
+    if ($SkipDataStage) {
+        # 日常更新只替换程序代码，不读取也不复制个人 data；BUILD.txt 标记 data=skipped。
+        $dataKind = "skipped"
+        Write-Host "  -SkipDataStage：不复制个人 data 到 dist-full（deploy 不会部署 data）" -ForegroundColor Yellow
+    } else {
+        if (-not (Test-Path $FullData)) { throw "找不到自用构建的数据目录：$FullData" }
+        # 口径：自用构建 = 整份 data 副本，不做白名单。
+        # 索引、封面缓存、合集、进度全都要带，否则打开就是空书架。
+        # 只排除运行期缓存，其余逐文件复制。
+        $excludeDirs = @("cache", "logs", "tmp", "backups",
+            (Join-Path $FullData "online\cache"), (Join-Path $FullData "bt\dht"))
+        # 备份/半成品配置/缓存索引不进包：`config.json.bak-2641-rail` 这种是调界面时
+        # 留下的，用户看到一堆怪名字只会以为包坏了。发布包里一个 .bak 都不要。
+        $excludeFiles = @("*.log", "*.bak", "*.bak-*", "*.bak.*", "config.json.tmp-*",
+            "scan-cache-*.json", "cloud_cache.json")
+        $rc = 0
+        robocopy $FullData $dataDst /E /XD $excludeDirs /XF $excludeFiles /NFL /NDL /NJH /NJS /NP
+        $rc = $LASTEXITCODE
+        if ($rc -ge 8) { throw "robocopy 复制 data 失败（exit=$rc）" }
+        $dataKind = "full"
+        Write-Host "  自用构建 data 来源：$FullData（整份复制，排除 cache/logs/tmp）" -ForegroundColor Yellow
+        Write-Host "  含个人配置与密钥：只可自用，不要公开分发" -ForegroundColor Yellow
+    }
 } else {
     # ---- 纯净版：只带连接配置 ----
     # 未指定 -FullData 时只写默认画质配置，不读取任何个人数据（可公开分发的空库）。
@@ -477,13 +502,22 @@ MangaNest $AppVer（Windows x64，Tauri 桌面版）—— $(if ($mode -eq 'full
   不要删 vendor 目录；不要单独移动 $exeName（web 和 vendor 必须和它同级）。
 "@
 if ($mode -eq "full") {
-    $readme += @"
+    if ($dataKind -eq "skipped") {
+        $readme += @"
+
+自用版说明
+  本目录以 -SkipDataStage 组装（未随包复制 data），供 -CodeOnly 日常代码更新使用。
+  目标现有 data\（配置、索引、密钥等）不会被部署改动。
+"@
+    } else {
+        $readme += @"
 
 自用版说明
   data\ 里带着现有配置、索引、封面缓存、收藏与云清单，能直接继续用。
   其中 config.json 含账号/密钥；**只给自己用，不要公开分发**。
   动画库第一次打开会按现有索引直接上屏，缺的再扫描。
 "@
+    }
 } else {
     $readme += @"
 

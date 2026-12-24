@@ -17,6 +17,20 @@ let chanRules = [];           // [{cat, key}] 分类 → 通道
 let chanDefaultKey = 'main';  // 兜底通道（后端 defaultKey）
 let chanDirty = false;        // 频道区有未保存改动 → loadConfig 不覆盖它
 let chanPendingDel = [];      // 待删除的通道 key（保存时 POST delete）
+let chanTidyTimer = 0;        // 整理 TG 旧仓库的轮询定时器
+let chanTidyToken = 0;        // 防止旧 tick 在清理后继续跑
+
+/** 关掉设置页 / 页面销毁时清掉整理观察定时器，别让 setTimeout 在后台挂着。 */
+function chanTidyStopWatch() {
+  chanTidyToken++;
+  if (chanTidyTimer) { clearTimeout(chanTidyTimer); chanTidyTimer = 0; }
+}
+window.addEventListener('mh:tableave', function (ev) {
+  if (ev && ev.detail && ev.detail.from === 'set') chanTidyStopWatch();
+});
+window.addEventListener('pagehide', chanTidyStopWatch);
+window.addEventListener('beforeunload', chanTidyStopWatch);
+window.chanTidyStopWatch = chanTidyStopWatch;
 
 /** 把 /api/channels 的响应灌进本地模型（GET 与 POST 共用这一份映射）。 */
 function chanSetFrom(d) {
@@ -154,6 +168,7 @@ function chanRowHtml(c) {
     + '<span class="chan-use" data-use="' + esc(c.key) + '">'
     + (s3 ? '容量：点「刷新容量」查一次' : 'Telegram 不限容量')
     + '</span>'
+    + (isMain ? '' : '<button type="button" class="ghost small chan-setdef" title="设为默认上传库（没匹配分类规则的书都进它）">设为默认</button>')
     + '<button type="button" class="ghost small chan-test" title="真连一次：Telegram 走 getMe，S3 列一次桶（只读，不会在你桶里留东西）">测试</button>'
     + '</div>'
     + '</div>';
@@ -453,6 +468,38 @@ function chanListClick(ev) {
   }
   const test = t.closest('.chan-test');
   if (test && !test.disabled) chanTestRow(test);
+  const setdef = t.closest('.chan-setdef');
+  if (setdef && !setdef.disabled) chanSetDefault(setdef);
+}
+
+/** 设为默认上传库：只改 defaultStore 并清掉旧 runStore，不动其它频道配置。 */
+async function chanSetDefault(btn) {
+  const row = btn.closest ? btn.closest('.chanrow') : null;
+  if (!row) return;
+  const keyEl = row.querySelector('.chan-key');
+  const key = String((keyEl && keyEl.value) || row.getAttribute('data-chankey') || '').trim();
+  if (!key || key === chanDefaultKey) return;
+  if (keyEl && !keyEl.disabled) {
+    toast('先保存这条库，再设为默认', 3600);
+    return;
+  }
+  const old = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = '设置中…';
+  try {
+    const r = await post('/api/channels/default', { key: key });
+    if (!r || !r.ok) throw new Error((r && r.error) || '设置失败');
+    chanChannels = chanCollectChannels();
+    chanDefaultKey = key;
+    chanRender();
+    toast('默认上传库已切换为「' + key + '」', 3600);
+    chanNote('ok', '默认上传库已切换为「' + key + '」，没配分类规则的书都进它。');
+    if (window.RUNSTORE && typeof RUNSTORE.load === 'function') RUNSTORE.load(true);
+  } catch (e) {
+    btn.disabled = false;
+    btn.textContent = old;
+    toast('设置默认库失败：' + ((e && e.message) || e), 5000);
+  }
 }
 
 /** 换类型要**重画这一行**：Telegram 和 S3 的输入格是两套，不重画就会出现
@@ -545,5 +592,161 @@ async function chanSaveChannels() {
   } finally {
     if (btn) { btn.disabled = false; btn.textContent = old; }
   }
+}
+
+/* --------------------------- 整理 TG 旧仓库 --------------------------- */
+
+/** 只允许沿用旧仓库的 Bot Token / Worker 地址（换 Bot 会让旧 file_id 失效）。 */
+function chanTidyOpen() {
+  if (typeof PANEL === 'undefined' || !PANEL || typeof PANEL.open !== 'function') {
+    toast('面板组件还没就绪', 3000);
+    return;
+  }
+  const tgs = chanChannels.filter(function (c) { return c.provider === 'telegram' && c.key; });
+  if (!tgs.length) {
+    toast('先添加并保存一个 Telegram 仓库', 4000);
+    return;
+  }
+  let def = tgs.some(function (c) { return c.key === chanDefaultKey; }) ? chanDefaultKey : tgs[0].key;
+  const opts = tgs.map(function (c) {
+    return '<option value="' + esc(c.key) + '"' + (c.key === def ? ' selected' : '') + '>'
+      + esc(c.label || c.key) + '（' + esc(c.key) + '）</option>';
+  }).join('');
+  const html = ''
+    + '<div class="tidybox" style="display:flex;flex-direction:column;gap:12px">'
+    + '<p class="hint">Telegram 早期逐张传的图片存在消息 ID 缺失，软件无法按图片 ID 删除它们。最干净的做法是：新建一个空 Telegram 频道并把你这台 Bot 加为管理员，软件把书按 10 页一相册整整齐齐搬过去，原 Telegraph 阅读页链接保持不变。</p>'
+    + '<p class="hint">Telegram 官方 Bot 接口不允许机器人创建新频道，这一步需要你在 Telegram 里手动建一下（约 30 秒）。</p>'
+    + '<div class="field"><label>旧仓库（沿用它的 Bot Token 与 Worker 地址）</label>'
+    + '<select id="tidyFrom" class="tidy-from">' + opts + '</select></div>'
+    + '<div class="field"><label>新仓库名称</label>'
+    + '<input id="tidyLabel" type="text" value="TG 相册库" placeholder="TG 相册库"></div>'
+    + '<div class="field"><label>新频道 ID</label>'
+    + '<input id="tidyChat" type="text" placeholder="-100… 或 @频道名"></div>'
+    + '<p class="hint">只支持同一个 Bot 换频道：新仓库会自动沿用旧仓库的 Bot Token 与 Worker 出图地址。旧频道里的早期散图不会自动删除，确认新书与阅读页正常后可自行清理。</p>'
+    + '<div class="ws-actbar"><button id="tidyGo" class="primary small" type="button">开始整理</button></div>'
+    + '<p class="hint bad" id="tidyErr"></p>'
+    + '</div>';
+  PANEL.open('tgtidy', {
+    title: '整理 TG 旧仓库',
+    badge: '同 Bot 换新频道',
+    html: html,
+    onMount: function () {
+      const btn = $('tidyGo');
+      if (btn) btn.onclick = chanTidyGo;
+    },
+  });
+}
+
+async function chanTidyGo() {
+  const btn = $('tidyGo');
+  const errEl = $('tidyErr');
+  const from = $('tidyFrom') ? $('tidyFrom').value : '';
+  const label = $('tidyLabel') ? String($('tidyLabel').value || '').trim() : '';
+  const chatId = $('tidyChat') ? String($('tidyChat').value || '').trim() : '';
+  if (errEl) errEl.textContent = '';
+  if (!from) { if (errEl) errEl.textContent = '请选择旧仓库'; return; }
+  if (!chatId) { if (errEl) errEl.textContent = '请填写新频道 ID'; return; }
+  if (btn) { btn.disabled = true; btn.textContent = '正在校验新频道…'; }
+  try {
+    const res = await post('/api/channels/tg_tidy', {
+      from: from, label: label || 'TG 相册库', chatId: chatId,
+    });
+    if (!res || !res.ok) throw new Error((res && res.error) || '整理启动失败');
+    if (typeof PANEL !== 'undefined' && PANEL && typeof PANEL.close === 'function') PANEL.close('tgtidy');
+    const total = Number(res.total) || 0;
+    const added = Number(res.added) || 0;
+    const skipped = Number(res.skipped) || 0;
+    const newLabel = res.label || label;
+    const msg = '已新建仓库「' + newLabel + '」并加入整理队列：' + added + ' / ' + total + ' 本'
+      + (skipped ? '（' + skipped + ' 本已在队列中，跳过）' : '')
+      + (res.defaultStore || res.defaultChanged ? '；默认上传库已切到新仓库「' + newLabel + '」' : '')
+      + ((res.started || (res.queue && res.queue.running)) ? '，正在后台搬家。' : '，队列当前未启动，请到队列抽屉点继续。');
+    toast(msg, 6000);
+    chanNote('ok', msg);
+    try { await chanLoad(); } catch (e) { }
+    if (res.paths && res.paths.length) chanTidyWatch(res.paths, res.label || label, total, res.storeKey || '');
+  } catch (e) {
+    if (errEl) errEl.textContent = '失败：' + ((e && e.message) || e);
+    toast('整理失败：' + ((e && e.message) || e), 6000);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '开始整理'; }
+  }
+}
+
+/** 只看本次入队的 path 列表是否全部落定（不拿全局 running/pending 卡无关任务）。 */
+function chanTidyWatch(paths, label, total, storeKey) {
+  chanTidyStopWatch();
+  const token = chanTidyToken;
+  const want = {};
+  paths.forEach(function (p) { want[String(p)] = true; });
+  const started = Date.now();
+  const MAX_MS = 60 * 60 * 1000;
+  const schedule = function (ms) {
+    if (token !== chanTidyToken) return;
+    chanTidyTimer = setTimeout(function () {
+      chanTidyTimer = 0;
+      if (token !== chanTidyToken) return;
+      tick();
+    }, ms);
+  };
+  const finish = async function (items, timedOut) {
+    if (token !== chanTidyToken) return;
+    let okN = items.filter(function (it) { return it.status === 'done'; }).length;
+    try {
+      const lib = await api('/api/library');
+      if (lib && Array.isArray(lib.books)) {
+        const matched = lib.books.filter(function (b) {
+          return want[String(b.path)] && b.store === storeKey;
+        });
+        if (matched.length > okN) okN = matched.length;
+      }
+    } catch (e) { }
+    if (token !== chanTidyToken) return;
+    const badN = Math.max(0, total - okN);
+    const tail = '。旧频道里的早期散图因 Telegram 接口限制未自动删除，软件已不再引用它们——你确认新书与阅读页正常后，可在 Telegram 里自行删除旧频道（或清空旧频道聊天记录）。';
+    if (timedOut) {
+      const t = '整理观察已超时（最长 60 分钟）：当前已落定 ' + okN + ' / ' + total
+        + ' 本，其余请到队列抽屉查看进度或重试' + tail;
+      toast(t, 12000);
+      chanNote('bad', t);
+      return;
+    }
+    let summary = '已整理到「' + label + '」' + okN + ' / ' + total + ' 本';
+    if (badN > 0) {
+      summary += '（' + badN + ' 本失败或未入队/未搬完，可在队列里查看并重试；未搬成的书仍留在原库）';
+    } else {
+      summary += '，原阅读页链接已全部保留';
+    }
+    summary += tail;
+    toast(summary, 12000);
+    chanNote(badN ? 'bad' : 'ok', summary);
+  };
+  const tick = async function () {
+    if (token !== chanTidyToken) return;
+    try {
+      if (typeof currentTab === 'function' && currentTab() !== 'set') { chanTidyStopWatch(); return; }
+    } catch (e) { }
+    let snap = null;
+    try { snap = await api('/api/queue'); } catch (e) { snap = null; }
+    if (token !== chanTidyToken) return;
+    const timedOut = Date.now() - started > MAX_MS;
+    if (!snap) {
+      if (timedOut) return finish([], true);
+      schedule(2000);
+      return;
+    }
+    const items = (snap.items || []).filter(function (it) { return want[String(it.path)]; });
+    const byPath = {};
+    items.forEach(function (it) { byPath[String(it.path)] = it; });
+    const allSettled = paths.every(function (p) {
+      const it = byPath[String(p)];
+      if (!it) return true;          // 已经不在队列（移出 / 清掉）也算落定
+      return it.status === 'done' || it.status === 'error'
+        || it.status === 'cancelled' || it.status === 'skipped';
+    });
+    if (!allSettled && !timedOut) { schedule(2000); return; }
+    finish(items, timedOut && !allSettled);
+  };
+  schedule(1500);
 }
 

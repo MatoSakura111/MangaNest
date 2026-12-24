@@ -143,6 +143,7 @@ var LIBPURE = (function () {
 
 /** 用 core.js 已有的 catFilter 做筛选（不重复实现）。 */
 function libFilter(list, cur) {
+  if (cur === '~uncat~') return (list || []).filter(function (b) { return !b || !(b.category || ''); });
   return (typeof catFilter === 'function') ? catFilter(list, cur)
     : (cur ? (list || []).filter(function (b) { return (b.category || '') === cur; })
       : (list || []).slice());
@@ -176,13 +177,13 @@ function libSorted(list) {
 /** 「只看」筛选（用户：「需要最新/最早/合集/离线」）。
     排序决定**顺序**，筛选决定**范围** —— 这是两件事，混成一组控件会既挤又难懂。
     · 合集：只留合集卡（一套多卷只占一格的那种）
-    · 离线：只留本地文件还在的（`localExists === false` 的是"盘上没了"，点开是空的）
-    ⚠ 判据必须是 `!== false`：老账本里没有这个字段，`!b.localExists` 会把它们全判成缺失。 */
+    · 离线：只留「还没上传云端」的书 —— 与卡片「离线」小标同一判据（diskOnly === true 且本地文件还在）
+    ⚠ 不能用 localExists 当离线：那只会排除盘上已删除的书，已上传的书也会混进来。 */
 function libOnly(list) {
   var o = (typeof PREF !== 'undefined' && PREF.libOnly) || {};
   var arr = list || [];
   if (o.set) arr = arr.filter(function (b) { return !!(b && b._set); });
-  if (o.offline) arr = arr.filter(function (b) { return !!(b && b.localExists !== false); });
+  if (o.offline) arr = arr.filter(function (b) { return !!(b && b.diskOnly === true && b.localExists !== false); });
   return arr;
 }
 
@@ -201,6 +202,30 @@ var LIB = (function () {
      只会让人以为切回本机库后那些书还在。 */
   var cloudMode = false;
 
+  /* 当前全局范围（套库筛选/搜索/只看合集离线/合并/折叠，只跳过分类筛选）——
+     visible() 与左栏分类计数的 pool() 共用这一条过滤管道，保证口径一致。 */
+  function collect(skipCat) {
+    var list = skipCat ? (books || []).slice() : libFilter(books, category);
+    if (storeFilter) {
+      list = (list || []).filter(function (b) { return (b.store || '') === storeFilter; });
+    }
+    if (query) {
+      var hit = (typeof bookHit === 'function') ? bookHit
+        : function () { return true; };
+      list = (list || []).filter(function (b) { return hit(b, query); });
+    }
+    /* .4 同名合并：**必须在这一层合并**。渲染、计数、全选/反选、Shift 连选
+       全都只看 visible()，在别处各合并一次必然对不上（格子 35 个、计数写 36 本）。 */
+    var merged = (typeof LIBMERGE !== 'undefined') ? LIBMERGE.group(list || []) : (list || []);
+    /* .9 合集：在"同名合并"之后再折一层 —— 一套里的几卷只占一格。
+       顺序不能反：先合集会把图集/压缩包那对形态拆开（它们还没被同名合并并成一格）。 */
+    var out = (typeof SETVIEW !== 'undefined' && SETVIEW.collapse)
+      ? SETVIEW.collapse(merged) : merged;
+    /* 「只看合集 / 只看离线」放在最后：合集卡是 collapse 之后才存在的对象，
+       在它之前过滤 `_set` 会一条都命不中。 */
+    return libSorted(libOnly(out));
+  }
+
   return {
     get books() { return books; },
     setBooks: function (list) { books = Array.isArray(list) ? list : []; },
@@ -214,30 +239,11 @@ var LIB = (function () {
     setCloudMode: function (v) { cloudMode = !!v; },   // 再点取反返回本机库；category 原样保留
     /** 当前可见（筛选后、保持渲染顺序）—— 全选/区间/反选只能用这个。
      *  云端态不调它：renderLibrary 一进门就分派给 renderCloudList 了。
- *：排序也放在这里（最后一步）—— 合并与合集折叠都完成之后，
-     *  集合卡才不会被拆散；计数/全选/连选读的也是这个顺序。 */
-    visible: function () {
-      var list = libFilter(books, category);
-      if (storeFilter) {
-        list = (list || []).filter(function (b) { return (b.store || '') === storeFilter; });
-      }
-      if (query) {
-        var hit = (typeof bookHit === 'function') ? bookHit
-          : function () { return true; };
-        list = (list || []).filter(function (b) { return hit(b, query); });
-      }
- /* .4 同名合并：**必须在这一层合并**。渲染、计数、全选/反选、Shift 连选
-         全都只看 visible()，在别处各合并一次必然对不上（格子 35 个、计数写 36 本）。 */
-      var merged = (typeof LIBMERGE !== 'undefined') ? LIBMERGE.group(list || []) : (list || []);
- /* .9 合集：在"同名合并"之后再折一层 —— 一套里的几卷只占一格。
-         「库里只显示合集卡，单卷不再单独占格」。
-         顺序不能反：先合集会把图集/压缩包那对形态拆开（它们还没被同名合并并成一格）。 */
-      var out = (typeof SETVIEW !== 'undefined' && SETVIEW.collapse)
-        ? SETVIEW.collapse(merged) : merged;
-      /* 「只看合集 / 只看离线」放在最后：合集卡是 collapse 之后才存在的对象，
-         在它之前过滤 `_set` 会一条都命不中。 */
-      return libSorted(libOnly(out));
-    },
+     *  排序/合并/合集折叠/只看筛选都在 collect() 里（最后一步），计数与全选同序。 */
+    visible: function () { return collect(false); },
+    /** 当前全局范围（套库筛选/搜索/只看合集离线/合并/折叠，只跳过分类筛选）：
+     *  左栏分类面板计数用它，保证分类徽章数字 = 点进去后看到的部数。 */
+    pool: function () { return collect(true); },
     /** 全部书按同名合并（左栏分类计数用 —— 与网格显示同一个数）。 */
     grouped: function () {
       return (typeof LIBMERGE !== 'undefined') ? LIBMERGE.group(books) : books;

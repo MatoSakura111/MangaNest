@@ -194,7 +194,6 @@ body.dark .cloudtag.off{background:rgba(255,255,255,.10)}
   
   touch-action:pan-y;  }
 
-.thumbgrid>.thumbcell{max-width:var(--thumb-max, none)}
 .thumbcell{
   
   }
@@ -212,6 +211,10 @@ body.dark .cloudtag.off{background:rgba(255,255,255,.10)}
 }
 
 .thumbcell .tcmeta .srcdup,.librmeta .srcdup{font-style:normal;opacity:.7;margin-left:4px;cursor:help}
+
+.thumbcell .tcmeta > span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.thumbcell .tcmeta .qtag{display:inline-block;white-space:nowrap;flex:none;font-size:10px;line-height:16px}
+.thumbcell .tcmeta .offsig{white-space:nowrap;flex:none}
 
 .thumbcell .tcmeta .tctail > .fmt{font-style:normal;opacity:.72}
 

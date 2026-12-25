@@ -136,6 +136,9 @@ body.mh-web.mh-mobile .lookcard > .actions {
   overflow: hidden;
   contain: layout paint;
   background: var(--bg);
+  position: sticky;
+  top: calc(var(--m-top-h) + var(--m-safe-t));
+  z-index: 2;
 }
 
 body:not(.has-bg).dark.mh-web.mh-mobile .mh-look-preview {
@@ -210,11 +213,16 @@ body:not(.has-bg) .mh-lp-glass {
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .mh-lp-meta {
   color: var(--ink-2);
   font-weight: 500;
+  flex: 1 1 auto;
 }
 
 .mh-lp-card {

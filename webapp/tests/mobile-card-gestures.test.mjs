@@ -173,6 +173,7 @@ function makeHarness() {
     getElementById: (id) => byId.get(id) || null,
   };
   const state = {};
+  const libBooks = new Map();
   const fakeSheet = new El('div');
   const sandbox = {
     document,
@@ -187,6 +188,7 @@ function makeHarness() {
   };
   sandbox.window = sandbox;
   sandbox.MHWEB = { vfs: null };
+  sandbox.LIB = { byId: (id) => libBooks.get(id) || null };
   sandbox.MHCARDS_SHEET = function () {
     return {
       ensureCardSheet() { sheetsCreated.push(1); return fakeSheet; },
@@ -206,7 +208,7 @@ function makeHarness() {
   M.icon = () => new El('span');
   M.vibrateLight = function () {};
   return {
-    M, state, byId, docListeners, sheetsCreated, triggerCalls, openBookCalls, timers, body,
+    M, state, byId, docListeners, sheetsCreated, triggerCalls, openBookCalls, timers, body, libBooks,
     setMobile(v) { M.isMobileNow = () => !!v; },
   };
 }
@@ -498,4 +500,120 @@ test('syncResumeView 非手机模式：清 mh-rr-compact 与残留，.rrcard 不
   assert.equal(rb.resumeBox.classList.contains('mh-rr-compact'), false);
   assert.equal(rb.resumeBox.querySelector('.mh-rr-entry'), null);
   assert.deepEqual(rb.scroll.children, [rb.cardA, rb.cardB]);
+});
+
+/* ---------- 长按后松手 click 吞击契约（§4.8） ---------- */
+
+function setupLongPressGuard() {
+  const h = makeHarness();
+  const box = new El('div');
+  h.byId.set('libContent', box);
+  const book = { id: 'book-1' };
+  const cell = new El('div');
+  cell.className = 'thumbcell';
+  cell.setAttribute('data-id', 'book-1');
+  const inner = new El('span');
+  cell.appendChild(inner);
+  box.appendChild(cell);
+  h.libBooks.set('book-1', book);
+  h.M.bindContainerInteractions('libContent', 'lib');
+  const touchStart = box.listeners.touchstart[0];
+  touchStart(mkTouchEv(inner, 12, 34));
+  h.timers[h.timers.length - 1].fn();
+  return { h, box, touchStart, cell, inner, book };
+}
+
+test('长按菜单弹出后松手的那次 click 被无条件吞掉（450ms 窗口过期也生效）', () => {
+  const { h, box, cell } = setupLongPressGuard();
+  const docClickGuards = h.docListeners.filter((l) => l.type === 'click' && l.capture === true);
+  assert.equal(docClickGuards.length, 1, '应只绑一次 document 捕获 click 守卫');
+  assert.equal(h.state.longPressGuard, true, '长按触发应设置 longPressGuard');
+
+  h.state.suppressClickUntil = 0;
+  const ev = mkClick(cell);
+  docClickGuards[0].fn(ev);
+  assert.equal(ev.defaultPrevented, true, 'document 捕获守卫应 preventDefault 该 click');
+  assert.equal(ev.propagationStopped, true, 'document 捕获守卫应阻止该 click 继续传播');
+  assert.equal(h.state.longPressGuard, false, '吞击标记用完即复位');
+
+  const clickLs = box.listeners.click;
+  /* 真实 DOM 里捕获阶段 stopPropagation 后事件不会再到 box 监听器；桩不自动模拟，按同一语义只在未阻止传播时继续派发。 */
+  if (!ev.propagationStopped) clickLs[clickLs.length - 1](ev);
+  assert.equal(h.openBookCalls.length, 0, '被吞的 click 不得触发直达打开详情');
+});
+
+test('吞掉一次后守卫即失效，下一次普通 click 正常触发', () => {
+  const { h, box, cell, inner, book } = setupLongPressGuard();
+  const docClickGuards = h.docListeners.filter((l) => l.type === 'click' && l.capture === true);
+  h.state.suppressClickUntil = 0;
+  const swallowed = mkClick(cell);
+  docClickGuards[0].fn(swallowed);
+
+  const normal = mkClick(inner);
+  const clickLs = box.listeners.click;
+  clickLs[clickLs.length - 1](normal);
+  assert.deepEqual(h.openBookCalls, [book], '守卫只吞一次，普通 click 正常直达');
+});
+
+test('新的 touchstart 会作废尚未使用的 longPressGuard 旧标记', () => {
+  const { h, box, touchStart, cell } = setupLongPressGuard();
+  assert.equal(h.state.longPressGuard, true);
+  touchStart(mkTouchEv(cell, 1, 2));
+  assert.equal(h.state.longPressGuard, false, '新触摸开始应作废旧标记');
+});
+
+/* ---------- 安卓原生 contextmenu 守卫（长按 <img> 系统菜单） ---------- */
+
+function setupNativeCtxGuard() {
+  const h = makeHarness();
+  const box = new El('div');
+  h.byId.set('libContent', box);
+  h.M.bindContainerInteractions('libContent', 'lib');
+  const cell = new El('div');
+  cell.className = 'thumbcell';
+  const img = new El('img');
+  cell.appendChild(img);
+  box.appendChild(cell);
+  const guards = h.docListeners.filter((l) => l.type === 'contextmenu' && l.capture === true);
+  return { h, box, cell, img, guards };
+}
+
+function mkCtxEv(target, isTrusted) {
+  return {
+    type: 'contextmenu',
+    target,
+    isTrusted,
+    pd: false,
+    preventDefault() { this.pd = true; },
+  };
+}
+
+test('安卓真实长按图片：document 捕获 contextmenu 被 preventDefault', () => {
+  const { guards, img } = setupNativeCtxGuard();
+  assert.equal(guards.length, 1, '应只绑一次 document 捕获 contextmenu 守卫');
+  const ev = mkCtxEv(img, true);
+  guards[0].fn(ev);
+  assert.equal(ev.pd, true, '真实 contextmenu 应被拦截');
+});
+
+test('dispatchCardMenu 合成的 contextmenu（isTrusted=false）必须放行', () => {
+  const { guards, img } = setupNativeCtxGuard();
+  const ev = mkCtxEv(img, false);
+  guards[0].fn(ev);
+  assert.equal(ev.pd, false, '合成事件不得被拦截');
+});
+
+test('卡片外目标与卡片内 <a> 目标不拦截 contextmenu', () => {
+  const { h, guards, img } = setupNativeCtxGuard();
+  const outside = new El('p');
+  h.body.appendChild(outside);
+  const evOutside = mkCtxEv(outside, true);
+  guards[0].fn(evOutside);
+  assert.equal(evOutside.pd, false, '卡片外不拦');
+
+  const link = new El('a');
+  img.parentNode.appendChild(link);
+  const evLink = mkCtxEv(link, true);
+  guards[0].fn(evLink);
+  assert.equal(evLink.pd, false, '链接内不拦');
 });

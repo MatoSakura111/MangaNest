@@ -271,6 +271,18 @@ window.MHVFS_MOUNTS = function (C) {
         if (cancelTimer) clearTimeout(cancelTimer);
         var list = Array.prototype.slice.call(inp.files || []);
         if (!list.length) { done(''); return; }
+        // 浏览器忽略 webkitdirectory（iOS Safari 等）时只会拿到散文件：不能伪装成目录挂载。
+        var hasDirStructure = false;
+        for (var di = 0; di < list.length; di += 1) {
+          if (String(list[di].webkitRelativePath || '').indexOf('/') > 0) { hasDirStructure = true; break; }
+        }
+        if (!hasDirStructure) {
+          done('');
+          if (typeof window !== 'undefined' && typeof window.toast === 'function') {
+            window.toast('当前浏览器不支持选择文件夹，请到「设置」用「导入本地漫画 / 视频」选择文件', 4500);
+          }
+          return;
+        }
         var firstRel = String(list[0].webkitRelativePath || list[0].name);
         var rootName = firstRel.split('/')[0] || ('目录_' + Date.now());
         var mp = 'local:/' + rootName;

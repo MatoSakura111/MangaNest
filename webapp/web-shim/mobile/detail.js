@@ -128,7 +128,7 @@
     if (!btn || btn.__mhBackSet !== true) return false;
     var html = '';
     try { html = typeof btn.innerHTML === 'string' ? btn.innerHTML : ''; } catch (e) { html = ''; }
-    if (!html) return true;
+    if (!html) return false;
     return html.indexOf('<svg') >= 0 && html.indexOf('M19 12H5') >= 0;
   }
   function applyMainBack(box, btn) {

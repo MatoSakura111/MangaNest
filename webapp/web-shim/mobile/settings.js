@@ -157,6 +157,9 @@
     return !!(opts.saveBarShown || opts.configDirty);
   }
 
+  /* saveConfig 失败时桌面 saveConfig 已自带 toast，这里不重复提示；autoSaving 由 done() 复位。 */
+  function onAutoSaveError() {}
+
   function triggerMobileSettingsAutoSave(allowChannels) {
     var state = M.state;
     if (!M.isMobileNow() || state.autoSaving) return;
@@ -171,12 +174,12 @@
       configDirty: !!(dirty && dirty.config),
     });
 
+    var done = function () { state.autoSaving = false; if (M.scheduleSync) M.scheduleSync(); };
     if (needCfg && typeof root.saveConfig === 'function') {
       state.autoSaving = true;
-      Promise.resolve(root.saveConfig()).finally(function () {
-        state.autoSaving = false;
-        if (M.scheduleSync) M.scheduleSync();
-      });
+      try {
+        Promise.resolve(root.saveConfig()).then(done, function (err) { done(); onAutoSaveError(err); });
+      } catch (e) { done(); onAutoSaveError(e); }
       return;
     }
 
@@ -188,10 +191,9 @@
         if (!String(keyInputs[i].value || '').trim()) return;
       }
       state.autoSaving = true;
-      Promise.resolve(root.chanSaveChannels()).finally(function () {
-        state.autoSaving = false;
-        if (M.scheduleSync) M.scheduleSync();
-      });
+      try {
+        Promise.resolve(root.chanSaveChannels()).then(done, done);
+      } catch (e) { done(); }
     }
   }
 
@@ -213,13 +215,16 @@
     }
 
     function scheduleAutoSave(delayMs, allowChannels) {
+      if (allowChannels) state.setAutoSaveChan = true;
       if (state.setAutoSaveTimer) {
         clearTimeout(state.setAutoSaveTimer);
         state.setAutoSaveTimer = 0;
       }
       state.setAutoSaveTimer = setTimeout(function () {
         state.setAutoSaveTimer = 0;
-        triggerMobileSettingsAutoSave(allowChannels);
+        var withChan = !!state.setAutoSaveChan;
+        state.setAutoSaveChan = false;
+        triggerMobileSettingsAutoSave(withChan);
       }, delayMs);
     }
 
@@ -300,6 +305,16 @@
         row.classList.remove('mh-set-coll', 'mh-open');
         row.classList.add('mh-set-inline');
         row.removeAttribute('aria-expanded');
+        if (isSimpleToggle && !row.__mhRowTapBound) {
+          row.__mhRowTapBound = true;
+          row.addEventListener('click', function (ev) {
+            if (!M.isMobileNow()) return;
+            var t = ev.target;
+            if (!t || !t.closest || t.closest('.ws-row-ctl')) return;
+            var box = row.querySelector(':scope > .ws-row-ctl > label.check input[type=checkbox]');
+            if (box && !box.disabled) box.click();
+          });
+        }
         continue;
       }
 
@@ -317,8 +332,10 @@
       if (!row.__mhCollBound) {
         row.__mhCollBound = true;
         (function (r, inf, vs) {
-          inf.addEventListener('click', function () {
+          r.addEventListener('click', function (ev) {
             if (!M.isMobileNow()) return;
+            var t = ev.target;
+            if (t && t.closest && t.closest('.ws-row-ctl')) return;
             r.classList.toggle('mh-open');
             vs.textContent = summarizeSettingRow(r);
           });

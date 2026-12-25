@@ -262,6 +262,7 @@
   box-shadow: none;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .mh-csheet-row:active,
@@ -400,8 +401,8 @@ body.mh-web.mh-mobile .mh-cs-epgrid {
 }
 
 body.mh-web.mh-mobile .mh-cs-epcell {
-  height: 38px;
-  min-height: 38px;
+  height: 44px;
+  min-height: 44px;
   min-width: 0;
   padding: 0;
   border: 0;
@@ -530,7 +531,7 @@ body.mh-web.mh-mobile #rrCtx.dragging {
 body.mh-web.mh-mobile #ctxMenu .mh-sheet-grab,
 body.mh-web.mh-mobile #aniCtx .mh-sheet-grab,
 body.mh-web.mh-mobile #rrCtx .mh-sheet-grab {
-  padding: 2px 0 4px;
+  padding: 10px 0 8px;
 }
 
 body.mh-web.mh-mobile #ctxMenu .mh-sheet-pill,
@@ -727,6 +728,12 @@ body.mh-web.mh-mobile.mh-kb-open .undo-stack {
   bottom: calc(var(--m-kb-h, 0px) + 18px);
 }
 
+/* 子页里胶囊条/撤销条仍贴底显示，toast 与撤销条必须抬到它们上方，不能互相盖住。 */
+body.mh-web.mh-mobile.mh-subpage.mh-has-capsule #toast,
+body.mh-web.mh-mobile.mh-subpage.mh-has-capsule .undo-stack {
+  bottom: calc(var(--m-safe-b) + 70px);
+}
+
 body.mh-web.mh-mobile .undo-item {
   max-width: 100%;
   padding: 9px 12px 9px 16px;
@@ -742,8 +749,8 @@ body.mh-web.mh-mobile .undo-item {
 }
 
 body.mh-web.mh-mobile .undo-btn {
-  min-height: 36px;
-  height: 36px;
+  min-height: 44px;
+  height: 44px;
   padding: 0 14px;
   font-size: 13px;
   border-radius: 999px;

@@ -10,6 +10,8 @@
 /dist-full-test
 /dist-clean-test
 /webapp/dist
+/desktop/dist-release-*/
+/desktop/desktop/
 /webapp/.wrangler
 /webapp/.prebake-cache
 /bundle/
@@ -29,6 +31,7 @@
 # 本地测试夹具与临时文件
 *.zip
 *.log
+mh-livecheck-result.json
 /diag_matrix.log
 /desktop/crates/server/testdata_dmhy.xml
 /crates/server/testdata_dmhy.xml

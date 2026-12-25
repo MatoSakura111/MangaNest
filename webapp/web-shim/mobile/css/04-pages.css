@@ -1067,10 +1067,10 @@ body.mh-web.mh-mobile.mh-phone .mh-dpage .mhead .mh-d-mainback {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 36px;
-  height: 36px;
-  min-width: 36px;
-  min-height: 36px;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
   margin: 0;
   padding: 0;
   border: 0;
@@ -1807,8 +1807,8 @@ body.mh-web.mh-mobile.mh-phone .mh-dpage .ondacts button {
   align-items: center;
   justify-content: center;
   gap: 5px;
-  height: 34px;
-  min-height: 34px;
+  height: 44px;
+  min-height: 44px;
   margin: 0;
   padding: 0 12px;
   border: 0;

@@ -168,6 +168,8 @@ function loadMedia(env) {
   };
   sandbox.window = sandbox;
   sandbox.globalThis = sandbox;
+  Object.assign(sandbox.MHWEB, { playerSurface: env.playerSurface || null });
+  Object.assign(sandbox, env.globals || {});
   vm.createContext(sandbox);
   vm.runInContext(mediaJs, sandbox, { filename: 'media.js' });
   return sandbox.MHWEB._m;
@@ -262,4 +264,234 @@ test('MHPEEK 晚加载（新对象）后 sanitize 会再次包装', () => {
   M.sanitizeMobilePlayerHost();
   assert.equal(sandboxPeek.__mhMobileWrapped, true);
   assert.equal(sandboxPeek.attach({}), null);
+});
+
+/* ------------------------------------------------------------ 最小 VM：舞台手势被切后台/失焦中断 */
+
+function makePdEl(tag) {
+  const classes = new Set();
+  const listeners = {};
+  const el = {
+    tag, id: '', children: [], parentNode: null, style: {}, innerHTML: '', textContent: '',
+    classList: {
+      contains: function (c) { return classes.has(c); },
+      add: function (c) { classes.add(c); },
+      remove: function (c) { classes.delete(c); },
+      toggle: function (c, on) { if (on) classes.add(c); else classes.delete(c); },
+    },
+    addEventListener: function (type, fn) { (listeners[type] = listeners[type] || []).push(fn); },
+    emit: function (type, ev) { for (const fn of listeners[type] || []) fn(ev || {}); },
+    appendChild: function (c) { this.children.push(c); c.parentNode = this; return c; },
+    setAttribute: function () {},
+    getBoundingClientRect: function () { return { left: 0, top: 0, width: 360, height: 200 }; },
+    querySelector: function (sel) {
+      const cls = sel.replace(/^\./, '');
+      for (const c of this.children) if (c.classList.contains(cls)) return c;
+      return null;
+    },
+  };
+  Object.defineProperty(el, 'className', {
+    get: function () { return Array.from(classes).join(' '); },
+    set: function (v) { classes.clear(); String(v).split(/\s+/).filter(Boolean).forEach(function (c) { classes.add(c); }); },
+  });
+  return el;
+}
+
+function makePdTarget() {
+  const listeners = {};
+  return {
+    addEventListener: function (type, fn) { (listeners[type] = listeners[type] || []).push(fn); },
+    emit: function (type) { for (const fn of listeners[type] || []) fn({ type: type }); },
+  };
+}
+
+test('bindPlayerDockMobile：切后台/失焦必须结束 hold2x 并取消单击定时器', async () => {
+  const doc = Object.assign(makePdTarget(), {
+    hidden: false, body: makePdEl('body'), createElement: makePdEl, querySelectorAll: function () { return []; },
+  });
+  const win = makePdTarget();
+  const cmds = [];
+  const bars = [];
+  const ps = {
+    state: { pos: 10, duration: 100, paused: false, alive: true },
+    cmd: function () { cmds.push(Array.from(arguments)); },
+  };
+  const dock = makePdEl('div');
+  const stage = makePdEl('div');
+  const dockQuery = dock.querySelector;
+  dock.querySelector = function (sel) { return sel === '#pdStage' ? stage : dockQuery.call(this, sel); };
+  const M = loadMedia({
+    mobile: true,
+    document: doc,
+    playerSurface: ps,
+    globals: {
+      MHPLAYER: {
+        showBars: function () { bars.push('show'); },
+        hideBars: function () { bars.push('hide'); },
+      },
+      addEventListener: win.addEventListener,
+    },
+  });
+  M.bindPlayerDockMobile(dock);
+  const barsBefore = bars.length;
+  const sleep = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+  const touch = { touches: [{ clientX: 200, clientY: 100 }] };
+
+  // A. 长按进入 hold2x 后切后台：必须发 hold_end、隐藏 OSD
+  stage.emit('touchstart', touch);
+  await sleep(480);
+  assert.ok(cmds.some(function (c) { return c[0] === 'hold_speed' && c[1] === 2; }), '应已进入 2 倍速');
+  const osd = dock.querySelector('.mh-pd-osd');
+  assert.ok(osd && osd.classList.contains('on'), 'hold2x 期间 OSD 常驻');
+  doc.hidden = true;
+  doc.emit('visibilitychange');
+  assert.ok(cmds.some(function (c) { return c[0] === 'hold_end'; }), '切后台必须发出 hold_end 结束 2 倍速');
+  assert.equal(osd.classList.contains('on'), false, '切后台必须隐藏 OSD');
+
+  // B. 单击后 280ms 收/亮栏定时器挂起时失焦：必须取消，不得自动切换控制栏
+  doc.hidden = false;
+  stage.emit('touchstart', touch);
+  stage.emit('touchend', { changedTouches: [{ clientX: 200, clientY: 100 }] });
+  assert.ok(M.state.pdTapTimer, '单击后应挂起 280ms 收/亮栏定时器');
+  win.emit('blur');
+  assert.equal(M.state.pdTapTimer, 0, '失焦必须取消单击定时器');
+  await sleep(320);
+  assert.equal(bars.length, barsBefore, '失焦后不得自动切换控制栏');
+});
+
+test('bindPlayerDockMobile：控制条上抬手不得触发控制栏显隐', async () => {
+  const doc = Object.assign(makePdTarget(), {
+    hidden: false, body: makePdEl('body'), createElement: makePdEl, querySelectorAll: function () { return []; },
+  });
+  const win = makePdTarget();
+  const bars = [];
+  const cmds = [];
+  const ps = {
+    state: { pos: 10, duration: 100, paused: false, alive: true },
+    cmd: function () { cmds.push(Array.from(arguments)); },
+  };
+  const dock = makePdEl('div');
+  const stage = makePdEl('div');
+  const dockQuery = dock.querySelector;
+  dock.querySelector = function (sel) { return sel === '#pdStage' ? stage : dockQuery.call(this, sel); };
+  const M = loadMedia({
+    mobile: true,
+    document: doc,
+    playerSurface: ps,
+    globals: {
+      MHPLAYER: {
+        showBars: function () { bars.push('show'); },
+        hideBars: function () { bars.push('hide'); },
+      },
+      addEventListener: win.addEventListener,
+    },
+  });
+  M.bindPlayerDockMobile(dock);
+  const sleep = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+  const barsBefore = bars.length;
+
+  // A. 舞台合法单击后立刻立刻在控制条按钮上按下再抬起：不得拿残留起点误判成双击
+  const tapStage = function () {
+    stage.emit('touchstart', { target: stage, touches: [{ clientX: 200, clientY: 100 }] });
+    stage.emit('touchend', { target: stage, changedTouches: [{ clientX: 200, clientY: 100 }] });
+  };
+  const touchCtl = function () {
+    stage.emit('touchstart', { target: ctl, touches: [{ clientX: 200, clientY: 100 }] });
+    stage.emit('touchend', { target: ctl, changedTouches: [{ clientX: 200, clientY: 100 }] });
+  };
+  const ctl = makePdEl('button');
+  ctl.classList.add('pdbtn');
+  /* 仅本用例的控制条元素补 closest：桩元素默认没有该方法，touchOnControls 依赖它命中。 */
+  ctl.closest = function (sel) {
+    var self = this;
+    return String(sel).split(',').some(function (c) { return self.classList.contains(c.trim().replace(/^\./, '')); }) ? self : null;
+  };
+
+  tapStage();
+  assert.ok(M.state.pdTapTimer, '舞台单击应挂起 280ms 定时器');
+  const cmdsBefore = cmds.length;
+  touchCtl();
+  assert.equal(cmds.length, cmdsBefore, '控制条上抬手不得被误判成双击暂停');
+  assert.equal(M.state.pdLastTap, 0, '控制条上抬手不得记为舞台单击');
+  assert.equal(M.state.pdTapTimer, 0, '控制条上抬手不得留下单击定时器');
+  await sleep(320);
+  assert.equal(bars.length, barsBefore, 'A 段后控制栏次数不变');
+
+  // B. 舞台单击的 280ms 定时器已自然触发后（仍在 400ms 单击窗内）在控制条上抬手：不得再判一次单击
+  tapStage();
+  await sleep(300);
+  const barsSettled = bars.length;
+  touchCtl();
+  assert.equal(M.state.pdLastTap, 0, '控制条上抬手不得记为舞台单击');
+  assert.equal(M.state.pdTapTimer, 0, '控制条上抬手不得留下单击定时器');
+  await sleep(320);
+  assert.equal(bars.length, barsSettled, '控制条上抬手不得触发控制栏显隐');
+});
+
+/* ------------------------------------------------------------ 最小 VM：阅读器控制条自动隐藏重排 */
+
+function makeFakeTimers() {
+  let seq = 0;
+  const queue = new Map();
+  return {
+    setTimeout: function (fn) { const id = ++seq; queue.set(id, fn); return id; },
+    clearTimeout: function (id) { queue.delete(id); },
+    pending: function () { return queue.size; },
+    advance: function () {
+      const due = Array.from(queue.entries());
+      queue.clear();
+      for (const entry of due) entry[1]();
+    },
+  };
+}
+
+function makeReaderLayer() {
+  const classes = new Set();
+  return {
+    id: 'readerLayer',
+    style: { display: 'flex' },
+    classList: {
+      contains: function (c) { return classes.has(c); },
+      add: function (c) { classes.add(c); },
+      remove: function (c) { classes.delete(c); },
+      toggle: function (c, on) { if (on) classes.add(c); else classes.delete(c); },
+    },
+    addEventListener: function () {},
+    getBoundingClientRect: function () { return { left: 0, top: 0, width: 360, height: 640 }; },
+  };
+}
+
+test('setReaderChrome：抽屉开着时控制条不收，关掉抽屉后仍会自动隐藏', () => {
+  const timers = makeFakeTimers();
+  const layer = makeReaderLayer();
+  const menu = { hidden: false };
+  const doc = {
+    body: { classList: { toggle: function () {} } },
+    getElementById: function (id) {
+      if (id === 'readerLayer') return layer;
+      if (id === 'readerMenu') return menu;
+      return null;
+    },
+    querySelector: function () { return null; },
+    querySelectorAll: function () { return []; },
+    createElement: makePdEl,
+  };
+  /* setReaderChrome 未导出，但其唯一入口 M.syncReaderState 在阅读器打开时会以 2400ms 调用它。 */
+  const M = loadMedia({
+    mobile: true,
+    document: doc,
+    globals: { setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout },
+  });
+  M.syncReaderState();
+  assert.equal(layer.classList.contains('mh-chrome-on'), true, '打开阅读器应亮控制条');
+  assert.equal(timers.pending(), 1, '应挂起 2400ms 收栏定时器');
+
+  timers.advance();
+  assert.equal(layer.classList.contains('mh-chrome-on'), true, '菜单抽屉开着不得收控制条');
+  assert.equal(timers.pending(), 1, '跳过一次后必须重排定时器，不得永久常驻');
+
+  menu.hidden = true;
+  timers.advance();
+  assert.equal(layer.classList.contains('mh-chrome-on'), false, '抽屉关掉后控制条应自动隐藏');
+  assert.equal(timers.pending(), 0, '收栏后不应留下定时器');
 });

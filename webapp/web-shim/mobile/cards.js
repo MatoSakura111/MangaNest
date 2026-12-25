@@ -208,11 +208,42 @@
       && target.closest('button, input, a, [data-more]') !== cell);
   }
 
+  /* 长按菜单已弹出后，手指抬起产生的那一次 click 必须无条件吞掉：
+     窗口从长按触发起算会漏掉「按住超过 450ms 才松手」的情况。 */
+  function bindLongPressClickGuard() {
+    if (typeof document === 'undefined' || document.__mhLpClickGuardBound) return;
+    document.__mhLpClickGuardBound = true;
+    document.addEventListener('click', function (ev) {
+      var st = M.state;
+      if (!st || !st.longPressGuard) return;
+      st.longPressGuard = false;
+      if (ev.preventDefault) ev.preventDefault();
+      if (ev.stopPropagation) ev.stopPropagation();
+      if (ev.stopImmediatePropagation) ev.stopImmediatePropagation();
+    }, true);
+  }
+
+  function bindNativeContextMenuGuard() {
+    if (typeof document === 'undefined' || document.__mhNativeCtxGuardBound) return;
+    document.__mhNativeCtxGuardBound = true;
+    document.addEventListener('contextmenu', function (ev) {
+      if (!M.isMobileNow()) return;
+      if (ev && ev.isTrusted === false) return;
+      var t = ev && ev.target;
+      if (!t || !t.closest) return;
+      if (t.closest('a, input, textarea, select')) return;
+      if (!t.closest('.thumbcell, .anicell, .oncell, .librow, .rrcard, .anircard, .stripcell')) return;
+      if (typeof ev.preventDefault === 'function') ev.preventDefault();
+    }, true);
+  }
+
   function bindContainerInteractions(containerId, kind) {
     var state = M.state;
     var box = document.getElementById(containerId);
     if (!box || box.__mhMobileBound) return;
     box.__mhMobileBound = true;
+    bindLongPressClickGuard();
+    bindNativeContextMenuGuard();
 
     var lpTimer = 0;
     var lpStartX = 0;
@@ -226,6 +257,7 @@
 
     box.addEventListener('touchstart', function (ev) {
       if (!M.isMobileNow()) return;
+      state.longPressGuard = false;
       if (!ev.touches || ev.touches.length !== 1) { cancelLP(); return; }
       var t = ev.target;
       var cell = t && t.closest ? t.closest('.thumbcell, .librow, .anicell, .oncell') : null;
@@ -242,6 +274,7 @@
         lpCell = null;
         if (!targetCell || !targetCell.isConnected || !M.isMobileNow()) return;
         state.suppressClickUntil = Date.now() + 450;
+        state.longPressGuard = true;
         M.vibrateLight();
         dispatchCardMenu(targetCell, lpStartX, lpStartY);
       }, 450);
@@ -424,6 +457,8 @@
     var state = M.state;
     if (typeof document === 'undefined' || document.__mhMobErgBound) return;
     document.__mhMobErgBound = true;
+    bindLongPressClickGuard();
+    bindNativeContextMenuGuard();
 
     // 1. Continue-watching: long-press any card -> native contextmenu menu; single tap resumes via rail-resume.js.
     var resumeBox = document.getElementById('railResume');
@@ -438,6 +473,7 @@
       }
       resumeBox.addEventListener('touchstart', function (ev) {
         if (!M.isMobileNow() || !ev.touches || ev.touches.length !== 1) { cancelRrLp(); return; }
+        state.longPressGuard = false;
         var card = ev.target && ev.target.closest ? ev.target.closest('.rrcard, .anircard') : null;
         if (!card) return;
         rrStartX = ev.touches[0].clientX;
@@ -450,6 +486,7 @@
           rrCard = null;
           if (!target || !target.isConnected || !M.isMobileNow()) return;
           state.suppressClickUntil = Date.now() + 450;
+          state.longPressGuard = true;
           M.vibrateLight();
           dispatchCardMenu(target, rrStartX, rrStartY);
         }, 450);
@@ -525,6 +562,7 @@
     }
     document.addEventListener('touchstart', function (ev) {
       if (!M.isMobileNow() || !ev.touches || ev.touches.length !== 1) { cancelStripLp(); return; }
+      state.longPressGuard = false;
       var t = ev.target;
       if (!t || !t.closest) return;
       if (t.closest('input, a')) { cancelStripLp(); return; }
@@ -542,6 +580,7 @@
         spCell = null;
         if (!targetCell || !targetCell.isConnected || !M.isMobileNow()) return;
         state.suppressClickUntil = Date.now() + 450;
+        state.longPressGuard = true;
         if (typeof M.vibrateLight === 'function') M.vibrateLight();
         dispatchCardMenu(targetCell, spStartX, spStartY);
       }, 450);

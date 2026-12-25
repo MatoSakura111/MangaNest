@@ -442,8 +442,8 @@ body.mh-web.mh-mobile #qdrawer #queueBox .qhead button.small,
 body.mh-web.mh-mobile #qdrawer #queueBox .qacts button.small,
 body.mh-web.mh-mobile #qdrawer .dlbox .dlrow-t .btdel,
 body.mh-web.mh-mobile #qdrawer .dlbox .dlrow-t .btps {
-  min-height: 40px;
-  height: 40px;
+  min-height: 44px;
+  height: 44px;
   padding: 0 10px;
   border-color: transparent;
   background: transparent;
@@ -486,8 +486,8 @@ body.mh-web.mh-mobile #qdrawer #queueBox .qacts button.small:active {
 
 /* Download head buttons: larger touch target, separated from row delete */
 body.mh-web.mh-mobile #qdrawer #dlBox .dlhead .mini {
-  min-height: 36px;
-  height: 36px;
+  min-height: 44px;
+  height: 44px;
   min-width: 56px;
   padding: 0 10px;
   border: 1px solid transparent;
@@ -628,10 +628,10 @@ body.mh-web.mh-mobile .modal.anifinder .mhead .af-exit[data-a="close"] {
   font-size: 0;
   line-height: 0;
   padding: 0;
-  width: 40px;
-  min-width: 40px;
-  height: 40px;
-  min-height: 40px;
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+  min-height: 44px;
   display: inline-flex;
   align-items: center;
   justify-content: center;

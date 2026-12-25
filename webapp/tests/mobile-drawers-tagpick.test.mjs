@@ -148,7 +148,8 @@ test('queue drawer #qdrawer and .qball have mobile-adapted rules', () => {
 
   const rowBtn = bySel(/^body\.mh-web\.mh-mobile #qdrawer #queueBox \.qacts button\.small$/);
   assert.ok(rowBtn.length > 0, '缺少队列行按钮触控规则');
-  assert.match(rowBtn[0].body, /min-height:\s*40px/);
+  // 触控下限统一 44px（40px 低于手指命中阈值，用户点不中队列行按钮）。
+  assert.match(rowBtn[0].body, /min-height:\s*44px/);
 
   // qball must stay reachable (it is the only manual opener of #qdrawer on mobile).
   const ball = bySel(/^body\.mh-web\.mh-mobile \.qball$/);

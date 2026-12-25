@@ -2,6 +2,8 @@
 window.MHBACK_HISTORY = function (C) {
   'use strict';
   var M = C.M, countActiveNavLayers = C.countActiveNavLayers, readUnifiedBackSnapshot = C.readUnifiedBackSnapshot, root = C.root, popUnifiedBackLayer = C.popUnifiedBackLayer, getMobileLayerSnapshot = C.getMobileLayerSnapshot, popMobileLayer = C.popMobileLayer, ensureGlobalScrim = C.ensureGlobalScrim, syncBodySheetLock = C.syncBodySheetLock, hasAnyMobileDrawerOpen = C.hasAnyMobileDrawerOpen, closeAllMobileDrawers = C.closeAllMobileDrawers;
+  // suppressPopDepth：对账 history.go 期望落点的历史深度；popstate 落点深度与它相等才是自己触发的（吞掉），否则视为用户真实返回。
+  // 初值 -1 表示无待核对期望。
   function makeHistState(depth) {
     return { __mhApp: true, __mhDepth: Math.max(0, Number(depth) || 0), __mhGuard: 1, mhGuard: 1 };
   }
@@ -83,6 +85,7 @@ window.MHBACK_HISTORY = function (C) {
         var drop = Math.min(state.histDepth - target, state.histDepth - 1);
         if (drop <= 0) return;
         state.suppressPopCount += 1;
+        state.suppressPopDepth = target;
         clearTimeout(state.suppressPopTimer);
         state.suppressPopTimer = setTimeout(function () {
           state.suppressPopCount = 0;
@@ -93,6 +96,7 @@ window.MHBACK_HISTORY = function (C) {
           window.history.go(-drop);
         } catch (e) {
           state.suppressPopCount = Math.max(0, state.suppressPopCount - 1);
+          state.suppressPopDepth = -1;
         }
       }, 90);
     }
@@ -167,7 +171,12 @@ window.MHBACK_HISTORY = function (C) {
           clearTimeout(state.suppressPopTimer);
           state.suppressPopTimer = 0;
         }
-        return;
+        /* 只有落点深度等于对账期望深度时才是自己 history.go 造成的；否则是用户真的按了返回，必须正常处理。 */
+        if (evDepth === state.suppressPopDepth) {
+          state.suppressPopDepth = -1;
+          return;
+        }
+        state.suppressPopDepth = -1;
       }
 
       state.inPopHandling = true;

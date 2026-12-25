@@ -87,6 +87,9 @@ body.mh-web.mh-mobile main #railResume .rrcard {
   box-shadow: none;
   text-align: left;
   scroll-snap-align: start;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
 }
 
 body.mh-web.mh-mobile main #railResume .rrcard.mh-rz-card {
@@ -308,6 +311,9 @@ body.mh-web.mh-mobile .thumbcell {
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
   box-shadow: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
 }
 
 body.mh-web.mh-mobile .thumbcell img,
@@ -321,6 +327,9 @@ body.mh-web.mh-mobile .anicell {
   border: 0;
   background: transparent;
   box-shadow: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
 }
 
 body.mh-web.mh-mobile .anicell .anicov,
@@ -455,6 +464,9 @@ body.mh-web.mh-mobile .librow {
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
   box-shadow: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
 }
 
 body.mh-web.mh-mobile .librow .librthumb {
@@ -655,6 +667,16 @@ body.mh-web.mh-mobile main #railResume .rrbar {
   width: 100%;
   max-width: 100%;
   margin-top: 4px;
+}
+
+/* 卡片整体禁系统长按菜单，但卡片内的链接保留原生长按行为。 */
+body.mh-web.mh-mobile .thumbcell a,
+body.mh-web.mh-mobile .anicell a,
+body.mh-web.mh-mobile .librow a,
+body.mh-web.mh-mobile main #railResume .rrcard a {
+  -webkit-user-select: auto;
+  user-select: auto;
+  -webkit-touch-callout: default;
 }
 
 /* ============================================================================

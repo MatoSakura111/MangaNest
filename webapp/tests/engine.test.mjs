@@ -87,6 +87,7 @@ function createSandbox() {
     'mobile/back-history.js',
     'mobile/back-stack.js',
     'mobile/chrome-sheets.js',
+    'mobile/chrome-keyboard.js',
     'mobile/chrome.js',
     'mobile/look.js',
     'mobile/settings.js',
@@ -701,6 +702,248 @@ test('Mobile settings auto-save triggers only on real dirty state, never from en
     saveBarShown: true,
     configDirty: true,
   }), false);
+});
+
+function installManualTimers(ctx) {
+  let seq = 0;
+  const timers = new Map();
+  ctx.setTimeout = (fn, ms) => {
+    const id = ++seq;
+    timers.set(id, { fn, ms });
+    return id;
+  };
+  ctx.clearTimeout = (id) => { timers.delete(id); };
+  return {
+    flush() {
+      const items = [...timers.values()];
+      timers.clear();
+      for (const t of items) t.fn();
+    },
+  };
+}
+
+function makeSettingsAutoSaveHarness(ctx) {
+  ctx.MHWEB._m.state.device = { mobile: true };
+  ctx.MHWEB._m.scheduleSync = () => {};
+  const listeners = {};
+  const tabSet = {
+    __mhAutoSaveBound: false,
+    addEventListener(type, fn) {
+      if (!listeners[type]) listeners[type] = [];
+      listeners[type].push(fn);
+    },
+  };
+  ctx.document = {
+    getElementById: (id) => (id === 'tab-set' ? tabSet : null),
+    querySelectorAll: () => [],
+  };
+  const timers = installManualTimers(ctx);
+  ctx.MHWEB._m.bindMobileSettingsAutoSave();
+  return { listeners, timers };
+}
+
+test('Mobile settings auto-save resets autoSaving after saveConfig throws synchronously', async () => {
+  const ctx = createSandbox();
+  const M = ctx.MHWEB._m;
+  const { listeners, timers } = makeSettingsAutoSaveHarness(ctx);
+  let saves = 0;
+  let shouldThrow = true;
+  ctx.MHSET_DIRTY = () => ({ config: true, channels: false });
+  ctx.saveConfig = () => {
+    saves += 1;
+    if (shouldThrow) throw new Error('boom');
+    return Promise.resolve();
+  };
+  const emitChange = () => {
+    for (const fn of listeners.change || []) fn({ target: { closest: () => null } });
+  };
+
+  emitChange();
+  let threw = false;
+  try { timers.flush(); } catch (e) { threw = true; }
+  assert.equal(saves, 1);
+  // 即使 saveConfig 同步抛错，autoSaving 也必须复位，后续自动保存不能被永久门控
+  assert.equal(M.state.autoSaving, false, `flush threw=${threw}`);
+
+  shouldThrow = false;
+  emitChange();
+  timers.flush();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(saves, 2);
+  assert.equal(M.state.autoSaving, false);
+});
+
+test('Mobile settings channel auto-save flag is not dropped by a following text input debounce', async () => {
+  const ctx = createSandbox();
+  const M = ctx.MHWEB._m;
+  const { listeners, timers } = makeSettingsAutoSaveHarness(ctx);
+  let chanSaves = 0;
+  ctx.MHSET_DIRTY = () => ({ config: false, channels: true });
+  ctx.saveConfig = () => Promise.resolve();
+  ctx.chanSaveChannels = () => {
+    chanSaves += 1;
+    return Promise.resolve();
+  };
+
+  const chanTarget = { closest: (s) => (s === '#chanList, #chanRules' ? {} : null) };
+  for (const fn of listeners.change || []) fn({ target: chanTarget });
+  const textTarget = { tagName: 'INPUT', type: 'text', closest: () => null };
+  for (const fn of listeners.input || []) fn({ target: textTarget });
+  timers.flush();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(chanSaves, 1);
+  assert.equal(M.state.autoSaving, false);
+});
+
+test('Mobile settings simple toggle row toggles checkbox when tapping the row info text', () => {
+  const ctx = createSandbox();
+  const M = ctx.MHWEB._m;
+  M.state.device = { mobile: true };
+
+  function splitTop(sel) {
+    const out = [];
+    let depth = 0;
+    let cur = '';
+    for (const ch of sel) {
+      if (ch === '(' || ch === '[') depth += 1;
+      if (ch === ')' || ch === ']') depth -= 1;
+      if (ch === ',' && depth === 0) { out.push(cur.trim()); cur = ''; } else cur += ch;
+    }
+    if (cur.trim()) out.push(cur.trim());
+    return out;
+  }
+  function tokenize(sel) {
+    const tokens = [];
+    let i = 0;
+    let comb = null;
+    while (i < sel.length) {
+      while (sel[i] === ' ') i += 1;
+      if (sel[i] === '>') { comb = '>'; i += 1; continue; }
+      let depth = 0;
+      const start = i;
+      while (i < sel.length) {
+        const ch = sel[i];
+        if (ch === '(' || ch === '[') depth += 1;
+        else if (ch === ')' || ch === ']') depth -= 1;
+        else if (depth === 0 && (ch === ' ' || ch === '>')) break;
+        i += 1;
+      }
+      tokens.push({ comp: sel.slice(start, i), comb: comb || (tokens.length ? ' ' : null) });
+      comb = null;
+    }
+    return tokens;
+  }
+  function matchCompound(el, comp, scope) {
+    comp = comp.trim();
+    if (comp === ':scope') return el === scope;
+    if (comp.startsWith(':scope')) {
+      if (el !== scope) return false;
+      comp = comp.slice(6);
+    }
+    const nots = [];
+    comp = comp.replace(/:not\(([^)]*)\)/g, (_, inner) => { nots.push(inner); return ''; });
+    if (comp.includes(':only-child')) {
+      comp = comp.replace(':only-child', '');
+      const p = el.parentNode;
+      if (!p || p.children.length !== 1 || p.children[0] !== el) return false;
+    }
+    for (const n of nots) if (matchCompound(el, n, scope)) return false;
+    const reAttr = /\[([\w-]+)(?:=["']?([^\]"']*)["']?)?\]/g;
+    let m;
+    while ((m = reAttr.exec(comp))) {
+      const name = m[1];
+      const val = m[2];
+      const actual = name === 'type' ? el.type : (name === 'hidden' ? el.hidden : el.attrs[name]);
+      if (val === undefined) { if (!actual) return false; }
+      else if (String(actual) !== val) return false;
+    }
+    comp = comp.replace(reAttr, '');
+    const tagM = comp.match(/^[a-zA-Z]+/);
+    if (tagM && el.tagName.toLowerCase() !== tagM[0].toLowerCase()) return false;
+    for (const x of comp.matchAll(/\.([\w-]+)/g)) {
+      if (!el.classList.contains(x[1])) return false;
+    }
+    return true;
+  }
+  function matches(el, sel, scope) {
+    for (const one of splitTop(sel)) {
+      const tokens = tokenize(one);
+      if (!tokens.length) continue;
+      const rec = (node, idx) => {
+        if (!node || !matchCompound(node, tokens[idx].comp, scope)) return false;
+        if (idx === 0) return true;
+        if (tokens[idx].comb === '>') return rec(node.parentNode, idx - 1);
+        let p = node.parentNode;
+        while (p) { if (rec(p, idx - 1)) return true; p = p.parentNode; }
+        return false;
+      };
+      if (rec(el, tokens.length - 1)) return true;
+    }
+    return false;
+  }
+  class FakeEl {
+    constructor(tag, cls) {
+      this.tagName = tag.toUpperCase();
+      this._cls = new Set(String(cls || '').split(/\s+/).filter(Boolean));
+      this.parentNode = null;
+      this.children = [];
+      this._listeners = new Map();
+      this.textContent = '';
+      this.disabled = false;
+      this.hidden = false;
+      this.attrs = {};
+      this.type = '';
+      this.classList = {
+        add: (...cs) => cs.forEach((c) => this._cls.add(c)),
+        remove: (...cs) => cs.forEach((c) => this._cls.delete(c)),
+        toggle: (c, on) => {
+          const next = on === undefined ? !this._cls.has(c) : !!on;
+          if (next) this._cls.add(c); else this._cls.delete(c);
+          return next;
+        },
+        contains: (c) => this._cls.has(c),
+      };
+    }
+    append(child) { child.parentNode = this; this.children.push(child); return child; }
+    removeAttribute() {}
+    addEventListener(type, fn) {
+      if (!this._listeners.has(type)) this._listeners.set(type, []);
+      this._listeners.get(type).push(fn);
+    }
+    descendants(out = []) {
+      for (const c of this.children) { out.push(c); c.descendants(out); }
+      return out;
+    }
+    querySelectorAll(sel) { return this.descendants().filter((el) => matches(el, sel, this)); }
+    querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+    closest(sel) {
+      let p = this;
+      while (p) { if (matches(p, sel, null)) return p; p = p.parentNode; }
+      return null;
+    }
+    click() { this._clicked = (this._clicked || 0) + 1; }
+  }
+
+  const tabSet = new FakeEl('div');
+  tabSet.id = 'tab-set';
+  const group = tabSet.append(new FakeEl('div', 'ws-group'));
+  const row = group.append(new FakeEl('div', 'ws-row'));
+  const info = row.append(new FakeEl('div', 'ws-row-info'));
+  info.textContent = '自动同步';
+  const ctl = row.append(new FakeEl('div', 'ws-row-ctl'));
+  const label = ctl.append(new FakeEl('label', 'check'));
+  const box = label.append(new FakeEl('input'));
+  box.type = 'checkbox';
+  box.disabled = false;
+
+  ctx.document = {
+    getElementById: (id) => (id === 'tab-set' ? tabSet : null),
+    createElement: () => new FakeEl('span'),
+  };
+  M.enhanceMobileSettingsRows();
+  assert.equal(row.classList.contains('mh-set-inline'), true);
+  for (const fn of row._listeners.get('click') || []) fn({ target: info });
+  assert.equal(box._clicked, 1);
 });
 
 test('Mobile anime finder strip pagination groups into clean 3-column pages without partial clipping', () => {
@@ -1776,12 +2019,12 @@ test('Mobile web frontend contract: opaque context sheets, toast layering, reade
   const mobCss = ['01-base.css', '01b-base-canvas.css', '02-controls.css', '02b-controls-drawers.css', '03-library.css', '03b-library-sheets.css', '04-pages.css', '05-prefs.css', '05b-prefs-sections.css', '06-media.css']
     .map((f) => fs.readFileSync(path.join(mobCssDir, f), 'utf8')).join('\n');
   const mobJsDir = path.join(repoRoot, 'webapp', 'web-shim', 'mobile');
-  const mobJs = ['core.js', 'gestures.js', 'back-history.js', 'back-stack.js', 'chrome-sheets.js', 'chrome.js', 'look.js', 'settings.js', 'adjuster.js', 'cards-sheet.js', 'cards.js', 'media.js', 'index.js']
+  const mobJs = ['core.js', 'gestures.js', 'back-history.js', 'back-stack.js', 'chrome-sheets.js', 'chrome-keyboard.js', 'chrome.js', 'look.js', 'settings.js', 'adjuster.js', 'cards-sheet.js', 'cards.js', 'media.js', 'index.js']
     .map((f) => fs.readFileSync(path.join(mobJsDir, f), 'utf8')).join('\n');
   // Guard against re-introducing monolithic files
   assert.equal(fs.existsSync(path.join(repoRoot, 'webapp', 'web-shim', 'mobile-adapt.js')), false);
   assert.equal(fs.existsSync(path.join(repoRoot, 'webapp', 'web-shim', 'mobile-adapt.css')), false);
-  for (const f of ['core.js', 'gestures.js', 'back-stack.js', 'chrome.js', 'look.js', 'settings.js', 'adjuster.js', 'cards.js', 'media.js', 'index.js']) {
+  for (const f of ['core.js', 'gestures.js', 'back-stack.js', 'chrome.js', 'chrome-keyboard.js', 'look.js', 'settings.js', 'adjuster.js', 'cards.js', 'media.js', 'index.js']) {
     const lineCount = fs.readFileSync(path.join(mobJsDir, f), 'utf8').split(/\r?\n/).length;
     assert.ok(lineCount < 800, `mobile/${f} should stay modular (<800 lines), got ${lineCount}`);
   }

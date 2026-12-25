@@ -667,3 +667,22 @@ test('case3 switch back to desktop restores classes, back arrow innerHTML and ar
   assert.equal(fx.andetcov.parentNode, fx.andet);
   assert.equal(fx.mfoot.parentNode, fx.modalbox);
 });
+
+test('case4 emptied back button innerHTML is re-filled with the arrow SVG on re-normalize', () => {
+  const { doc, body } = makeDocument();
+  const state = { mobile: true };
+  const M = loadDetail(doc, state);
+  const fx = buildAnime();
+  body.appendChild(fx.box);
+  M.normalizeDetailDom(fx.box);
+  assert.equal(fx.closeBtn.classList.contains('mh-d-mainback'), true);
+  assert.equal(fx.closeBtn.__mhBackSet, true);
+  assert.ok(fx.closeBtn.innerHTML.includes('<svg'));
+
+  // 模拟桌面端重渲染把返回钮 innerHTML 清空，再跑同一次归一入口
+  fx.closeBtn.innerHTML = '';
+  M.normalizeDetailDom(fx.box);
+
+  assert.ok(fx.closeBtn.innerHTML.includes('<svg'), '被清空后重新归一应恢复 <svg 图标');
+  assert.ok(fx.closeBtn.innerHTML.includes(ARROW_A), '恢复的图标应含左箭头 path M19 12H5');
+});

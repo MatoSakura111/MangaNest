@@ -204,3 +204,107 @@ test('.afq 左 × click：清空 value、派发原生 input 监听、重复调�
   assert.equal(box.querySelectorAll('.mh-afq-clr').length, 1, '幂等：不得重复创建');
   assert.equal(box.querySelector('.mh-afq-clr').hidden, false, '已有按钮按 value 同步 hidden');
 });
+
+/* ---------- syncTopBar 桩环境：复用 chrome.js 真实实现，校验 topbarKey 缓存自愈 ---------- */
+function attachClassList(el) {
+  const has = (c) => el._className.split(/\s+/).includes(c);
+  el.classList = {
+    contains: (c) => has(c),
+    add: (c) => { if (!has(c)) el._className = (el._className + ' ' + c).trim(); },
+    remove: (c) => { el._className = el._className.split(/\s+/).filter((x) => x && x !== c).join(' '); },
+    toggle: (c, force) => {
+      const on = force === undefined ? !has(c) : !!force;
+      if (on && !has(c)) el._className = (el._className + ' ' + c).trim();
+      if (!on && has(c)) el._className = el._className.split(/\s+/).filter((x) => x && x !== c).join(' ');
+      return on;
+    },
+  };
+  return el;
+}
+
+function makeSyncTopBarEnv() {
+  const body = attachClassList(new El('body'));
+  body.setAttribute('data-tab', 'lib');
+  const bar = attachClassList(new El('header'));
+  bar.removeAttribute = (k) => { delete bar.attrs[k]; };
+  const left = attachClassList(new El('div'));
+  left.className = 'mh-top-l';
+  const right = attachClassList(new El('div'));
+  right.className = 'mh-top-r';
+  bar.appendChild(left);
+  bar.appendChild(right);
+  const state = { topbarKey: '', libSearchOpen: false, lookSub: '', setSub: '', setSubLabel: '', topbarEl: bar };
+  const doc = {
+    body,
+    activeElement: null,
+    createElement: (t) => new El(t),
+    getElementById: () => null,
+    querySelector: () => null,
+  };
+  const M = {
+    state,
+    isMobileNow: () => true,
+    isSubPageActive: () => false,
+    icon: () => new El('svg'),
+    syncMobileHistoryStack: () => {},
+    LOOK_SUB_META: {},
+  };
+  const mkBtn = () => new El('button');
+  const sandbox = {
+    document: doc,
+    M,
+    root: {},
+    ensureTopBar: () => bar,
+    makeTopBtn: mkBtn,
+    makeTopTextBtn: () => new El('button'),
+    makeTopBack: mkBtn,
+    closeLibInlineSearch: () => {},
+    setLocalLibSearchValue: () => {},
+    setOnlineSearchValue: () => {},
+    clearOnlineSearch: () => {},
+    openStoreSwitch: () => {},
+    openLibMoreSheet: () => {},
+    openAnimeSortSheet: () => {},
+    setTimeout: () => 0,
+    Event: FakeEvent,
+  };
+  vm.createContext(sandbox);
+  const syncTopBar = vm.runInContext('(' + extractFn('syncTopBar') + ')', sandbox);
+  return { bar, left, right, state, syncTopBar };
+}
+
+/* ---------- 用例 4：搜索框被外部清空（构建中断）后，再次 syncTopBar 必须自愈重建 ---------- */
+test('顶栏搜索：输入框被清空后再次 syncTopBar 会重建', () => {
+  const { bar, left, state, syncTopBar } = makeSyncTopBarEnv();
+  state.libSearchOpen = true;
+  syncTopBar();
+  assert.ok(bar.querySelector('.mh-top-sin'), '首次进入搜索态应存在 .mh-top-sin');
+  assert.equal(bar.classList.contains('search-mode'), true);
+
+  /* 模拟构建被中断：左槽搜索盒被移走，但 topbarKey 缓存仍在 */
+  const sbox = left.querySelector('.mh-top-sbox');
+  assert.ok(sbox, '搜索盒应挂在左槽');
+  left.removeChild(sbox);
+  assert.equal(bar.querySelector('.mh-top-sin'), null, '输入框已缺失');
+
+  syncTopBar();
+  assert.ok(bar.querySelector('.mh-top-sin'), '输入框缺失时命中缓存也必须强制重建');
+  assert.equal(bar.classList.contains('search-mode'), true, '重建后仍保持 search-mode');
+});
+
+/* ---------- 用例 5：非搜索态左右槽被清空后，再次 syncTopBar 必须自愈重建 ---------- */
+test('顶栏非搜索态：左右槽被清空后再次 syncTopBar 会重建', () => {
+  const { bar, left, right, syncTopBar } = makeSyncTopBarEnv();
+  syncTopBar();
+  assert.ok(left.children.length > 0, '首次构建左槽应有内容');
+  assert.ok(right.children.length > 0, '首次构建右槽应有内容');
+
+  while (left.children.length) left.removeChild(left.children[0]);
+  while (right.children.length) right.removeChild(right.children[0]);
+  assert.equal(left.children.length + right.children.length, 0);
+
+  syncTopBar();
+  assert.ok(left.children.length > 0, '左槽清空后命中缓存也必须强制重建');
+  assert.ok(right.children.length > 0, '右槽清空后命中缓存也必须强制重建');
+  assert.ok(bar.querySelector('.mh-top-l'), '结构引用仍有效');
+});

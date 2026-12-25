@@ -89,8 +89,9 @@
       makeTopBack: makeTopBack, setLocalLibSearchValue: setLocalLibSearchValue,
       closeLibInlineSearch: closeLibInlineSearch, syncTopBar: syncTopBar, ensureCapsuleBar: ensureCapsuleBar,
       makeCapBtn: makeCapBtn, syncCapsuleBar: syncCapsuleBar, syncResumePlacement: syncResumePlacement,
-      enhanceSearchInputs: enhanceSearchInputs, bindSoftKeyboardState: bindSoftKeyboardState, root: root };
+      enhanceSearchInputs: enhanceSearchInputs, root: root };
   Object.assign(C, window.MHCHROME_SHEETS(C));
+  Object.assign(C, window.MHCHROME_KEYBOARD(C));
   var openStoreSwitch = C.openStoreSwitch, openLibMoreSheet = C.openLibMoreSheet,
       openAnimeSortSheet = C.openAnimeSortSheet;
 
@@ -206,13 +207,22 @@
       if (searchActive) {
         var curInp = bar.querySelector('.mh-top-sin');
         var curClr = bar.querySelector('.mh-top-sclr');
-        var targetVal = onlineMode ? (onQ ? onQ.value : '') : (rtSearch ? rtSearch.value : '');
-        if (curInp && document.activeElement !== curInp && curInp.value !== targetVal) {
-          curInp.value = targetVal;
-          if (curClr) curClr.hidden = !targetVal;
+        if (curInp) {
+          var targetVal = onlineMode ? (onQ ? onQ.value : '') : (rtSearch ? rtSearch.value : '');
+          if (document.activeElement !== curInp && curInp.value !== targetVal) {
+            curInp.value = targetVal;
+            if (curClr) curClr.hidden = !targetVal;
+          }
+          return;
         }
+        /* 输入框缺失 = 上次构建被中断或被外部清空：作废缓存强制重建，避免顶栏卡在空搜索态。 */
+        state.topbarKey = '';
+      } else if (left.children.length && right.children.length) {
+        return;
+      } else {
+        /* 左右槽都被清空同样说明构建被中断：作废缓存强制重建。 */
+        state.topbarKey = '';
       }
-      return;
     }
     state.topbarKey = key;
 
@@ -737,55 +747,6 @@
     } catch (e) { }
   }
 
-  function bindSoftKeyboardState() {
-    var state = M.state;
-    if (typeof window === 'undefined' || window.__mhKbBound) return;
-    window.__mhKbBound = true;
-
-    function isEditable(el) {
-      if (!el || !el.tagName) return false;
-      var tag = el.tagName.toUpperCase();
-      if (tag === 'TEXTAREA') return true;
-      if (tag === 'INPUT') {
-        var tp = (el.type || 'text').toLowerCase();
-        return tp !== 'checkbox' && tp !== 'radio' && tp !== 'range' && tp !== 'button' && tp !== 'submit' && tp !== 'file';
-      }
-      return !!el.isContentEditable;
-    }
-
-    function syncKb() {
-      if (!M.isMobileNow() || !document.body) {
-        if (document.body) document.body.classList.remove('mh-kb-open');
-        if (document.documentElement) document.documentElement.style.setProperty('--m-kb-h', '0px');
-        return;
-      }
-      var curW = window.innerWidth || 0;
-      if (Math.abs(curW - (state.kbLastW || 0)) > 60) {
-        state.kbLastW = curW;
-        state.kbBaseH = 0;
-      }
-      var editableFocused = isEditable(document.activeElement);
-      var vv = window.visualViewport;
-      var shrunk = false;
-      if (vv) {
-        if (document.documentElement && vv.height > 0) {
-          document.documentElement.style.setProperty('--m-vh', Math.round(vv.height) + 'px');
-        }
-        if (!editableFocused) state.kbBaseH = Math.max(state.kbBaseH, vv.height, window.innerHeight || 0);
-        var refH = Math.max(window.innerHeight || 0, state.kbBaseH || 0);
-        shrunk = (refH - vv.height) > 120;
-      }
-      var kbOpen = !!(editableFocused && shrunk);
-      var kb = kbOpen && vv ? Math.max(0, Math.round((window.innerHeight || 0) - vv.height - (vv.offsetTop || 0))) : 0;
-      if (document.documentElement) document.documentElement.style.setProperty('--m-kb-h', kb + 'px');
-      document.body.classList.toggle('mh-kb-open', kbOpen);
-    }
-
-    if (window.visualViewport) window.visualViewport.addEventListener('resize', syncKb);
-    document.addEventListener('focusin', function () { setTimeout(syncKb, 80); }, true);
-    document.addEventListener('focusout', function () { setTimeout(syncKb, 120); }, true);
-  }
-
   M.ensureTopBar = ensureTopBar;
   M.syncTopBar = syncTopBar;
   M.closeLibInlineSearch = closeLibInlineSearch;
@@ -794,5 +755,5 @@
   M.syncResumePlacement = syncResumePlacement;
   M.enhanceSearchInputs = enhanceSearchInputs;
   M.ensureFinderClearButtons = ensureFinderClearButtons;
-  M.bindSoftKeyboardState = bindSoftKeyboardState;
+  M.bindSoftKeyboardState = C.bindSoftKeyboardState;
 })(typeof globalThis !== 'undefined' ? globalThis : window);

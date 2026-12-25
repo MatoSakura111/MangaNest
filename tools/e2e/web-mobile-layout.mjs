@@ -396,6 +396,122 @@ async function main() {
 
     // ── 1. 390×844 phone: anime finder home + strips + online result panel ──
     await applyViewport(cdp, { width: 390, height: 844, mobile: true });
+
+    // ── 8a. Long-press card -> ctxmenu opens, browser native contextmenu guarded (trusted touch via CDP) ──
+    // Fake `.thumbcell.oncell` card is appended to #libContent so cards.js long-press + openOnlineCardMenu run without a LIB book record.
+    await waitFor(() => evalJs(cdp, '!!document.getElementById("libContent")'), 8000);
+    const lpPrep = await evalJs(cdp, `(() => {
+      window.__mhE2eCtxPrevented = undefined;
+      window.__mhE2eCtxSeen = false;
+      window.__mhE2eCtxLog = [];
+      if (!window.__mhE2eCtxProbeBound) {
+        window.__mhE2eCtxProbeBound = true;
+        // Bubble phase: observe whether the capture-phase guard already prevented the trusted native contextmenu.
+        document.addEventListener('contextmenu', (e) => {
+          window.__mhE2eCtxLog.push({ trusted: !!e.isTrusted, prevented: !!e.defaultPrevented });
+          if (!e.isTrusted) return;
+          window.__mhE2eCtxSeen = true;
+          window.__mhE2eCtxPrevented = !!e.defaultPrevented;
+        }, false);
+      }
+      const box = document.getElementById('libContent');
+      if (!box) return { ok: false, err: '#libContent missing' };
+      document.querySelectorAll('[data-mh-e2e-lp]').forEach((n) => n.remove());
+      const cell = document.createElement('div');
+      cell.className = 'thumbcell oncell';
+      cell.setAttribute('data-id', 'mhE2eLpCard');
+      cell.setAttribute('data-mh-e2e-lp', 'fake');
+      cell.style.cssText = 'width:120px;height:160px;min-height:160px;display:block;position:relative;z-index:5;';
+      cell.innerHTML = '<img src="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==" alt="" style="width:120px;height:120px;display:block;"><span>长按测试</span>';
+      box.insertBefore(cell, box.firstChild);
+      try { cell.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' }); } catch (e) { try { cell.scrollIntoView(); } catch (e2) {} }
+      const r = cell.getBoundingClientRect();
+      const x = Math.round(r.left + r.width / 2);
+      const y = Math.round(r.top + r.height / 2);
+      const hit = document.elementFromPoint(x, y);
+      return { ok: true, x, y, w: Math.round(r.width), h: Math.round(r.height), hitInCell: !!(hit && cell.contains(hit)), hit: hit ? (hit.tagName + '.' + String(hit.className || '')) : null };
+    })()`);
+    assert.equal(lpPrep.ok, true, `Long-press card probe failed: ${JSON.stringify(lpPrep)}`);
+    assert.equal(lpPrep.hitInCell, true, `Long-press test card center is not hit-testable: ${JSON.stringify(lpPrep)}`);
+    // Real CDP touch (isTrusted=true); synthetic TouchEvent fallback only when Input.dispatchTouchEvent is unavailable.
+    let lpTouchMode = 'cdp';
+    let lpTouchErr = null;
+    try {
+      await cdp('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: lpPrep.x, y: lpPrep.y }] });
+      await sleep(600);
+      await cdp('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    } catch (e) {
+      lpTouchMode = 'synthetic';
+      lpTouchErr = String((e && e.message) || e);
+    }
+    if (lpTouchMode === 'synthetic') {
+      await evalJs(cdp, `(async () => {
+        const cell = document.querySelector('[data-mh-e2e-lp]');
+        if (!cell) return false;
+        const r = cell.getBoundingClientRect();
+        const x = Math.round(r.left + r.width / 2), y = Math.round(r.top + r.height / 2);
+        const mkT = () => new Touch({ identifier: 1, target: cell, clientX: x, clientY: y, pageX: x, pageY: y, screenX: x, screenY: y });
+        cell.dispatchEvent(new TouchEvent('touchstart', { touches: [mkT()], targetTouches: [mkT()], changedTouches: [mkT()], bubbles: true, cancelable: true }));
+        await new Promise((res) => setTimeout(res, 600));
+        cell.dispatchEvent(new TouchEvent('touchend', { touches: [], targetTouches: [], changedTouches: [mkT()], bubbles: true, cancelable: true }));
+        return true;
+      })()`);
+    }
+    await sleep(200);
+    const lpMenuOpen = await waitFor(() => evalJs(cdp, `!!document.querySelector('.ctxmenu.show, #ctxMenu.show, #aniCtx.show')`), 3000, 100).catch(() => false);
+    assert.equal(lpMenuOpen, true, `Long-press on card did not open a ctx menu (touch=${lpTouchMode}${lpTouchErr ? ' err=' + lpTouchErr : ''})`);
+    await sleep(150);
+    const lpMenu = await evalJs(cdp, `(() => {
+      const m = document.querySelector('.ctxmenu.show, #ctxMenu.show, #aniCtx.show');
+      if (!m) return { open: false, ctxSeen: !!window.__mhE2eCtxSeen, ctxPrevented: window.__mhE2eCtxPrevented, ctxLog: window.__mhE2eCtxLog };
+      const mr = m.getBoundingClientRect();
+      const btns = [...m.querySelectorAll('button')].map((b) => {
+        const r = b.getBoundingClientRect(); const cs = getComputedStyle(b);
+        return { w: Math.round(r.width), h: Math.round(r.height * 10) / 10, visible: r.width > 0 && r.height > 0 && cs.display !== 'none' && cs.visibility !== 'hidden' };
+      });
+      const vis = btns.filter((b) => b.visible);
+      return {
+        open: true,
+        menuId: m.id || '',
+        menuW: Math.round(mr.width),
+        menuH: Math.round(mr.height),
+        btnCount: btns.length,
+        visibleBtnCount: vis.length,
+        visibleBtnMaxH: vis.reduce((a, b) => Math.max(a, b.h), 0),
+        ctxSeen: !!window.__mhE2eCtxSeen,
+        ctxPrevented: window.__mhE2eCtxPrevented,
+        ctxLog: window.__mhE2eCtxLog,
+      };
+    })()`);
+    assert.equal(lpMenu.open, true, `Long-press ctx menu disappeared before snapshot: ${JSON.stringify(lpMenu)}`);
+    /* 长按弹出的 #aniCtx 是贴底 sheet，打开时全局遮罩 #mhSheetScrim 覆盖全屏（opacity 0 期间仍可命中），
+       右键会落在遮罩上而不是卡片；先按产品路径点遮罩关层，等遮罩 display:none 后再验证卡片可命中。 */
+    await evalJs(cdp, `(() => { const sc = document.getElementById('mhSheetScrim'); if (sc && !sc.hidden) sc.click(); return true; })()`);
+    await sleep(320);
+    const lpHit = await evalJs(cdp, `(() => {
+      const cell = document.querySelector('[data-mh-e2e-lp]');
+      if (!cell) return { ok: false, err: 'e2e card removed' };
+      const hit = document.elementFromPoint(${lpPrep.x}, ${lpPrep.y});
+      return { ok: true, inCell: !!(hit && cell.contains(hit)), hit: hit ? (hit.tagName + '.' + String(hit.className || '')) : null };
+    })()`);
+    assert.equal(lpHit.ok, true, `e2e card missing before right-click: ${JSON.stringify(lpHit)}`);
+    assert.equal(lpHit.inCell, true, `Card must be hit-testable after closing the sheet: ${JSON.stringify(lpHit)}`);
+    await evalJs(cdp, `(() => { window.__mhE2eCtxPrevented = undefined; window.__mhE2eCtxSeen = false; window.__mhE2eCtxLog = []; return true; })()`);
+    await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x: lpPrep.x, y: lpPrep.y, button: 'right', buttons: 2, clickCount: 1 });
+    await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x: lpPrep.x, y: lpPrep.y, button: 'right', buttons: 0, clickCount: 1 });
+    await sleep(250);
+    const lpCtx = await evalJs(cdp, `(() => ({ seen: !!window.__mhE2eCtxSeen, prevented: window.__mhE2eCtxPrevented, log: window.__mhE2eCtxLog }))()`);
+    assert.equal(lpCtx.seen, true, `Right-click on card must emit a trusted contextmenu: ${JSON.stringify(lpCtx)}`);
+    assert.equal(lpCtx.prevented, true, `Native (trusted) contextmenu on card must be defaultPrevented by guard: ${JSON.stringify(lpCtx)}`);
+    assert.ok(lpMenu.visibleBtnCount >= 1 && lpMenu.visibleBtnMaxH >= 40, `Card ctx menu must show at least one visible button with height>=40px: ${JSON.stringify(lpMenu)}`);
+    await evalJs(cdp, `(() => {
+      document.querySelectorAll('.ctxmenu.show').forEach((m) => m.classList.remove('show'));
+      document.querySelectorAll('#ctxMenu.show, #aniCtx.show').forEach((m) => m.classList.remove('show'));
+      document.querySelectorAll('[data-mh-e2e-lp]').forEach((n) => n.remove());
+      return true;
+    })()`);
+    console.log('[e2e] 8a. long-press card menu ok', JSON.stringify({ touch: lpTouchMode, touchErr: lpTouchErr, prep: lpPrep, menu: lpMenu }));
+
     await evalJs(cdp, `(() => { if (typeof gotoTab === 'function') gotoTab('anime'); const b = document.getElementById('aniFind'); if (b) b.click(); })()`);
     await waitFor(() => evalJs(cdp, `(() => {
       const m = document.querySelector('.modal.anifinder');
@@ -746,6 +862,86 @@ async function main() {
     })()`);
     assert.equal(topSearchClosed, true, `Topbar inline search failed to exit search-mode (how=${JSON.stringify(topSearchExit)}): ${JSON.stringify(topSearchExit)}`);
     console.log('[e2e] 1z. topbar inline search left-x ok');
+
+    // ── 8b. Topbar inline search: DOM wiped with stale topbarKey cache -> syncTopBar must self-heal rebuild ──
+    const topHealOpen = await evalJs(cdp, `(() => {
+      const bar = document.getElementById('mhTopbar');
+      if (!bar) return { ok: false, err: 'mhTopbar missing' };
+      const visible = (el) => {
+        if (!el) return false;
+        const r = el.getBoundingClientRect();
+        const cs = getComputedStyle(el);
+        return r.width > 0 && r.height > 0 && cs.display !== 'none' && cs.visibility !== 'hidden';
+      };
+      let btn = bar.querySelector('button.mh-top-btn[aria-label="搜索书库"]')
+        || bar.querySelector('button.mh-top-btn[aria-label="搜索在线漫画"]');
+      if (!btn) btn = [...bar.querySelectorAll('button.mh-top-btn[aria-label*="搜索"]')].find(visible) || null;
+      if (!btn) btn = [...bar.querySelectorAll('[aria-label*="搜索"]')].find(visible) || null;
+      if (!btn) return { ok: false, err: 'topbar search button not found' };
+      let err = null;
+      try { btn.click(); } catch (e) { err = String((e && e.stack) || e); }
+      return { ok: true, err };
+    })()`);
+    assert.equal(topHealOpen.ok, true, `Topbar search trigger unavailable for self-heal check: ${JSON.stringify(topHealOpen)}`);
+    assert.equal(topHealOpen.err, null, `Topbar inline search open threw before self-heal check: ${topHealOpen.err}`);
+    await sleep(200);
+    const topHealBefore = await evalJs(cdp, `(() => {
+      const bar = document.getElementById('mhTopbar');
+      return { hasInp: !!(bar && bar.querySelector('.mh-top-sin')), searchMode: !!(bar && bar.classList.contains('search-mode')) };
+    })()`);
+    assert.equal(topHealBefore.hasInp, true, `Topbar .mh-top-sin missing before self-heal check: ${JSON.stringify(topHealBefore)}`);
+    assert.equal(topHealBefore.searchMode, true, `Topbar search-mode missing before self-heal check: ${JSON.stringify(topHealBefore)}`);
+    const topHealSync = await evalJs(cdp, `(() => {
+      const m = window.MHWEB && window.MHWEB._m;
+      const bar = document.getElementById('mhTopbar');
+      const left = bar ? bar.querySelector('.mh-top-l') : null;
+      if (!m || typeof m.syncTopBar !== 'function') return { called: false, hasSync: !!(m && typeof m.syncTopBar === 'function') };
+      if (!left) return { called: false, err: '.mh-top-l missing' };
+      const keyBefore = m.state ? m.state.topbarKey : null;
+      left.textContent = '';
+      const hadInpAfterWipe = !!bar.querySelector('.mh-top-sin');
+      m.syncTopBar();
+      const inp = bar.querySelector('.mh-top-sin');
+      const ir = inp ? inp.getBoundingClientRect() : null;
+      return {
+        called: true,
+        keyBefore,
+        keyAfter: m.state ? m.state.topbarKey : null,
+        hadInpAfterWipe,
+        hasInp: !!inp,
+        inpW: ir ? Math.round(ir.width) : 0,
+        searchMode: bar.classList.contains('search-mode'),
+      };
+    })()`);
+    assert.equal(topHealSync.called, true, `window.MHWEB._m.syncTopBar() unavailable for self-heal check: ${JSON.stringify(topHealSync)}`);
+    assert.equal(topHealSync.hadInpAfterWipe, false, `Wiping .mh-top-l should remove .mh-top-sin before sync: ${JSON.stringify(topHealSync)}`);
+    assert.equal(topHealSync.hasInp, true, `syncTopBar() must rebuild .mh-top-sin after DOM wipe with stale topbarKey: ${JSON.stringify(topHealSync)}`);
+    assert.equal(topHealSync.searchMode, true, `#mhTopbar must keep search-mode after self-heal rebuild: ${JSON.stringify(topHealSync)}`);
+    const topHealExit = await evalJs(cdp, `(() => {
+      const bar = document.getElementById('mhTopbar');
+      if (!bar) return { how: 'no-bar' };
+      const inp = bar.querySelector('.mh-top-sin');
+      if (inp) {
+        try { inp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); } catch (e) {}
+      }
+      const stillOpen = () => {
+        const b = document.getElementById('mhTopbar');
+        return !!(b && (b.classList.contains('search-mode') || b.querySelector('.mh-top-sin')));
+      };
+      let how = 'escape';
+      if (stillOpen()) {
+        const cancel = [...bar.querySelectorAll('button')].find((x) => (x.textContent || '').trim() === '取消');
+        if (cancel) { cancel.click(); how = 'cancel'; }
+      }
+      return { how };
+    })()`);
+    await sleep(150);
+    const topHealClosed = await evalJs(cdp, `(() => {
+      const bar = document.getElementById('mhTopbar');
+      return !bar || (!bar.classList.contains('search-mode') && !bar.querySelector('.mh-top-sin'));
+    })()`);
+    assert.equal(topHealClosed, true, `Topbar inline search failed to exit after self-heal rebuild (how=${JSON.stringify(topHealExit)}): ${JSON.stringify(topHealExit)}`);
+    console.log('[e2e] 8b. topbar search self-heal rebuild ok', JSON.stringify({ before: topHealBefore, sync: topHealSync, exit: topHealExit }));
 
     // ── 2. Continue watching: 3:4 poster rail, native horizontal scroll, no compact entry / sheet ──
     await applyViewport(cdp, { width: 390, height: 844, mobile: true });

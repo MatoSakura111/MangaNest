@@ -16,13 +16,20 @@
     state.readerChromeTimer = 0;
     layer.classList.toggle('mh-chrome-on', !!on);
     if (on && autoHideMs > 0) {
-      state.readerChromeTimer = setTimeout(function () {
-        state.readerChromeTimer = 0;
-        var menu = document.getElementById('readerMenu');
-        var vpop = document.getElementById('readerVolPop');
-        if ((menu && !menu.hidden) || (vpop && !vpop.hidden)) return;
-        layer.classList.remove('mh-chrome-on');
-      }, autoHideMs);
+      var scheduleReaderChromeHide = function () {
+        state.readerChromeTimer = setTimeout(function () {
+          state.readerChromeTimer = 0;
+          var menu = document.getElementById('readerMenu');
+          var vpop = document.getElementById('readerVolPop');
+          if ((menu && !menu.hidden) || (vpop && !vpop.hidden)) {
+            /* 抽屉开着不能收控制条：重排一次，关闭抽屉后仍会自动隐藏，而不是永久常驻。 */
+            scheduleReaderChromeHide();
+            return;
+          }
+          layer.classList.remove('mh-chrome-on');
+        }, autoHideMs);
+      };
+      scheduleReaderChromeHide();
     }
   }
 
@@ -475,6 +482,28 @@
       if (state.pdTapTimer) { clearTimeout(state.pdTapTimer); state.pdTapTimer = 0; }
     }
 
+    /* 切后台/失焦时浏览器常不派发 touchend/touchcancel：在此中止舞台手势，避免 2 倍速与单击定时器残留。 */
+    function abortStageGesture() {
+      clearHoldTimer();
+      var ps = MHWEB.playerSurface;
+      if (gMode === 'hold2x' && ps && typeof ps.cmd === 'function') {
+        try { ps.cmd('hold_end'); } catch (e) { }
+      }
+      if (gMode) hideMobilePdOsd(dock);
+      gMode = '';
+      cancelTapTimer();
+      state.pdLastTap = 0;
+    }
+
+    if (!dock.__mhAbortBound) {
+      dock.__mhAbortBound = true;
+      document.addEventListener('visibilitychange', function () {
+        if (document.hidden === true) abortStageGesture();
+      });
+      window.addEventListener('pagehide', abortStageGesture);
+      window.addEventListener('blur', abortStageGesture);
+    }
+
     function toggleMobileBars() {
       if (dock.classList.contains('mh-slocked')) return;
       if (mobilePlayerBarsVisible(dock)) hideMobilePlayerBars(dock);
@@ -591,6 +620,21 @@
     stage.addEventListener('touchend', function (ev) {
       if (dock.classList.contains('mh-slocked')) {
         clearHoldTimer();
+        gMode = '';
+        cancelTapTimer();
+        state.pdLastTap = 0;
+        return;
+      }
+      /* 触点起于控制条：touchstart 已早退，这里必须同样早退，否则会拿上一次舞台手势的残留起点误判单击/双击。 */
+      if (touchOnControls(ev)) {
+        clearHoldTimer();
+        if (gMode === 'hold2x') {
+          var psCtl = MHWEB.playerSurface;
+          if (psCtl && typeof psCtl.cmd === 'function') {
+            try { psCtl.cmd('hold_end'); } catch (e) { }
+          }
+          hideMobilePdOsd(dock);
+        }
         gMode = '';
         cancelTapTimer();
         state.pdLastTap = 0;

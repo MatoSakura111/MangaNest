@@ -51,7 +51,8 @@
     }
 
     panel.addEventListener('touchstart', function (ev) {
-      if (!M.isMobileNow() || !ev.touches || ev.touches.length !== 1) return;
+      if (!M.isMobileNow()) return;
+      if (!ev.touches || ev.touches.length !== 1) { cancel(); return; }
       if (typeof opts.isOpen === 'function' && !opts.isOpen()) return;
       var t = ev.target;
       if (t && t.closest && t.closest('input[type=range]')) return;
@@ -75,6 +76,7 @@
         if (Math.abs(rawY) < 6 && Math.abs(dx) < 6) return;
         if (rawY > 0 && Math.abs(rawY) >= Math.abs(dx) * 1.15) {
           lockedAxis = 'y';
+          startT = Date.now();
         } else {
           tracking = false;
           return;
@@ -103,8 +105,17 @@
       }
     }
 
+    /* touchcancel / 多指：只复位，不 dismiss */
+    function cancel() {
+      tracking = false;
+      lockedAxis = '';
+      dy = 0;
+      panel.classList.remove('dragging');
+      panel.style.transform = '';
+    }
+
     panel.addEventListener('touchend', finish, { passive: true });
-    panel.addEventListener('touchcancel', finish, { passive: true });
+    panel.addEventListener('touchcancel', cancel, { passive: true });
   }
 
   function isInHorizontalScroller(target, stopAt) {
@@ -135,7 +146,8 @@
     var lastDismissTs = 0;
 
     panel.addEventListener('touchstart', function (ev) {
-      if (!M.isMobileNow() || !ev.touches || ev.touches.length !== 1) return;
+      if (!M.isMobileNow()) return;
+      if (!ev.touches || ev.touches.length !== 1) { cancel(); return; }
       if (typeof opts.isOpen === 'function' && !opts.isOpen()) return;
       var t = ev.target;
       if (t && t.closest && t.closest('input, textarea, select')) return;
@@ -157,6 +169,7 @@
         if (Math.abs(rawX) < 8 && Math.abs(rawY) < 8) return;
         if (validDir && Math.abs(rawX) > Math.abs(rawY) * 1.2) {
           locked = true;
+          startT = Date.now();
         } else {
           tracking = false;
           return;
@@ -185,8 +198,17 @@
       }
     }
 
+    /* touchcancel / 多指：只复位，不 dismiss */
+    function cancel() {
+      tracking = false;
+      locked = false;
+      dx = 0;
+      panel.classList.remove('dragging');
+      panel.style.transform = '';
+    }
+
     panel.addEventListener('touchend', finish, { passive: true });
-    panel.addEventListener('touchcancel', finish, { passive: true });
+    panel.addEventListener('touchcancel', cancel, { passive: true });
   }
 
   /**
@@ -250,9 +272,10 @@
     }
 
     el.addEventListener('touchstart', function (ev) {
-      if (!M.isMobileNow() || !ev.touches || ev.touches.length !== 1) return;
+      if (!M.isMobileNow()) return;
+      if (!ev.touches || ev.touches.length !== 1) { cancel(); return; }
       if (typeof opts.isOpen === 'function' && !opts.isOpen()) return;
-      if (flyTimer) { clearTimeout(flyTimer); flyTimer = 0; }
+      cancel();
       tracking = true;
       dragging = false;
       axis = '';
@@ -332,8 +355,21 @@
       if (typeof opts.onPause === 'function') opts.onPause(false);
     }
 
+    /* touchcancel / 多指 / 飞出中再触摸：只复位，不 dismiss */
+    function cancel() {
+      if (flyTimer) { clearTimeout(flyTimer); flyTimer = 0; }
+      tracking = false;
+      dragging = false;
+      axis = '';
+      el.classList.remove('mh-toast-dragging');
+      el.classList.remove('mh-toast-flyout');
+      el.style.transform = '';
+      el.style.opacity = '';
+      if (typeof opts.onPause === 'function') opts.onPause(false);
+    }
+
     el.addEventListener('touchend', finish, { passive: true });
-    el.addEventListener('touchcancel', finish, { passive: true });
+    el.addEventListener('touchcancel', cancel, { passive: true });
   }
 
   function syncMobileToastSwipeTargets() {

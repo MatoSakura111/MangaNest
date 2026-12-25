@@ -20,9 +20,9 @@ body.mh-web.mh-mobile #readerLayer #readerBottom {
   gap: 12px;
 }
 
-body.mh-web.mh-mobile #readerLayer .rwrap:hover .rchrome {
-  opacity: 0;
-  pointer-events: none;
+body.mh-web.mh-mobile #readerLayer.mh-chrome-on .rwrap:hover .rchrome {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 body.mh-web.mh-mobile #readerLayer.mh-chrome-on .rchrome {
@@ -56,8 +56,13 @@ body.mh-web.mh-mobile #readerLayer .rslider-track {
 }
 
 body.mh-web.mh-mobile #readerLayer .rslider-thumb {
-  width: 22px;
-  height: 22px;
+  width: 14px;
+  height: 14px;
+}
+
+body.mh-web.mh-mobile #readerLayer .rslider:hover .rslider-thumb,
+body.mh-web.mh-mobile #readerLayer .rslider.dragging .rslider-thumb {
+  transform: translate(-50%, -50%);
 }
 
 body.mh-web.mh-mobile.mh-phone #readerLayer .rbgroup.rbzoom,
@@ -67,14 +72,16 @@ body.mh-web.mh-mobile.mh-phone #readerLayer .rnav {
 
 body.mh-web.mh-mobile #readerMenu,
 body.mh-web.mh-mobile #readerVolPop {
+  position: fixed;
   top: auto;
   left: 0;
   right: 0;
   bottom: 0;
+  z-index: var(--z-modal-top);
   width: 100%;
   max-width: 560px;
   margin: 0 auto;
-  max-height: 76dvh;
+  max-height: 70dvh;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: none;
@@ -110,52 +117,319 @@ body.mh-web.mh-mobile #readerVolPop .rvp-row {
 /* ============================================================================
    12. Built-In Video Player (`.pdock`)
    ============================================================================ */
-body.mh-web.mh-mobile:not(.mh-landscape) .modal.anidetail.pd-split:not(.pd-full),
-body.mh-web.mh-mobile:not(.mh-landscape) .modal.anifinder.pd-split:not(.pd-full),
-body.mh-web.mh-mobile:not(.mh-landscape) .modal.tagpick.pd-split:not(.pd-full) {
+/* B1. 竖屏（含非横屏平板）：宿主统一「上播放、下详情/选集」流内纵向布局。
+   选择器带 body 前缀并带 weight 压过桌面 14b-detail-d.css 的 fixed 左抽屉 / .pd-peek。 */
+body.mh-web.mh-mobile:not(.mh-landscape) .modal:is(.anidetail,.anifinder,.tagpick).pd-split:not(.pd-full) {
+  display: flex;
   flex-direction: column;
   align-items: stretch;
   justify-content: flex-start;
-  height: 100%;
-  height: var(--m-vh, 100%);
+  inset: 0;
+  width: 100%;
+  max-width: 100%;
   height: 100dvh;
-  padding: var(--m-safe-t) 0 0;
+  max-height: 100dvh;
+  padding: 0;
   gap: 0;
+  border-radius: 0;
+  background: var(--m-drawer-bg);
 }
 
-body.mh-web.mh-mobile:not(.mh-landscape) .modal.pd-split:not(.pd-full) .pdock {
+body.mh-web.mh-mobile:not(.mh-landscape) .modal:is(.anidetail,.anifinder,.tagpick).pd-split.pd-cardoff:not(.pd-full) {
+  justify-content: center;
+}
+
+body.mh-web.mh-mobile:not(.mh-landscape) .modal:is(.anidetail,.anifinder,.tagpick).pd-split:not(.pd-full) > .pdock {
   order: 1;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  aspect-ratio: 16 / 9;
+  flex: none;
+  height: auto;
+  max-height: none;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+/* 竖屏播放器舞台纯黑实底：选中区后不再透出下层首页文字（顶/底控制条仍浮在舞台上方） */
+body.mh-web.mh-mobile .pd-split > .pdock .pdstage {
+  background: #000;
+}
+
+body.mh-web.mh-mobile:not(.mh-landscape) .modal:is(.anidetail,.anifinder,.tagpick).pd-split.pd-cardoff:not(.pd-full) > .modalbox {
+  display: none;
+}
+
+body.mh-web.mh-mobile:not(.mh-landscape) .modal:is(.anidetail,.anifinder,.tagpick).pd-split:not(.pd-full) > .modalbox {
+  position: static;
+  inset: auto;
+  left: auto;
+  top: auto;
+  right: auto;
+  bottom: auto;
+  order: 2;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+  max-height: none;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-top: 1px solid var(--m-border);
+  border-radius: 0;
+  background: var(--m-drawer-bg);
+  box-shadow: none;
+  transform: none;
+  opacity: 1;
+  pointer-events: auto;
+  visibility: visible;
+  z-index: auto;
+  overflow: hidden;
+}
+
+body.mh-web.mh-mobile:not(.mh-landscape) .modal:is(.anidetail,.anifinder,.tagpick).pd-split:not(.pd-full) .pd-peek-handle {
+  display: none;
+}
+
+/* 清掉桌面 14b 停靠态给右侧握把留的 padding / margin 残留（.mbody 内部布局归 04-pages.css） */
+body.mh-web.mh-mobile:not(.mh-landscape) .modal:is(.anidetail,.anifinder,.tagpick).pd-split:not(.pd-full) > .modalbox > .mhead {
+  display: none;
+}
+
+body.mh-web.mh-mobile:not(.mh-landscape) .modal:is(.anidetail,.anifinder,.tagpick).pd-split:not(.pd-full) > .modalbox > .mfoot {
+  padding-right: 0;
+}
+
+body.mh-web.mh-mobile:not(.mh-landscape) .modal:is(.anidetail,.anifinder,.tagpick).pd-split:not(.pd-full) > .modalbox > .mbody {
+  margin-right: 0;
+  padding-right: 0;
+}
+
+/* Docked .pd-split detail under the player: hide left cover column + footer
+   actions; keep compact title/desc + 5-col episode grid visible in first screen. */
+body.mh-web.mh-mobile .modal.anidetail.dl-c.pd-split:not(.pd-full) .mbody .dlleft,
+body.mh-web.mh-mobile .modal.anidetail.dl-c.pd-split:not(.pd-full) .modalbox > .mfoot,
+body.mh-web.mh-mobile .modal.anidetail.dl-c.pd-split:not(.pd-full) .mbody > .mfoot,
+body.mh-web.mh-mobile .modal.anidetail.dl-c.pd-split:not(.pd-full) .ondacts {
+  display: none;
+}
+
+body.mh-web.mh-mobile .modal.anidetail.dl-c.pd-split:not(.pd-full) .mbody {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  min-height: 0;
+  padding: 4px 12px 10px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+body.mh-web.mh-mobile .modal.anidetail.dl-c.pd-split:not(.pd-full) .dlright,
+body.mh-web.mh-mobile .modal.anidetail.dl-c.pd-split:not(.pd-full) .cardmain {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+body.mh-web.mh-mobile .modal.anidetail.dl-c.pd-split:not(.pd-full) .osnamerow .andetseg,
+body.mh-web.mh-mobile .modal.anidetail.dl-c.pd-split:not(.pd-full) .osnamerow .oskeep,
+body.mh-web.mh-mobile .modal.anidetail.dl-c.pd-split:not(.pd-full) .osnamerow .cardosname {
+  display: none;
+}
+
+body.mh-web.mh-mobile .modal.anidetail.dl-c.pd-split:not(.pd-full) .cardmain .osnamerow {
+  min-width: 0;
+  margin: 0 0 2px;
+}
+
+body.mh-web.mh-mobile .modal.anidetail.dl-c.pd-split:not(.pd-full) .cardmain .osnamerow > .osname {
+  display: block;
+  min-width: 0;
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+body.mh-web.mh-mobile .modal.anidetail.dl-c.pd-split:not(.pd-full) .carddesc {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+body.mh-web.mh-mobile .modal.anidetail.dl-c.pd-split:not(.pd-full) .carddesc .osdesc,
+body.mh-web.mh-mobile .modal.anidetail.dl-c.pd-split:not(.pd-full) .carddesc .onddesc {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--ink-2);
+}
+
+body.mh-web.mh-mobile .modal.anidetail.dl-c.pd-split:not(.pd-full) .dlrightnav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+  margin: 2px 0 0;
+  padding: 4px 0 2px;
+  border: 0;
+  border-top: 1px solid var(--m-border);
+  background: none;
+}
+
+body.mh-web.mh-mobile .modal.anidetail.dl-c.pd-split:not(.pd-full) .dlrightnav .dlrnav-count {
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+body.mh-web.mh-mobile .modal.anidetail.dl-c.pd-split:not(.pd-full) .dlrightnav button {
+  height: 28px;
+  min-height: 28px;
+  padding: 0 6px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--ink-2);
+  font-size: 12px;
+}
+
+body.mh-web.mh-mobile .modal.anidetail.dl-c.pd-split:not(.pd-full) .dlrightbody {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+body.mh-web.mh-mobile .modal.anidetail.dl-c.pd-split:not(.pd-full) .eplist {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: visible;
+}
+
+body.mh-web.mh-mobile .modal.anidetail.dl-c.pd-split:not(.pd-full) .eplist .eprow {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 34px;
+  height: auto;
+  margin: 0;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+  color: var(--ink);
+  box-shadow: none;
+  font-size: 12px;
+  line-height: 1.2;
+}
+
+body.mh-web.mh-mobile .modal.anidetail.dl-c.pd-split:not(.pd-full) .eplist .eprow::before,
+body.mh-web.mh-mobile .modal.anidetail.dl-c.pd-split:not(.pd-full) .eplist .eprow .epname,
+body.mh-web.mh-mobile .modal.anidetail.dl-c.pd-split:not(.pd-full) .eplist .eprow .epplay,
+body.mh-web.mh-mobile .modal.anidetail.dl-c.pd-split:not(.pd-full) .eplist .eprow .epst {
+  display: none;
+  content: none;
+}
+
+body.mh-web.mh-mobile .modal.anidetail.dl-c.pd-split:not(.pd-full) .eplist .eprow .eplab {
+  min-width: 0;
+  width: auto;
+  margin: 0;
+  padding: 0;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 500;
+  text-align: center;
+}
+
+body.mh-web.mh-mobile .modal.anidetail.dl-c.pd-split:not(.pd-full) .eplist .eprow.last,
+body.mh-web.mh-mobile .modal.anidetail.dl-c.pd-split:not(.pd-full) .eplist .eprow.nextup {
+  background: color-mix(in srgb, var(--ink) 12%, transparent);
+  box-shadow: inset 0 -2px 0 0 color-mix(in srgb, var(--accent) 55%, transparent);
+  opacity: 1;
+}
+
+body.mh-web.mh-mobile .modal.anidetail.dl-c.pd-split:not(.pd-full) .eplist .eprow.seen {
+  opacity: 1;
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+}
+
+body.mh-web.mh-mobile .modal.anidetail.dl-c.pd-split:not(.pd-full) .eplist .eprow.seen .eplab {
+  opacity: 0.72;
+}
+
+
+/* 独立播放器（无宿主）竖屏同样满宽 16:9 */
+body.mh-web.mh-mobile:not(.mh-landscape) .modal.pdstandalone:not(.pd-full) {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 0;
+  gap: 0;
+  background: var(--m-drawer-bg);
+}
+
+body.mh-web.mh-mobile:not(.mh-landscape) .modal.pdstandalone:not(.pd-full) > .pdock {
   width: 100%;
   max-width: 100%;
   border: 0;
   border-radius: 0;
   box-shadow: none;
-  flex: none;
 }
 
-body.mh-web.mh-mobile:not(.mh-landscape) .modal.pd-split:not(.pd-full):not(.pd-cardoff) .modalbox {
-  order: 2;
+/* 横屏：宿主全屏给播放器；选集/详情改走顶栏 #pdQueue 的底部 sheet */
+body.mh-web.mh-mobile.mh-landscape .modal:is(.anidetail,.anifinder,.tagpick).pd-split:not(.pd-full) {
+  inset: 0;
   display: flex;
-  flex: 1 1 auto;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
   width: 100%;
-  height: auto;
-  max-height: none;
-  min-height: 0;
-  border: 0;
-  border-top: 1px solid var(--m-border);
-  border-radius: 0;
+  max-width: 100%;
+  height: 100dvh;
+  padding: 0;
+  gap: 0;
   background: var(--m-drawer-bg);
-  padding-bottom: max(12px, var(--m-safe-b));
 }
 
-body.mh-web.mh-mobile.mh-landscape .modal.pd-split:not(.pd-full) .modalbox {
+body.mh-web.mh-mobile.mh-landscape .modal.pd-split:not(.pd-full) > .modalbox {
   display: none;
 }
 
-body.mh-web.mh-mobile.mh-landscape .modal.pd-split:not(.pd-full) .pdock,
-body.mh-web.mh-mobile .modal.pd-full .pdock,
-body.mh-web.mh-mobile .modal.pdstandalone.pd-full .pdock {
+body.mh-web.mh-mobile.mh-landscape .modal.pd-split:not(.pd-full) > .pdock,
+body.mh-web.mh-mobile .modal.pd-full > .pdock,
+body.mh-web.mh-mobile .modal.pdstandalone.pd-full > .pdock {
   width: 100%;
+  max-width: 100%;
   height: 100%;
   height: var(--m-vh, 100%);
   height: 100dvh;
@@ -165,110 +439,393 @@ body.mh-web.mh-mobile .modal.pdstandalone.pd-full .pdock {
   border-radius: 0;
 }
 
-body.mh-web.mh-mobile .pdock.bars-off.mh-pd-bars .pdtop,
-body.mh-web.mh-mobile .pdock.bars-off.mh-pd-bars .pdbottom {
-  transform: none;
-  opacity: 1;
-  pointer-events: auto;
+/* 上下栏显隐完全跟桌面 .pdock.bars-off 状态机走，这里只放开抽屉的裁切 */
+body.mh-web.mh-mobile .pdock.menu-on {
+  overflow: visible;
 }
 
-body.mh-web.mh-mobile .pdock:not(.mh-pd-bars):not(.menu-on) .pdtop {
-  transform: translateY(-8px);
-  opacity: 0;
-  pointer-events: none;
-}
-
-body.mh-web.mh-mobile .pdock:not(.mh-pd-bars):not(.menu-on) .pdbottom {
-  transform: translateY(8px);
-  opacity: 0;
-  pointer-events: none;
-}
-
-body.mh-web.mh-mobile .pdock .pdbtn {
-  width: 44px;
+/* B2. 顶栏：44px 紧凑一行，左侧标题单行省略，右侧图标 chip 全部 icon-only，375px 不挤压 */
+body.mh-web.mh-mobile .pdock .pdtop-in {
   height: 44px;
-  min-width: 44px;
   min-height: 44px;
-  border-radius: 999px;
+  padding: 0 max(6px, var(--m-safe-r)) 0 max(8px, var(--m-safe-l));
+  gap: 6px;
+  display: flex;
+  align-items: center;
+  /* 去掉桌面 pdtop-in 的 tint 填充灰白带，浮层可读性由 ::before 深色 scrim 负责 */
+  background: transparent;
+  border-bottom: 0;
 }
 
-body.mh-web.mh-mobile .pdock #pdPlay {
-  width: 48px;
-  height: 48px;
-  min-width: 48px;
-  min-height: 48px;
+body.mh-web.mh-mobile .pdock .pdtop-lead {
+  flex: 1 1 auto;
+  min-width: 0;
+  gap: 6px;
+  overflow: hidden;
 }
 
-body.mh-web.mh-mobile .pdock .pdchip {
+body.mh-web.mh-mobile .pdock .pdtop-lead #pdTitle {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+body.mh-web.mh-mobile .pdock .pdtop-lead #pdSub {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 34%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+body.mh-web.mh-mobile.mh-phone .pdock .pdtop-lead #pdSub {
+  display: inline;
+  max-width: 46%;
+  font-size: 10.5px;
+  color: rgba(255, 255, 255, 0.72);
+}
+
+body.mh-web.mh-mobile .pdock .pdtop-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+body.mh-web.mh-mobile .pdock .pdtop .pdchip {
+  width: 40px;
+  min-width: 40px;
   height: 40px;
   min-height: 40px;
-  padding: 0 14px;
-  font-size: 13.5px;
-  border-radius: 999px;
+  padding: 0;
+  gap: 0;
+  justify-content: center;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  border-radius: 8px;
+}
+
+body.mh-web.mh-mobile .pdock .pdtop .pdchip > span {
+  display: none;
+}
+
+body.mh-web.mh-mobile .pdock .pdtop #pdSrcIco {
+  width: 18px;
+  height: 18px;
+}
+
+body.mh-web.mh-mobile .pdock .pdtop .pdclose {
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  border-radius: 8px;
+}
+
+/* 顶栏右侧：选集/换源改纯透明无框文字钮（去灰胶囊底），:active 轻压态 */
+body.mh-web.mh-mobile .pdock .pdtop-actions #pdQueue,
+body.mh-web.mh-mobile .pdock .pdtop-actions #pdSrc {
+  display: inline-flex;
+  width: auto;
+  min-width: 0;
+  height: 40px;
+  min-height: 40px;
+  padding: 0 8px;
+  gap: 5px;
+  justify-content: center;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  box-shadow: none;
+  color: #fff;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+  font-size: 12.5px;
+  line-height: 1;
+}
+
+body.mh-web.mh-mobile .pdock .pdtop-actions #pdQueue:active,
+body.mh-web.mh-mobile .pdock .pdtop-actions #pdSrc:active {
+  background: rgba(0, 0, 0, 0.25);
+}
+
+body.mh-web.mh-mobile .pdock .pdtop-actions #pdSrc {
+  min-width: 40px;
+  justify-content: center;
+}
+
+body.mh-web.mh-mobile .pdock .pdtop-actions #pdQueue[hidden] {
+  display: inline-flex;
+}
+
+body.mh-web.mh-mobile .pdock .pdtop-actions #pdQueue > span,
+body.mh-web.mh-mobile .pdock .pdtop-actions #pdSrc > span {
+  display: inline;
+  max-width: 72px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #fff;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+  font-size: 12.5px;
+}
+
+body.mh-web.mh-mobile .pdock .pdtop-actions #pdQueue svg {
+  width: 14px;
+  height: 14px;
+}
+
+body.mh-web.mh-mobile .pdock .pdtop-actions #pdEnh,
+body.mh-web.mh-mobile .pdock .pdtop-actions .pdsep {
+  display: none;
+}
+
+/* B2. 底栏：进度条 + 单行控制行（左 prev/play/next + 时间；右 弹幕/字幕/音轨 + 全屏） */
+body.mh-web.mh-mobile .pdock .pdbottom-in {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 max(8px, var(--m-safe-r)) max(6px, var(--m-safe-b)) max(8px, var(--m-safe-l));
 }
 
 body.mh-web.mh-mobile .pdock .pdprog {
-  height: 40px;
+  height: 28px;
+  min-height: 28px;
+  display: flex;
+  align-items: center;
+  width: 100%;
+}
+
+body.mh-web.mh-mobile .pdock .pdseek {
+  width: 100%;
+}
+
+body.mh-web.mh-mobile .pdock .pdrow {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  height: 48px;
+  min-height: 48px;
+  gap: 0;
+}
+
+body.mh-web.mh-mobile .pdock .pdrow > .pdgrow {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+body.mh-web.mh-mobile .pdock .pdrow-l {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 0;
+}
+
+body.mh-web.mh-mobile .pdock .pdrow-r {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+body.mh-web.mh-mobile .pdock .pdrow .pdbtn {
+  width: 40px;
+  min-width: 40px;
+  height: 44px;
+  min-height: 44px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  border-radius: 8px;
+  color: #fff;
+}
+
+body.mh-web.mh-mobile .pdock .pdrow #pdPlay {
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+  min-height: 44px;
+}
+
+body.mh-web.mh-mobile .pdock .pdrow .pdtime {
+  font-size: 11px;
+  line-height: 1;
+  white-space: nowrap;
+  padding: 0 2px;
+  letter-spacing: -.03em;
+  flex: none;
+}
+
+body.mh-web.mh-mobile .pdock .pdrow .pdsep {
+  display: none;
+}
+
+body.mh-web.mh-mobile .pdock .pdslot-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 0;
+}
+
+/* 字幕(#pdSubs)/音轨(#pdAudio) 只有底栏按钮能开抽屉（菜单内不可达），故保留为 icon-only 40×44 */
+body.mh-web.mh-mobile .pdock .pdslot-tools .pdchip {
+  width: 40px;
+  min-width: 40px;
+  height: 44px;
+  min-height: 44px;
+  padding: 0;
+  gap: 0;
+  justify-content: center;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  border-radius: 8px;
+  color: #fff;
+}
+
+body.mh-web.mh-mobile .pdock .pdtop .pdchip:active,
+body.mh-web.mh-mobile .pdock .pdtop .pdclose:active,
+body.mh-web.mh-mobile .pdock .pdrow .pdbtn:active,
+body.mh-web.mh-mobile .pdock .pdslot-tools .pdchip:active {
+  background: var(--hover);
+}
+
+body.mh-web.mh-mobile .pdock .pdslot-tools .pdchip > span {
+  display: none;
+}
+
+@media (max-width: 374px) {
+  body.mh-web.mh-mobile .pdock .pdrow .pdbtn,
+  body.mh-web.mh-mobile .pdock .pdslot-tools .pdchip {
+    width: 36px;
+    min-width: 36px;
+  }
+
+  body.mh-web.mh-mobile .pdock .pdrow #pdPlay {
+    width: 40px;
+    min-width: 40px;
+  }
+
+  body.mh-web.mh-mobile .pdock .pdrow .pdtime {
+    font-size: 10px;
+  }
 }
 
 body.mh-web.mh-mobile .pdock .pdrange {
-  height: 5px;
+  height: 28px;
+  min-height: 28px;
+  --slider-track-h: 4px;
+  --slider-thumb: 14px;
+  background: transparent;
 }
 
 body.mh-web.mh-mobile .pdock .pdrange::-webkit-slider-thumb {
-  width: 20px;
-  height: 20px;
+  width: var(--slider-thumb);
+  height: var(--slider-thumb);
+  margin-top: calc((4px - 14px) / 2);
+  transform: none;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
+}
+
+body.mh-web.mh-mobile .pdock .pdseek::-webkit-slider-thumb {
+  transform: none;
+}
+
+body.mh-web.mh-mobile .pdock .pdrange:hover::-webkit-slider-thumb,
+body.mh-web.mh-mobile .pdock .pdrange:active::-webkit-slider-thumb {
+  transform: none;
 }
 
 body.mh-web.mh-mobile.mh-phone .pdock .pdvolbox {
   display: none;
 }
 
-body.mh-web.mh-mobile:not(.mh-landscape) .pdock .pdmenu {
+/* B3. 抽屉 #pdMenu：横竖屏统一底部 Sheet（不再限 :not(.mh-landscape)） */
+body.mh-web.mh-mobile .pdock .pdmenu {
   position: fixed;
-  top: auto;
   left: 0;
   right: 0;
+  top: auto;
   bottom: 0;
   width: 100%;
   max-width: 560px;
   margin: 0 auto;
-  height: 0;
-  max-height: 68dvh;
-  z-index: 98;
-  border-radius: 26px 26px 0 0;
+  height: auto;
+  max-height: min(72dvh, 560px);
   border: 0;
   border-top: 1px solid var(--m-border-strong);
+  border-radius: 22px 22px 0 0;
   background: var(--m-drawer-bg);
   backdrop-filter: var(--m-blur-overlay);
   -webkit-backdrop-filter: var(--m-blur-overlay);
-  box-shadow: var(--m-shadow-drawer);
+  box-shadow: var(--m-shadow-drawer, none);
   opacity: 0;
   pointer-events: none;
-  transform: translateY(100%);
-  transition: opacity 160ms ease, transform 240ms var(--m-ease);
+  transform: translateY(104%);
+  transition: opacity 160ms ease, transform 220ms var(--m-ease);
+  z-index: var(--z-player-panel);
 }
 
-body.mh-web.mh-mobile:not(.mh-landscape) .pdock.menu-on .pdmenu {
+body.mh-web.mh-mobile .pdock.menu-on .pdmenu {
+  display: block;
   width: 100%;
+  max-width: 560px;
   height: auto;
+  max-height: min(72dvh, 560px);
   opacity: 1;
   pointer-events: auto;
   transform: translateY(0);
 }
 
-body.mh-web.mh-mobile:not(.mh-landscape) .pdock .pdmwrap {
+body.mh-web.mh-mobile .pdock .pdmwrap {
   width: 100%;
-  max-height: 68dvh;
+  max-width: 100%;
+  height: auto;
+  max-height: min(72dvh, 560px);
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-width: none;
   transform: none;
-  padding: 0 var(--m-safe-r) max(14px, var(--m-safe-b)) var(--m-safe-l);
+  opacity: 1;
+  padding: 0 12px max(14px, var(--m-safe-b));
 }
 
-body.mh-web.mh-mobile:not(.mh-landscape) .pdock .pdmwrap::-webkit-scrollbar {
+body.mh-web.mh-mobile .pdock.menu-on .pdmwrap {
+  transform: none;
+  opacity: 1;
+}
+
+body.mh-web.mh-mobile .pdock .pdmwrap::-webkit-scrollbar {
   display: none;
+}
+
+body.mh-web.mh-mobile .pdock .pdmenu-resize {
+  display: none;
+}
+
+body.mh-web.mh-mobile .pdock .pdmenu .pdmh button,
+body.mh-web.mh-mobile .pdock .pdmenu .pdmh .pdmx {
+  min-width: 44px;
+  min-height: 44px;
+}
+
+body.mh-web.mh-mobile .pdock .pdmenu .pdchip {
+  height: 44px;
+  min-height: 44px;
 }
 
 body.mh-web.mh-mobile .pdock .pdopt {
@@ -278,15 +835,8 @@ body.mh-web.mh-mobile .pdock .pdopt {
   border-radius: 12px;
 }
 
-body.mh-web.mh-mobile.mh-phone .pdock .pdtop-in {
-  padding: 0 max(8px, var(--m-safe-r)) 0 max(12px, var(--m-safe-l));
-  gap: 8px;
-}
-
-body.mh-web.mh-mobile.mh-landscape .pdock .pdbottom {
-  padding-left: max(12px, var(--m-safe-l));
-  padding-right: max(12px, var(--m-safe-r));
-  padding-bottom: max(6px, var(--m-safe-b));
+body.mh-web.mh-mobile.mh-landscape .pdock .pdbottom-in {
+  padding-bottom: max(4px, var(--m-safe-b));
 }
 
 body.mh-web.mh-mobile.mh-phone .pdock button.pdskip {
@@ -311,7 +861,7 @@ body.mh-web.mh-mobile .mh-pd-osd {
   position: absolute;
   left: 50%;
   top: 50%;
-  z-index: 25;
+  z-index: var(--z-player-tip);
   padding: 9px 18px;
   border-radius: 999px;
   background: rgba(14, 18, 26, .84);
@@ -335,12 +885,32 @@ body.mh-web.mh-mobile .mh-pd-osd.top-pill {
   top: 20%;
 }
 
+/* B4. 换源浮窗 #osSwitchAsk（模板 onsrc/probe.js：b + span + div>button.primary/ghost） */
+body.mh-web.mh-mobile #osSwitchAsk.osswitchask {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(340px, calc(100% - 32px));
+  max-width: 100%;
+  padding: 16px;
+}
+
+body.mh-web.mh-mobile #osSwitchAsk.osswitchask > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+body.mh-web.mh-mobile #osSwitchAsk.osswitchask button {
+  min-height: 44px;
+  flex: 1 1 auto;
+}
+
 @media (prefers-reduced-motion: reduce) {
   body.mh-web.mh-mobile .mh-topbar,
   body.mh-web.mh-mobile .mh-thumbbar,
   body.mh-web.mh-mobile .rail,
   body.mh-web.mh-mobile .rail nav button,
-  .mh-strip-dot,
   .mh-adjust-scrim,
   .mh-adjust-panel,
   .mh-csheet-scrim,
@@ -359,4 +929,350 @@ body.mh-web.mh-mobile .mh-pd-osd.top-pill {
   body.mh-web.mh-mobile .pdock .pdmenu {
     transition: none;
   }
+}
+
+/* ============================================================================
+   13. Mobile Player Screen Lock & High-Contrast Dark Menu
+   ============================================================================ */
+body.mh-web.mh-mobile .pdock .mh-slock {
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.32);
+  border: 0;
+  color: #fff;
+  z-index: var(--z-float);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0.85;
+  transition: opacity 160ms ease, background 160ms ease, border-color 160ms ease, color 160ms ease;
+}
+
+body.mh-web.mh-mobile .pdock .mh-slock svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  display: block;
+  pointer-events: none;
+}
+
+body.mh-web.mh-mobile .pdock.bars-off .mh-slock {
+  opacity: 0;
+  pointer-events: none;
+}
+
+body.mh-web.mh-mobile .pdock.mh-slocked .mh-slock {
+  opacity: 1;
+  pointer-events: auto;
+  background: rgba(0, 0, 0, 0.55);
+  border: 0;
+  color: #5ca1ff;
+}
+
+body.mh-web.mh-mobile .pdock.mh-slocked .pdtop,
+body.mh-web.mh-mobile .pdock.mh-slocked .pdbottom,
+body.mh-web.mh-mobile .pdock.mh-slocked .pdmenu,
+body.mh-web.mh-mobile .pdock.mh-slocked .pdskip,
+body.mh-web.mh-mobile .pdock.mh-slocked .pdnext {
+  opacity: 0;
+  pointer-events: none;
+}
+
+body.mh-web.mh-mobile .pdock.mh-slocked .pdmenu {
+  visibility: hidden;
+}
+
+body.mh-web.mh-mobile .modal:has(.pdock.mh-slocked) .modalbox .mhead {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* 菜单/设置面板高对比深色：底 #1b1e26、分组卡 #252936、选项/选中态明确分层 */
+body.mh-web.mh-mobile .pdock .pdmenu {
+  --p-ink: rgba(255, 255, 255, 0.94);
+  --pd-dim: rgba(255, 255, 255, 0.62);
+  --p-row-hover: rgba(255, 255, 255, 0.12);
+  --p-row-on: rgba(61, 139, 253, 0.22);
+  --p-card: #252936;
+  --p-card-edge: rgba(255, 255, 255, 0.08);
+  --p-seg-track: transparent;
+  --p-seg-thumb: rgba(61, 139, 253, 0.32);
+  --p-badge-bg: rgba(255, 255, 255, 0.1);
+  --p-sw-off: rgba(255, 255, 255, 0.2);
+  --pd-line: rgba(255, 255, 255, 0.1);
+  --pd-ac: #5ca1ff;
+  --pd-ac-soft: rgba(61, 139, 253, 0.22);
+  --pd-ac-ink: #ffffff;
+  --pd-bad: #ff8f86;
+  --pd-bad-soft: rgba(255,95,86,0.16);
+  --pd-bad-line: rgba(255,95,86,0.4);
+  --p-edge2: rgba(255,255,255,0.16);
+  --p-track: rgba(255,255,255,0.24);
+  background: #1b1e26;
+  border-top-color: rgba(255, 255, 255, 0.14);
+  box-shadow: 0 -12px 36px rgba(0, 0, 0, 0.45);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+body.mh-web.mh-mobile .pdock .pdmenu .pdmh {
+  border-bottom-color: rgba(255, 255, 255, 0.1);
+}
+
+body.mh-web.mh-mobile .pdock .pdmenu .pdmh-t {
+  color: #ffffff;
+}
+
+body.mh-web.mh-mobile .pdock .pdmenu .pdmh-i {
+  color: #5ca1ff;
+}
+
+body.mh-web.mh-mobile .pdock .pdmenu .pdmh-b {
+  background: rgba(255, 255, 255, 0.1);
+  color: rgba(255, 255, 255, 0.62);
+}
+
+body.mh-web.mh-mobile .pdock .pdmenu .pdmh-b.on {
+  background: rgba(92, 161, 255, 0.1);
+  color: #5ca1ff;
+}
+
+body.mh-web.mh-mobile .pdock .pdmenu .pdsec-t,
+body.mh-web.mh-mobile .pdock .pdmenu .pdsub-t,
+body.mh-web.mh-mobile .pdock .pdmenu .pdnote,
+body.mh-web.mh-mobile .pdock .pdmenu .pdopt-s,
+body.mh-web.mh-mobile .pdock .pdmenu button.pdopt small,
+body.mh-web.mh-mobile .pdock .pdmenu .pdsw-t em,
+body.mh-web.mh-mobile .pdock .pdmenu .pdg-v,
+body.mh-web.mh-mobile .pdock .pdmenu .pdkv-r i {
+  color: rgba(255, 255, 255, 0.62);
+}
+
+body.mh-web.mh-mobile .pdock .pdmenu .pdsec-v,
+body.mh-web.mh-mobile .pdock .pdmenu .pdtune-v.on {
+  color: #5ca1ff;
+}
+
+body.mh-web.mh-mobile .pdock .pdmenu .pdnote.bad,
+body.mh-web.mh-mobile .pdock .pdmenu .pdsw-t em.bad,
+body.mh-web.mh-mobile .pdock .pdmenu button.pdopt.risky,
+body.mh-web.mh-mobile .pdock .pdmenu .pdseg button.risky {
+  color: #ff8f86;
+}
+
+body.mh-web.mh-mobile .pdock .pdmenu .pdcard {
+  background: #252936;
+  border-color: rgba(255, 255, 255, 0.08);
+  border-radius: 10px;
+}
+
+/* 分段容器去灰底，只留细边（按钮态见 .pdseg button 规则） */
+body.mh-web.mh-mobile .pdock .pdmenu .pdseg {
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+body.mh-web.mh-mobile .pdock .pdmenu button.pdopt,
+body.mh-web.mh-mobile .pdock .pdmenu button.pdq {
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 0;
+  color: rgba(255, 255, 255, 0.92);
+}
+
+body.mh-web.mh-mobile .pdock .pdmenu button.pdopt:hover:not(:disabled),
+body.mh-web.mh-mobile .pdock .pdmenu button.pdq:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.07);
+  color: #ffffff;
+}
+
+body.mh-web.mh-mobile .pdock .pdmenu button.pdopt.on,
+body.mh-web.mh-mobile .pdock .pdmenu button.pdq.on {
+  background: transparent;
+  border-bottom-color: rgba(92, 161, 255, 0.4);
+  color: #5ca1ff;
+}
+
+body.mh-web.mh-mobile .pdock .pdmenu button.pdopt.on:hover:not(:disabled),
+body.mh-web.mh-mobile .pdock .pdmenu button.pdq.on:hover:not(:disabled) {
+  background: rgba(92, 161, 255, 0.1);
+  border-bottom-color: rgba(92, 161, 255, 0.55);
+  color: #7db4ff;
+}
+
+body.mh-web.mh-mobile .pdock .pdmenu .pdopt-i {
+  color: rgba(255, 255, 255, 0.62);
+}
+
+body.mh-web.mh-mobile .pdock .pdmenu button.pdopt.on .pdopt-i {
+  color: #5ca1ff;
+}
+
+body.mh-web.mh-mobile .pdock .pdmenu .pdchk {
+  color: #5ca1ff;
+}
+
+body.mh-web.mh-mobile .pdock .pdmenu .pdseg button,
+body.mh-web.mh-mobile .pdock .pdmenu .pdg-modes button {
+  background: transparent;
+  color: rgba(255, 255, 255, 0.92);
+}
+
+body.mh-web.mh-mobile .pdock .pdmenu .pdseg button.on,
+body.mh-web.mh-mobile .pdock .pdmenu .pdg-modes button.on {
+  background: rgba(92, 161, 255, 0.12);
+  color: #5ca1ff;
+  box-shadow: none;
+}
+
+body.mh-web.mh-mobile .pdock .pdmenu .pdsw-row {
+  background: rgba(255, 255, 255, 0.07);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+
+body.mh-web.mh-mobile .pdock .pdmenu .pdsw-row:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+body.mh-web.mh-mobile .pdock .pdmenu .pdsw-t b {
+  color: rgba(255, 255, 255, 0.94);
+}
+
+body.mh-web.mh-mobile .pdock .pdmenu input[type=checkbox].pdsw {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+body.mh-web.mh-mobile .pdock .pdmenu input[type=checkbox].pdsw::after {
+  background: #e8edf5;
+}
+
+body.mh-web.mh-mobile .pdock .pdmenu input[type=checkbox].pdsw:checked {
+  background: #3d8bfd;
+}
+
+body.mh-web.mh-mobile .pdock .pdmenu input[type=checkbox].pdsw:checked::after {
+  background: #ffffff;
+}
+
+body.mh-web.mh-mobile .pdock .pdmenu .pdqlist {
+  gap: 3px;
+}
+
+body.mh-web.mh-mobile .pdock .pdmenu button.pdq em,
+body.mh-web.mh-mobile .pdock .pdmenu .pdq-tag {
+  color: rgba(255, 255, 255, 0.62);
+}
+
+body.mh-web.mh-mobile .pdock .pdmenu button.pdq.on em,
+body.mh-web.mh-mobile .pdock .pdmenu .pdq-tag.on {
+  color: #5ca1ff;
+}
+
+body.mh-web.mh-mobile .pdock .pdmenu .pdkv-r {
+  border-bottom-color: rgba(255, 255, 255, 0.08);
+}
+
+body.mh-web.mh-mobile .pdock .pdmenu .pdkv-r b {
+  color: rgba(255, 255, 255, 0.94);
+}
+
+body.mh-web.mh-mobile .pdock .pdmenu .pddm-src span,
+body.mh-web.mh-mobile .pdock .pdmenu .pddm-memo {
+  color: rgba(255, 255, 255, 0.62);
+}
+
+body.mh-web.mh-mobile .pdock .pdmenu .pddm-src select,
+body.mh-web.mh-mobile .pdock .pdmenu .pddm-search input {
+  background: rgba(255, 255, 255, 0.07);
+  border-color: rgba(255, 255, 255, 0.14);
+  color: rgba(255, 255, 255, 0.94);
+}
+
+body.mh-web.mh-mobile .pdock .pdmenu .pddm-search button {
+  background: transparent;
+  border: 1px solid rgba(92, 161, 255, 0.4);
+  border-radius: 8px;
+  color: #5ca1ff;
+  width: auto;
+}
+
+body.mh-web.mh-mobile .pdock .pdmenu .pdbadge {
+  background: rgba(255, 255, 255, 0.1);
+  color: rgba(255, 255, 255, 0.62);
+}
+
+body.mh-web.mh-mobile .pdock .pdmenu button.pdchip {
+  color: rgba(255, 255, 255, 0.92);
+}
+
+body.mh-web.mh-mobile .pdock .pdmenu button.pdchip.on {
+  background: rgba(92, 161, 255, 0.1);
+  border: 1px solid rgba(92, 161, 255, 0.35);
+  border-radius: 7px;
+  color: #5ca1ff;
+}
+
+@media (max-width: 420px) {
+  body.mh-web.mh-mobile .pdock .pdrow .pdslot-tools .pdchip {
+    width: 36px;
+    min-width: 36px;
+  }
+}
+
+@media (max-width: 374px) {
+  body.mh-web.mh-mobile .pdock .pdslot-tools #pdAudio {
+    display: none;
+  }
+}
+
+/* ============================================================================
+   14. Unified Mobile Native Range Slider (4px track / 14px thumb, no scale)
+   Appended last so it wins ordering over earlier .pdock .pdrange rules;
+   .pdock .pdrange keeps higher specificity via its explicit rules above.
+   ============================================================================ */
+body.mh-web.mh-mobile input[type="range"] {
+  height: 28px;
+  min-height: 28px;
+  --slider-track-h: 4px;
+  --slider-thumb: 14px;
+}
+
+body.mh-web.mh-mobile input[type="range"]::-webkit-slider-runnable-track {
+  height: 4px;
+}
+
+body.mh-web.mh-mobile input[type="range"]::-webkit-slider-thumb {
+  width: var(--slider-thumb, 14px);
+  height: var(--slider-thumb, 14px);
+  margin-top: calc((4px - var(--slider-thumb, 14px)) / 2);
+  transform: none;
+  border-radius: 50%;
+}
+
+body.mh-web.mh-mobile input[type="range"]:hover::-webkit-slider-thumb,
+body.mh-web.mh-mobile input[type="range"]:active::-webkit-slider-thumb {
+  transform: none;
+}
+
+body.mh-web.mh-mobile input[type="range"]::-moz-range-track {
+  height: 4px;
+}
+
+body.mh-web.mh-mobile input[type="range"]::-moz-range-thumb {
+  width: var(--slider-thumb, 14px);
+  height: var(--slider-thumb, 14px);
+  border-radius: 50%;
+  transform: none;
 }

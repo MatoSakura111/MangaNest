@@ -266,7 +266,12 @@ pub async fn post_favcover(State(state): State<Arc<AppState>>, body: Bytes) -> R
 
 // ---------------------------------------------------------------- 代取图片
 
-/// `GET /api/online_img?u=&r=&i=&n=&t=&s=&h=` —— 封面 / 正文代取。
+/// 夹取缩略宽度 `w` 到 48..=480；缺省或非数字返回 None（不缩放，保持原图）。
+fn norm_online_w(v: Option<&str>) -> Option<u32> {
+    v?.trim().parse::<u32>().ok().map(|n| n.clamp(48, 480))
+}
+
+/// `GET /api/online_img?u=&r=&i=&n=&t=&s=&h=&w=` —— 封面 / 正文代取。
 ///
 /// 必须后端代取：源站普遍按 Referer 防盗链，前端 `<img src>` 直连必 403。
 ///
@@ -275,6 +280,7 @@ pub async fn post_favcover(State(state): State<Arc<AppState>>, body: Bytes) -> R
 /// - `t=1` 封面 —— 永远缓存
 /// - `h` 额外请求头（JSON 字符串，如 picacg 的 user-agent / 漫画柜的 sec-fetch-*）。
 ///   解析失败当没给：图还是照原样取一次。
+/// - `w` 可选缩略宽度（48..=480）：传了才在内存里压成宽 `w` 的 JPEG；不传原样返回。
 pub async fn get_img(
     State(state): State<Arc<AppState>>,
     Query(q): Query<HashMap<String, String>>,
@@ -309,11 +315,36 @@ pub async fn get_img(
             &extra,
         )
         .await;
+    let want_w = norm_online_w(q.get("w").map(String::as_str));
     match raw {
-        Some(raw) if !raw.is_empty() => image_out(mime.as_deref().unwrap_or(""), raw),
+        Some(raw) if !raw.is_empty() => {
+            if let Some(w) = want_w {
+                if let Some(blob) = mh_core::anime_covers::fit_width_jpeg(&raw, w, 82) {
+                    // 原图未超宽会被原样回传，保留原 mime 避免把 PNG 标成 JPEG
+                    if blob != raw {
+                        return image_out("image/jpeg", blob);
+                    }
+                }
+            }
+            image_out(mime.as_deref().unwrap_or(""), raw)
+        }
         _ => json_err(
             StatusCode::NOT_FOUND,
             json!({"ok": false, "error": "图取不回来（源站可能要代理，或者要登录）"}),
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::norm_online_w;
+
+    #[test]
+    fn online_w_is_clamped_or_dropped() {
+        assert_eq!(norm_online_w(None), None);
+        assert_eq!(norm_online_w(Some("10")), Some(48));
+        assert_eq!(norm_online_w(Some("240")), Some(240));
+        assert_eq!(norm_online_w(Some("999")), Some(480));
+        assert_eq!(norm_online_w(Some("abc")), None);
     }
 }

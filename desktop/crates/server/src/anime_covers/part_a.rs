@@ -24,6 +24,18 @@ pub(super) const DOWN_SECS: f64 = 120.0;
 
 pub(super) const FIT_W: u32 = 480;
 
+/// 封面输出宽度档位：≤200 走 200（联想/顶条），≤320 走 320（卡片），更大统一 480。
+/// 固定档位让小尺寸请求不再落进 480 档，避免浏览器解码大图白占内存。
+pub(super) fn norm_pic_width(width: u32) -> u32 {
+    if width <= 200 {
+        200
+    } else if width <= 320 {
+        320
+    } else {
+        FIT_W
+    }
+}
+
 /// 取图并发上限。预烤命中不占闸门；远程 12 路避免慢图拖住整屏队列。
 pub(super) const PIC_CONCURRENCY: usize = 12;
 
@@ -50,11 +62,22 @@ pub(super) const PIC_RACE_SECS: f64 = 60.0;
 /// 256 张 × 30~60KB 大约 8~15MB，换首屏秒开很划算。
 pub(super) const HOT_MAX: usize = 256;
 
+/// 热缓存总字节上限：单张超限不入缓存，满额按最旧淘汰。
+pub(super) const HOT_MAX_BYTES: usize = 16 * 1024 * 1024;
+
 pub(super) const HOT_TTL_SECS: f64 = 600.0;
 
 /// 后台库封面预热的 worker 数。低并发：2 条同时出网，既比单线程快，
 /// 又不会把远程 HTTP 连接池全占满。
 pub(super) const WARM_WORKERS: usize = 2;
+
+/// 联想池封面预热：2 条并发 + 逐张间隔，避免开机瞬间集中出网/解码。
+pub(super) const POOL_WARM_WORKERS: usize = 2;
+pub(super) const POOL_WARM_GAP_MS: u64 = 60;
+/// 联想池失败记忆表上限（保留到期最晚的条目）。
+pub(super) const POOL_BAD_MAX: usize = 512;
+/// 取图失败记忆表上限。
+pub(super) const PIC_FAILS_MAX: usize = 512;
 
 pub(super) type PicOutcome = Option<(Vec<u8>, String)>;
 

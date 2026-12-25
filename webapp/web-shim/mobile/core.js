@@ -138,7 +138,6 @@
     syncBusy: false,
     observers: [],
     adjustStopTimers: [],
-    pdBarTimer: 0,
     pdTapTimer: 0,
     pdLastTap: 0,
     pdLastX: 0,
@@ -278,6 +277,13 @@
       els: [{ d: 'M19 12a7 7 0 1 1-2.2-5.1' }, { d: 'M19.5 3.5v4.8h-4.8' }],
     },
     arrowBack: { size: 21, els: [{ d: 'M15 6l-6 6 6 6' }] },
+    back: {
+      size: 20,
+      els: [
+        { d: 'M19 12H5' },
+        { d: 'M11 18l-6-6 6-6' },
+      ],
+    },
     wizard: {
       size: 19,
       els: [
@@ -381,6 +387,28 @@
     return svg;
   }
 
+  function backIcon(sizeOverride) {
+    var sz = String(sizeOverride || 20);
+    var ns = 'http://www.w3.org/2000/svg';
+    var svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('width', sz);
+    svg.setAttribute('height', sz);
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '2');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+    var p1 = document.createElementNS(ns, 'path');
+    p1.setAttribute('d', 'M19 12H5');
+    var p2 = document.createElementNS(ns, 'path');
+    p2.setAttribute('d', 'M11 18l-6-6 6-6');
+    svg.appendChild(p1);
+    svg.appendChild(p2);
+    return svg;
+  }
+
   function vibrateLight() {
     try {
       if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
@@ -433,6 +461,7 @@
   M.isMobileNow = isMobileNow;
   M.applyDeviceClasses = applyDeviceClasses;
   M.icon = icon;
+  M.backIcon = backIcon;
   M.vibrateLight = vibrateLight;
   M.fmtTime = fmtTime;
   M.clickById = clickById;

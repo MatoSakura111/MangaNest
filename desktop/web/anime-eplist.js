@@ -1,12 +1,13 @@
-/** 动画选集列表共享组件：按页分段渲染 + 播放态左抽屉缩短 + 长番速跳。
+/** 动画选集列表共享组件：按页分段渲染 + 紧凑分页（左抽屉 / 手机窄屏详情）+ 长番速跳。
  *
- *  同一套逻辑服务详情整页（本地剧集 / 在线看）、播放态左抽屉（pd-split）、
+ *  同一套逻辑服务详情整页（本地剧集 / 在线看）、紧凑态（.pd-split 或手机窄屏详情）、
  *  搜索页在线看（.osslim）与独立在线看弹层：
  *  - 整页每页 25 集（≤ 25 集不显示任何换页控件，100 集正好 4 页）；
- *  - 播放态左抽屉（.modal.pd-split）每页 18 集（≤ 18 集不显示换页控件）；
+ *  - 紧凑态（.pd-split / 手机窄屏详情）每页 18 集（≤ 18 集不显示换页控件）；
  *  - 仅渲染当前页行节点，数百/上千集恒定 O(1) DOM 开销；
- *  - 超过 1 页时：标题行「共 N 集」右侧挂载紧凑 `‹ 1–25 ▾ ›`，列表底部挂载轻量翻页行，
- *    点击中间段位可打开液态玻璃浮层一键选页或输入集数直达。 */
+ *  - 超过 1 页时：整页在标题行挂紧凑 `‹ 1–25 ▾ ›`、列表底部挂轻量翻页行；
+ *    紧凑态只在标题行挂 `‹ 1–18 ▾ ›`，底部不放；
+ *    点击段位可打开液态玻璃浮层一键选页或输入集数直达。 */
 window.MHEPLIST = (function () {
   var PAGE_FULL = 25;
   var PAGE_SPLIT = 18;
@@ -128,8 +129,13 @@ window.MHEPLIST = (function () {
       return !!(modalEl && modalEl.classList.contains('pd-split'));
     }
 
+    /* 手机端详情由 web-shim 归一骨架给弹层加 .mh-dpage，选集同样用 18 集/页紧凑分页。 */
+    function isCompact() {
+      return isSplit() || !!(modalEl && modalEl.classList.contains('mh-dpage'));
+    }
+
     function pageSize() {
-      return isSplit() ? PAGE_SPLIT : PAGE_FULL;
+      return isCompact() ? PAGE_SPLIT : PAGE_FULL;
     }
 
     var per = pageSize();
@@ -163,7 +169,7 @@ window.MHEPLIST = (function () {
       }, 950);
     }
 
-    function openJumpPop(anchorBtn, fromFoot) {
+    function openJumpPop(anchorBtn) {
       if (!anchorBtn || destroyed || pages <= 1) return;
       if (openPop && openOwner === owner && owner.btn === anchorBtn) { closePop(); return; }
       closePop();
@@ -262,7 +268,7 @@ window.MHEPLIST = (function () {
         if (ch) {
           var pIdx = parseInt(ch.getAttribute('data-epjump-page'), 10);
           closePop();
-          if (isFinite(pIdx)) goPage(pIdx, isSplit() ? (fromFoot ? 'section' : false) : 'top');
+          if (isFinite(pIdx)) goPage(pIdx, isSplit() ? false : (isCompact() ? 'section' : 'top'));
         }
       });
     }
@@ -277,16 +283,18 @@ window.MHEPLIST = (function () {
       var rTxt = rangeText(epNoOf, items, b.from, b.to);
       var pageTip = '第 ' + (curPage + 1) + ' / ' + pages + ' 页 · 点击选段或输入集数';
       var splitMode = isSplit();
+      var compactMode = isCompact();
 
       /* 零重复分工：
          - 整页模式：右上「共 N 集」旁放「51–75 · 3 / 7 ▾」（选段/输集直达），
            列表底部只放「‹ 上一页」与「下一页 ›」；
-         - 播放态左抽屉（pd-split）：仅右上放「‹ 1–18 ▾ ›」（原地翻页 + 选段），底部不放。 */
+         - 紧凑模式（播放态左抽屉 / 手机窄屏详情）：18 集一页，仅右上放
+           「‹ 1–18 ▾ ›」（原地翻页 + 选段），底部不放。 */
       if (slotEl) {
         if (pages > 1) {
           slotEl._epOwner = owner;
           slotEl.hidden = false;
-          if (splitMode) {
+          if (compactMode) {
             slotEl.innerHTML = '<div class="eppager-mini" role="group" aria-label="选集分页">'
               + '<button class="eppg-arrow" type="button" data-eppg-prev aria-label="上一页"'
               + (curPage <= 0 ? ' disabled' : '') + '>'
@@ -300,8 +308,8 @@ window.MHEPLIST = (function () {
               + '</div>';
             var prevB = slotEl.querySelector('[data-eppg-prev]');
             var nextB = slotEl.querySelector('[data-eppg-next]');
-            if (prevB) prevB.onclick = function (ev) { ev.stopPropagation(); goPage(curPage - 1, false); };
-            if (nextB) nextB.onclick = function (ev) { ev.stopPropagation(); goPage(curPage + 1, false); };
+            if (prevB) prevB.onclick = function (ev) { ev.stopPropagation(); goPage(curPage - 1, splitMode ? false : 'section'); };
+            if (nextB) nextB.onclick = function (ev) { ev.stopPropagation(); goPage(curPage + 1, splitMode ? false : 'section'); };
           } else {
             slotEl.innerHTML = '<button class="eppg-mid" type="button" data-eppg-pop aria-haspopup="dialog" aria-expanded="false"'
               + ' title="' + esc(pageTip) + '">'
@@ -309,7 +317,7 @@ window.MHEPLIST = (function () {
               + '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.6 4.4 6 7.8l3.4-3.4"/></svg></button>';
           }
           var popB = slotEl.querySelector('[data-eppg-pop]');
-          if (popB) popB.onclick = function (ev) { ev.stopPropagation(); openJumpPop(popB, false); };
+          if (popB) popB.onclick = function (ev) { ev.stopPropagation(); openJumpPop(popB); };
         } else {
           slotEl.innerHTML = '';
           slotEl.hidden = true;
@@ -317,7 +325,7 @@ window.MHEPLIST = (function () {
         }
       }
 
-      if (pages > 1 && listEl && listEl.parentNode) {
+      if (pages > 1 && !compactMode && listEl && listEl.parentNode) {
         if (!footEl) {
           footEl = document.createElement('div');
           footEl.className = 'eppager-foot';
@@ -326,26 +334,18 @@ window.MHEPLIST = (function () {
         if (footEl.parentNode !== listEl.parentNode || footEl.previousSibling !== listEl) {
           listEl.parentNode.insertBefore(footEl, listEl.nextSibling);
         }
-        var midHtml = splitMode
-          ? ('<button class="epjump-btn" type="button" data-eppg-pop aria-haspopup="dialog" aria-expanded="false"'
-            + ' title="' + esc(pageTip) + '"><span>' + esc(rTxt) + '</span>'
-            + '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.6 4.4 6 7.8l3.4-3.4"/></svg></button>')
-          : '';
         footEl.innerHTML = '<button class="eppg-step" type="button" data-eppg-prev'
           + (curPage <= 0 ? ' disabled' : '') + '>'
           + '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M7.6 2.6 4.2 6l3.4 3.4"/></svg>'
           + '<span>上一页</span></button>'
-          + midHtml
           + '<button class="eppg-step" type="button" data-eppg-next'
           + (curPage >= pages - 1 ? ' disabled' : '') + '>'
           + '<span>下一页</span>'
           + '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M4.4 2.6 7.8 6l-3.4 3.4"/></svg></button>';
         var fPrev = footEl.querySelector('[data-eppg-prev]');
         var fNext = footEl.querySelector('[data-eppg-next]');
-        var fMid = footEl.querySelector('[data-eppg-pop]');
-        if (fPrev) fPrev.onclick = function () { goPage(curPage - 1, splitMode ? 'section' : 'top'); };
-        if (fNext) fNext.onclick = function () { goPage(curPage + 1, splitMode ? 'section' : 'top'); };
-        if (fMid) fMid.onclick = function (ev) { ev.stopPropagation(); openJumpPop(fMid, true); };
+        if (fPrev) fPrev.onclick = function () { goPage(curPage - 1, 'top'); };
+        if (fNext) fNext.onclick = function () { goPage(curPage + 1, 'top'); };
       } else {
         removeFoot();
       }

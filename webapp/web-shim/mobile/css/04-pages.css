@@ -137,12 +137,29 @@ body.mh-web.mh-mobile.mh-phone .ondcover {
   border-radius: 12px;
 }
 
+body.mh-web.mh-mobile .ondacts {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
 body.mh-web.mh-mobile .ondacts button {
-  min-height: 44px;
-  height: 44px;
-  padding: 0 16px;
-  font-size: 14px;
-  border-radius: 999px;
+  flex: 0 0 auto;
+  min-height: 40px;
+  height: 40px;
+  padding: 0 12px;
+  font-size: 13px;
+  border-radius: 8px;
+}
+
+body.mh-web.mh-mobile .ondacts button.ghost {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  color: var(--ink-2);
 }
 
 body.mh-web.mh-mobile.mh-phone .onchs {
@@ -164,150 +181,85 @@ body.mh-web.mh-mobile .onch {
 /* ============================================================================
    8. Anime Detail & Anime Finder Modals
    ============================================================================ */
-body.mh-web.mh-mobile.mh-phone .modal.anidetail.dl-c:not(.pd-split) > .modalbox,
-body.mh-web.mh-mobile.mh-phone .modal.anifinder:not(.pd-split) > .modalbox {
+
+/* ---------- Recommendation strip: direct horizontal swipe (no pager buttons) ---------- */
+body.mh-web.mh-mobile .srowstrip {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+  scroll-snap-type: x proximity;
+  mask-image: linear-gradient(90deg, #000 calc(100% - 20px), rgba(0, 0, 0, 0.35) 100%);
+  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 20px), rgba(0, 0, 0, 0.35) 100%);
+  scrollbar-width: none;
+  gap: 10px;
+  padding-left: 0;
+  padding-right: 0;
+  padding-bottom: 2px;
+  margin-left: 0;
+  margin-right: 0;
+}
+
+body.mh-web.mh-mobile .srowstrip::-webkit-scrollbar {
+  display: none;
+}
+
+body.mh-web.mh-mobile.mh-phone .modal.anifinder .srowstrip .stripcell {
+  flex: 0 0 calc((100% - 20px) / 3.1);
+  width: auto;
+  min-width: 0;
+  max-width: none;
+  border-radius: 10px;
+  scroll-snap-align: start;
+}
+
+body.mh-web.mh-mobile.mh-phone .seasgrid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+/* ---------- Anime Finder header & filters ---------- */
+body.mh-web.mh-mobile.mh-phone .modal.anifinder > .modalbox > .mhead {
+  position: relative;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  min-height: calc(40px + var(--m-safe-t));
+  height: auto;
+  padding: calc(var(--m-safe-t) + 2px) var(--m-pad-x) 4px;
+  border-bottom: 0;
+  background: transparent;
+  box-shadow: none;
+  flex: none;
   width: 100%;
   max-width: none;
-  height: 100%;
-  height: var(--m-vh, 100%);
-  height: 100dvh;
-  max-height: none;
-  border: 0;
-  border-radius: 0;
+  margin: 0;
 }
 
-body.mh-web.mh-mobile.mh-phone .modal.anidetail.dl-c:not(.pd-split) > .modalbox > .mhead {
-  padding: var(--m-safe-t) var(--m-pad-x) 0;
-  min-height: calc(var(--m-top-h) + var(--m-safe-t));
-  border-bottom: 1px solid var(--m-border);
-}
-
-body.mh-web.mh-mobile .modal.anidetail.dl-c .mhead b {
+body.mh-web.mh-mobile.mh-phone .modal.anifinder .mhead .afmhead {
+  order: 1;
+  flex: 0 0 auto;
+  width: auto;
   min-width: 0;
-  font-size: 17px;
-  font-weight: 600;
-  text-wrap: balance;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-body.mh-web.mh-mobile .modal.anidetail.dl-c .mhead button {
-  min-height: 44px;
-  height: 44px;
-  min-width: 44px;
-  border: 0;
-  border-radius: 999px;
-  background: transparent;
-  color: var(--ink-2);
-  box-shadow: none;
-}
-
-body.mh-web.mh-mobile .modal.anidetail.dl-c .mhead button:active {
-  background: var(--hover);
-  color: var(--ink);
-}
-
-body.mh-web.mh-mobile.mh-phone .modal.anidetail.dl-c:not(.pd-split) > .modalbox > .mbody {
   display: flex;
-  flex-direction: column;
-  gap: 16px;
-  padding: 16px var(--m-pad-x) 20px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  -webkit-overflow-scrolling: touch;
+  align-items: center;
 }
 
-body.mh-web.mh-mobile.mh-phone .modal.anidetail.dl-c:not(.pd-split) .dlleft,
-body.mh-web.mh-mobile.mh-phone .modal.anidetail.dl-c:not(.pd-split) .dlright,
-body.mh-web.mh-mobile.mh-phone .modal.anidetail.dl-c:not(.pd-split) .dlrightbody {
-  min-width: 0;
-  overflow: visible;
-  padding-right: 0;
+body.mh-web.mh-mobile.mh-phone .modal.anifinder .mhead .afmhead:not(:has(> button:not([hidden]))) {
+  display: none;
 }
 
-body.mh-web.mh-mobile.mh-phone .modal.anidetail.dl-c:not(.pd-split) .dlleft .andet {
-  display: flex;
-  gap: 14px;
-  align-items: flex-start;
-  min-width: 0;
-}
-
-body.mh-web.mh-mobile.mh-phone .modal.anidetail.dl-c:not(.pd-split) .dlleft .andet > * {
-  min-width: 0;
-}
-
-body.mh-web.mh-mobile.mh-phone .modal.anidetail.dl-c:not(.pd-split) .dlleft .andetcov {
-  width: 112px;
+body.mh-web.mh-mobile.mh-phone .modal.anifinder .mhead .afheads {
+  order: 4;
+  margin-left: auto;
   flex: none;
-  border-radius: 12px;
-}
-
-body.mh-web.mh-mobile .modal.anidetail.dl-c .cardmain .osname {
-  font-size: 19px;
-  white-space: normal;
-  text-wrap: balance;
-}
-
-body.mh-web.mh-mobile .modal.anidetail.dl-c .carddesc .osdesc {
-  font-size: 14px;
-  line-height: 1.65;
-  text-wrap: pretty;
-}
-
-body.mh-web.mh-mobile.mh-phone .modal.anidetail.dl-c:not(.pd-split) > .modalbox > .mfoot {
-  padding: 10px var(--m-pad-x) max(12px, var(--m-safe-b));
-  background: var(--m-chrome-bg);
-  backdrop-filter: var(--m-blur-surface);
-  -webkit-backdrop-filter: var(--m-blur-surface);
-  border-top: 1px solid var(--m-border);
-}
-
-body.mh-web.mh-mobile .modal.anidetail.dl-c > .modalbox > .mfoot button {
-  min-height: 44px;
-  height: 44px;
-  padding: 0 18px;
-  font-size: 14.5px;
-  border-radius: 999px;
-}
-
-body.mh-web.mh-mobile .eplist {
-  gap: 8px;
-}
-
-body.mh-web.mh-mobile .eprow {
-  min-height: 54px;
-  padding: 11px 14px;
-  gap: 12px;
-  border-radius: 14px;
-  border: 1px solid var(--m-border);
-  background: var(--m-card-bg);
-}
-
-body.mh-web.mh-mobile .eprow::before {
-  display: none;
-}
-
-body.mh-web.mh-mobile .stripcap {
-  display: none;
-}
-
-body.mh-web.mh-mobile .epplay {
-  width: 42px;
-  height: 42px;
-  min-width: 42px;
-  min-height: 42px;
-  border-radius: 999px;
-}
-
-/* Anime Finder Modal */
-body.mh-web.mh-mobile .modal.anifinder:not(.pd-split) > .modalbox > .mhead {
-  padding: calc(var(--m-safe-t) + 8px) var(--m-pad-x) 10px;
-  gap: 8px;
-}
-
-body.mh-web.mh-mobile.mh-phone .modal.anifinder:not(.pd-split) > .modalbox > .mhead {
-  flex-wrap: nowrap;
-  align-items: flex-start;
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
 body.mh-web.mh-mobile .anifinder .mhead [data-a="close"],
@@ -329,212 +281,2100 @@ body.mh-web.mh-mobile .anifinder .mhead [data-a="backhome"]:active {
   color: var(--ink);
 }
 
-body.mh-web.mh-mobile .anifinder .afmhead {
-  flex: 0 0 44px;
-  width: 44px;
+/* 「退出」/「找番首页」隐藏内部文字后是纯图标按钮：40px 方框、透明无框，
+   不再需要按文字宽度撑成胶囊。 */
+body.mh-web.mh-mobile .anifinder .mhead .af-exit[data-a="close"],
+body.mh-web.mh-mobile .anifinder .mhead .af-backhome[data-a="backhome"] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  min-width: 36px;
+  height: 36px;
+  min-height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  box-shadow: none;
+  flex: none;
+  line-height: 1;
 }
 
-body.mh-web.mh-mobile .anifinder .afmhead:not(:has(> button:not([hidden]))) {
+body.mh-web.mh-mobile .anifinder .mhead .af-exit[data-a="close"] > span,
+body.mh-web.mh-mobile .anifinder .mhead .af-backhome[data-a="backhome"] > span {
   display: none;
 }
 
-body.mh-web.mh-mobile.mh-phone .anifinder .afq {
-  flex-wrap: wrap;
-  gap: 8px;
+body.mh-web.mh-mobile .anifinder .mhead .af-exit[data-a="close"] > svg,
+body.mh-web.mh-mobile .anifinder .mhead .af-backhome[data-a="backhome"] > svg {
+  flex: none;
 }
 
-body.mh-web.mh-mobile.mh-phone .anifinder .afqbox {
-  flex: 1 1 100%;
+body.mh-web.mh-mobile.mh-phone .modal.anifinder .mhead .afq {
+  position: relative;
+  order: 2;
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  flex-wrap: nowrap;
+  gap: 6px;
+  margin: 0;
 }
 
-body.mh-web.mh-mobile.mh-phone .anifinder .afheads {
-  padding-top: 0;
+/* Search input floats permanently at the bottom; --m-kb-h lifts it just above
+   the soft keyboard when open. */
+body.mh-web.mh-mobile.mh-phone .modal.anifinder .afq .afqbox {
+  position: fixed;
+  left: 14px;
+  right: 14px;
+  bottom: calc(10px + var(--m-safe-b, 0px) + var(--m-kb-h, 0px));
+  display: block;
+  width: auto;
+  min-width: 0;
+  height: 50px;
+  margin: 0;
+  z-index: var(--z-modal-top);
+  background: var(--m-field-bg);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  border: 1px solid var(--m-border);
+  border-radius: 14px;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.12);
+  overflow: visible;
+  box-sizing: border-box;
 }
 
-body.mh-web.mh-mobile .anifinder .afqin {
-  height: 46px;
-  min-height: 46px;
+body.mh-web.mh-mobile.mh-phone .modal.anifinder .afq .afqin {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  height: 48px;
+  min-height: 48px;
+  padding: 0 46px 0 40px;
   font-size: 16px;
-  border-radius: 999px;
-  padding: 0 56px 0 18px;
+  border: 0;
+  border-radius: 14px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--ink);
+  box-sizing: border-box;
+  -webkit-appearance: none;
+  appearance: none;
 }
 
-body.mh-web.mh-mobile .anifinder .afqgo {
-  min-height: 46px;
-  height: 46px;
-  padding: 0 18px;
-  font-size: 14.5px;
-  border-radius: 999px;
+body.mh-web.mh-mobile.mh-phone .modal.anifinder .afq .afqin::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+  display: none;
 }
 
-body.mh-web.mh-mobile .anifinder .afmodes {
-  padding: 3px;
+body.mh-web.mh-mobile.mh-phone .modal.anifinder .afq .mh-afq-clr {
+  position: absolute;
+  left: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 34px;
+  height: 38px;
+  min-width: 34px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  color: var(--ink-2);
 }
 
-body.mh-web.mh-mobile .anifinder .afmodes button {
-  min-height: 40px;
-  height: 40px;
-  line-height: 40px;
-  padding: 0 16px;
-  font-size: 14px;
+body.mh-web.mh-mobile.mh-phone .modal.anifinder .afq .mh-afq-clr[hidden] {
+  display: none;
 }
 
-body.mh-web.mh-mobile .modal.anifinder:not(.pd-split) .afsub,
-body.mh-web.mh-mobile .modal.anifinder:not(.pd-split) .aflist,
-body.mh-web.mh-mobile .modal.anifinder:not(.pd-split) .afsites-foot,
-body.mh-web.mh-mobile .modal.anifinder:not(.pd-split) .mbody > .anosrchost {
+input.afqin::placeholder {
+  color: var(--ink-2);
+  opacity: 1;
+}
+
+body.mh-web.mh-mobile.mh-phone .modal.anifinder .afq .afqgo {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 38px;
+  height: 38px;
+  min-width: 38px;
+  min-height: 38px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+  border: 0;
+  box-shadow: none;
+  border-radius: 8px;
+  color: var(--ink);
+}
+
+body.mh-web.mh-mobile.mh-phone .modal.anifinder .afq .afqgo:active {
+  background: color-mix(in srgb, var(--ink) 14%, transparent);
+}
+
+body.mh-web.mh-mobile.mh-phone .modal.anifinder .afq > .afsug {
+  position: fixed;
+  left: 14px;
+  right: 14px;
+  top: auto;
+  bottom: calc(66px + var(--m-safe-b, 0px) + var(--m-kb-h, 0px));
+  width: auto;
+  z-index: var(--z-modal-top);
+  max-height: min(38dvh, 300px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  border-radius: 12px;
+  background: var(--bg, #14161a);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border: 1px solid var(--m-border);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.16);
+}
+
+body.mh-web.mh-mobile.mh-phone .modal.anifinder .afq > .afsug::-webkit-scrollbar {
+  display: none;
+}
+
+body.mh-web.mh-mobile.mh-phone .modal.anifinder .afsug .afsg {
+  min-height: 44px;
+  padding: 6px 10px;
+  gap: 10px;
+}
+
+body.mh-web.mh-mobile.mh-phone .modal.anifinder .afq .afmodes {
+  display: inline-flex;
+  width: auto;
+  flex: 0 0 auto;
+  min-width: 0;
+  align-self: center;
+  padding: 0;
+  gap: 4px;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  box-sizing: border-box;
+}
+
+body.mh-web.mh-mobile.mh-phone .modal.anifinder .afq .afmodes .seg-thumb {
+  display: none;
+}
+
+body.mh-web.mh-mobile.mh-phone .modal.anifinder .afq .afmodes button {
+  flex: 0 0 auto;
+  min-width: 0;
+  min-height: 32px;
+  height: 32px;
+  line-height: 1;
+  padding: 0 8px;
+  font-size: 13px;
+  border-radius: 6px;
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  box-shadow: none;
+}
+
+body.mh-web.mh-mobile.mh-phone .modal.anifinder .afq .afmodes button.on {
+  color: var(--accent);
+  font-weight: 600;
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+body.mh-web.mh-mobile.mh-phone .modal.anifinder > .modalbox > .mbody {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: 0 0 calc(72px + var(--m-safe-b, 0px));
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  scrollbar-gutter: auto;
+}
+
+body.mh-web.mh-mobile.mh-phone .modal.anifinder .mbody > .afsub:not([hidden]) {
+  display: block;
+  flex: none;
+  padding: 10px 0 0;
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  min-width: 0;
+}
+
+body.mh-web.mh-mobile.mh-phone .modal.anifinder .afsub > .afqbt,
+body.mh-web.mh-mobile.mh-phone .modal.anifinder .afsub > .aferr {
   padding-left: var(--m-pad-x);
   padding-right: var(--m-pad-x);
 }
 
-body.mh-web.mh-mobile.mh-phone .modal.anifinder:not(.pd-split) .mbody > .anosrchost:has(> .anosrcp.osslim) {
-  overflow-y: auto;
-  -webkit-overflow-scrolling: touch;
-}
-
-body.mh-web.mh-mobile.mh-phone .anosrcp.osslim {
-  flex: none;
-  height: auto;
-}
-
-body.mh-web.mh-mobile.mh-phone .anosrcp.osslim > .osbody {
-  flex-direction: column;
-  gap: 14px;
-}
-
-body.mh-web.mh-mobile.mh-phone .anosrcp.osslim .oshead {
-  flex: 0 0 auto;
+body.mh-web.mh-mobile.mh-phone .modal.anifinder .anifilters {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  padding: 8px var(--m-pad-x);
   width: 100%;
   min-width: 0;
-  flex-direction: row;
-  align-items: flex-start;
-  gap: 12px;
+  box-sizing: border-box;
 }
 
-body.mh-web.mh-mobile.mh-phone .anosrcp.osslim .oshead > * {
-  min-width: 0;
-}
-
-body.mh-web.mh-mobile.mh-phone .anosrcp.osslim .oshead .oscov {
-  width: 108px;
-  flex: 0 0 108px;
-  border-radius: 12px;
-}
-
-body.mh-web.mh-mobile.mh-phone .anosrcp.osslim .osright {
+body.mh-web.mh-mobile .anifinder .anifilters select {
   width: 100%;
-  padding-left: 0;
-  border-left: 0;
+  min-width: 0;
+  max-width: 100%;
+  height: 44px;
+  min-height: 44px;
+  padding: 0 10px;
+  font-size: 16px;
+  border: 1px solid var(--m-border);
+  border-radius: 10px;
+  background: var(--m-card-bg);
+  color: var(--ink);
+  box-sizing: border-box;
 }
 
-body.mh-web.mh-mobile.mh-phone .anosrcp.osslim .osmain b.osname {
-  font-size: 19px;
-  white-space: normal;
-  line-height: 1.3;
+body.mh-web.mh-mobile .anifinder .anifilters .affcount {
+  grid-column: 1 / -1;
+  font-size: 12px;
+  color: var(--ink-2);
 }
 
-body.mh-web.mh-mobile.mh-phone .anosrcp.osslim .oslist {
-  overflow: visible;
-  padding-right: 0;
-}
-
-body.mh-web.mh-mobile .srowstrip {
+body.mh-web.mh-mobile.mh-phone .modal.anifinder .afsub .afworks {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
   overflow-x: auto;
   overscroll-behavior-x: contain;
   -webkit-overflow-scrolling: touch;
-  scroll-snap-type: x mandatory;
   scrollbar-width: none;
-  gap: 10px;
-  padding-bottom: 2px;
+  padding: 8px var(--m-pad-x) 2px;
+  min-width: 0;
 }
 
-body.mh-web.mh-mobile .srowstrip::-webkit-scrollbar {
+body.mh-web.mh-mobile.mh-phone .modal.anifinder .afsub .afworks::-webkit-scrollbar {
   display: none;
 }
 
-body.mh-web.mh-mobile .srowstrip.mh-paged {
-  display: flex;
-  flex-direction: row;
-  flex-wrap: nowrap;
-  gap: 0;
-  scroll-snap-type: x mandatory;
+body.mh-web.mh-mobile.mh-phone .modal.anifinder .afsub .afwchip {
+  flex: 0 0 auto;
+  height: 40px;
+  min-height: 40px;
+  padding: 0 14px;
+  font-size: 13px;
 }
 
-body.mh-web.mh-mobile .mh-strip-page {
-  flex: 0 0 100%;
-  width: 100%;
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-  scroll-snap-align: start;
-  scroll-snap-stop: always;
-}
-
-body.mh-web.mh-mobile.mh-phone .mh-strip-page .stripcell {
+body.mh-web.mh-mobile.mh-phone .modal.anifinder > .modalbox > .mbody > .aflist {
   flex: none;
+  overflow: visible;
+  padding: 12px var(--m-pad-x) 20px;
   width: 100%;
+  max-width: none;
+  margin: 0;
+  min-width: 0;
+}
+
+body.mh-web.mh-mobile.mh-phone .modal.anifinder .afsites:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  padding: 8px var(--m-pad-x) 14px;
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  min-width: 0;
+}
+
+/* ---------- BT search results ---------- */
+body.mh-web.mh-mobile .modal.anifinder .afitem {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  padding: 12px 0;
+  margin: 0;
+  border: 0;
+  border-bottom: 1px solid var(--m-border);
+  border-radius: 0;
+  width: 100%;
+  min-width: 0;
+  box-shadow: none;
+}
+
+body.mh-web.mh-mobile .modal.anifinder .afitem:last-child {
+  border-bottom: 0;
+}
+
+body.mh-web.mh-mobile .modal.anifinder .aft {
+  min-width: 0;
+}
+
+body.mh-web.mh-mobile .modal.anifinder .aft b {
+  display: block;
+  font-size: 15px;
+  line-height: 1.45;
+  overflow: visible;
+  -webkit-line-clamp: unset;
+  overflow-wrap: anywhere;
+}
+
+body.mh-web.mh-mobile .modal.anifinder .afmeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin-top: 6px;
+  font-size: 11.5px;
+}
+
+body.mh-web.mh-mobile .modal.anifinder .afacts {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  flex: none;
+}
+
+body.mh-web.mh-mobile .modal.anifinder .afacts button {
+  min-height: 44px;
+  height: 44px;
+  min-width: 88px;
+  padding: 0 16px;
   border-radius: 10px;
 }
 
-.mh-strip-pager {
+body.mh-web.mh-mobile .modal.anifinder .afpagebar {
+  max-width: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 8px var(--m-pad-x) max(12px, var(--m-safe-b));
   flex: none;
-  padding: 2px 8px;
-  border-radius: 999px;
-  border: 1px solid var(--m-border);
-  background: var(--m-card-bg);
-  color: var(--ink-2);
-  font-size: 11px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  line-height: 1.5;
 }
 
-.mh-strip-dots {
+body.mh-web.mh-mobile .modal.anifinder .afpager {
   display: flex;
   align-items: center;
   justify-content: center;
+  flex-wrap: nowrap;
   gap: 6px;
-  min-height: 28px;
-  padding: 10px 0 4px;
+  width: 100%;
 }
 
-.mh-strip-dot {
-  width: 6px;
-  height: 6px;
-  min-width: 6px;
-  min-height: 6px;
+body.mh-web.mh-mobile .modal.anifinder .afpager button.afpg {
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+  min-height: 44px;
+  font-size: 13px;
+  border-radius: 10px;
+}
+
+body.mh-web.mh-mobile .modal.anifinder .afpager button.afpg:not(:first-of-type):not(:last-of-type) {
+  display: none;
+}
+
+body.mh-web.mh-mobile .modal.anifinder .afpager .afpgap {
+  display: none;
+}
+
+body.mh-web.mh-mobile .modal.anifinder .afpager .afpginfo {
+  width: auto;
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  text-align: center;
+  white-space: normal;
+  font-size: 12.5px;
+}
+
+body.mh-web.mh-mobile .stripcell .stripcap {
+  display: -webkit-box;
+  opacity: 1;
+  color: #fff;
+  font-size: 12px;
+  line-height: 1.35;
+  -webkit-line-clamp: 2;
+  margin-top: 0;
+  padding: 26px 9px 8px;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
+  background: linear-gradient(180deg, rgba(8, 10, 16, 0) 0%, rgba(8, 10, 16, 0.82) 100%);
+}
+
+
+/* ============================================================================
+   Unified phone detail — library/manga detail (.mh-dpage) and search/lookup
+   detail (.anosrcp.osslim) share one layout: 104px cover left, title + desc
+   right, facts + tags full-width, 5-col neutral episode grid. Ink only.
+   ============================================================================ */
+
+/* Search page (finder) shell stays full-screen. */
+body.mh-web.mh-mobile.mh-phone .modal.anifinder:not(.pd-split) > .modalbox {
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  height: var(--m-vh, 100%);
+  height: 100dvh;
+  max-height: none;
+  border: 0;
+  border-radius: 0;
+}
+
+/* ---------- Online look-up panel (.anosrchost / .anosrcp.osslim) ---------- */
+body.mh-web.mh-mobile.mh-phone .modal.anifinder .mbody > .anosrchost {
+  flex: none;
+  overflow: visible;
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  margin: 0;
+  padding: 12px var(--m-pad-x) 16px;
+}
+
+body.mh-web.mh-mobile.mh-phone .anosrcp.osslim {
+  display: flex;
+  flex-direction: column;
+  height: auto;
+  flex: none;
+  min-height: 0;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+
+body.mh-web.mh-mobile.mh-phone .anosrcp.osslim > .osbody {
+  display: grid;
+  grid-template-columns: 104px minmax(0, 1fr);
+  column-gap: 12px;
+  row-gap: 8px;
+  align-items: start;
+  min-height: 0;
+  width: 100%;
+  min-width: 0;
+}
+
+body.mh-web.mh-mobile.mh-phone .anosrcp.osslim .oshead {
+  display: contents;
+}
+
+body.mh-web.mh-mobile.mh-phone .anosrcp.osslim .oshead > .oscov {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+  width: 104px;
+  flex: none;
+  max-width: 104px;
+  aspect-ratio: 3 / 4;
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+body.mh-web.mh-mobile.mh-phone .anosrcp.osslim .oshead > .oscov img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+body.mh-web.mh-mobile.mh-phone .anosrcp.osslim .oshead > .osinfo {
+  display: flex;
+  grid-column: 2;
+  grid-row: 2;
+  flex: 1 1 0;
+  min-width: 0;
+  flex-direction: column;
+  gap: 6px;
+}
+
+body.mh-web.mh-mobile.mh-phone .anosrcp.osslim .osinfo .osfacts {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+  min-width: 0;
+}
+
+body.mh-web.mh-mobile.mh-phone .anosrcp.osslim .osinfo .osfacts > div {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+body.mh-web.mh-mobile.mh-phone .anosrcp.osslim .osinfo .osfacts dt {
+  width: auto;
+  flex: none;
+  font-size: 11.5px;
+  color: var(--ink-2);
+}
+
+body.mh-web.mh-mobile.mh-phone .anosrcp.osslim .osinfo .osfacts dd {
+  margin: 0;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--ink);
+}
+
+body.mh-web.mh-mobile.mh-phone .anosrcp.osslim .oshead .ostags {
+  display: flex;
+  flex-wrap: wrap;
+  grid-column: auto;
+  grid-row: auto;
+  width: auto;
+  max-width: 100%;
+  min-width: 0;
+  margin: 0;
+  gap: 6px;
+}
+
+body.mh-web.mh-mobile.mh-phone .anosrcp.osslim .oshead .ostags .cardostags-h {
+  display: none;
+}
+
+body.mh-web.mh-mobile.mh-phone .anosrcp.osslim .oshead .ostags .cardostags-list > * {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  color: var(--ink-2);
+  font-size: 11.5px;
+  padding: 0;
+}
+
+body.mh-web.mh-mobile.mh-phone .anosrcp.osslim .oshead .osmsgbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  grid-column: auto;
+  grid-row: auto;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  gap: 6px;
+  color: var(--ink-2);
+  font-size: 12px;
+}
+
+body.mh-web.mh-mobile.mh-phone .anosrcp.osslim .osright {
+  display: contents;
+}
+
+body.mh-web.mh-mobile.mh-phone .anosrcp.osslim .osmain {
+  display: flex;
+  grid-column: 2;
+  grid-row: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  margin: 0;
   padding: 0;
   border: 0;
-  border-radius: 999px;
-  background: var(--m-border-strong);
+  border-bottom: 0;
+  background: none;
+  border-radius: 0;
+  flex: none;
+}
+
+body.mh-web.mh-mobile.mh-phone .anosrcp.osslim .osnamerow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  min-width: 0;
+}
+
+body.mh-web.mh-mobile.mh-phone .anosrcp.osslim .osmain b.osname {
+  flex: 1 1 60%;
+  min-width: 0;
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.32;
+  color: var(--ink);
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+
+body.mh-web.mh-mobile.mh-phone .anosrcp.osslim .osnamerow .oskeep {
+  flex: none;
+  min-height: 24px;
+  height: auto;
+  padding: 0;
+  background: transparent;
+  border: 0;
   box-shadow: none;
-  transition: width 180ms var(--m-ease), background-color 160ms ease;
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.3;
+  border-radius: 0;
+  margin-left: 0;
 }
 
-.mh-strip-dot.on {
-  width: 18px;
-  background: var(--accent);
+body.mh-web.mh-mobile.mh-phone .anosrcp.osslim .osnamerow .oskeep.on {
+  color: var(--ink-2);
+  background: transparent;
 }
 
-body.mh-web.mh-mobile.mh-phone .seasgrid {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
+body.mh-web.mh-mobile.mh-phone .anosrcp.osslim .osmain .osdescbox {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
 }
 
-body.mh-web.mh-mobile .afsug {
+body.mh-web.mh-mobile.mh-phone .anosrcp.osslim .osmain .osdesc {
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ink-2);
+}
+
+body.mh-web.mh-mobile.mh-phone .anosrcp.osslim .osmain .osdesc:not(.open) {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+body.mh-web.mh-mobile.mh-phone .anosrcp.osslim .osmain .osdesc.open,
+body.mh-web.mh-mobile.mh-phone .anosrcp.osslim .osmain .osdescbox.open .osdesc {
+  display: block;
+  -webkit-line-clamp: unset;
+  overflow: visible;
+}
+
+body.mh-web.mh-mobile.mh-phone .anosrcp.osslim .osepssec {
+  display: block;
+  grid-column: 1 / -1;
+  grid-row: 3;
+  min-height: 0;
+  margin: 6px 0 0;
+  padding: 12px 0 0;
+  border: 0;
+  border-top: 1px solid var(--m-border);
+  background: none;
+  border-radius: 0;
+  flex: none;
+  overflow: visible;
+}
+
+body.mh-web.mh-mobile.mh-phone .anosrcp.osslim .osepssec .shelfcap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px;
+  min-width: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
+body.mh-web.mh-mobile.mh-phone .anosrcp.osslim .shelfcap [data-epjump-slot] {
+  margin-left: auto;
+}
+
+body.mh-web.mh-mobile.mh-phone .anosrcp.osslim [data-epjump-slot] button {
+  min-height: 32px;
+  height: 32px;
+  padding: 0 6px;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  border-radius: 4px;
+  color: var(--ink);
+  font-size: 12.5px;
+}
+
+body.mh-web.mh-mobile.mh-phone .modal.anifinder .oslistpage .osrowcard {
   width: 100%;
-  max-height: 45dvh;
+  min-width: 0;
+  gap: 12px;
+  padding: 10px 0;
+  border-radius: 0;
+}
+
+body.mh-web.mh-mobile.mh-phone .modal.anifinder .oslistpage .osrowcard .oscov {
+  width: 48px;
+  flex: 0 0 48px;
+  max-width: 48px;
+  aspect-ratio: 3 / 4;
+}
+
+body.mh-web.mh-mobile.mh-phone .modal.anifinder .oslistpage .osrowinfo {
+  min-width: 0;
+  flex: 1 1 0;
+}
+
+/* ---------- Library / manga detail page (.mh-dpage): native-DOM grid ---------- */
+
+/* Full-screen shell: column = thin back header / scrolling body / footer actions */
+body.mh-web.mh-mobile.mh-phone .modal.anidetail.dl-c:not(.pd-split) > .modalbox,
+body.mh-web.mh-mobile.mh-phone .mh-dpage:not(.pd-split) > .modalbox {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  height: var(--m-vh, 100%);
+  height: 100dvh;
+  max-height: none;
+  border: 0;
+  border-radius: 0;
+  background: var(--bg);
+  overflow: hidden;
+}
+
+/* Single-line left-aligned back header: plain arrow icon, no frame */
+body.mh-web.mh-mobile.mh-phone .mh-dpage:not(.pd-split) > .modalbox > .mhead {
+  position: relative;
+  inset: auto;
+  z-index: auto;
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  flex: none;
+  min-height: 40px;
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding: calc(var(--m-safe-t) + 6px) 12px 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .mhead .mh-d-mainback {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink);
+  box-shadow: none;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .mhead .mh-d-mainback svg {
+  width: 20px;
+  height: 20px;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .mhead .mh-d-subhide,
+body.mh-web.mh-mobile.mh-phone .mh-dpage .mhead b {
+  display: none;
+}
+
+/* Scrollable 2-col grid body: flatten only structural wrappers (native DOM stays put) */
+body.mh-web.mh-mobile.mh-phone .mh-dpage:not(.pd-split) > .modalbox > .mbody {
+  display: grid;
+  grid-template-columns: 104px minmax(0, 1fr);
+  grid-template-rows: none;
+  column-gap: 12px;
+  row-gap: 10px;
+  align-items: start;
+  align-content: start;
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding: 8px 14px 16px;
   overflow-y: auto;
+  overflow-x: hidden;
   overscroll-behavior: contain;
-  scrollbar-width: none;
-  border-radius: 16px;
-  background: var(--m-drawer-bg);
+  -webkit-overflow-scrolling: touch;
+  scrollbar-gutter: auto;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage:not(.pd-split) .mbody .dlleft,
+body.mh-web.mh-mobile.mh-phone .mh-dpage:not(.pd-split) .mbody .andet,
+body.mh-web.mh-mobile.mh-phone .mh-dpage:not(.pd-split) .mbody .dlright {
+  display: contents;
+  min-width: 0;
+}
+
+/* Cover: 104px wide 3:4 poster, left column row 1 */
+body.mh-web.mh-mobile.mh-phone .mh-dpage:not(.pd-split) .mbody .andetcov {
+  grid-column: 1;
+  grid-row: 1;
+  align-self: start;
+  position: relative;
+  width: 104px;
+  max-width: 104px;
+  aspect-ratio: 3 / 4;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  box-shadow: none;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .mbody .andetcov img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .mbody .andetcov .anicovfoot {
+  display: none;
+}
+
+/* Right column row 1: title row (+ keep + seg) and description under it */
+body.mh-web.mh-mobile.mh-phone .mh-dpage:not(.pd-split) .mbody .cardmain {
+  grid-column: 2;
+  grid-row: 1;
+  align-self: start;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  width: auto;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  overflow: visible;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .mbody .osnamerow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .osnamerow > b.osname,
+body.mh-web.mh-mobile.mh-phone .mh-dpage .osnamerow > h3.osname,
+body.mh-web.mh-mobile.mh-phone .mh-dpage .cardmain > b.osname {
+  flex: 1 1 60%;
+  display: block;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.32;
+  color: var(--ink);
+  white-space: normal;
+  overflow-wrap: break-word;
+  text-wrap: pretty;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .osnamerow .cardosname[data-slot-name],
+body.mh-web.mh-mobile.mh-phone .mh-dpage .cardmain .cardosname,
+body.mh-web.mh-mobile.mh-phone .mh-dpage .pd-hero-title {
+  display: none;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .osnamerow .oskeep {
+  flex: none;
+  height: auto;
+  min-height: 24px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .oskeep.on {
+  color: var(--ink-2);
+  background: transparent;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .osnamerow .andetseg {
+  flex: 1 1 100%;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 34px;
+  max-width: 260px;
+  margin: 6px 0 0;
+  padding: 2px;
+  border: 0;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  box-shadow: none;
+  box-sizing: border-box;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .andetseg .seg-thumb {
+  display: none;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .andetseg button {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 30px;
+  min-height: 0;
+  margin: 0;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.2;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .andetseg button.on {
+  background: color-mix(in srgb, var(--ink) 12%, transparent);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .mbody .carddesc {
+  min-width: 0;
+  width: auto;
+  max-width: none;
+  margin: 6px 0 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .mbody .carddesc:empty {
+  display: none;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .carddesc .osdescbox {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .carddesc .osdesc,
+body.mh-web.mh-mobile.mh-phone .mh-dpage .carddesc .onddesc,
+body.mh-web.mh-mobile.mh-phone .mh-dpage .carddesc .osdescbox .osdesc {
+  margin: 0;
+  padding: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .carddesc .osdesc:not(.open) {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .carddesc .osdesc.open,
+body.mh-web.mh-mobile.mh-phone .mh-dpage .carddesc .osdescbox.open .osdesc {
+  display: block;
+  -webkit-line-clamp: unset;
+  overflow: visible;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .carddesc .onddesctgl,
+body.mh-web.mh-mobile.mh-phone .mh-dpage .carddesc button,
+body.mh-web.mh-mobile.mh-phone .mh-dpage .carddesc [role="button"],
+body.mh-web.mh-mobile.mh-phone .mh-dpage .carddesc .osdescbox button,
+body.mh-web.mh-mobile.mh-phone .mh-dpage .carddesc .osdescbox [role="button"] {
+  display: inline-flex;
+  align-items: center;
+  height: auto;
+  min-height: 0;
+  margin: 0;
+  padding: 4px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+/* Full-width row 2: facts + tags (no facts toggle, always flat visible) */
+body.mh-web.mh-mobile.mh-phone .mh-dpage:not(.pd-split) .mbody .cardside,
+body.mh-web.mh-mobile.mh-phone .mh-dpage:not(.pd-split) .mbody .dlleft > .infolist {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  min-width: 0;
+  margin: 0;
+  margin-left: 0;
+  padding: 2px 0 0;
+  padding-left: 0;
+  border: 0;
+  background: none;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .cardside .pd-facts-tog,
+body.mh-web.mh-mobile.mh-phone .mh-dpage .cardside [data-pd-facts-tog],
+body.mh-web.mh-mobile.mh-phone .mh-dpage .cardside .andair,
+body.mh-web.mh-mobile.mh-phone .mh-dpage .cardside .pd-hero-title,
+body.mh-web.mh-mobile.mh-phone .mh-dpage .cardosrc {
+  display: none;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .cardside .infolist,
+body.mh-web.mh-mobile.mh-phone .mh-dpage:not(.pd-split) .mbody .dlleft > .infolist {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 6px;
+  min-width: 0;
+  margin: 0;
+  margin-left: 0;
+  padding: 0;
+  padding-left: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  font-size: 12px;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .cardside .infolist dt,
+body.mh-web.mh-mobile.mh-phone .mh-dpage:not(.pd-split) .mbody .dlleft > .infolist dt {
+  flex: none;
+  width: auto;
+  margin: 0;
+  padding: 0;
+  color: var(--ink-2);
+  font-size: 11.5px;
+  font-weight: 400;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .cardside .infolist dd,
+body.mh-web.mh-mobile.mh-phone .mh-dpage:not(.pd-split) .mbody .dlleft > .infolist dd {
+  flex: none;
+  min-width: 0;
+  max-width: 100%;
+  margin: 0 6px 0 0;
+  padding: 0;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .cardosfacts {
+  display: block;
+  min-width: 0;
+  max-height: none;
+  flex: 0 1 auto;
+  margin: 0;
+  margin-left: 0;
+  padding: 0;
+  padding-left: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .cardosfacts .osfacts,
+body.mh-web.mh-mobile.mh-phone .mh-dpage .mbody > .osfacts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  font-size: 12px;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .osfacts > div {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .osfacts dt {
+  flex: none;
+  width: auto;
+  margin: 0;
+  padding: 0;
+  color: var(--ink-2);
+  font-size: 11.5px;
+  font-weight: 400;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .osfacts dd {
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+  padding: 0;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .osfacts:empty {
+  display: none;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage:not(.pd-split) .mbody .dlleft > .cardosfacts,
+body.mh-web.mh-mobile.mh-phone .mh-dpage:not(.pd-split) .mbody .dlleft > .cardostags {
+  grid-column: 1 / -1;
+}
+
+/* Plain gray text tags, no pills, no blue */
+body.mh-web.mh-mobile.mh-phone .mh-dpage .cardostags {
+  display: block;
+  min-width: 0;
+  width: 100%;
+  margin: 0;
+  margin-left: 0;
+  padding: 4px 0 0;
+  padding-left: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  grid-column: 1 / -1;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .cardside .cardostags {
+  flex: 1 1 100%;
+  margin-left: 0;
+  padding-top: 2px;
+  padding-left: 0;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .cardostags[hidden],
+body.mh-web.mh-mobile.mh-phone .mh-dpage .cardostags .cardostags-h {
+  display: none;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .cardostags-list {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  align-items: center;
+  gap: 4px 10px;
+  min-width: 0;
+  width: 100%;
+  max-height: none;
+  overflow: visible;
+  margin: 0;
+  margin-left: 0;
+  padding: 0;
+  padding-left: 0;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .cardostags-list > *,
+body.mh-web.mh-mobile.mh-phone .mh-dpage .cardostags-list .ostag {
+  display: inline-flex;
+  align-items: center;
+  height: auto;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--ink-2);
+  font-size: 11.5px;
+  font-weight: 400;
+  line-height: 1.4;
+  white-space: normal;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .cardostags-more,
+body.mh-web.mh-mobile.mh-phone .mh-dpage [data-tagmore] {
+  height: auto;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--ink-2);
+  font-size: 11.5px;
+  font-weight: 400;
+}
+
+/* Full-width row: episode header (.dlrightnav) shared by local/online tabs */
+body.mh-web.mh-mobile.mh-phone .mh-dpage:not(.pd-split) .mbody .dlrightnav {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 10px 0 6px;
+  border: 0;
+  border-top: 1px solid var(--m-border);
+  border-radius: 0;
+  background: transparent;
+  background-image: none;
+  box-shadow: none;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .dlrightnav .dlrnav-l {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: visible;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .dlrightnav .dlrnav-count,
+body.mh-web.mh-mobile.mh-phone .mh-dpage .dlrightnav [data-dlrn-count] {
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .dlrightnav [data-a="fill"],
+body.mh-web.mh-mobile.mh-phone .mh-dpage .dlrightnav .anilack {
+  height: auto;
+  min-height: 0;
+  padding: 0 2px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--ink-2);
+  font-size: 12px;
+  font-style: normal;
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .dlrightnav .dlrnav-r {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: nowrap;
+  flex: none;
+  margin-left: auto;
+  min-width: 0;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage:not(.pd-split) .dlrightnav button,
+body.mh-web.mh-mobile.mh-phone .mh-dpage:not(.pd-split) .dlrightnav button:hover,
+body.mh-web.mh-mobile.mh-phone .mh-dpage:not(.pd-split) .dlrightnav [data-epjump-slot] button {
+  height: 36px;
+  min-height: 36px;
+  min-width: 0;
+  margin: 0;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .dlrightnav button.danger {
+  color: var(--ink-2);
+}
+
+/* Full-width row: episode list container (local .eplist or online .anosrchost) */
+body.mh-web.mh-mobile.mh-phone .mh-dpage:not(.pd-split) .mbody .dlrightbody {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .dlrightbody > .fillbox,
+body.mh-web.mh-mobile.mh-phone .mh-dpage .dlrightbody > .andepending,
+body.mh-web.mh-mobile.mh-phone .mh-dpage .dlrightbody > .andgo {
+  max-width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--ink-2);
+  font-size: 12.5px;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .andgo .andgolink {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .fillbox button,
+body.mh-web.mh-mobile.mh-phone .mh-dpage .andepending button {
+  height: 30px;
+  min-height: 30px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+  color: var(--ink);
+  font-size: 12px;
+  box-shadow: none;
+}
+
+/* Online tab inside library detail: list only, header count lives in .dlrightnav */
+body.mh-web.mh-mobile.mh-phone .mh-dpage .dlrightbody > .anosrchost {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  overflow: visible;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .anosrchost .anosrcp,
+body.mh-web.mh-mobile.mh-phone .mh-dpage .anosrchost .osbody,
+body.mh-web.mh-mobile.mh-phone .mh-dpage .anosrchost .osright,
+body.mh-web.mh-mobile.mh-phone .mh-dpage .anosrchost .osepssec {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  height: auto;
+  min-height: 0;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  overflow: visible;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .anosrchost .oshead,
+body.mh-web.mh-mobile.mh-phone .mh-dpage .anosrchost .osmain,
+body.mh-web.mh-mobile.mh-phone .mh-dpage .anosrchost .osepssec .shelfcap {
+  display: none;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .anosrchost .osmsgbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  min-height: 0;
+  margin: 0;
+  padding: 2px 0;
+  color: var(--ink-2);
+  font-size: 12px;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .anosrchost .osmsgbar:empty {
+  display: none;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .anosrchost .osempty {
+  margin: 0;
+  padding: 4px 0;
+  min-height: 0;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .anosrchost .osempty b {
+  color: var(--ink-2);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .anosrchost .osempty .hint {
+  color: var(--ink-2);
+  font-size: 12px;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .anosrchost .osdots,
+body.mh-web.mh-mobile.mh-phone .mh-dpage .anosrchost [class*="loading"],
+body.mh-web.mh-mobile.mh-phone .mh-dpage .anosrchost [class*="skeleton"],
+body.mh-web.mh-mobile.mh-phone .mh-dpage .anosrchost [class*="spinner"] {
+  min-height: 0;
+  padding: 4px 0;
+}
+
+/* Footer actions (.mfoot) & manga actions (.ondacts): neutral ink, no blue */
+body.mh-web.mh-mobile.mh-phone .mh-dpage:not(.pd-split) > .modalbox > .mfoot {
+  position: static;
+  inset: auto;
+  z-index: auto;
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding: 6px 14px max(10px, var(--m-safe-b));
+  border: 0;
+  border-top: 1px solid var(--m-border);
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .mfoot .andfootlinks {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  min-width: 0;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .mfoot .andfootacts {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-width: 0;
+  margin-left: auto;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .ondacts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin: 8px 0 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .mfoot button,
+body.mh-web.mh-mobile.mh-phone .mh-dpage .ondacts button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 34px;
+  min-height: 34px;
+  margin: 0;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+  color: var(--ink);
+  box-shadow: none;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .mfoot button.primary,
+body.mh-web.mh-mobile.mh-phone .mh-dpage .mfoot [data-a="play"],
+body.mh-web.mh-mobile.mh-phone .mh-dpage .ondacts button.primary {
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+  color: var(--ink);
+  box-shadow: none;
+  font-weight: 600;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .mfoot [data-site],
+body.mh-web.mh-mobile.mh-phone .mh-dpage .mfoot .andfinbtn,
+body.mh-web.mh-mobile.mh-phone .mh-dpage .mfoot [data-a="dir"],
+body.mh-web.mh-mobile.mh-phone .mh-dpage .ondacts .ondfav,
+body.mh-web.mh-mobile.mh-phone .mh-dpage .ondacts .onautotgl,
+body.mh-web.mh-mobile.mh-phone .mh-dpage .ondacts button.ghost {
+  height: 34px;
+  min-height: 34px;
+  padding: 0 6px;
+  background: transparent;
+  color: var(--ink-2);
+  box-shadow: none;
+  font-size: 12px;
+  font-weight: 400;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .ondl-auto {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin-top: 6px;
+  color: var(--ink-2);
+  font-size: 12px;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .ondl-auto-c {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--ink-2);
+  font-size: 12px;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .hint {
+  color: var(--ink-2);
+  font-size: 12px;
+}
+
+/* ---------- Shared 5-col episode grid: detail + search/lookup detail ---------- */
+body.mh-web.mh-mobile.mh-phone .mh-dpage .eplist,
+body.mh-web.mh-mobile.mh-phone .anosrcp .eplist.oslist,
+body.mh-web.mh-mobile.mh-phone .anosrcp.osslim .osepssec .eplist {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  overflow: visible;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .eplist .eprow,
+body.mh-web.mh-mobile.mh-phone .anosrcp .eplist.oslist .eprow {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  width: auto;
+  max-width: none;
+  min-height: 36px;
+  height: auto;
+  margin: 0;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+  color: var(--ink);
+  box-shadow: none;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.2;
+  text-align: center;
+  box-sizing: border-box;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .eplist .eprow::before,
+body.mh-web.mh-mobile.mh-phone .anosrcp .eplist.oslist .eprow::before {
+  display: none;
+  content: none;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .eplist .eprow .epname,
+body.mh-web.mh-mobile.mh-phone .mh-dpage .eplist .eprow .epplay,
+body.mh-web.mh-mobile.mh-phone .mh-dpage .eplist .eprow .epst,
+body.mh-web.mh-mobile.mh-phone .anosrcp .eplist.oslist .eprow .epname,
+body.mh-web.mh-mobile.mh-phone .anosrcp .eplist.oslist .eprow .epplay,
+body.mh-web.mh-mobile.mh-phone .anosrcp .eplist.oslist .eprow .epst {
+  display: none;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .eplist .eprow .eplab,
+body.mh-web.mh-mobile.mh-phone .anosrcp .eplist.oslist .eprow .eplab {
+  flex: none;
+  min-width: 0;
+  width: auto;
+  margin: 0;
+  padding: 0;
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.2;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .eplist .eprow.seen,
+body.mh-web.mh-mobile.mh-phone .anosrcp .eplist.oslist .eprow.seen {
+  opacity: 1;
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .eplist .eprow.seen .eplab,
+body.mh-web.mh-mobile.mh-phone .mh-dpage .eplist .eprow.done .eplab,
+body.mh-web.mh-mobile.mh-phone .anosrcp .eplist.oslist .eprow.seen .eplab {
+  color: var(--ink);
+  opacity: 0.72;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .eplist .eprow.last,
+body.mh-web.mh-mobile.mh-phone .mh-dpage .eplist .eprow.nextup,
+body.mh-web.mh-mobile.mh-phone .anosrcp .eplist.oslist .eprow.last,
+body.mh-web.mh-mobile.mh-phone .anosrcp .eplist.oslist .eprow.nextup {
+  background: color-mix(in srgb, var(--ink) 12%, transparent);
+  color: var(--ink);
+  box-shadow: inset 0 -2px 0 0 color-mix(in srgb, var(--accent) 55%, transparent);
+  opacity: 1;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .eplist .eprow.last .eplab,
+body.mh-web.mh-mobile.mh-phone .mh-dpage .eplist .eprow.nextup .eplab,
+body.mh-web.mh-mobile.mh-phone .mh-dpage .eplist .eprow.last.seen .eplab,
+body.mh-web.mh-mobile.mh-phone .anosrcp .eplist.oslist .eprow.last .eplab,
+body.mh-web.mh-mobile.mh-phone .anosrcp .eplist.oslist .eprow.nextup .eplab {
+  color: var(--ink);
+  opacity: 1;
+  font-weight: 600;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .eplist .eprow.sel,
+body.mh-web.mh-mobile.mh-phone .anosrcp .eplist.oslist .eprow.sel {
+  background: color-mix(in srgb, var(--ink) 12%, transparent);
+  opacity: 1;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 30%, transparent);
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .eplist .eprow.sel .eplab,
+body.mh-web.mh-mobile.mh-phone .anosrcp .eplist.oslist .eprow.sel .eplab {
+  color: var(--ink);
+  opacity: 1;
+  font-weight: 600;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .eplist .eprow .epchk {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  z-index: auto;
+  width: 12px;
+  height: 12px;
+  min-width: 12px;
+  margin: 0;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .eplist.selecting .eprow .epchk,
+body.mh-web.mh-mobile.mh-phone .anosrcp .eplist.oslist.selecting .eprow .epchk {
+  display: inline-block;
+}
+
+/* Manga chapters (.ondet-chs): same neutral 5-col grid */
+body.mh-web.mh-mobile.mh-phone .mh-dpage:not(.pd-split) .mbody .ondet-chs {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  height: auto;
+  min-height: 0;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  overflow: visible;
+  border: 0;
+  background: none;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .ondet-chs .onch {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  height: auto;
+  min-height: 40px;
+  min-width: 0;
+  margin: 0;
+  padding: 3px 4px;
+  border: 0;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+  color: var(--ink);
+  box-shadow: none;
+  opacity: 1;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .ondet-chs .onch i {
+  flex: none;
+  min-width: 0;
+  color: var(--ink);
+  font-size: 12.5px;
+  font-style: normal;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .ondet-chs .onch span {
+  display: block;
+  max-width: 100%;
+  min-width: 0;
+  color: var(--ink-2);
+  font-size: 10px;
+  font-weight: 400;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .ondet-chs .onch.read {
+  opacity: 1;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .ondet-chs .onch.read i,
+body.mh-web.mh-mobile.mh-phone .mh-dpage .ondet-chs .onch.read span {
+  opacity: 0.65;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .ondet-chs .onch.cur {
+  background: color-mix(in srgb, var(--ink) 12%, transparent);
+  box-shadow: inset 0 -2px 0 0 color-mix(in srgb, var(--accent) 55%, transparent);
+  opacity: 1;
+}
+
+body.mh-web.mh-mobile.mh-phone .mh-dpage .ondet-chs .onch.cur i,
+body.mh-web.mh-mobile.mh-phone .mh-dpage .ondet-chs .onch.cur span {
+  opacity: 1;
+}
+
+/* Episode jump popup (finder + detail) */
+body.mh-web.mh-mobile.mh-phone .epjump-pop .epjump-in {
+  height: 40px;
+  font-size: 16px;
+  box-sizing: border-box;
+}
+
+body.mh-web.mh-mobile.mh-phone .epjump-pop .epjump-go {
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
+}
+
+body.mh-web.mh-mobile.mh-phone .epjump-pop .epjump-chip,
+body.mh-web.mh-mobile.mh-phone .epjump-pop .epjump-resume {
+  min-height: 40px;
+  height: 40px;
+  font-size: 13px;
+}
+
+/* Finder shelf header trailing arrow cleanup */
+body.mh-web.mh-mobile .modal.anifinder .srowhead .srowgo {
+  display: none;
+}
+
+body.mh-web.mh-mobile.mh-phone .modal.anifinder .oslistpage .osrowcard {
+  width: 100%;
+  min-width: 0;
+  gap: 12px;
+  padding: 10px 0;
+  border-radius: 0;
+}
+
+body.mh-web.mh-mobile.mh-phone .modal.anifinder .oslistpage .osrowcard .oscov {
+  width: 48px;
+  flex: 0 0 48px;
+  max-width: 48px;
+  aspect-ratio: 3 / 4;
+}
+
+body.mh-web.mh-mobile.mh-phone .modal.anifinder .oslistpage .osrowinfo {
+  min-width: 0;
+  flex: 1 1 0;
+}
+
+
+/* ---------- Hidden attribute must always win inside mobile modals ---------- */
+body.mh-web.mh-mobile.mh-phone .modal.anifinder [hidden],
+body.mh-web.mh-mobile.mh-phone .modal .anosrcp [hidden],
+body.mh-web.mh-mobile.mh-phone .mh-dpage [hidden] {
+  display: none;
+}
+
+/* ---------- Toast sits above the floating finder search box ----------
+   .afqbox is position:fixed ~50px tall at bottom: 10px, so lift #toast to
+   70px+ to keep it fully clear of the search bar while the finder is open.
+   Specificity (1,5,1) outranks body.mh-web.mh-mobile.has-page #toast (1,3,1)
+   and .mh-kb-open #toast in 03b-library-sheets.css. */
+body.mh-web.mh-mobile:has(.modal.anifinder.page) #toast {
+  bottom: calc(70px + var(--m-safe-b, 0px) + var(--m-kb-h, 0px));
+  transition: opacity 180ms ease, transform 200ms var(--m-ease), bottom .18s ease;
+}
+
+/* ---------- Tag pick page (.modal.tagpick): phone layout, both docked and standalone ---------- */
+body.mh-web.mh-mobile.mh-phone .modal.tagpick:not(.pd-split) {
+  padding: 0;
+  align-items: stretch;
+  justify-content: flex-start;
+  overflow-x: hidden;
+}
+
+body.mh-web.mh-mobile.mh-phone .modal.tagpick:not(.pd-split) > .modalbox {
+  position: relative;
+  inset: auto;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  height: 100dvh;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  border: 0;
+  border-radius: 0;
+  background-color: var(--m-drawer-bg);
   backdrop-filter: var(--m-blur-overlay);
   -webkit-backdrop-filter: var(--m-blur-overlay);
-  border-color: var(--m-border-strong);
-  box-shadow: var(--m-shadow-drawer);
+  box-shadow: none;
+  overflow: hidden;
+  box-sizing: border-box;
 }
 
-body.mh-web.mh-mobile .afsug::-webkit-scrollbar {
-  display: none;
+body.mh-web.mh-mobile.mh-phone .modal.tagpick > .modalbox > .mhead {
+  position: relative;
+  inset: auto;
+  z-index: auto;
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  width: 100%;
+  max-width: none;
+  min-width: 0;
+  min-height: calc(52px + var(--m-safe-t));
+  margin: 0;
+  padding: calc(var(--m-safe-t) + 6px) var(--m-pad-x) 8px;
+  border-bottom: 1px solid var(--m-border);
+  box-shadow: none;
+  box-sizing: border-box;
+}
+
+body.mh-web.mh-mobile.mh-phone .modal.tagpick > .modalbox > .mhead > b {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+body.mh-web.mh-mobile.mh-phone .modal.tagpick > .modalbox > .mhead button {
+  flex: none;
+  width: auto;
+  min-width: 44px;
+  height: 44px;
+  min-height: 44px;
+  padding: 0 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: var(--ink-2);
+  box-shadow: none;
+  font-size: 13px;
+}
+
+body.mh-web.mh-mobile.mh-phone .modal.tagpick > .modalbox > .mhead button:active {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+body.mh-web.mh-mobile.mh-phone .modal.tagpick > .modalbox > .mbody {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding: 10px var(--m-pad-x) calc(18px + var(--m-safe-b));
+  grid-template-columns: none;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  box-sizing: border-box;
+}
+
+body.mh-web.mh-mobile.mh-phone .modal.tagpick > .modalbox > .mbody > * {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+body.mh-web.mh-mobile.mh-phone .modal.tagpick .mhead input,
+body.mh-web.mh-mobile.mh-phone .modal.tagpick .mbody input,
+body.mh-web.mh-mobile.mh-phone .modal.tagpick .mbody select {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 44px;
+  font-size: 16px;
+  box-sizing: border-box;
+}
+
+body.mh-web.mh-mobile.mh-phone .modal.tagpick .oslistpage {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  overflow: visible;
+}
+
+body.mh-web.mh-mobile.mh-phone .modal.tagpick .oslistpage .osrows {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+}
+
+body.mh-web.mh-mobile.mh-phone .modal.tagpick .oslistpage .osrowcard {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  min-height: 76px;
+  margin: 0;
+  padding: 10px 0;
+  border: 0;
+  border-bottom: 1px solid var(--m-border);
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  text-align: left;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+body.mh-web.mh-mobile.mh-phone .modal.tagpick .oslistpage .osrowcard:last-child {
+  border-bottom-color: transparent;
+}
+
+body.mh-web.mh-mobile.mh-phone .modal.tagpick .oslistpage .osrowcard .oscov {
+  position: relative;
+  flex: 0 0 48px;
+  width: 48px;
+  height: 64px;
+  max-width: 48px;
+  aspect-ratio: 3 / 4;
+  overflow: hidden;
+  border-radius: var(--radius-xs);
+  background: var(--hover);
+  box-shadow: var(--poster-rim);
+}
+
+body.mh-web.mh-mobile.mh-phone .modal.tagpick .oslistpage .osrowcard .oscov img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+body.mh-web.mh-mobile.mh-phone .modal.tagpick .oslistpage .osrowinfo {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+body.mh-web.mh-mobile.mh-phone .modal.tagpick .oslistpage .osrowinfo > b {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  min-width: 0;
+  max-width: 100%;
+  font-size: 14.5px;
+  line-height: 1.4;
+  color: var(--ink);
+  white-space: normal;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+}
+
+body.mh-web.mh-mobile.mh-phone .modal.tagpick .oslistpage .osrowmeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+body.mh-web.mh-mobile.mh-phone .modal.tagpick .oslistpage .osrowmeta em {
+  font-style: normal;
+  font-size: 11px;
+  line-height: 1.45;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }

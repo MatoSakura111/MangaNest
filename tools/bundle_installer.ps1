@@ -90,7 +90,7 @@ if ($SkipBuild) {
 #    可能含连接配置与密钥，安装包不能带。
 Write-Host "== 3b. 组装载荷（复用 build.ps1 -Clean） ==" -ForegroundColor Cyan
 $DistClean = Join-Path $Root "dist"
-& powershell -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "build.ps1") -Release -Clean -SkipBuild
+& pwsh -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "build.ps1") -Release -Clean -SkipBuild
 if ($LASTEXITCODE -ne 0) { throw "build.ps1 -Clean 失败" }
 if (-not (Test-Path (Join-Path $DistClean "web\index.html"))) {
     throw "build.ps1 没有产出 dist\web（$DistClean）"

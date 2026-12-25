@@ -131,3 +131,24 @@ body.mh-web.mh-mobile .mh-perm-bar {
   font-size: 12px;
   font-weight: 500;
 }
+
+/* Web edition (desktop + mobile): hide every resource-download entry point.
+   Keep local browser exports (backup JSON, screenshot PNG) and offline shelf filters untouched. */
+body.mh-web #onDLBtn,
+body.mh-web [data-dl],
+body.mh-web [data-mhon-act="dl"],
+body.mh-web .tchover button[data-act="download"],
+body.mh-web #ctxMenu button[data-libact="download"],
+body.mh-web #libBatchActs button[data-libop="batchDownload"],
+body.mh-web button[data-afmode="dl"],
+body.mh-web button[data-af="dl"],
+body.mh-web [data-cloudop="fetch"],
+body.mh-web .modal.dlm,
+body.mh-web .modal.torpick,
+body.mh-web #onlineDlStatus,
+body.mh-web #onlineDlStatusContinue,
+body.mh-web #onlineDlStatusCancel,
+body.mh-web #ondlList,
+body.mh-web #ondlGo {
+  display: none;
+}

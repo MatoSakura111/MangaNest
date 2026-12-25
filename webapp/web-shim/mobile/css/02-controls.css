@@ -70,17 +70,19 @@
   height: 34px;
   flex: none;
   border-radius: 10px;
-  background: var(--m-card-bg-2);
-  border: 1px solid var(--m-border);
-  color: var(--accent);
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  color: var(--ink);
   display: grid;
   place-items: center;
 }
 
 .mh-nav-row.danger .mh-nav-ico {
   color: var(--danger);
-  background: var(--danger-soft);
-  border-color: var(--danger-line);
+  background: transparent;
+  border: 0;
+  box-shadow: none;
 }
 
 .mh-nav-ico svg {
@@ -208,8 +210,7 @@ body.mh-web.mh-mobile #tab-look .slider-row.mh-sl-tap .mh-sl-hint {
   text-overflow: ellipsis;
 }
 
-body.mh-web.mh-mobile #tab-look .slider-row.mh-sl-tap .val,
-body.mh-web.mh-mobile #tab-set .ws-slbox.mh-sl-tap .ws-slv {
+body.mh-web.mh-mobile #tab-look .slider-row.mh-sl-tap .val {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -217,7 +218,22 @@ body.mh-web.mh-mobile #tab-set .ws-slbox.mh-sl-tap .ws-slv {
   border-radius: 999px;
   background: var(--m-card-bg-2);
   border: 1px solid var(--m-border);
-  color: var(--accent);
+  color: var(--ink);
+  font-size: 13.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  opacity: 1;
+}
+
+body.mh-web.mh-mobile #tab-set .ws-slbox.mh-sl-tap .ws-slv {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: transparent;
+  border: 0;
+  color: var(--ink);
   font-size: 13.5px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -317,7 +333,7 @@ body.mh-web.mh-mobile #tab-set .ws-slbox.mh-sl-tap {
   padding: 3px 10px;
   border-radius: 999px;
   background: var(--m-pill-bg);
-  color: var(--accent);
+  color: var(--ink);
   font-size: 14px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
@@ -328,14 +344,14 @@ body.mh-web.mh-mobile #tab-set .ws-slbox.mh-sl-tap {
   margin-left: auto;
   height: 44px;
   min-height: 44px;
-  padding: 0 18px;
-  border-radius: 999px;
-  border: 1px solid var(--pri-edge, var(--accent));
-  background: var(--pri-bg, var(--accent));
-  color: var(--pri-ink, #fff);
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
   font-size: 14px;
   font-weight: 600;
-  box-shadow: var(--pri-shadow, none);
+  box-shadow: none;
 }
 
 .mh-adj-ctrl {
@@ -366,7 +382,7 @@ body.mh-web.mh-mobile #tab-set .ws-slbox.mh-sl-tap {
 
 .mh-adj-step:active:not(:disabled) {
   background: var(--m-pill-bg);
-  color: var(--accent);
+  color: var(--ink);
   transform: none;
 }
 
@@ -383,7 +399,7 @@ body.mh-web.mh-mobile #tab-set .ws-slbox.mh-sl-tap {
 .mh-adj-rail {
   position: relative;
   width: 100%;
-  height: 8px;
+  height: 4px;
   border-radius: 999px;
   background: var(--track, rgba(128, 128, 128, .22));
 }
@@ -400,8 +416,8 @@ body.mh-web.mh-mobile #tab-set .ws-slbox.mh-sl-tap {
 .mh-adj-thumb {
   position: absolute;
   top: 50%;
-  width: 28px;
-  height: 28px;
+  width: 14px;
+  height: 14px;
   border-radius: 50%;
   background: #fff;
   border: 3px solid var(--accent);
@@ -428,9 +444,9 @@ body.mh-web.mh-mobile #tab-set .ws-slbox.mh-sl-tap {
   height: 40px;
   min-height: 40px;
   padding: 0 15px;
-  border-radius: var(--radius-sm, 10px);
-  border: 1px solid var(--m-border);
-  background: var(--seg-track, var(--m-card-bg-2));
+  border-radius: 6px;
+  border: 0;
+  background: transparent;
   color: var(--ink-2);
   font-size: 13.5px;
   font-weight: 500;
@@ -438,9 +454,9 @@ body.mh-web.mh-mobile #tab-set .ws-slbox.mh-sl-tap {
 }
 
 .mh-adj-chip.on {
-  border-color: var(--line-strong, var(--m-border));
-  background: var(--seg-thumb, var(--m-card-bg));
+  border: 0;
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
   color: var(--ink);
   font-weight: 600;
-  box-shadow: var(--seg-thumb-shadow);
+  box-shadow: none;
 }

@@ -31,8 +31,8 @@ window.MHCHROME_SHEETS = function (C) {
     var xBtn = document.createElement('button');
     xBtn.type = 'button';
     xBtn.className = 'ghost iconbtn mh-csheet-x';
-    xBtn.setAttribute('aria-label', '关闭');
-    xBtn.appendChild(M.icon('close'));
+    xBtn.setAttribute('aria-label', '返回');
+    xBtn.appendChild(M.backIcon ? M.backIcon(20) : M.icon('arrowBack'));
     xBtn.addEventListener('click', M.closeCardSheet);
     head.appendChild(xBtn);
 
@@ -115,8 +115,8 @@ window.MHCHROME_SHEETS = function (C) {
     var xBtn = document.createElement('button');
     xBtn.type = 'button';
     xBtn.className = 'ghost iconbtn mh-csheet-x';
-    xBtn.setAttribute('aria-label', '关闭');
-    xBtn.appendChild(M.icon('close'));
+    xBtn.setAttribute('aria-label', '返回');
+    xBtn.appendChild(M.backIcon ? M.backIcon(20) : M.icon('arrowBack'));
     xBtn.addEventListener('click', M.closeCardSheet);
     head.appendChild(xBtn);
 

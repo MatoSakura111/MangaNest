@@ -265,7 +265,7 @@
         M.polishMobileSettingsCopy();
       }
       if (mask & (ALL_SCOPES.look | ALL_SCOPES.settings)) M.enhanceMobileSliders();
-      if (mask & ALL_SCOPES.strips) M.enhanceAnimeFinderStrips();
+      if (mask & ALL_SCOPES.strips) { M.enhanceAnimeFinderStrips(); M.enhanceSearchInputs(); }
       if (mask & ALL_SCOPES.empty) M.polishMobileEmptyStates();
       if (mask & ALL_SCOPES.chrome) M.syncTopBar();
       if (mask & ALL_SCOPES.capsule) M.syncCapsuleBar();
@@ -382,6 +382,7 @@
     getDevice: function () { return M.state.device; },
     openCardSheet: M.openCardSheet,
     closeCardSheet: M.closeCardSheet,
+    normalizeDetailDom: M.normalizeDetailDom,
     openSliderAdjuster: M.openSliderAdjuster,
     closeAdjustSheet: M.closeAdjustSheet,
     syncTopbar: M.syncTopBar,

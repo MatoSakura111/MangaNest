@@ -147,6 +147,24 @@ mod tests {
         assert_eq!(v["files"].as_array().map(|a| a.len()), Some(1));
     }
 
+    /// 启动后前端轮询状态/空列表属于纯查询：引擎未启动必须走空闲应答，不得冷启动引擎。
+    #[test]
+    fn query_status_does_not_start_engine_when_idle() {
+        assert!(!query_ready(false), "未启动时查询不得触碰引擎");
+        assert!(query_ready(true), "已启动时才允许查询读引擎");
+        let st = idle_status();
+        assert_eq!(st["ok"], true);
+        assert_eq!(st["running"], false);
+        assert_eq!(st["engine"], "librqbit");
+        assert_eq!(st["started"], false);
+        let tk = idle_tasks();
+        assert_eq!(tk["ok"], true);
+        assert_eq!(tk["engine"], "librqbit");
+        assert_eq!(tk["items"].as_array().map(|a| a.len()), Some(0));
+        assert_eq!(tk["engineStarted"], false);
+        assert!(!started(), "空闲应答不得初始化 ENGINE");
+    }
+
     #[test]
     fn folder_from_list_only_matches_real_folder() {
         let doc = json!({"torrents": [

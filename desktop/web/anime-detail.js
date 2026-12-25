@@ -307,12 +307,16 @@ window.MHANIME_DETAIL = function (ctx) {
           ANIM.paneIn(listEl, { axis: 'x', dir: -1, dist: 8, ms: 180, from: .25 });
         }
       }
-      /* 滚动容器随布局变：双栏时是右栏 .dlrightbody；播放器打开后卡片折成
-         一列，滚动的是整个 .mbody。别写死一个，否则切页/切集滚不动。 */
+      /* 滚动容器随布局变：双栏时是右栏 .dlrightbody；播放器打开或手机窄屏详情里
+         .dlrightbody 被设成 overflow:visible，真正滚动的是外层 .mbody。 */
       function detScrollBox() {
-        return wrap.classList.contains('pd-split')
-          ? wrap.querySelector('.mbody')
-          : (wrap.querySelector('.dlrightbody') || wrap.querySelector('.mbody'));
+        if (wrap.classList.contains('pd-split')) return wrap.querySelector('.mbody');
+        var rb = wrap.querySelector('.dlrightbody');
+        if (rb) {
+          var oy = window.getComputedStyle ? window.getComputedStyle(rb).overflowY : '';
+          if (oy === 'auto' || oy === 'scroll') return rb;
+        }
+        return wrap.querySelector('.mbody') || rb || null;
       }
       function detLeave() {
         if (!OSON) return;

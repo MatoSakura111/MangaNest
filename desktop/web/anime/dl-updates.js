@@ -388,7 +388,8 @@ window.MHANIME_DL = function (C) {
          · 之后才出现的新任务（用户这次加的）先记 run，完成时才提示。 */
       var seen = window.ANIDL._taskState = window.ANIDL._taskState || {};
       var boot = false;
-      if (!window.ANIDL._taskSeeded && r && r.ok !== false) {
+      // 引擎未启动返回的占位空列表（engineStarted:false）不算首拍，保留 boot 收编给首次真实列表
+      if (!window.ANIDL._taskSeeded && r && r.ok !== false && r.engineStarted !== false) {
         window.ANIDL._taskSeeded = true;
         boot = true;
       }

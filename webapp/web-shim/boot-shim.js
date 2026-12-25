@@ -357,8 +357,115 @@
     return ok;
   };
 
+  // ---------------------------------------------------------------- 7. Disable resource-download UI (desktop + mobile web)
+  // Only targets resource-download triggers/modals; local browser exports (backup JSON, screenshot PNG) stay intact.
+  var WEB_DL_HIDE = [
+    '#onDLBtn', '[data-dl]', '[data-mhon-act="dl"]',
+    '.tchover button[data-act="download"]',
+    '#ctxMenu button[data-libact="download"]',
+    '#libBatchActs button[data-libop="batchDownload"]',
+    'button[data-afmode="dl"]', 'button[data-af="dl"]',
+    '[data-cloudop="fetch"]',
+    '.modal.dlm', '.modal.torpick',
+    '#onlineDlStatus', '#onlineDlStatusContinue', '#onlineDlStatusCancel',
+    '#ondlList', '#ondlGo'
+  ];
+  var WEB_DL_HIDE_SEL = WEB_DL_HIDE.join(',');
+  var WEB_DL_BLOCK_SEL = [
+    '#onDLBtn', '[data-dl]', '[data-mhon-act="dl"]',
+    '.tchover button[data-act="download"]',
+    '#ctxMenu button[data-libact="download"]',
+    '#libBatchActs button[data-libop="batchDownload"]',
+    'button[data-afmode="dl"]', 'button[data-af="dl"]',
+    '[data-cloudop="fetch"]',
+    '.modal.torpick [data-x="go"]', '.modal.torpick [data-x="raw"]',
+    '.modal.dlm .dlm-fmt', '.modal.dlm [data-a="all"]',
+    '#ondlGo', '#onlineDlStatusContinue'
+  ].join(',');
+  var WEB_DL_TEXT = { '下载': 1, '下载全集': 1, '批量下载': 1 };
+
+  function webDlTextButton(btn) {
+    if (!btn || btn.tagName !== 'BUTTON') return false;
+    if (typeof btn.closest === 'function' && btn.closest('.mh-top-sclr')) return false;
+    var txt = String(btn.textContent || '').replace(/\s+/g, ' ').trim();
+    return !!WEB_DL_TEXT[txt];
+  }
+
+  function hideWebDownloadEls(scope) {
+    if (!scope || typeof scope.querySelectorAll !== 'function') return;
+    try {
+      var hits = scope.querySelectorAll(WEB_DL_HIDE_SEL);
+      for (var i = 0; i < hits.length; i += 1) {
+        hits[i].hidden = true;
+        if (hits[i].style) hits[i].style.display = 'none';
+      }
+      var btns = scope.querySelectorAll('button');
+      for (var j = 0; j < btns.length; j += 1) {
+        if (webDlTextButton(btns[j])) {
+          btns[j].hidden = true;
+          if (btns[j].style) btns[j].style.display = 'none';
+        }
+      }
+    } catch (e) { }
+  }
+
+  function installWebDownloadBlock() {
+    if (typeof document === 'undefined' || !document.addEventListener) return;
+    document.addEventListener('click', function (ev) {
+      var t = ev && ev.target;
+      if (!t || typeof t.closest !== 'function') return;
+      var hit = t.closest(WEB_DL_BLOCK_SEL);
+      if (!hit && webDlTextButton(t.closest('button'))) hit = t.closest('button');
+      if (!hit) return;
+      if (typeof ev.preventDefault === 'function') ev.preventDefault();
+      if (typeof ev.stopPropagation === 'function') ev.stopPropagation();
+      if (typeof ev.stopImmediatePropagation === 'function') ev.stopImmediatePropagation();
+    }, true);
+    hideWebDownloadEls(document.body);
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', function () { hideWebDownloadEls(document.body); });
+    } else {
+      hideWebDownloadEls(document);
+    }
+    if (typeof MutationObserver === 'undefined' || !document.documentElement || typeof document.querySelectorAll !== 'function') return;
+    var pending = [];
+    var rafId = 0;
+    var flush = function () {
+      rafId = 0;
+      var batch = pending;
+      pending = [];
+      for (var i = 0; i < batch.length; i += 1) {
+        var n = batch[i];
+        if (!n || n.nodeType !== 1) continue;
+        hideWebDownloadEls(n);
+        try {
+          if (n.matches && n.matches(WEB_DL_HIDE_SEL)) {
+            n.hidden = true;
+            if (n.style) n.style.display = 'none';
+          }
+        } catch (e) { }
+        if (webDlTextButton(n)) {
+          n.hidden = true;
+          if (n.style) n.style.display = 'none';
+        }
+      }
+    };
+    var mo = new MutationObserver(function (list) {
+      for (var i = 0; i < list.length; i += 1) {
+        var added = list[i].addedNodes || [];
+        for (var j = 0; j < added.length; j += 1) {
+          if (added[j] && added[j].nodeType === 1) pending.push(added[j]);
+        }
+      }
+      if (!pending.length || rafId) return;
+      rafId = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(flush) : setTimeout(flush, 30);
+    });
+    mo.observe(document.documentElement, { childList: true, subtree: true });
+  }
+
   if (typeof document !== 'undefined') {
     bindReaderFullscreenSync();
+    installWebDownloadBlock();
     document.addEventListener('load', function (ev) {
       var t = ev.target;
       if (t && t.tagName === 'IMG' && t.dataset && t.dataset.mhVloading && t.naturalWidth > 0) {

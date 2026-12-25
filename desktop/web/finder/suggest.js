@@ -220,6 +220,7 @@ window.MHFINDER_SUGGEST = function (C) {
         if (!it) return;
         var q = it.name_cn || it.name || '';
         sugHide();
+        try { input.blur(); } catch (e) { }
         if (q) C.search.startSearch(q, S.AFMODE, {
           year: it.year || '',
           kind: it.kind || '',
@@ -282,10 +283,16 @@ window.MHFINDER_SUGGEST = function (C) {
 
   function bind() {
       if (sugBox) {
-        sugBox.addEventListener('mousedown', function (ev) {
+        /* 鼠标 pointerdown 只防 blur；选词统一在 click 执行——
+           若触屏 pointerdown 就收起下拉，随后合成的 click 会穿透到下层「在线看/资源下载」切换键。 */
+        sugBox.addEventListener('pointerdown', function (ev) {
+          if (ev.pointerType !== 'touch') ev.preventDefault();
+        });
+        sugBox.addEventListener('click', function (ev) {
           var row = ev.target.closest && ev.target.closest('[data-si]');
           if (!row) return;
-          ev.preventDefault();                          // 别让输入框先失焦
+          ev.preventDefault();
+          if (S && typeof S === 'object') S.AF_SUG_PICKED_AT = Date.now();
           sugPick(Number(row.getAttribute('data-si')));
         });
       }

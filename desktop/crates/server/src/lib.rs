@@ -509,8 +509,7 @@ pub async fn serve(state: Arc<AppState>, listener: TcpListener) -> std::io::Resu
     // 搜索联想的封面预热：开机 12 秒后自己跑，用户打开搜索页时图已经在磁盘上。
     // 走服务端而不是浏览器 <img>：几百张图会占满同源 6 条连接，把别的接口堵死。
     tokio::spawn(warm_pool_covers_later(state.clone()));
-    // 动画发现：向导期间先把放送表和榜单取好，首次进动画页直接读缓存。
-    anime_discover::warm(state.clone());
+    // 动画发现（放送表/榜单/首屏封面）改为首次请求发现接口时按需预热，见 anime_discover。
     axum::serve(
         listener,
         app(state).into_make_service_with_connect_info::<std::net::SocketAddr>(),
@@ -532,6 +531,7 @@ async fn warm_pool_covers_later(st: Arc<AppState>) {
                 .collect()
         })
         .unwrap_or_default();
+    drop(pool);
     st.covers.warm_pool(&st, covers);
 }
 

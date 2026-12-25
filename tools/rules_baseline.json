@@ -203,7 +203,6 @@
     ".mh-csheet-panel -> webapp/web-shim/mobile/css/03b-library-sheets.css, webapp/web-shim/mobile/css/06-media.css",
     ".mh-csheet-scrim -> webapp/web-shim/mobile/css/03b-library-sheets.css, webapp/web-shim/mobile/css/06-media.css",
     ".mh-sheet-scrim -> webapp/web-shim/mobile/css/02b-controls-drawers.css, webapp/web-shim/mobile/css/06-media.css",
-    ".mh-strip-dot -> webapp/web-shim/mobile/css/04-pages.css, webapp/web-shim/mobile/css/06-media.css",
     ".mhtip b -> desktop/web/css/07c-anime-panels.css, desktop/web/css/08b-interactions2.css",
     ".mhtip i -> desktop/web/css/07c-anime-panels.css, desktop/web/css/08b-interactions2.css",
     ".modal.anidetail.dl-c .dlleft -> desktop/web/css/01-base.css, desktop/web/css/14-detail-c.css",

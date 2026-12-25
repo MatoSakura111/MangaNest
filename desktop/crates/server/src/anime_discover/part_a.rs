@@ -61,6 +61,32 @@ pub(super) static UPD_BUSY: AtomicBool = AtomicBool::new(false);
 pub(super) static TAG_CACHE: Lazy<Mutex<HashMap<String, (f64, Value)>>> =
     Lazy::new(|| Mutex::new(HashMap::new()));
 
+/// 标签内存缓存条数上限：与磁盘落盘口径一致，只留最近 300 条。
+pub(super) const TAG_MEM_MAX: usize = 300;
+
+/// 按取到时间保留最新 `max` 条（时间相同时顺序不定，不影响正确性）。
+pub(super) fn tag_cache_trim(g: &mut HashMap<String, (f64, Value)>, max: usize) {
+    if g.len() <= max {
+        return;
+    }
+    let mut rows: Vec<(String, f64)> = g.iter().map(|(k, (at, _))| (k.clone(), *at)).collect();
+    rows.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+    for (k, _) in rows.into_iter().skip(max) {
+        g.remove(&k);
+    }
+}
+
+/// 写入一条标签缓存并维持条数上限。
+pub(super) fn tag_cache_put(
+    g: &mut HashMap<String, (f64, Value)>,
+    key: String,
+    at: f64,
+    v: Value,
+) {
+    g.insert(key, (at, v));
+    tag_cache_trim(g, TAG_MEM_MAX);
+}
+
 pub(super) fn now() -> f64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -93,6 +119,7 @@ pub(super) fn tag_disk_load(state: &AppState) {
             g.entry(k).or_insert((at, out));
         }
     }
+    tag_cache_trim(&mut g, TAG_MEM_MAX);
 }
 
 /// 只留最近 300 个标签，避免缓存文件无限长；atomic_json 负责原子落盘。
@@ -343,10 +370,10 @@ pub async fn post_tag(State(state): State<Arc<AppState>>, body: Bytes) -> Respon
                     if !local_prebaked_covers(&state) {
                         use_remote_prebaked_covers(&mut v);
                     }
-                    TAG_CACHE
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .insert(ckey.clone(), (now(), v.clone()));
+                    {
+                        let mut g = TAG_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+                        tag_cache_put(&mut g, ckey.clone(), now(), v.clone());
+                    }
                     return axum::Json(v).into_response();
                 }
             }
@@ -386,10 +413,10 @@ pub async fn post_tag(State(state): State<Arc<AppState>>, body: Bytes) -> Respon
                 "ok": true, "tag": tag, "items": items,
                 "offset": offset, "total": total, "hasMore": has_more
             });
-            TAG_CACHE
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .insert(ckey.clone(), (now(), out.clone()));
+            {
+                let mut g = TAG_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+                tag_cache_put(&mut g, ckey.clone(), now(), out.clone());
+            }
             tag_disk_save(&state);
             out
         }

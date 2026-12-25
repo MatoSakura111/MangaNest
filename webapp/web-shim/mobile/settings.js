@@ -281,14 +281,30 @@
       var isSimpleToggle = !!ctl.querySelector(':scope > label.check:only-child');
       var isSingleBtn = !!ctl.querySelector(':scope > button:only-child');
       var isSliderBox = !!ctl.querySelector(':scope > .ws-slbox:only-child');
-      if (isSimpleToggle || isSingleBtn || isSliderBox) continue;
+      var pathBox = ctl.querySelector(':scope > .ws-pathbox');
+      var ops = ctl.querySelectorAll('button:not([hidden]), select:not([hidden]), input:not([type=hidden]):not([hidden])');
+      var opCount = 0;
+      for (var oi = 0; oi < ops.length; oi += 1) {
+        if (pathBox && pathBox.contains(ops[oi])) continue;
+        opCount += 1;
+      }
+      if (pathBox) opCount += 1;
+      var isSimpleRow = isSimpleToggle || isSingleBtn || isSliderBox || opCount <= 1;
 
       if (!M.isMobileNow()) {
+        row.classList.remove('mh-set-coll', 'mh-open', 'mh-set-inline');
+        continue;
+      }
+
+      if (isSimpleRow) {
         row.classList.remove('mh-set-coll', 'mh-open');
+        row.classList.add('mh-set-inline');
+        row.removeAttribute('aria-expanded');
         continue;
       }
 
       row.classList.add('mh-set-coll');
+      row.classList.remove('mh-set-inline');
       var valSpan = info.querySelector(':scope > .mh-set-val');
       if (!valSpan) {
         valSpan = document.createElement('span');

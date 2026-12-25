@@ -6,6 +6,7 @@
  */
 
 html.mh-mobile-root {
+  --m-kb-h: 0px;
   overflow: hidden;
   width: 100%;
   height: 100%;
@@ -36,6 +37,7 @@ body.mh-web.mh-mobile {
   --m-card-bg: rgba(var(--glass-tint, 255, 255, 255), calc(var(--glass-alpha, .14) * .55));
   --m-card-bg-2: rgba(var(--glass-tint, 255, 255, 255), calc(var(--glass-alpha, .14) * .85));
   --m-drawer-bg: rgba(var(--glass-tint, 250, 252, 255), min(.96, calc(var(--glass-alpha, .14) * .42 + .86)));
+  --m-field-bg: rgba(255, 255, 255, .96);
   --m-pill-bg: rgba(var(--accent-rgb, 47, 111, 237), .10);
   --m-pill-border: rgba(var(--accent-rgb, 47, 111, 237), .28);
   --m-border: var(--line);
@@ -59,11 +61,12 @@ body.mh-web.mh-mobile {
 }
 
 body.dark.mh-web.mh-mobile {
-  --m-chrome-bg: rgba(var(--glass-tint, 19, 35, 60), calc(var(--glass-alpha, .14) * .36));
-  --m-chrome-scrolled: rgba(var(--glass-tint, 19, 35, 60), calc(var(--glass-alpha, .14) * .56));
+  --m-chrome-bg: color-mix(in srgb, var(--bg, #14161a) 88%, transparent);
+  --m-chrome-scrolled: color-mix(in srgb, var(--bg, #14161a) 96%, transparent);
   --m-card-bg: rgba(var(--glass-tint, 19, 35, 60), calc(var(--glass-alpha, .14) * .55));
   --m-card-bg-2: rgba(var(--glass-tint, 19, 35, 60), calc(var(--glass-alpha, .14) * .85));
-  --m-drawer-bg: rgba(var(--glass-tint, 15, 18, 24), min(.97, calc(var(--glass-alpha, .14) * .35 + .90)));
+  --m-drawer-bg: color-mix(in srgb, var(--bg, #14161a) 92%, rgb(var(--glass-tint, 19, 35, 60)) 8%);
+  --m-field-bg: rgba(24, 29, 40, .96);
   --m-pill-bg: rgba(var(--accent-rgb, 79, 195, 247), .12);
   --m-pill-border: rgba(var(--accent-rgb, 79, 195, 247), .30);
   --m-scrim: rgba(0, 0, 0, .54);
@@ -81,6 +84,12 @@ body:not(.has-bg).mh-web.mh-mobile {
   --m-card-bg: var(--surface-1);
   --m-card-bg-2: var(--surface-2);
   --m-drawer-bg: var(--surface-3);
+  --m-field-bg: var(--surface-2);
+}
+
+body.dark:not(.has-bg).mh-web.mh-mobile {
+  --m-drawer-bg: color-mix(in srgb, var(--bg, #14161a) 95%, transparent);
+  --m-field-bg: rgba(28, 33, 44, .98);
 }
 
 /* Form controls >= 16px prevent iOS focus zoom */
@@ -242,7 +251,7 @@ body.mh-web.mh-mobile.wiz-on .mh-topbar {
 .mh-top-r {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 6px;
   flex: none;
 }
 
@@ -278,8 +287,8 @@ body.mh-web.mh-mobile.wiz-on .mh-topbar {
   max-width: min(210px, 56vw);
   padding: 0 11px 0 12px;
   border-radius: 999px;
-  border: 1px solid var(--m-border);
-  background: var(--m-card-bg);
+  border: 0;
+  background: transparent;
   color: var(--ink);
   font-size: 15px;
   font-weight: 700;
@@ -410,7 +419,7 @@ body.mh-web.mh-mobile.wiz-on .mh-topbar {
   border: 0;
   border-radius: 999px;
   background: transparent;
-  color: var(--accent);
+  color: var(--ink);
   font-size: 14.5px;
   font-weight: 600;
   box-shadow: none;
@@ -425,21 +434,23 @@ body.mh-web.mh-mobile.wiz-on .mh-topbar {
 /* Inline Top Bar Search */
 .mh-top-sbox {
   display: flex;
+  flex-direction: row;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
   flex: 1 1 auto;
   min-width: 0;
   height: 40px;
-  padding: 0 6px 0 12px;
+  padding: 0 6px 0 10px;
   border-radius: 999px;
-  border: 1px solid var(--m-border-strong);
-  background: var(--m-card-bg-2);
+  border: 1px solid var(--m-border);
+  background: var(--m-field-bg);
 }
 
 .mh-top-sbox > svg {
   width: 17px;
   height: 17px;
   flex: none;
+  order: 0;
   color: var(--ink-2);
   fill: none;
   stroke: currentColor;
@@ -451,9 +462,10 @@ body.mh-web.mh-mobile.wiz-on .mh-topbar {
 body.mh-web.mh-mobile .mh-top-sbox .mh-top-sin {
   flex: 1 1 auto;
   min-width: 0;
+  order: 2;
   height: 38px;
   min-height: 38px;
-  padding: 0;
+  padding: 0 8px 0 2px;
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -468,20 +480,64 @@ body.mh-web.mh-mobile .mh-top-sbox .mh-top-sin:focus {
   background: transparent;
 }
 
+body.mh-web.mh-mobile .mh-top-sbox .mh-top-sin::placeholder {
+  color: var(--ink-2);
+  opacity: 1;
+}
+
 .mh-top-sclr {
-  width: 32px;
-  height: 32px;
-  min-width: 32px;
-  min-height: 32px;
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  min-height: 28px;
   padding: 0;
   border: 0;
   border-radius: 999px;
-  background: var(--hover, var(--m-border));
+  background: transparent;
+  color: var(--ink-2);
+  box-shadow: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 28px;
+  order: 1;
+}
+
+/* 在线库搜索框：清除钮移到左侧，与回车键拉开距离 */
+body.mh-web.mh-mobile.mh-phone .rtsearch #onQ {
+  padding-left: 36px;
+  padding-right: 12px;
+}
+
+body.mh-web.mh-mobile.mh-phone .rtsearch .rtclear#onQClear {
+  position: absolute;
+  left: 6px;
+  right: auto;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 24px;
+  height: 24px;
+  min-height: 24px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
   color: var(--ink-2);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  flex: none;
+  font-size: 16px;
+  line-height: 1;
+}
+
+body.mh-web.mh-mobile.mh-phone .rtsearch .rtclear#onQClear[hidden] {
+  display: none;
+}
+
+body.mh-web.mh-mobile.mh-phone .rtsearch #onQ::-webkit-search-cancel-button,
+body.mh-web.mh-mobile.mh-phone .mh-top-sbox .mh-top-sin::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
 }
 
 /* On-Demand Contextual Floating Capsule (HIDDEN BY DEFAULT!) */
@@ -504,11 +560,11 @@ body.mh-web.mh-mobile .mh-thumbbar {
   justify-content: space-between;
   gap: 10px;
   border-radius: 999px;
-  border: 1px solid var(--m-border-strong);
+  border: 0;
   background: var(--m-drawer-bg);
   backdrop-filter: var(--m-blur-overlay);
   -webkit-backdrop-filter: var(--m-blur-overlay);
-  box-shadow: var(--m-shadow-drawer);
+  box-shadow: none;
   transition: transform 200ms var(--m-ease), opacity 160ms ease;
 }
 
@@ -608,8 +664,9 @@ body.mh-web.mh-mobile.mh-cap-lib #libBatchActs {
 
 .mh-cap-btn.pri {
   border-color: var(--pri-edge, var(--accent));
-  background: var(--pri-bg, var(--accent));
-  color: var(--pri-ink, #fff);
+  background: transparent;
+  color: var(--ink);
+  font-weight: 600;
   box-shadow: var(--pri-shadow, none);
 }
 

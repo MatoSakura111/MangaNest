@@ -272,6 +272,7 @@ pub async fn get_season(
     State(state): State<Arc<AppState>>,
     Query(q): Query<HashMap<String, String>>,
 ) -> Response {
+    warm_covers(Arc::clone(&state));
     let allow_stale = q1(&q, "fresh") != "1";
     axum::Json(season_calendar(state, false, allow_stale).await).into_response()
 }
@@ -281,6 +282,7 @@ pub async fn get_shelf(
     State(state): State<Arc<AppState>>,
     Query(q): Query<HashMap<String, String>>,
 ) -> Response {
+    warm_covers(Arc::clone(&state));
     let allow_stale = q1(&q, "fresh") != "1";
     axum::Json(shelf(state, false, allow_stale).await).into_response()
 }
@@ -487,6 +489,21 @@ mod tests {
 
         let got3 = pick_stale_shelf(Some(old_disk), None).unwrap();
         assert_eq!(got3["at"], "old", "无预烘时仍退回旧磁盘缓存");
+    }
+
+    #[test]
+    fn tag_memory_cache_is_bounded_to_newest_entries() {
+        let mut g: HashMap<String, (f64, Value)> = HashMap::new();
+        tag_cache_put(&mut g, "new".into(), 1000.0, json!({"x": 1}));
+        tag_cache_put(&mut g, "old".into(), 1.0, json!({"x": 2}));
+        for i in 0..(TAG_MEM_MAX + 15) {
+            tag_cache_put(&mut g, format!("t#{i}"), 2000.0 + i as f64, json!({"i": i}));
+        }
+        assert_eq!(g.len(), TAG_MEM_MAX);
+        assert!(!g.contains_key("old"));
+        assert!(!g.contains_key("new"));
+        assert!(!g.contains_key("t#0"));
+        assert!(g.contains_key(&format!("t#{}", TAG_MEM_MAX + 14)));
     }
 
     #[test]

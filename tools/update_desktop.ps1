@@ -135,22 +135,22 @@ if ($running.Count -gt 0) {
 }
 
 Write-Host "== 组装自用版 ==" -ForegroundColor Cyan
-& powershell @fullBuildArgs
+& pwsh @fullBuildArgs
 if ($LASTEXITCODE -ne 0) { throw "自用版 build.ps1 失败（exit=$LASTEXITCODE）" }
 
 if ($updateClean) {
     Write-Host "== 组装纯净版（复用同一 exe） ==" -ForegroundColor Cyan
-    & powershell @cleanBuildArgs
+    & pwsh @cleanBuildArgs
     if ($LASTEXITCODE -ne 0) { throw "纯净版 build.ps1 失败（exit=$LASTEXITCODE）" }
 }
 
 Write-Host "== 部署自用版 ==" -ForegroundColor Cyan
-& powershell @fullDeployArgs
+& pwsh @fullDeployArgs
 if ($LASTEXITCODE -ne 0) { throw "自用版 deploy.ps1 失败（exit=$LASTEXITCODE）" }
 
 if ($updateClean) {
     Write-Host "== 部署纯净版 ==" -ForegroundColor Cyan
-    & powershell @cleanDeployArgs
+    & pwsh @cleanDeployArgs
     if ($LASTEXITCODE -ne 0) { throw "纯净版 deploy.ps1 失败（exit=$LASTEXITCODE）" }
 }
 

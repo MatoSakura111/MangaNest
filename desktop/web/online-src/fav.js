@@ -42,7 +42,7 @@ window.MHONLINE_FAV = function (O) {
       var src = O.curSourceOf(f.s);
       var k = favKey(f.s, f.id);
       var on = !!sel[k];
-      var cov = safeImgUrl(f.cover);
+      var cov = safeImgUrl(O.onlineImgThumbUrl(f.cover, 240));
       var upN = Number(f.up) || 0;
       return '<div class="thumbcell oncell onfavcell' + (on ? ' sel' : '') + '" data-fs="' + esc0(f.s) + '"'
         + ' data-fc="' + esc0(f.id) + '" data-fk="' + esc0(k) + '" data-notip="1" title="' + esc0(f.title || '') + '">'

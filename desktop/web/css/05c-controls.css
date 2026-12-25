@@ -464,6 +464,7 @@ input.dirty{border-color:var(--warn);box-shadow:0 0 0 3px var(--warn-soft)}
   display:flex;flex-direction:column;position:relative;
   border:1px solid var(--hair);border-radius:var(--radius);overflow:hidden;
   background:var(--surface-1);box-shadow:var(--shadow-card);
+  content-visibility:auto;contain-intrinsic-block-size:auto 330px;
   transition:transform 220ms cubic-bezier(.2,.8,.2,1), border-color var(--t-fast) ease, box-shadow 220ms cubic-bezier(.2,.8,.2,1), background var(--t-fast) ease;
 }
 @media (hover: hover){

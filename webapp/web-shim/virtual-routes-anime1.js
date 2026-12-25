@@ -2,6 +2,21 @@
 window.MHVAPI_ROUTES_G3 = function (C) {
   'use strict';
   var MHWEB = C.MHWEB, saveConfig = C.saveConfig, jsonResp = C.jsonResp, parseJsonBody = C.parseJsonBody, animeRootsOf = C.animeRootsOf, animeNameKey = C.animeNameKey, animePathKey = C.animePathKey, animeVisibleSeries = C.animeVisibleSeries, animeIsEpDone = C.animeIsEpDone, animeFurthestOnline = C.animeFurthestOnline, animeResumeCmp = C.animeResumeCmp;
+  var resumeNormKey = function (name) {
+    var raw = String(name || '');
+    var k = animeNameKey(raw);
+    k = k.replace(/^[《「『【\s"']+/, '').replace(/[》」』】\s"']+$/, '');
+    k = k.replace(/^(?:剧场版|劇場版)\s*/i, '');
+    k = k.replace(/\s+/g, '');
+    if (!k) k = raw.toLowerCase().replace(/\s+/g, '');
+    return k;
+  };
+  var resumeLegacyKey = function (name) {
+    return String(name || '').toLowerCase().replace(/\s+/g, '');
+  };
+  var resumeIsMovie = function (kind, name) {
+    return /movie/i.test(String(kind || '')) || /(?:剧场版|劇場版)/.test(String(name || ''));
+  };
   return async function (m, pathname, q, rawBody, cfg) {
     if (pathname === '/api/anime/list') {
       await MHWEB.vfs.init();
@@ -176,7 +191,14 @@ window.MHVAPI_ROUTES_G3 = function (C) {
         oRec.duration = far.duration;
         oRec.done = far.done;
         oRec.at = pAt;
-        if (Number(pBody.count) > 0) oRec.count = Number(pBody.count);
+        var pInCount = Number(pBody.count) || 0;
+        var pKindIn = String(pBody.kind || '').trim();
+        var pIsMovie = resumeIsMovie(pKindIn || oRec.kind, pName || oRec.name);
+        if (pInCount > 0) {
+          if (pIsMovie && pInCount > 6) pInCount = 1;
+          var pOldCount = Number(oRec.count) || 0;
+          if (!(pIsMovie && pOldCount > 0 && pOldCount <= 6 && pInCount > 6)) oRec.count = pInCount;
+        }
         ['cover', 'sid', 'source', 'year', 'subject', 'kind', 'status', 'desc', 'dir'].forEach(function (fk) {
           var fv = String(pBody[fk] || '').trim();
           if (fv) oRec[fk] = fv;
@@ -204,17 +226,38 @@ window.MHVAPI_ROUTES_G3 = function (C) {
           : (ep.e > 0 ? ('第 ' + ep.e + ' 集') : '—');
       };
       var byKey = {};
+      var resumeCompat = {};
+      var addCompat = function (k, keys) {
+        var arr = resumeCompat[k] || (resumeCompat[k] = []);
+        for (var ci = 0; ci < keys.length; ci += 1) {
+          var ck = String(keys[ci] || '');
+          if (ck && ck !== k && arr.indexOf(ck) < 0) arr.push(ck);
+        }
+      };
       var putFurther = function (k, item) {
         var old = byKey[k];
         if (!old) { byKey[k] = item; return; }
         var oldAt = String(old.at || ''), newAt = String(item.at || '');
         var latestAt = newAt >= oldAt ? newAt : oldAt;
         var cmp = animeResumeCmp(item, old);
-        if (cmp > 0 || (cmp === 0 && newAt > oldAt)) {
+        var takeNew = cmp > 0 || (cmp === 0 && newAt > oldAt)
+          || (cmp === 0 && newAt === oldAt && !!old.online && !item.online);
+        var win, lose;
+        if (takeNew) {
           item.at = latestAt;
+          win = item; lose = old;
           byKey[k] = item;
-        } else if (latestAt > oldAt) {
-          old.at = latestAt;
+        } else {
+          win = old; lose = item;
+          if (latestAt > oldAt) old.at = latestAt;
+        }
+        // 本地卡与在线卡合并后保证集数自洽：不保留明显异常/剧场版假总集数
+        if (win.online && !lose.online) {
+          var lc = Number(lose.count) || 0;
+          var oc = Number(win.count) || 0;
+          if (lc > 0 && oc > lc && (resumeIsMovie(win.kind, win.name) || oc > 500)) {
+            win.count = lc;
+          }
         }
       };
       for (var si = 0; si < aSeries.length; si += 1) {
@@ -240,7 +283,8 @@ window.MHVAPI_ROUTES_G3 = function (C) {
           var wPos = Math.max(0, Number(wRec.pos) || 0);
           var wDur = Math.max(0, Number(wRec.duration) || 0);
           var isDone = animeIsEpDone(wPos, wDur, !!wRec.done);
-          var rk = String(ser.name || ser.dir || '').toLowerCase().replace(/\s+/g, '');
+          var rk = resumeNormKey(ser.name || ser.dir || '');
+          addCompat(rk, [resumeLegacyKey(ser.name || ser.dir), resumeLegacyKey(ser.name), resumeLegacyKey(ser.dir)]);
           var nextEp = (isDone && furthestIdx + 1 < eps.length && (Number(curEp.e) === 0 || Number(eps[furthestIdx + 1].e) > 0))
             ? eps[furthestIdx + 1] : null;
           if (nextEp) {
@@ -264,12 +308,16 @@ window.MHVAPI_ROUTES_G3 = function (C) {
         if (!rec || !rec.name) return;
         var far = animeFurthestOnline(rec);
         if (!(far.ep > 0) || !far.at) return;
+        var isMovie = resumeIsMovie(rec.kind, rec.name);
         var cnt = Number(rec.count) || 0;
+        if (isMovie && (cnt <= 0 || cnt > 6)) cnt = 1;
+        else if (!isMovie && cnt > 500 && far.ep <= 2) cnt = 0;
         var epNo = far.ep;
         var done = far.done;
         var adv = done && (cnt === 0 || epNo < cnt);
         var lbl = far.label || ('第 ' + epNo + ' 集');
-        var nk = String(rec.name).toLowerCase().replace(/\s+/g, '');
+        var nk = resumeNormKey(rec.name);
+        addCompat(nk, [String(okKey || ''), resumeLegacyKey(rec.name), resumeLegacyKey(okKey)]);
         putFurther(nk, {
           online: true, dir: rec.dir || '', name: rec.name, path: '',
           cover: rec.cover || '', sid: rec.sid || '', source: rec.source || '',
@@ -288,10 +336,18 @@ window.MHVAPI_ROUTES_G3 = function (C) {
       var aPinned = (await MHWEB.idb.get('kv', 'anime_resume_pinned')) || {};
       var items = Object.keys(byKey).reduce(function (acc, k) {
         var it = byKey[k];
-        var hat = aHidden[k];
+        var lookupKeys = [k].concat(resumeCompat[k] || []);
+        var hat = '', pat = '';
+        for (var li = 0; li < lookupKeys.length; li += 1) {
+          var lk = lookupKeys[li];
+          var hv = aHidden[lk];
+          if (hv && (!hat || String(hv) > String(hat))) hat = hv;
+          var pv = aPinned[lk];
+          if (pv && (!pat || String(pv) > String(pat))) pat = pv;
+        }
         if (hat && String(hat) >= String(it.at || '')) return acc;
-        it.pinned = !!aPinned[k];
-        it.pinAt = aPinned[k] || '';
+        it.pinned = !!pat;
+        it.pinAt = pat || '';
         acc.push(it);
         return acc;
       }, []);

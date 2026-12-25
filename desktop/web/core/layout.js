@@ -509,6 +509,11 @@ function applyThumbSize() {
     const cols = _thumbColsFor(refW, manual, _autoCols);
     if (!manual) _autoCols = cols;
     d.style.setProperty('--thumb-cols', String(cols));
+    /* 书卡封面的请求宽度：一列实际 CSS 宽（扣 16px 间距）× dpr，夹 160..420。
+       lib-cover.js 读它拼到 /api/thumb|thumbfile|thumbdir 的 ?w= 上，避免 420px 大图被缩到小卡还整张解码。 */
+    const dpr = Number(window.devicePixelRatio) || 1;
+    const colW = Math.max(0, (refW - (cols - 1) * 16) / cols);
+    window.MH_THUMB_W = Math.max(160, Math.min(420, Math.round(colW * dpr || 300)));
   } catch (e) { }
 }
 

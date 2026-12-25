@@ -329,9 +329,13 @@ window.MH_ONSRC_DOM = function (OS) {
     function onsrcScrollBox(ui) {
       var card = ui.wrap && ui.wrap.closest && ui.wrap.closest('.modal.anidetail');
       if (card) {
-        return card.classList.contains('pd-split')
-          ? card.querySelector('.mbody')
-          : (card.querySelector('.dlrightbody') || card.querySelector('.mbody'));
+        if (card.classList.contains('pd-split')) return card.querySelector('.mbody');
+        var rb = card.querySelector('.dlrightbody');
+        if (rb) {
+          var oy = window.getComputedStyle ? window.getComputedStyle(rb).overflowY : '';
+          if (oy === 'auto' || oy === 'scroll') return rb;
+        }
+        return card.querySelector('.mbody') || rb || null;
       }
       var finder = ui.wrap && ui.wrap.closest && ui.wrap.closest('.modal.anifinder');
       if (finder) {

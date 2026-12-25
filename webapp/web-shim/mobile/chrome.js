@@ -268,7 +268,7 @@
       });
 
       wrap.appendChild(inp);
-      wrap.appendChild(clearBtn);
+      wrap.insertBefore(clearBtn, inp);
       left.appendChild(wrap);
       right.appendChild(makeTopTextBtn('取消', function () { closeLibInlineSearch(true); }));
 
@@ -461,8 +461,8 @@
     var xBtn = document.createElement('button');
     xBtn.type = 'button';
     xBtn.className = 'ghost iconbtn mh-csheet-x';
-    xBtn.setAttribute('aria-label', '关闭');
-    xBtn.appendChild(M.icon('close'));
+    xBtn.setAttribute('aria-label', '返回');
+    xBtn.appendChild(M.backIcon ? M.backIcon(20) : M.icon('arrowBack'));
     xBtn.addEventListener('click', M.closeCardSheet);
     head.appendChild(xBtn);
 
@@ -627,14 +627,34 @@
     if (!state.resumeHome) {
       state.resumeHome = { parent: resume.parentNode, next: resume.nextSibling };
     }
-    if (!M.isMobileNow()) {
-      if (state.resumeHome.parent && resume.parentNode !== state.resumeHome.parent) {
-        if (state.resumeHome.next && state.resumeHome.next.parentNode === state.resumeHome.parent) {
-          state.resumeHome.parent.insertBefore(resume, state.resumeHome.next);
-        } else {
-          state.resumeHome.parent.appendChild(resume);
-        }
+    var restoreHome = function () {
+      var home = state.resumeHome;
+      if (!home || !home.parent) return;
+      if (home.next && home.next.parentNode === home.parent) {
+        home.parent.insertBefore(resume, home.next);
+      } else {
+        home.parent.appendChild(resume);
       }
+    };
+    // #railResume stays in place: the poster rail renders inline in the lib/anime header.
+    // Only clean up legacy residue left by older builds that moved the node into a sheet.
+    var legacySheetHost = resume.closest
+      ? resume.closest('.mh-rr-sheet, .mh-rr-sheet-body, .mh-rr-sheet-scrim')
+      : null;
+    if (legacySheetHost || resume.classList.contains('mh-rr-in-sheet')) {
+      resume.classList.remove('mh-rr-in-sheet');
+      restoreHome();
+    }
+    var legacySheets = document.querySelectorAll('.mh-rr-sheet-scrim, .mh-rr-sheet');
+    for (var s = 0; s < legacySheets.length; s += 1) {
+      var staleSheet = legacySheets[s];
+      if (staleSheet.parentNode && !staleSheet.querySelector('#railResume')) {
+        staleSheet.parentNode.removeChild(staleSheet);
+      }
+    }
+    if (!M.isMobileNow()) {
+      if (state.resumeHome.parent && resume.parentNode !== state.resumeHome.parent) restoreHome();
+      if (M.syncResumeView) M.syncResumeView();
       return;
     }
     var tab = (document.body.getAttribute('data-tab') || '').trim();
@@ -649,10 +669,12 @@
         libContent.parentNode.insertBefore(resume, libContent);
       }
     }
+    if (M.syncResumeView) M.syncResumeView();
   }
 
   function enhanceSearchInputs() {
     if (typeof document === 'undefined') return;
+    try { ensureFinderClearButtons(); } catch (e) { }
     var sels = ['#rtSearch', '#onQ', '.afqin'];
     for (var i = 0; i < sels.length; i += 1) {
       var nodes = document.querySelectorAll(sels[i]);
@@ -671,6 +693,48 @@
         }
       }
     }
+  }
+
+  /* .afqbox 左侧清除钮（幂等；清空派发 .afqin 原生监听的 input/change） */
+  function ensureFinderClearButtons() {
+    if (typeof document === 'undefined' || !document.querySelectorAll) return;
+    try {
+      var boxes = document.querySelectorAll('.afqbox');
+      for (var i = 0; i < boxes.length; i += 1) {
+        var box = boxes[i];
+        var inp = box.querySelector ? box.querySelector('.afqin') : null;
+        if (!inp) continue;
+        var existed = box.querySelector('.mh-afq-clr');
+        if (existed) { if (existed.hidden !== !inp.value) existed.hidden = !inp.value; continue; }
+        (function (box, inp) {
+          var btn = document.createElement('button');
+          btn.type = 'button'; btn.className = 'mh-afq-clr'; btn.setAttribute('aria-label', '清空');
+          var iconNode = null;
+          try { iconNode = M.icon ? M.icon('close', 14) : null; } catch (e) { iconNode = null; }
+          if (iconNode && typeof iconNode.nodeType === 'number') { btn.appendChild(iconNode); } else { btn.textContent = '×'; }
+          btn.hidden = !inp.value;
+          btn.addEventListener('click', function (ev) {
+            if (ev && ev.preventDefault) ev.preventDefault();
+            if (ev && ev.stopPropagation) ev.stopPropagation();
+            inp.value = ''; btn.hidden = true;
+            for (var k = 0, names = ['input', 'change']; k < names.length; k += 1) {
+              var evt = null;
+              try { evt = typeof Event === 'function' ? new Event(names[k], { bubbles: true }) : null; } catch (e) { evt = null; }
+              if (!evt && document.createEvent) {
+                try { evt = document.createEvent('Event'); evt.initEvent(names[k], true, false); } catch (e2) { evt = null; }
+              }
+              if (evt) { try { inp.dispatchEvent(evt); } catch (e3) { } }
+            }
+            try { inp.focus(); } catch (e4) { }
+          });
+          if (!inp.__mhClrSyncBound) {
+            inp.__mhClrSyncBound = true;
+            inp.addEventListener('input', function () { btn.hidden = !inp.value; });
+          }
+          box.insertBefore(btn, inp);
+        })(box, inp);
+      }
+    } catch (e) { }
   }
 
   function bindSoftKeyboardState() {
@@ -692,6 +756,7 @@
     function syncKb() {
       if (!M.isMobileNow() || !document.body) {
         if (document.body) document.body.classList.remove('mh-kb-open');
+        if (document.documentElement) document.documentElement.style.setProperty('--m-kb-h', '0px');
         return;
       }
       var curW = window.innerWidth || 0;
@@ -710,7 +775,10 @@
         var refH = Math.max(window.innerHeight || 0, state.kbBaseH || 0);
         shrunk = (refH - vv.height) > 120;
       }
-      document.body.classList.toggle('mh-kb-open', !!(editableFocused && shrunk));
+      var kbOpen = !!(editableFocused && shrunk);
+      var kb = kbOpen && vv ? Math.max(0, Math.round((window.innerHeight || 0) - vv.height - (vv.offsetTop || 0))) : 0;
+      if (document.documentElement) document.documentElement.style.setProperty('--m-kb-h', kb + 'px');
+      document.body.classList.toggle('mh-kb-open', kbOpen);
     }
 
     if (window.visualViewport) window.visualViewport.addEventListener('resize', syncKb);
@@ -725,5 +793,6 @@
   M.syncCapsuleBar = syncCapsuleBar;
   M.syncResumePlacement = syncResumePlacement;
   M.enhanceSearchInputs = enhanceSearchInputs;
+  M.ensureFinderClearButtons = ensureFinderClearButtons;
   M.bindSoftKeyboardState = bindSoftKeyboardState;
 })(typeof globalThis !== 'undefined' ? globalThis : window);

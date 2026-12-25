@@ -236,9 +236,8 @@ window.MHFINDER_HOME = function (C) {
 
       /** 首页那一横排小封面：**点单张 = 直接搜这部**（「这些缩略图不能直接点吗？」）。
           点整块标题/空白 = 进模块。
-          `w` 给 320 而不是 200：`/api/anime/pic` 对 >200 的请求走 480 那份，
-          所以大图和小图是**同一个磁盘缓存**，只是取回来的够不够铺满那一格。
-          200 在高 DPI（本机 1.8）下铺 130px 的格子会被放大，看着就是糊的。
+          2026-12-25：顶条格子只占 ~95px CSS（2x 屏 ~190px 物理像素），固定请求 200 档，
+          与预热/预烤 s 档共用缓存；以前按 dpr 要 800/400 落进 480 档，40 张解码内存翻数倍。
 
           2026-12-01：这里只出空格子，图片交给下面的排队器按「第 k 张」轮转取。
           原因见 queueStripCovers 的注释。 */
@@ -264,11 +263,11 @@ window.MHFINDER_HOME = function (C) {
         }).join('');
       }
 
-      /* 契约：服务端图片闸门为 8 路，四块封面若顺序并发会被第一块占满。
-         按「第 k 张」全局轮转派发：每块先亮出前几张，闸门仍保持 8 路并发。 */
-      /* 远程封面走服务端 8 路闸门；预置静态封面（/prebaked/...）是 Pages 静态文件，
+      /* 契约：服务端图片闸门限流，四块封面若顺序并发会被第一块占满。
+         按「第 k 张」全局轮转派发：每块先亮出前几张，远程闸门收窄到 4 路并发减轻解码尖峰。 */
+      /* 远程封面走服务端闸门；预置静态封面（/prebaked/...）是 Pages 静态文件，
          没有闸门限制，并发放宽到 24，首屏 40 张两三轮就能铺满。 */
-      var CV_MAX = 8, CV_STATIC_MAX = 24, CV_ACTIVE = 0, CV_Q = [];
+      var CV_MAX = 4, CV_STATIC_MAX = 24, CV_ACTIVE = 0, CV_Q = [];
 
       function queueStripCovers(block, row) {
         if (!block) return;
@@ -343,13 +342,13 @@ window.MHFINDER_HOME = function (C) {
         }
         img.onload = function () { fin(true); };
         img.onerror = function () { fin(false); };
-        /* 上游挂住时别永久占着 8 路里的一个名额。正常图片几百毫秒就回来了。 */
+        /* 上游挂住时别永久占着并发名额。正常图片几百毫秒就回来了。 */
         setTimeout(function () { fin(false); }, 20000);
         /* 预置静态封面直接给同源路径（浏览器原生并发 + 缓存）；远程封面仍走 /api/anime/pic 缩放。 */
         img.referrerPolicy = 'same-origin';
         if (job.idx < 4) img.fetchPriority = 'high';
-        var dprH = (typeof window !== 'undefined' && window.devicePixelRatio > 0) ? window.devicePixelRatio : 1;
-        img.src = mhAnimeCoverSrc(job.url, dprH >= 1.5 ? 800 : 400);
+        /* 坑位 ~100px，请求 200px 档已足 2x 屏，禁止按 400/800 拉大图撑爆解码缓存。 */
+        img.src = mhAnimeCoverSrc(job.url, 200);
         job.cell.appendChild(img);
         if (img.complete && img.naturalWidth > 0) fin(true);
       }

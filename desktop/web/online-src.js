@@ -210,6 +210,28 @@ var ONLINE = (function () {
      封面走 t=1（永远缓存），正文只存前 35%。
      h = 源在 onImageLoad 里给的额外头（picacg 的 user-agent、漫画柜那套 sec-fetch-*）——
      以前只传 Referer，别的全丢，表现就是"官方能看、这里 403"。 */
+  /* 幂等给同源 `/api/online_img` 补/换 `w`；其它 URL 原样返回。 */
+  function onlineImgThumbUrl(u, w) {
+    var s = String(u == null ? '' : u);
+    if (!/^\/api\/online_img(?:[?#]|$)/.test(s)) return s;
+    var n = Math.round(Number(w));
+    if (!isFinite(n) || n <= 0) return s;
+    n = Math.max(48, Math.min(480, n));
+    var hash = '';
+    var hi = s.indexOf('#');
+    if (hi >= 0) { hash = s.slice(hi); s = s.slice(0, hi); }
+    var qi = s.indexOf('?');
+    var q = qi >= 0 ? s.slice(qi + 1) : '';
+    var path = qi >= 0 ? s.slice(0, qi) : s;
+    var out = [];
+    q.split('&').forEach(function (p) {
+      if (!p || p === 'w' || p.indexOf('w=') === 0) return;
+      out.push(p);
+    });
+    out.push('w=' + n);
+    return path + '?' + out.join('&') + hash;
+  }
+
   function imgUrl(u, referer, meta, srcKey) {
     var q = '/api/online_img?u=' + encodeURIComponent(u);
     if (referer) q += '&r=' + encodeURIComponent(referer);
@@ -252,15 +274,17 @@ var ONLINE = (function () {
     }).catch(function () { return { url: raw, referer: '', headers: {} }; });
   }
 
-  function coverUrlFor(inst, comic, id) {
+  function coverUrlFor(inst, comic, id, w) {
     return coverSpec(inst, comic, id).then(function (s) {
       if (!s) return '';
-      return imgUrl(s.url, s.referer, { thumb: 1, headers: s.headers });
+      return onlineImgThumbUrl(
+        imgUrl(s.url, s.referer, { thumb: 1, headers: s.headers }),
+        w == null ? 240 : w);
     });
   }
 
-  function coverUrl(comic) {
-    return coverUrlFor(S.inst, comic, comic && comic.id);
+  function coverUrl(comic, w) {
+    return coverUrlFor(S.inst, comic, comic && comic.id, w);
   }
 
   /* 界面渲染 / 选源面板 / 加载流程 / 详情与阅读 已拆到 online-src/*.js，经共享上下文 O 挂回。 */
@@ -269,7 +293,8 @@ var ONLINE = (function () {
             b64encode: b64encode, bodyEl: bodyEl, coverSpec: coverSpec, coverUrl: coverUrl,
             coverUrlFor: coverUrlFor, decodeUtf8: decodeUtf8, enrichErr: enrichErr,
             headEl: headEl, hexOf: hexOf, hmacSha256: hmacSha256,
-            humanErr: humanErr, imgUrl: imgUrl, makeNetwork: makeNetwork, md5: md5, pane: pane,
+            humanErr: humanErr, imgUrl: imgUrl, makeNetwork: makeNetwork, md5: md5,
+            onlineImgThumbUrl: onlineImgThumbUrl, pane: pane,
             refererOf: refererOf, renderFail: renderFail, renderLoading: renderLoading,
             setErr: setErr, sha256: sha256, sha512: sha512, storeBtnHtml: storeBtnHtml,
             toBytes: toBytes, uiRow: null, utf8: utf8,

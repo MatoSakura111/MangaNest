@@ -286,6 +286,7 @@ $MobileJsOrder = @(
     "mobile\cards-sheet.js",
     "mobile\cards.js",
     "mobile\media.js",
+    "mobile\detail.js",
     "mobile\index.js"
 )
 $MobJsParts = New-Object System.Text.StringBuilder

@@ -1,5 +1,11 @@
 use super::*;
 
+fn nonempty_file(p: &Path) -> bool {
+    std::fs::metadata(p)
+        .map(|m| m.is_file() && m.len() > 0)
+        .unwrap_or(false)
+}
+
 impl CoverService {
     pub fn new() -> Self {
         Self {
@@ -39,14 +45,16 @@ impl CoverService {
         Some((ent.blob.as_ref().clone(), ent.mime.clone()))
     }
     pub(super) fn hot_put(&self, key: &str, blob: &[u8], mime: &str) {
-        if blob.is_empty() {
+        if blob.is_empty() || blob.len() > HOT_MAX_BYTES {
             return;
         }
         let mut hot = self.hot.lock().unwrap_or_else(|e| e.into_inner());
         let t = now();
         hot.retain(|_, e| t - e.at <= HOT_TTL_SECS);
-        if hot.len() >= HOT_MAX {
-            if let Some(oldest) = hot
+        hot.remove(key);
+        let mut used: usize = hot.values().map(|e| e.blob.len()).sum();
+        while !hot.is_empty() && (hot.len() >= HOT_MAX || used + blob.len() > HOT_MAX_BYTES) {
+            let Some(oldest) = hot
                 .iter()
                 .min_by(|a, b| {
                     a.1.at
@@ -54,8 +62,11 @@ impl CoverService {
                         .unwrap_or(std::cmp::Ordering::Equal)
                 })
                 .map(|(k, _)| k.clone())
-            {
-                hot.remove(&oldest);
+            else {
+                break;
+            };
+            if let Some(old) = hot.remove(&oldest) {
+                used = used.saturating_sub(old.blob.len());
             }
         }
         hot.insert(
@@ -66,6 +77,22 @@ impl CoverService {
                 at: t,
             },
         );
+    }
+    /// 磁盘上是否已有该 URL+宽度的落盘封面（预热跳过用：不读内容、不碰热缓存）。
+    pub(crate) fn fit_cached(&self, state: &Arc<AppState>, url: &str, width: u32) -> bool {
+        let width = norm_pic_width(width);
+        let key = format!("{}_{}", sha1_short(url), width);
+        let p = Self::cache_dir(state).join(format!("fit_{key}.img"));
+        nonempty_file(&p)
+    }
+    /// 联想池 200px 封面与 60px 小图是否都已在盘上（都齐了预热直接跳过）。
+    pub(crate) fn pool_cover_cached(&self, state: &Arc<AppState>, url: &str) -> bool {
+        if !self.fit_cached(state, url, 200) {
+            return false;
+        }
+        let key = format!("{}_200", sha1_short(url));
+        let p = Self::cache_dir(state).join(format!("thumb_{key}_60.img"));
+        nonempty_file(&p)
     }
     pub(super) fn cache_dir(state: &AppState) -> PathBuf {
         let d = state.data_dir.join("anime_covers");
@@ -243,7 +270,7 @@ impl CoverService {
         if !allowed_host(url) {
             return None;
         }
-        let width = if width <= 200 { 200 } else { FIT_W };
+        let width = norm_pic_width(width);
         let key = format!("{}_{}", sha1_short(url), width);
 
         /* 0) 内存热缓存：已压好的图直接回，省掉磁盘 read + 图片头校验。 */
@@ -307,7 +334,8 @@ impl CoverService {
             done: false,
         };
         let out = self.fetch_image(state, url, width, fresh).await?;
-        let blob = core_covers::fit_width_jpeg(&out.0, width, 90).unwrap_or(out.0);
+        /* fetch_image_once 已按同一宽度压过，这里不再解一遍码。 */
+        let blob = out.0;
         let mime = mime_of(&blob);
         write_img(&cpath, &blob);
         self.hot_put(&key, &blob, &mime);
@@ -320,7 +348,7 @@ impl CoverService {
     /// 60px 小图（联想下拉 30×40，2x 屏 60 也够）。一次生成，之后只读。
     pub(super) fn ensure_thumb(&self, state: &AppState, key: &str, blob: &[u8]) {
         let p = Self::cache_dir(state).join(format!("thumb_{key}_60.img"));
-        if p.exists() {
+        if nonempty_file(&p) {
             return;
         }
         if let Some(t) = core_covers::fit_width_jpeg(blob, 60, 80) {

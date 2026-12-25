@@ -512,6 +512,17 @@ mod tests {
     }
 
     #[test]
+    fn pic_widths_quantize_to_fixed_tiers() {
+        assert_eq!(norm_pic_width(48), 200);
+        assert_eq!(norm_pic_width(200), 200);
+        assert_eq!(norm_pic_width(240), 320);
+        assert_eq!(norm_pic_width(320), 320);
+        assert_eq!(norm_pic_width(400), 480);
+        assert_eq!(norm_pic_width(800), 480);
+        assert_eq!(norm_pic_width(480), FIT_W);
+    }
+
+    #[test]
     fn mirror_url_never_asks_for_480_and_normalizes_level() {
         // lain → 镜像 200（实测唯一可用档）
         assert_eq!(
@@ -589,6 +600,82 @@ mod tests {
         assert_eq!(got.0, b"fake-jpeg");
         assert_eq!(got.1, "image/jpeg");
         assert!(s.hot_get("missing").is_none());
+    }
+
+    #[test]
+    fn hot_cache_is_bounded_by_entries_and_bytes() {
+        let s = CoverService::new();
+        for i in 0..(HOT_MAX + 8) {
+            s.hot_put(&format!("k{i}"), b"x", "image/jpeg");
+        }
+        let n = s
+            .hot
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .len();
+        assert_eq!(n, HOT_MAX, "热缓存条目数必须封顶");
+        assert!(s.hot_get("k0").is_none(), "最旧条目应被淘汰");
+        assert!(s.hot_get(&format!("k{}", HOT_MAX + 7)).is_some());
+
+        let s2 = CoverService::new();
+        let half = vec![7u8; HOT_MAX_BYTES / 2 + 1];
+        for i in 0..3 {
+            s2.hot_put(&format!("b{i}"), &half, "image/jpeg");
+        }
+        let (len, total) = {
+            let g = s2.hot.lock().unwrap_or_else(|e| e.into_inner());
+            (g.len(), g.values().map(|e| e.blob.len()).sum::<usize>())
+        };
+        assert_eq!(len, 1, "两张半额图超总字节上限，只能留一张");
+        assert!(total <= HOT_MAX_BYTES);
+        drop(half);
+
+        let s3 = CoverService::new();
+        s3.hot_put("huge", &vec![7u8; HOT_MAX_BYTES + 1], "image/jpeg");
+        assert!(s3.hot_get("huge").is_none(), "超总预算的单图不入热缓存");
+    }
+
+    #[test]
+    fn warm_skip_detects_complete_disk_cache() {
+        let dir = std::env::temp_dir().join(format!("mh-coverskip-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let state = AppState::with_cloud(
+            PathBuf::from("web"),
+            dir.clone(),
+            Arc::new(crate::host::NullHost),
+            crate::cloud::Hub::real(),
+        );
+        let s = CoverService::new();
+        let url = "https://lain.bgm.tv/pic/cover/l/aa/bb/1.jpg";
+        assert!(!s.pool_cover_cached(&state, url));
+        let key = format!("{}_200", sha1_short(url));
+        let cover_dir = CoverService::cache_dir(&state);
+        std::fs::write(cover_dir.join(format!("fit_{key}.img")), b"jpeg").unwrap();
+        assert!(s.fit_cached(&state, url, 200));
+        assert!(!s.fit_cached(&state, url, 480), "宽度不同是另一份缓存");
+        assert!(!s.pool_cover_cached(&state, url), "缺 60px 小图仍算未齐");
+        std::fs::write(cover_dir.join(format!("thumb_{key}_60.img")), b"thumb").unwrap();
+        assert!(s.pool_cover_cached(&state, url));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pool_bad_memory_is_pruned_and_capped() {
+        let mut bad = HashMap::new();
+        pool_bad_insert(&mut bad, "expired".into(), 5.0);
+        pool_bad_insert(&mut bad, "live".into(), 50.0);
+        pool_bad_prune(&mut bad, 10.0);
+        assert!(!bad.contains_key("expired"));
+        assert!(bad.contains_key("live"));
+
+        let mut many = HashMap::new();
+        for i in 0..(POOL_BAD_MAX + 12) {
+            pool_bad_insert(&mut many, format!("u{i}"), (i + 1) as f64);
+        }
+        assert_eq!(many.len(), POOL_BAD_MAX);
+        assert!(!many.contains_key("u0"), "到期最早的应被淘汰");
+        assert!(many.contains_key(&format!("u{}", POOL_BAD_MAX + 11)));
     }
 
     /// 同一个番必须只有一份缓存：`F:\x` 与 `F:/x/` 得算同一个 key。

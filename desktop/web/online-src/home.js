@@ -57,7 +57,7 @@ window.MHONLINE_HOME = function (O) {
   }
 
   function cardHtml(c) {
-    var cover = safeImgUrl(c.__cover);
+    var cover = safeImgUrl(c.__cover ? O.onlineImgThumbUrl(c.__cover, 240) : '');
     var sub = c.subtitle || '';
     var fav = O.favHas(c.id);
     return '<div class="thumbcell oncell" data-c="' + esc0(c.id) + '"'
@@ -86,7 +86,7 @@ window.MHONLINE_HOME = function (O) {
       var meta = [src ? src.name : h.s];
       if (h.epTitle) meta.push(h.epTitle);
       if (h.total > 0) meta.push('第 ' + ((Number(h.page) || 0) + 1) + '/' + h.total + ' 页');
-      var hcov = safeImgUrl(h.cover);
+      var hcov = safeImgUrl(O.onlineImgThumbUrl(h.cover, 160));
       return '<div class="onhist-row" data-hs="' + esc0(h.s) + '" data-hc="' + esc0(h.id) + '" data-hep="' + esc0(h.ep || '') + '">'
         + '<div class="onhist-cov">' + (hcov ? '<img src="' + esc0(hcov) + '" loading="lazy" decoding="async" alt="">' : '') + '</div>'
         + '<div class="onhist-info"><b>' + esc0(h.title || '（没有书名）') + '</b>'
@@ -263,7 +263,7 @@ window.MHONLINE_HOME = function (O) {
       if (!job) return;
       job.then(function (src) {
         if (!el.isConnected) return;
-        var safe = safeImgUrl(src);
+        var safe = safeImgUrl(O.onlineImgThumbUrl(src, 240));
         if (safe) el.src = safe;
         else el.classList.remove('skel');
       }).catch(function () { if (el.isConnected) el.classList.remove('skel'); });

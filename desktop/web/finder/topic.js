@@ -68,12 +68,9 @@ window.MHFINDER_TOPIC = function (C) {
            （2026-12-01，40 张同时发会把服务端 8 路闸门占死）。
            ⚠ 不能再用「传 w 就不 lazy」的老判断：模块页现在也传 w=200。 */
         var eager = (typeof idx === 'number' && idx >= 0 && idx < 8);
-        /* 卡片请求按 DPR 选档：1x → 400（m 档），高分屏 → 800（l 档）。 */
-        var ww = w;
-        if (w && w >= 200) {
-          var dpr = (typeof window !== 'undefined' && window.devicePixelRatio > 0) ? window.devicePixelRatio : 1;
-          ww = (w * dpr >= 640) ? 800 : 400;
-        }
+        /* 卡片宽约 144~180px CSS：固定 320 档（服务端 320px 档 / 预烤 m 档）；
+           以前高分屏按 800 档请求，250 张卡全解码会多吃上百 MB。 */
+        var ww = (w && w >= 200) ? 320 : w;
         return '<img class="cvimg" src="' + mhAnimeCoverSrc(u, ww) + '" alt="" '
           + (eager ? 'fetchpriority="high"' : 'loading="lazy" decoding="async"')
           + ' onload="this.classList.add(\'ok\');this.parentElement&&this.parentElement.classList.add(\'ok\')"'

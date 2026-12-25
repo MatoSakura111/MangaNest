@@ -318,7 +318,7 @@
     if (rrCtx) return rrCtx;
     rrCtx = document.createElement('div');
     rrCtx.className = 'ctxmenu';
-    rrCtx.id = 'rrAniCtx';
+    rrCtx.id = 'rrCtx';
     document.body.appendChild(rrCtx);
     rrCtx.addEventListener('click', function (ev) {
       var b = ev.target && ev.target.closest ? ev.target.closest('button[data-rract]') : null;
@@ -442,6 +442,20 @@
   }, true);
 
   box.addEventListener('contextmenu', function (ev) {
+    /* 漫画条目复用原生书库右键菜单（LIB.byId + showLibCtx / #ctxMenu），不走动画 #rrCtx */
+    var mb = ev.target && ev.target.closest ? ev.target.closest('.rrcard[data-id]') : null;
+    if (mb) {
+      var mid = mb.getAttribute('data-id');
+      var lib = (typeof LIB !== 'undefined' && LIB) || window.LIB;
+      var book = (mid && lib && typeof lib.byId === 'function') ? lib.byId(mid) : null;
+      var showCtx = (typeof showLibCtx === 'function') ? showLibCtx : window.showLibCtx;
+      if (book && typeof showCtx === 'function') {
+        ev.preventDefault();
+        ev.stopPropagation();
+        showCtx(ev.clientX, ev.clientY, book);
+      }
+      return;
+    }
     var b = ev.target && ev.target.closest ? ev.target.closest('.anircard') : null;
     if (!b) return;
     var ridx = Number(b.getAttribute('data-ridx'));

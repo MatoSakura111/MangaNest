@@ -4,7 +4,8 @@ impl CoverService {
     /// 单张图取回：失败记忆 → 并发闸门 → 镜像 / 原站竞速或单发 → 熔断记账。
     ///
     /// 宽度口径镜像只支持 `/r/200`，`/r/480` 一律 400。
-    /// 所以 ≤200 走 `/r/200`，>200 走 `/r/400` 再在本地压到目标宽度（原图 403）。
+    /// 宽度先按 200/320/480 档归一；≤200 走 `/r/200`，>200 走 `/r/400`
+    /// 再在本地压到目标档宽（原图 403）。
     pub(super) async fn fetch_image(
         &self,
         state: &Arc<AppState>,
@@ -12,7 +13,7 @@ impl CoverService {
         width: u32,
         fresh: bool,
     ) -> Option<(Vec<u8>, String)> {
-        let width = if width <= 200 { 200 } else { FIT_W };
+        let width = norm_pic_width(width);
         let fail_key = format!("{url}|{width}");
         if !fresh && self.pic_failed(&fail_key) {
             return None;
@@ -187,9 +188,22 @@ impl CoverService {
     }
     pub(super) fn note_fail(&self, key: &str) {
         let mut n = self.net.lock().unwrap_or_else(|e| e.into_inner());
-        if n.fails.len() > 512 {
+        if n.fails.len() >= PIC_FAILS_MAX {
             let t = now();
             n.fails.retain(|_, until| *until > t);
+            if n.fails.len() >= PIC_FAILS_MAX {
+                if let Some(k) = n
+                    .fails
+                    .iter()
+                    .min_by(|a, b| {
+                        a.1.partial_cmp(b.1)
+                            .unwrap_or(std::cmp::Ordering::Equal)
+                    })
+                    .map(|(k, _)| k.clone())
+                {
+                    n.fails.remove(&k);
+                }
+            }
         }
         n.fails.insert(key.to_string(), now() + PIC_FAIL_SECS);
     }
@@ -305,7 +319,10 @@ impl CoverService {
         let items: Vec<String> = covers
             .into_iter()
             .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty() && seen.insert(s.clone()))
+            .filter(|s| {
+                (s.starts_with("http://") || s.starts_with("https://"))
+                    && seen.insert(s.clone())
+            })
             .collect();
         if items.is_empty() {
             return;
@@ -316,10 +333,11 @@ impl CoverService {
             if w.busy || nowt - w.last < 600.0 {
                 return;
             }
-            // bad 表跨轮保留：死链别每 10 分钟重试一次
-            let bad = std::mem::take(&mut w.bad);
+            // bad 表跨轮保留：死链别每 10 分钟重试一次；过期条目顺手清掉。
+            let mut bad = std::mem::take(&mut w.bad);
+            pool_bad_prune(&mut bad, nowt);
             let mut items = items;
-            items.retain(|u| bad.get(u).map(|t| nowt >= *t).unwrap_or(true));
+            items.retain(|u| !bad.contains_key(u));
             *w = PoolWarmState {
                 busy: true,
                 done: 0,
@@ -339,11 +357,30 @@ impl CoverService {
     }
 }
 
+/// 清掉已过期的失败记忆（到期时间不晚于 `nowt` 的条目）。
+pub(super) fn pool_bad_prune(bad: &mut HashMap<String, f64>, nowt: f64) {
+    bad.retain(|_, until| nowt < *until);
+}
+
+/// 写入失败记忆并按到期时间淘汰最旧条目，保证表有界。
+pub(super) fn pool_bad_insert(bad: &mut HashMap<String, f64>, url: String, until: f64) {
+    bad.insert(url, until);
+    if bad.len() <= POOL_BAD_MAX {
+        return;
+    }
+    let mut rows: Vec<(String, f64)> = bad.iter().map(|(k, t)| (k.clone(), *t)).collect();
+    rows.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+    let drop_n = bad.len() - POOL_BAD_MAX;
+    for (k, _) in rows.into_iter().take(drop_n) {
+        bad.remove(&k);
+    }
+}
+
 impl CoverService {
     /// 真正派发预热 worker（`warm_pool` 只负责去重/节流/状态）。
     pub(super) fn warm_pool_spawn(self: &Arc<Self>, state: &Arc<AppState>, items: Vec<String>) {
         let total = items.len();
-        let workers = 4.min(total);
+        let workers = POOL_WARM_WORKERS.min(total);
         let mut chunks: Vec<Vec<String>> = (0..workers).map(|_| Vec::new()).collect();
         for (i, u) in items.into_iter().enumerate() {
             chunks[i % workers].push(u);
@@ -355,15 +392,25 @@ impl CoverService {
             let left = Arc::clone(&left);
             tokio::spawn(async move {
                 for url in chunk {
-                    let got = me.pic(&st, &url, 200, false).await;
-                    let mut w = me.pool_warm.lock().unwrap_or_else(|e| e.into_inner());
-                    if got.is_some() {
+                    /* 盘上已齐的封面直接计数跳过：不读文件、不填热缓存。 */
+                    if me.pool_cover_cached(&st, &url) {
+                        let mut w = me.pool_warm.lock().unwrap_or_else(|e| e.into_inner());
                         w.done += 1;
                         w.bad.remove(&url);
-                    } else {
-                        w.miss += 1;
-                        w.bad.insert(url, now() + 6.0 * 3600.0);
+                        continue;
                     }
+                    let got = me.pic(&st, &url, 200, false).await;
+                    {
+                        let mut w = me.pool_warm.lock().unwrap_or_else(|e| e.into_inner());
+                        if got.is_some() {
+                            w.done += 1;
+                            w.bad.remove(&url);
+                        } else {
+                            w.miss += 1;
+                            pool_bad_insert(&mut w.bad, url, now() + 6.0 * 3600.0);
+                        }
+                    }
+                    tokio::time::sleep(Duration::from_millis(POOL_WARM_GAP_MS)).await;
                 }
                 if left.fetch_sub(1, std::sync::atomic::Ordering::SeqCst) == 1 {
                     let mut w = me.pool_warm.lock().unwrap_or_else(|e| e.into_inner());

@@ -107,6 +107,20 @@
     panel.addEventListener('touchcancel', finish, { passive: true });
   }
 
+  function isInHorizontalScroller(target, stopAt) {
+    var el = target;
+    while (el && el !== stopAt && el !== document.body && el.nodeType === 1) {
+      try {
+        if (el.scrollWidth > el.clientWidth + 8) {
+          var ox = getComputedStyle(el).overflowX;
+          if (ox === 'auto' || ox === 'scroll') return true;
+        }
+      } catch (e) { }
+      el = el.parentNode;
+    }
+    return false;
+  }
+
   function attachSideSwipeDismiss(panel, side, opts) {
     if (!panel || panel.__mhSideSwipeBound) return;
     panel.__mhSideSwipeBound = true;
@@ -118,12 +132,14 @@
     var dx = 0;
     var tracking = false;
     var locked = false;
+    var lastDismissTs = 0;
 
     panel.addEventListener('touchstart', function (ev) {
       if (!M.isMobileNow() || !ev.touches || ev.touches.length !== 1) return;
       if (typeof opts.isOpen === 'function' && !opts.isOpen()) return;
       var t = ev.target;
       if (t && t.closest && t.closest('input, textarea, select')) return;
+      if (isInHorizontalScroller(t, panel)) return;
       tracking = true;
       locked = false;
       startX = ev.touches[0].clientX;
@@ -162,6 +178,9 @@
       var velocity = dist / Math.max(1, Date.now() - startT);
       panel.style.transform = '';
       if (dist > 72 || (dist > 28 && velocity > 0.38)) {
+        var now = Date.now();
+        if (now - lastDismissTs < 400) return;
+        lastDismissTs = now;
         if (typeof opts.onDismiss === 'function') opts.onDismiss();
       }
     }
@@ -387,8 +406,8 @@
       var xBtn = document.createElement('button');
       xBtn.type = 'button';
       xBtn.className = 'ghost iconbtn mh-rt-close';
-      xBtn.setAttribute('aria-label', '关闭');
-      xBtn.appendChild(M.icon('close'));
+      xBtn.setAttribute('aria-label', '返回');
+      xBtn.appendChild(M.backIcon ? M.backIcon(20) : M.icon('arrowBack'));
       xBtn.addEventListener('click', function () {
         if (root.MHRT && typeof root.MHRT.close === 'function') root.MHRT.close();
         else fly.classList.remove('open');

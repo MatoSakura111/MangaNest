@@ -169,8 +169,8 @@ fn install_panic_hook(data_dir: PathBuf) {
 
 /// 起 HTTP 层，返回实际端口。
 ///
-/// ⚠ 必须在**独立线程 + 独立 tokio runtime** 里跑：Tauri 的主线程是
-/// 它自己的事件循环，不能拿来做 `block_on`。
+/// HTTP 层跑在 Tauri 已有的多线程 tokio runtime（`tauri::async_runtime`）上，
+/// 不再自建独立线程 + 独立 runtime；主线程只通过 mpsc 同步拿 bind 结果。
 fn spawn_server(
     web: PathBuf,
     data: PathBuf,
@@ -179,42 +179,26 @@ fn spawn_server(
     preferred: u16,
 ) -> Option<(u16, Arc<AppState>)> {
     let (tx, rx) = mpsc::channel::<Result<(u16, Arc<AppState>), String>>();
-    std::thread::Builder::new()
-        .name("mh-http".into())
-        .spawn(move || {
-            let rt = match tokio::runtime::Builder::new_multi_thread()
-                .worker_threads(4)
-                .enable_all()
-                .build()
-            {
-                Ok(rt) => rt,
-                Err(e) => {
-                    let _ = tx.send(Err(format!("建 tokio runtime 失败：{e}")));
-                    return;
+    tauri::async_runtime::spawn(async move {
+        let state = AppState::with_store(
+            web,
+            data,
+            host,
+            store,
+            mh_server::auth::Auth::disabled(),
+        );
+        match bind_preferred(preferred, PORT_SPAN).await {
+            Ok((listener, port)) => {
+                let _ = tx.send(Ok((port, Arc::clone(&state))));
+                if let Err(e) = mh_server::serve(state, listener).await {
+                    tracing::error!(error = %e, "HTTP 服务退出");
                 }
-            };
-            rt.block_on(async move {
-                let state = AppState::with_store(
-                    web,
-                    data,
-                    host,
-                    store,
-                    mh_server::auth::Auth::disabled(),
-                );
-                match bind_preferred(preferred, PORT_SPAN).await {
-                    Ok((listener, port)) => {
-                        let _ = tx.send(Ok((port, Arc::clone(&state))));
-                        if let Err(e) = mh_server::serve(state, listener).await {
-                            tracing::error!(error = %e, "HTTP 服务退出");
-                        }
-                    }
-                    Err(e) => {
-                        let _ = tx.send(Err(format!("{e}")));
-                    }
-                }
-            });
-        })
-        .ok()?;
+            }
+            Err(e) => {
+                let _ = tx.send(Err(format!("{e}")));
+            }
+        }
+    });
 
     match rx.recv_timeout(Duration::from_secs(15)) {
         Ok(Ok(res)) => Some(res),
@@ -386,7 +370,23 @@ fn make_window(
     Ok(())
 }
 
+/// WebView2 内存收敛：保持硬件合成不卡顿；收敛光栅线程数、限制 JS 堆上限（256MB 防失控且避免小堆频繁 GC），
+/// 关掉无用的后台服务特性（MediaRouter 投屏发现、硬件媒体键 SMTC、网页翻译），同时保留 Tauri 默认禁用的 3 项。
+fn configure_webview_args() {
+    const EXTRA: &str = "--num-raster-threads=2 --js-flags=--max-old-space-size=256 --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,MediaRouter,HardwareMediaKeyHandling,Translate";
+    let merged = match std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS") {
+        Ok(cur) if !cur.trim().is_empty() => format!("{cur} {EXTRA}"),
+        _ => EXTRA.to_string(),
+    };
+    std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", merged);
+    /* Tauri 默认 tokio 池按 CPU 核数起 worker，桌面壳 4 个足够，省空转线程栈与调度开销。 */
+    if std::env::var_os("TOKIO_WORKER_THREADS").is_none() {
+        std::env::set_var("TOKIO_WORKER_THREADS", "4");
+    }
+}
+
 fn main() {
+    configure_webview_args();
     init_log();
     let cli = Cli::parse();
     let base = exe_dir();
@@ -438,8 +438,9 @@ fn main() {
             let (port, app_state) = spawn_server(w2.clone(), d2.clone(), host, store.clone(), port2)
                 .ok_or_else(|| "HTTP 层启动失败".to_string())?;
             make_window(app, port, win_w, win_h, win_max, store, app_state)?;
-            /* 起播状态迁移要立刻到页面，不能等 300ms 的进度轮询；
-               预热只加载 DLL，不建句柄、不碰视频层（那会把主界面盖黑）。 */
+            /* 起播状态迁移要立刻到页面，不能等 300ms 的进度轮询。
+               libmpv 不在开机预载：它静态依赖整套 FFmpeg/Vulkan/GL（38 个 DLL），
+               首次播放 load_backend 惰性加载并缓存即可，避免不播视频也常驻内存。 */
             let wake_app = app.handle().clone();
             crate::libmpv::set_wake(Box::new(move || {
                 let app = wake_app.clone();
@@ -450,14 +451,6 @@ fn main() {
                     }
                 });
             }));
-            std::thread::Builder::new()
-                .name("mh-player-preload".into())
-                .spawn(|| {
-                    if let Err(e) = crate::libmpv::prepare() {
-                        tracing::warn!(error = %e, "播放内核预热失败（首次打开会再试）");
-                    }
-                })
-                .ok();
             tracing::info!(port, "窗口已就绪");
             Ok(())
         })

@@ -1,5 +1,5 @@
 /* ============================================================================
-   6. Contextual Bottom Sheets (`#mhCardSheet`, `#ctxMenu`, `#aniCtx`) & Dock
+   6. Contextual Menus & Sheets (`#ctxMenu`, `#aniCtx`, `#rrCtx` & remaining sheets) & Dock
    ============================================================================ */
 .mh-csheet {
   position: fixed;
@@ -174,6 +174,10 @@
   height: 48px;
   min-height: 48px;
   border-radius: 14px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--ink);
   font-size: 15px;
   font-weight: 600;
   gap: 8px;
@@ -181,13 +185,14 @@
 
 .mh-csheet-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
 }
 
 .mh-csheet-tile {
   height: auto;
   min-height: 66px;
+  min-width: 0;
   padding: 10px 6px;
   display: flex;
   flex-direction: column;
@@ -195,18 +200,27 @@
   justify-content: center;
   gap: 6px;
   border-radius: 14px;
-  border: 1px solid var(--m-border);
-  background: var(--m-card-bg);
+  border: 0;
+  background: transparent;
   color: var(--ink);
   font-size: 13px;
   font-weight: 500;
   box-shadow: none;
+  overflow: hidden;
+}
+
+.mh-csheet-tile > span {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-align: center;
 }
 
 .mh-csheet-tile.on {
-  border-color: var(--m-pill-border);
-  background: var(--m-pill-bg);
-  color: var(--accent);
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  box-shadow: none;
 }
 
 .mh-csheet-ico {
@@ -256,8 +270,8 @@
 }
 
 .mh-csheet-row.on {
-  color: var(--accent);
-  background: var(--m-pill-bg);
+  color: var(--ink);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
   font-weight: 600;
 }
 
@@ -283,19 +297,195 @@
   min-height: 42px;
   padding: 0 16px;
   border-radius: var(--radius-sm, 10px);
-  border: 1px solid var(--m-border);
-  background: var(--seg-track, var(--m-card-bg));
+  border: 0;
+  background: transparent;
   color: var(--ink-2);
   font-size: 14px;
   font-weight: 500;
+  box-shadow: none;
 }
 
 .mh-csheet-chip.on {
-  border-color: var(--line-strong, var(--m-border));
-  background: var(--seg-thumb, var(--m-card-bg));
+  border: 0;
+  background: transparent;
   color: var(--ink);
   font-weight: 600;
-  box-shadow: var(--seg-thumb-shadow);
+  box-shadow: none;
+}
+
+/* Card sheet episode-first layout (hero + episode grid + native list rows) */
+body.mh-web.mh-mobile .mh-cs-hero {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+body.mh-web.mh-mobile .mh-cs-hero-main {
+  flex: 0 0 auto;
+  width: auto;
+  min-width: 0;
+  height: 40px;
+  min-height: 40px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+  box-shadow: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+body.mh-web.mh-mobile .mh-cs-hero-main:active {
+  background: var(--hover);
+}
+
+body.mh-web.mh-mobile .mh-cs-hero-sub {
+  flex: 0 0 auto;
+  width: auto;
+  height: 40px;
+  min-height: 40px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 13.5px;
+  font-weight: 500;
+  box-shadow: none;
+  white-space: nowrap;
+}
+
+body.mh-web.mh-mobile .mh-cs-hero-sub:active {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+body.mh-web.mh-mobile .mh-cs-eps {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+body.mh-web.mh-mobile .mh-cs-ephead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+body.mh-web.mh-mobile .mh-cs-eptitle {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-2);
+  line-height: 1.4;
+}
+
+body.mh-web.mh-mobile .mh-cs-epnote {
+  font-size: 11px;
+  color: var(--ink-2);
+  opacity: .72;
+  line-height: 1.4;
+}
+
+body.mh-web.mh-mobile .mh-cs-epgrid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+}
+
+body.mh-web.mh-mobile .mh-cs-epcell {
+  height: 38px;
+  min-height: 38px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1;
+  box-shadow: none;
+  display: grid;
+  place-items: center;
+}
+
+body.mh-web.mh-mobile .mh-cs-epcell:active {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--ink);
+}
+
+body.mh-web.mh-mobile .mh-cs-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0 -16px;
+}
+
+body.mh-web.mh-mobile .mh-cs-lirow {
+  width: 100%;
+  min-width: 0;
+  height: 48px;
+  min-height: 48px;
+  padding: 0 20px;
+  border: 0;
+  border-bottom: 1px solid var(--hair);
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 500;
+  box-shadow: none;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 12px;
+  text-align: left;
+}
+
+body.mh-web.mh-mobile .mh-cs-lirow:last-child {
+  border-bottom: 0;
+}
+
+body.mh-web.mh-mobile .mh-cs-lirow:active {
+  background: var(--hover);
+}
+
+body.mh-web.mh-mobile .mh-cs-lirow .mh-csheet-ico {
+  width: 20px;
+  height: 20px;
+  color: var(--ink-2);
+}
+
+body.mh-web.mh-mobile .mh-cs-lirow .mh-csheet-ico svg {
+  width: 20px;
+  height: 20px;
+}
+
+body.mh-web.mh-mobile .mh-cs-lilabel {
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+body.mh-web.mh-mobile .mh-cs-liarrow {
+  flex: none;
+  font-size: 12px;
+  color: var(--ink-2);
+  opacity: .7;
+  line-height: 1;
+}
+
+body.mh-web.mh-mobile .mh-cs-lirow.danger {
+  color: var(--danger);
 }
 
 body.mh-web.mh-mobile #ctxMenu,
@@ -305,23 +495,24 @@ body.mh-web.mh-mobile #rrCtx {
   left: 0;
   right: 0;
   top: auto;
-  bottom: 0;
-  z-index: 95;
-  width: 100%;
-  max-width: 560px;
+  bottom: max(12px, var(--m-safe-b));
+  z-index: var(--z-ctx-menu);
+  width: min(300px, calc(100vw - 32px));
+  max-width: min(300px, calc(100vw - 32px));
+  min-width: 0;
   margin: 0 auto;
-  max-height: min(76dvh, 620px);
+  max-height: min(70dvh, 520px);
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: none;
-  padding: 0 max(14px, var(--m-safe-r)) max(16px, var(--m-safe-b)) max(14px, var(--m-safe-l));
-  border-radius: 26px 26px 0 0;
-  border: 0;
-  border-top: 1px solid var(--m-border-strong);
+  box-sizing: border-box;
+  padding: 6px;
+  border-radius: 12px;
+  border: 1px solid var(--hair);
   background: var(--m-drawer-bg);
   backdrop-filter: var(--m-blur-overlay);
   -webkit-backdrop-filter: var(--m-blur-overlay);
-  box-shadow: var(--m-shadow-drawer);
+  box-shadow: 0 10px 28px -12px rgba(0, 0, 0, .28);
 }
 
 body.mh-web.mh-mobile #ctxMenu::-webkit-scrollbar,
@@ -336,23 +527,70 @@ body.mh-web.mh-mobile #rrCtx.dragging {
   transition: none;
 }
 
+body.mh-web.mh-mobile #ctxMenu .mh-sheet-grab,
+body.mh-web.mh-mobile #aniCtx .mh-sheet-grab,
+body.mh-web.mh-mobile #rrCtx .mh-sheet-grab {
+  padding: 2px 0 4px;
+}
+
+body.mh-web.mh-mobile #ctxMenu .mh-sheet-pill,
+body.mh-web.mh-mobile #aniCtx .mh-sheet-pill,
+body.mh-web.mh-mobile #rrCtx .mh-sheet-pill {
+  width: 28px;
+  height: 3px;
+}
+
 body.mh-web.mh-mobile #ctxMenu button,
 body.mh-web.mh-mobile #aniCtx button,
 body.mh-web.mh-mobile #rrCtx button {
-  height: 50px;
-  min-height: 50px;
-  padding: 0 16px;
-  font-size: 15px;
-  border-radius: 12px;
+  height: auto;
+  min-height: 42px;
+  padding: 8px 10px;
+  font-size: 13.5px;
+  line-height: 1.35;
+  border-radius: 8px;
   border: 0;
   background: transparent;
+  color: var(--ink);
   box-shadow: none;
+  gap: 9px;
+  justify-content: flex-start;
+  text-align: left;
 }
 
 body.mh-web.mh-mobile #ctxMenu button:active,
 body.mh-web.mh-mobile #aniCtx button:active,
 body.mh-web.mh-mobile #rrCtx button:active {
   background: var(--hover);
+}
+
+body.mh-web.mh-mobile #ctxMenu button.on,
+body.mh-web.mh-mobile #aniCtx button.on,
+body.mh-web.mh-mobile #rrCtx button.on {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+body.mh-web.mh-mobile #ctxMenu button.danger,
+body.mh-web.mh-mobile #aniCtx button.danger,
+body.mh-web.mh-mobile #rrCtx button.danger {
+  color: var(--danger, #e05252);
+}
+
+body.mh-web.mh-mobile #ctxMenu button.danger:active,
+body.mh-web.mh-mobile #aniCtx button.danger:active,
+body.mh-web.mh-mobile #rrCtx button.danger:active {
+  background: color-mix(in srgb, var(--danger, #e05252) 12%, transparent);
+}
+
+body.mh-web.mh-mobile #ctxMenu .sep,
+body.mh-web.mh-mobile #aniCtx .sep,
+body.mh-web.mh-mobile #rrCtx .sep {
+  height: 1px;
+  margin: 4px 8px;
+  background: var(--hair);
+  opacity: .7;
 }
 
 /* Batch Selection Dock (matches contextual capsule language) */
@@ -443,12 +681,18 @@ body.mh-web.mh-mobile.mh-subpage #toast,
 body.mh-web.mh-mobile.has-page #toast,
 body.mh-web.mh-mobile.mh-reader-open #toast,
 body.mh-web.mh-mobile.pd-open #toast,
-body.mh-web.mh-mobile.pd-full #toast,
-body.mh-web.mh-mobile.mh-kb-open #toast {
+body.mh-web.mh-mobile.pd-full #toast {
   left: 50%;
   right: auto;
   max-width: calc(100% - 32px);
   bottom: max(16px, var(--m-safe-b));
+}
+
+body.mh-web.mh-mobile.mh-kb-open #toast {
+  left: 50%;
+  right: auto;
+  max-width: calc(100% - 32px);
+  bottom: calc(var(--m-kb-h, 0px) + 18px);
 }
 
 body.mh-web.mh-mobile.mh-subpage #toast.show,
@@ -475,9 +719,12 @@ body.mh-web.mh-mobile.mh-has-capsule .undo-stack {
 body.mh-web.mh-mobile.mh-subpage .undo-stack,
 body.mh-web.mh-mobile.has-page .undo-stack,
 body.mh-web.mh-mobile.mh-reader-open .undo-stack,
-body.mh-web.mh-mobile.pd-open .undo-stack,
-body.mh-web.mh-mobile.mh-kb-open .undo-stack {
+body.mh-web.mh-mobile.pd-open .undo-stack {
   bottom: max(16px, var(--m-safe-b));
+}
+
+body.mh-web.mh-mobile.mh-kb-open .undo-stack {
+  bottom: calc(var(--m-kb-h, 0px) + 18px);
 }
 
 body.mh-web.mh-mobile .undo-item {

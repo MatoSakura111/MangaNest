@@ -150,30 +150,34 @@ fn collect_cover_urls(docs: &[Value], max: usize) -> Vec<String> {
     out
 }
 
-/// 后台低并发预热封面（6 路）：安装包首屏封面走远程代理，向导停留期间就把它们取好落盘。
-fn warm_discover_covers(state: &Arc<AppState>, urls: Vec<String>) {
-    if urls.is_empty() {
+/// 后台低并发预热首屏封面（2 路、逐张带间隔；已落盘跳过）：安装包首屏封面走远程代理。
+async fn warm_discover_covers(state: &Arc<AppState>, urls: Vec<String>) {
+    let todo: Vec<String> = urls
+        .into_iter()
+        .filter(|u| !state.covers.fit_cached(state, u, 480))
+        .collect();
+    if todo.is_empty() {
         return;
     }
-    let st = Arc::clone(state);
-    tokio::spawn(async move {
-        let sem = Arc::new(tokio::sync::Semaphore::new(6));
-        let mut set = tokio::task::JoinSet::new();
-        for u in urls {
-            let Ok(permit) = Arc::clone(&sem).acquire_owned().await else {
-                break;
-            };
-            let st2 = Arc::clone(&st);
-            set.spawn(async move {
-                let _permit = permit;
-                let _ = st2.covers.pic(&st2, &u, 480, false).await;
-            });
-        }
-        while set.join_next().await.is_some() {}
-    });
+    let workers = 2.min(todo.len());
+    let mut chunks: Vec<Vec<String>> = (0..workers).map(|_| Vec::new()).collect();
+    for (i, u) in todo.into_iter().enumerate() {
+        chunks[i % workers].push(u);
+    }
+    let mut set = tokio::task::JoinSet::new();
+    for chunk in chunks {
+        let st = Arc::clone(state);
+        set.spawn(async move {
+            for u in chunk {
+                let _ = st.covers.pic(&st, &u, 480, false).await;
+                tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+            }
+        });
+    }
+    while set.join_next().await.is_some() {}
 }
 
-/// 发现页封面预热只跑一次（服务启动时）。
+/// 发现页封面预热只跑一次（首次请求发现接口时触发）。
 static DISCOVER_COVERS_WARMED: AtomicBool = AtomicBool::new(false);
 
 pub(super) async fn season_calendar(state: Arc<AppState>, force: bool, allow_stale: bool) -> Value {
@@ -238,41 +242,23 @@ pub(super) async fn season_calendar(state: Arc<AppState>, force: bool, allow_sta
     }
 }
 
-/// 启动预热：向导期间把放送表与榜单取好，用户首次点开动画页直接读内存/盘。
-/// 只跑一次；失败不落盘，页面打开时仍按正常路径重试。
-pub(crate) fn warm(state: Arc<AppState>) {
+/// 首次请求发现接口时按需预热首屏封面（只跑一次）。
+/// 放送表/榜单由请求路径自己拉取并缓存，这里只补本地缺图的远程封面。
+pub(crate) fn warm_covers(state: Arc<AppState>) {
+    if DISCOVER_COVERS_WARMED.swap(true, Ordering::SeqCst) {
+        return;
+    }
     tokio::spawn(async move {
-        /* 首屏封面先热：安装包不带 covers/，三榜与当季的封面要经 /api/anime/pic 代理取。
-           不等代理探测与 18 页榜单抓取 —— 向导/首屏停留的几秒正好用来把前 40 多张落盘。 */
-        if !DISCOVER_COVERS_WARMED.swap(true, Ordering::SeqCst) {
-            let mut docs = Vec::new();
-            if let Some(d) = prebaked_doc(&state, "bgm-season.json") {
-                docs.push(d);
-            }
-            if let Some(d) = prebaked_doc(&state, "bgm-shelf.json") {
-                docs.push(d);
-            }
-            warm_discover_covers(&state, collect_cover_urls(&docs, 44));
+        /* 安装包不带 covers/，三榜与当季的封面要经 /api/anime/pic 代理取；
+           进入发现页时先取前 40 多张落盘，后续由 /api/anime/pic 按需补齐。 */
+        let mut docs = Vec::new();
+        if let Some(d) = prebaked_doc(&state, "bgm-season.json") {
+            docs.push(d);
         }
-        let configured = state
-            .config()
-            .get("httpProxy")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        // 先把代理结论探好，两个预热请求共用，不各探一遍。
-        let _ = crate::cloud::proxy::resolve(&configured).await;
-        let season = tokio::spawn({
-            let st = Arc::clone(&state);
-            async move {
-                let _ = season_calendar(st, false, false).await;
-            }
-        });
-        let shelf_job = tokio::spawn(async move {
-            let _ = shelf(state, false, false).await;
-        });
-        let _ = season.await;
-        let _ = shelf_job.await;
+        if let Some(d) = prebaked_doc(&state, "bgm-shelf.json") {
+            docs.push(d);
+        }
+        warm_discover_covers(&state, collect_cover_urls(&docs, 44)).await;
     });
 }
 

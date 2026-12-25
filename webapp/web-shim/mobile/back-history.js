@@ -3,7 +3,29 @@ window.MHBACK_HISTORY = function (C) {
   'use strict';
   var M = C.M, countActiveNavLayers = C.countActiveNavLayers, readUnifiedBackSnapshot = C.readUnifiedBackSnapshot, root = C.root, popUnifiedBackLayer = C.popUnifiedBackLayer, getMobileLayerSnapshot = C.getMobileLayerSnapshot, popMobileLayer = C.popMobileLayer, ensureGlobalScrim = C.ensureGlobalScrim, syncBodySheetLock = C.syncBodySheetLock, hasAnyMobileDrawerOpen = C.hasAnyMobileDrawerOpen, closeAllMobileDrawers = C.closeAllMobileDrawers;
   function makeHistState(depth) {
-    return { __mhApp: true, __mhDepth: Math.max(0, Number(depth) || 0) };
+    return { __mhApp: true, __mhDepth: Math.max(0, Number(depth) || 0), __mhGuard: 1, mhGuard: 1 };
+  }
+
+  function isGuardedState(st) {
+    if (!st) return false;
+    if (!(st.__mhApp || st.mhGuard || st.__mhGuard)) return false;
+    return Math.max(0, Number(st.__mhDepth || 0)) >= 1;
+  }
+
+  function currentHref() {
+    try { return (typeof location !== 'undefined' && location.href) ? location.href : ''; }
+    catch (e) { return ''; }
+  }
+
+  function pushGuardSentinel(state) {
+    if (typeof window === 'undefined' || !window.history || typeof window.history.pushState !== 'function') return false;
+    try {
+      window.history.pushState(makeHistState(1), '', currentHref());
+      state.histDepth = 1;
+      state.historyArmed = true;
+      state.needsGestureRearm = true;
+      return true;
+    } catch (e) { return false; }
   }
 
   function armHistoryGuardOnGesture() {
@@ -14,13 +36,13 @@ window.MHBACK_HISTORY = function (C) {
     if (state.inPopHandling) return;
     if (state.histDepth === 0 || state.needsGestureRearm) {
       state.needsGestureRearm = false;
-      try {
-        if (state.histDepth === 0) {
-          window.history.pushState(makeHistState(1), '');
+      if (state.histDepth === 0) {
+        try {
+          window.history.pushState(makeHistState(1), '', currentHref());
           state.histDepth = 1;
           state.historyArmed = true;
-        }
-      } catch (e) { }
+        } catch (e) { }
+      }
     }
     syncMobileHistoryStack();
   }
@@ -58,7 +80,7 @@ window.MHBACK_HISTORY = function (C) {
         if (!M.isMobileNow() || state.inPopHandling) return;
         var curDesired = Math.min(20, 1 + countActiveNavLayers(readUnifiedBackSnapshot()));
         var target = Math.max(1, curDesired);
-        var drop = state.histDepth - target;
+        var drop = Math.min(state.histDepth - target, state.histDepth - 1);
         if (drop <= 0) return;
         state.suppressPopCount += 1;
         clearTimeout(state.suppressPopTimer);
@@ -102,8 +124,15 @@ window.MHBACK_HISTORY = function (C) {
         if (st && st.__mhApp && typeof st.__mhDepth === 'number') {
           state.histDepth = Math.max(0, st.__mhDepth);
         } else {
-          window.history.replaceState(makeHistState(0), '');
+          window.history.replaceState(makeHistState(0), '', currentHref());
           state.histDepth = 0;
+        }
+        // Always keep a same-origin sentinel entry above the base entry so the
+        // first edge-swipe lands on a guarded in-app history state, never off-site.
+        if (state.histDepth < 1 && typeof window.history.pushState === 'function') {
+          window.history.pushState(makeHistState(1), '', currentHref());
+          state.histDepth = 1;
+          state.historyArmed = true;
         }
       } catch (e) { }
     }
@@ -121,8 +150,16 @@ window.MHBACK_HISTORY = function (C) {
         return;
       }
 
-      var evDepth = (ev && ev.state && ev.state.__mhApp) ? Number(ev.state.__mhDepth || 0) : 0;
-      state.histDepth = Math.max(0, evDepth);
+      var evState = ev && ev.state;
+      var guarded = isGuardedState(evState);
+      var evDepth = guarded ? Math.max(0, Number(evState.__mhDepth || 0)) : 0;
+      state.histDepth = evDepth;
+
+      // First thing on every popstate: if the landing entry has no guard marker
+      // or its guard count hit 0, synchronously re-pin a same-origin sentinel.
+      if (!guarded || evDepth < 1) {
+        pushGuardSentinel(state);
+      }
 
       if (state.suppressPopCount > 0) {
         state.suppressPopCount -= 1;
@@ -143,40 +180,19 @@ window.MHBACK_HISTORY = function (C) {
 
       if (popped) {
         state.exitPromptUntil = 0;
-        if (state.histDepth < 1 && window.history && typeof window.history.pushState === 'function') {
-          try {
-            window.history.pushState(makeHistState(1), '');
-            state.histDepth = 1;
-            state.needsGestureRearm = true;
-          } catch (e) { }
-        }
+        if (state.histDepth < 1) pushGuardSentinel(state);
         state.historyArmed = state.histDepth > 0;
         if (M.scheduleSync) M.scheduleSync();
         return;
       }
 
-      // Root double-swipe exit protection: first swipe prompts for 2s; second swipe exits.
-      var now = Date.now();
-      if (state.exitPromptUntil && now < state.exitPromptUntil) {
-        state.exitPromptUntil = 0;
-        if (typeof root.toast === 'function' && typeof root.toast.clear === 'function') root.toast.clear();
-        if (window.history && typeof window.history.back === 'function') {
-          state.suppressPopCount += 1;
-          try { window.history.back(); } catch (e) { }
-        }
-        return;
-      }
-
-      state.exitPromptUntil = now + 2000;
-      if (typeof root.toast === 'function') root.toast('再返回一次退出网页', 2000);
-      if (window.history && typeof window.history.pushState === 'function') {
-        try {
-          window.history.pushState(makeHistState(1), '');
-          state.histDepth = 1;
-          state.historyArmed = true;
-          state.needsGestureRearm = true;
-        } catch (e) { }
-      }
+      // Root page: never navigate away, reload, or call history.back().
+      // The sentinel already re-pinned above when the guard was exhausted;
+      // repeated swipes on the root page are always a no-op.
+      if (state.histDepth < 1) pushGuardSentinel(state);
+      state.exitPromptUntil = 0;
+      state.historyArmed = state.histDepth > 0;
+      if (typeof root.toast === 'function') root.toast('已在首页，再滑动也不会退出', 1500);
     });
   }
 

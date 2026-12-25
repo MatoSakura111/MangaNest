@@ -49,6 +49,7 @@ self.addEventListener('install', (event) => {
       const target = (typeof u === 'string' && u.startsWith('/prebaked/covers/')) ? coverCache : appCache;
       return target.add(u).catch(() => {});
     }));
+    await self.skipWaiting();
   })());
 });
 
@@ -106,19 +107,20 @@ self.addEventListener('fetch', (event) => {
   if (url.pathname.startsWith('/api/') || url.pathname === '/admin.html') return;
 
   if (isHtmlNav(url.pathname)) {
+    // Network-first：HTML 导航先取网络最新页面（构建侧 _headers 已对 / 与 index.html 设 no-cache），
+    // 离线/断网才回退缓存，保证每次打开都是最新版而不再先回旧 HTML。
     event.respondWith(
       caches.open(CACHE_NAME).then(async (cache) => {
         const cached = await cache.match(event.request)
           || (url.pathname === '/' ? await cache.match('/') : null);
-        const netPromise = fetch(event.request, { cache: 'no-cache' }).then((res) => {
+        try {
+          const res = await fetch(event.request);
           if (res && res.ok) cache.put(event.request, res.clone()).catch(() => {});
           return res;
-        }).catch(() => cached);
-        if (cached) {
-          event.waitUntil(netPromise);
-          return cached;
+        } catch (err) {
+          if (cached) return cached;
+          return new Response('Offline', { status: 503, headers: { 'Content-Type': 'text/plain' } });
         }
-        return netPromise;
       })
     );
     return;

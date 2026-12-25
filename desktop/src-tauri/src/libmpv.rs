@@ -134,12 +134,6 @@ pub(crate) fn shared_backend() -> Result<Arc<Backend>, String> {
     load_backend()
 }
 
-/// 冷启预热：只加载 `libmpv-2.dll` 验证存在并预热 OS 文件缓存，
-/// 不创建 D3D11/DirectComposition/mpv 线程，等首次播放时再初始化。
-pub fn prepare() -> Result<(), String> {
-    load_backend().map(|_| ())
-}
-
 pub fn set_wake(f: Box<dyn Fn() + Send + Sync>) {
     *WAKE.lock().unwrap_or_else(|e| e.into_inner()) = Some(f);
 }

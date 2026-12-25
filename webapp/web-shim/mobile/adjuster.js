@@ -48,7 +48,6 @@
 
     var scrim = document.createElement('div');
     scrim.className = 'mh-adjust-scrim';
-    scrim.addEventListener('click', closeAdjustSheet);
 
     var panel = document.createElement('div');
     panel.className = 'mh-adjust-panel';
@@ -175,6 +174,27 @@
     if (presetDefs.length) {
       var chips = document.createElement('div');
       chips.className = 'mh-adj-chips';
+      var chipsMoved = false;
+      var chipsDownX = 0;
+      var chipsDownY = 0;
+      chips.addEventListener('pointerdown', function (ev) {
+        chipsMoved = false;
+        chipsDownX = ev.clientX || 0;
+        chipsDownY = ev.clientY || 0;
+      }, { passive: true });
+      chips.addEventListener('pointermove', function (ev) {
+        if (Math.abs((ev.clientX || 0) - chipsDownX) > 8 || Math.abs((ev.clientY || 0) - chipsDownY) > 8) chipsMoved = true;
+      }, { passive: true });
+      chips.addEventListener('touchstart', function (ev) {
+        if (!ev.touches || !ev.touches[0]) return;
+        chipsMoved = false;
+        chipsDownX = ev.touches[0].clientX;
+        chipsDownY = ev.touches[0].clientY;
+      }, { passive: true });
+      chips.addEventListener('touchmove', function (ev) {
+        if (!ev.touches || !ev.touches[0]) return;
+        if (Math.abs(ev.touches[0].clientX - chipsDownX) > 8 || Math.abs(ev.touches[0].clientY - chipsDownY) > 8) chipsMoved = true;
+      }, { passive: true });
       for (var i = 0; i < presetDefs.length; i += 1) {
         (function (p) {
           var cBtn = document.createElement('button');
@@ -182,7 +202,12 @@
           cBtn.className = 'mh-adj-chip';
           cBtn.textContent = p.label;
           cBtn.dataset.v = String(p.val);
-          cBtn.addEventListener('click', function () {
+          cBtn.addEventListener('click', function (ev) {
+            if (chipsMoved) {
+              chipsMoved = false;
+              if (ev && ev.preventDefault) ev.preventDefault();
+              return;
+            }
             M.vibrateLight();
             applyRangeValue(input, p.val, true);
             syncVisual();
@@ -346,11 +371,90 @@
     return pages;
   }
 
+  function stripSig(isPhone, cells, strip) {
+    var n = cells ? cells.length : 0;
+    var st = strip.classList.contains('is-loading') ? 'L'
+      : (strip.classList.contains('is-empty') ? 'E' : 'R');
+    var pages = isPhone ? Math.ceil(n / 3) : 1;
+    return (isPhone ? 'p3:' : 'd:') + n + ':' + st + ':' + pages;
+  }
+
+  function syncStripUi(strip) {
+    var ui = strip.__mhStripUi;
+    if (!ui) return;
+    var total = ui.total || 0;
+    if (!total) return;
+    var w = strip.clientWidth;
+    var idx = w > 0 ? Math.round(strip.scrollLeft / w) : (ui.page || 0);
+    idx = Math.max(0, Math.min(total - 1, idx));
+    ui.page = idx;
+    if (ui.count) ui.count.textContent = (idx + 1) + ' / ' + total;
+    if (ui.prev) ui.prev.disabled = idx <= 0;
+    if (ui.next) ui.next.disabled = idx >= total - 1;
+  }
+
+  function ensureStripCtrl(strip, total) {
+    var ui = strip.__mhStripUi;
+    if (ui && ui.root) {
+      ui.total = total;
+      ui.root.hidden = total <= 1;
+      return ui;
+    }
+    if (!strip.parentNode) return null;
+    var ctrl = document.createElement('div');
+    ctrl.className = 'mh-strip-ctrl';
+    ctrl.setAttribute('data-mh-gen', 'strip-ctrl');
+    var prevB = document.createElement('button');
+    prevB.type = 'button';
+    prevB.className = 'mh-strip-btn';
+    prevB.setAttribute('data-strip-nav', 'prev');
+    prevB.setAttribute('aria-label', '上一页');
+    prevB.textContent = '‹';
+    var countEl = document.createElement('span');
+    countEl.className = 'mh-strip-count';
+    countEl.setAttribute('aria-live', 'polite');
+    countEl.textContent = '1 / ' + total;
+    var nextB = document.createElement('button');
+    nextB.type = 'button';
+    nextB.className = 'mh-strip-btn';
+    nextB.setAttribute('data-strip-nav', 'next');
+    nextB.setAttribute('aria-label', '下一页');
+    nextB.textContent = '›';
+    ctrl.appendChild(prevB);
+    ctrl.appendChild(countEl);
+    ctrl.appendChild(nextB);
+    ctrl.hidden = total <= 1;
+    strip.parentNode.insertBefore(ctrl, strip.nextSibling);
+    ctrl.addEventListener('click', function (ev) {
+      var bEl = ev.target && ev.target.closest ? ev.target.closest('[data-strip-nav]') : null;
+      if (!bEl) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      var cur = strip.__mhStripUi;
+      if (!cur) return;
+      var dir = bEl.getAttribute('data-strip-nav') === 'prev' ? -1 : 1;
+      var next = Math.max(0, Math.min(cur.total - 1, (cur.page || 0) + dir));
+      var w = strip.clientWidth;
+      if (w > 0) {
+        try {
+          if (typeof strip.scrollTo === 'function') strip.scrollTo({ left: next * w, behavior: 'smooth' });
+          else strip.scrollLeft = next * w;
+        } catch (e) { strip.scrollLeft = next * w; }
+      }
+      cur.page = next;
+      if (cur.count) cur.count.textContent = (next + 1) + ' / ' + cur.total;
+      if (cur.prev) cur.prev.disabled = next <= 0;
+      if (cur.next) cur.next.disabled = next >= cur.total - 1;
+    });
+    ui = { root: ctrl, count: countEl, prev: prevB, next: nextB, total: total, page: 0 };
+    strip.__mhStripUi = ui;
+    return ui;
+  }
+
   function enhanceAnimeFinderStrips() {
     if (typeof document === 'undefined') return;
     var modal = document.querySelector('.modal.anifinder');
     if (!modal) return;
-    var isPhone = !!(M.isMobileNow() && M.state.device.phone);
     var blocks = modal.querySelectorAll('.shelfblock');
 
     for (var b = 0; b < blocks.length; b += 1) {
@@ -358,105 +462,57 @@
       var strip = block.querySelector('.srowstrip');
       if (!strip) continue;
       var cells = Array.prototype.slice.call(strip.querySelectorAll('.stripcell'));
-      var sig = (isPhone ? 'p3:' : 'd:') + cells.length + ':' + (strip.classList.contains('is-loading') ? 'L' : 'R');
-      if (strip.dataset.mhStripSig === sig) continue;
-      strip.dataset.mhStripSig = sig;
+      var shells = strip.querySelectorAll('.mh-strip-page');
+      var oldUi = strip.__mhStripUi;
 
-      var oldPager = block.querySelector('.mh-strip-pager');
-      if (oldPager) oldPager.remove();
-      var oldDots = block.querySelector('.mh-strip-dots');
-      if (oldDots) oldDots.remove();
-
-      if (!isPhone) {
-        if (strip.querySelector('.mh-strip-page')) {
-          strip.textContent = '';
-          for (var r = 0; r < cells.length; r += 1) strip.appendChild(cells[r]);
-        }
-        strip.classList.remove('mh-paged');
-        continue;
+      // 幂等判定按真实 DOM 状态：干净自由横滑直接跳过，不重排子节点避免封面闪烁。
+      var hasAdjacentCtrl = false;
+      if (strip.parentNode) {
+        var siblingsNow = Array.prototype.slice.call(strip.parentNode.children || []);
+        var selfIdx = siblingsNow.indexOf(strip);
+        var nextNode = selfIdx >= 0 ? siblingsNow[selfIdx + 1] : null;
+        hasAdjacentCtrl = !!(nextNode && nextNode.classList && nextNode.classList.contains('mh-strip-ctrl'));
       }
+      if (shells.length === 0 && !strip.classList.contains('mh-paged') && !oldUi && !hasAdjacentCtrl) continue;
 
-      if (!cells.length) continue;
-      var chunks = paginateStripItems(cells, 3);
-      strip.textContent = '';
-      for (var p = 0; p < chunks.length; p += 1) {
-        var pageEl = document.createElement('div');
-        pageEl.className = 'mh-strip-page';
-        for (var c = 0; c < chunks[p].length; c += 1) pageEl.appendChild(chunks[p][c]);
-        strip.appendChild(pageEl);
-      }
-      strip.classList.add('mh-paged');
-      strip.scrollLeft = 0;
-
-      var pageCount = chunks.length;
-      if (pageCount > 1) {
-        var head = block.querySelector('.srowhead');
-        var pager = null;
-        if (head) {
-          pager = document.createElement('span');
-          pager.className = 'mh-strip-pager';
-          pager.textContent = '1 / ' + pageCount;
-          pager.setAttribute('aria-label', '左右滑动翻页');
-          var goIcon = head.querySelector('.srowgo');
-          if (goIcon) head.insertBefore(pager, goIcon);
-          else head.appendChild(pager);
-        }
-
-        var dots = document.createElement('div');
-        dots.className = 'mh-strip-dots';
-        var dotBtns = [];
-        for (var di = 0; di < pageCount; di += 1) {
-          var db = document.createElement('button');
-          db.type = 'button';
-          db.className = 'mh-strip-dot' + (di === 0 ? ' on' : '');
-          db.setAttribute('aria-label', '第 ' + (di + 1) + ' 页');
-          db.dataset.page = String(di);
-          dots.appendChild(db);
-          dotBtns.push(db);
-        }
-        block.appendChild(dots);
-
-        (function (st, pg, dWrap, dList, total) {
-          var curPage = 0;
-          var syncPageUI = function (idx) {
-            curPage = Math.max(0, Math.min(total - 1, idx));
-            if (pg) pg.textContent = (curPage + 1) + ' / ' + total;
-            for (var k = 0; k < dList.length; k += 1) dList[k].classList.toggle('on', k === curPage);
-          };
-          var goToPage = function (idx) {
-            var next = Math.max(0, Math.min(total - 1, idx));
-            var w = st.clientWidth;
-            if (!w || w <= 0) return;
-            try { st.scrollTo({ left: next * w, behavior: 'smooth' }); }
-            catch (e) { st.scrollLeft = next * w; }
-            syncPageUI(next);
-          };
-          if (pg) {
-            pg.addEventListener('click', function (ev) {
-              ev.stopPropagation();
-              ev.preventDefault();
-              goToPage((curPage + 1) % total);
-            });
-          }
-          dWrap.addEventListener('click', function (ev) {
-            ev.stopPropagation();
-            var bEl = ev.target && ev.target.closest ? ev.target.closest('.mh-strip-dot') : null;
-            if (!bEl) return;
-            ev.preventDefault();
-            goToPage(parseInt(bEl.dataset.page, 10) || 0);
-          });
-          var scrollRaf = 0;
+      if (!strip.__mhStripScrollBound) {
+        strip.__mhStripScrollBound = true;
+        strip.__mhScrollRaf = 0;
+        (function (st) {
           st.addEventListener('scroll', function () {
-            if (scrollRaf) return;
-            scrollRaf = requestAnimationFrame(function () {
-              scrollRaf = 0;
-              var w = st.clientWidth;
-              if (!w || w <= 0) return;
-              syncPageUI(Math.round(st.scrollLeft / w));
-            });
+            if (st.__mhScrollRaf) return;
+            var run = function () {
+              st.__mhScrollRaf = 0;
+              syncStripUi(st);
+            };
+            if (typeof requestAnimationFrame === 'function') {
+              st.__mhScrollRaf = requestAnimationFrame(run);
+            } else {
+              run();
+            }
           }, { passive: true });
-        })(strip, pager, dots, dotBtns, pageCount);
+        })(strip);
       }
+
+      // 清理旧分页壳：把所有卡片按原顺序搬回 strip 直属。
+      for (var r = 0; r < cells.length; r += 1) strip.appendChild(cells[r]);
+      var shellList = Array.prototype.slice.call(shells);
+      for (var s = 0; s < shellList.length; s += 1) {
+        if (shellList[s].parentNode) shellList[s].parentNode.removeChild(shellList[s]);
+      }
+      strip.classList.remove('mh-paged');
+      if (oldUi && oldUi.root && oldUi.root.parentNode) oldUi.root.parentNode.removeChild(oldUi.root);
+      if (strip.parentNode) {
+        var siblings = Array.prototype.slice.call(strip.parentNode.children || []);
+        for (var k = 0; k < siblings.length; k += 1) {
+          var sib = siblings[k];
+          if (sib !== strip && sib.classList && sib.classList.contains('mh-strip-ctrl') && sib.parentNode) {
+            sib.parentNode.removeChild(sib);
+          }
+        }
+      }
+      strip.__mhStripUi = null;
+      strip.dataset.mhStripSig = 'free:' + cells.length;
     }
   }
 
@@ -464,5 +520,6 @@
   M.closeAdjustSheet = closeAdjustSheet;
   M.enhanceMobileSliders = enhanceMobileSliders;
   M.paginateStripItems = paginateStripItems;
+  M.stripProjectionSig = stripSig;
   M.enhanceAnimeFinderStrips = enhanceAnimeFinderStrips;
 })(typeof globalThis !== 'undefined' ? globalThis : window);

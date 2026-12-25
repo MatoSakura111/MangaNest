@@ -590,6 +590,7 @@ host.appendChild(root);
     relayout: settle,
     /** 上下栏：外部（设置页/测试）也能强制露一次。 */
     showBars: showBars,
+    hideBars: hideBars,
     /** 在线源上下文：{title,ep,source,sources:[{id,label,icon}],pick(id)}。 */
     setOnsrc: SRC.setOnsrc,
     /** 手动换源 pending：目标源名 + 切换中；null = 还原。 */

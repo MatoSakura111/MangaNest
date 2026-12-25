@@ -11,6 +11,8 @@
   python tools/verify.py --rs            # Rust：cargo check + rs_size + rs_panic(--strict)
   python tools/verify.py --rs-pkg mh-server # 编码中途单包快检：只 check 指定包 lib + 规则检查
   python tools/verify.py --e2e           # 只跑本地 E2E（Edge CDP，不连外网，串行）
+  python tools/verify.py --accept-parallel            # 并行验收：前置构建后 4 车道并发（js 门禁/移动 E2E/深浅色截图/红线文档）
+  python tools/verify.py --accept-parallel --skip-build # 跳过前置构建，直接对现有 webapp/dist 跑并行验收
   python tools/verify.py --allow-missing # 缺少外部工具时跳过而非失败
   python tools/verify.py --quiet         # 只输出失败项与总结果
 
@@ -24,6 +26,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -294,6 +297,127 @@ def e2e_steps(allow_missing: bool = False) -> list[tuple[str, list[str], Path]]:
     ] + desktop_fixture_step(allow_missing=allow_missing)
 
 
+def _run_lane_cmd(cmd: list[str], timeout: int = 240) -> tuple[int, str, float]:
+    """跑一条车道命令，返回 (returncode, 合并输出, 耗时秒)。超时返回 124 并尽量终止自己的进程树。"""
+    t0 = time.perf_counter()
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            cwd=str(ROOT),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+    except OSError as exc:
+        return 127, "启动失败：%s" % exc, time.perf_counter() - t0
+    try:
+        out, _ = proc.communicate(timeout=timeout)
+        return proc.returncode, out or "", time.perf_counter() - t0
+    except subprocess.TimeoutExpired:
+        # 只清理本车道自己拉起的进程树（Windows 下 taskkill /T 可带走 Edge 孙子进程）。
+        if os.name == "nt":
+            try:
+                subprocess.run(
+                    ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                    capture_output=True, text=True, timeout=30,
+                )
+            except Exception:
+                proc.kill()
+        else:
+            proc.kill()
+        try:
+            out, _ = proc.communicate(timeout=10)
+        except Exception:
+            out = ""
+        msg = (out or "") + "\n[timeout] 超过 %ds，已终止本车道进程树" % timeout
+        return 124, msg, time.perf_counter() - t0
+
+
+def run_accept_parallel(skip_build: bool = False) -> int:
+    """并行验收：前置构建后并发跑 js 门禁、移动 E2E、深浅色截图与红线/文档检查。"""
+    if not skip_build:
+        shell_bin = shutil.which("pwsh") or shutil.which("powershell") or "pwsh"
+        print("[build] 前置构建 webapp/dist ...")
+        t_build = time.perf_counter()
+        try:
+            b = subprocess.run(
+                [shell_bin, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ROOT / "tools" / "build_web.ps1")],
+                cwd=str(ROOT),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
+        except OSError as exc:
+            print("[FAIL] 前置构建无法启动：%s" % exc)
+            return 1
+        if b.returncode != 0:
+            print("[FAIL] 前置构建失败（退出码 %d），并行验收中止" % b.returncode)
+            combined = ((b.stdout or "") + "\n" + (b.stderr or "")).strip()
+            for line in combined.splitlines()[-12:]:
+                print(line)
+            return b.returncode
+        print("[ ok ] %-12s %.1fs" % ("build", time.perf_counter() - t_build))
+    else:
+        print("[skip] 跳过前置构建，直接对现有 webapp/dist 跑并行验收")
+
+    lanes: list[tuple[str, list[list[str]]]] = [
+        ("js-gates", [[sys.executable, str(ROOT / "tools" / "verify.py"), "--js"]]),
+        ("mobile-e2e", [["node", str(ROOT / "tools" / "e2e" / "web-mobile-layout.mjs")]]),
+        ("screenshots", [[
+            "node",
+            str(ROOT / "tools" / "e2e" / "web-mobile-screenshots.mjs"),
+            str(ROOT / "webapp" / "dist"),
+            str(ROOT / "artifacts" / "e2e" / "mobile-shots"),
+        ]]),
+        ("rules-docs", [
+            [sys.executable, str(ROOT / "tools" / "rules_check.py"), "--full"],
+            [sys.executable, str(ROOT / "tools" / "agents_md_check.py")],
+        ]),
+    ]
+
+    def run_lane(item: tuple[str, list[list[str]]]) -> tuple[str, int, float, str]:
+        name, cmds = item
+        t0 = time.perf_counter()
+        chunks: list[str] = []
+        rc = 0
+        for cmd in cmds:
+            rc_i, out_i, _ = _run_lane_cmd(cmd)
+            chunks.append("$ " + " ".join(cmd) + "\n" + out_i)
+            if rc_i != 0:
+                rc = rc_i
+                break
+        return name, rc, time.perf_counter() - t0, "\n".join(chunks)
+
+    t_all = time.perf_counter()
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        results = list(ex.map(run_lane, lanes))
+    wall = time.perf_counter() - t_all
+
+    failed: list[tuple[str, str]] = []
+    for name, rc, secs, out in results:
+        if rc == 0:
+            print("[ ok ] %-12s %.1fs" % (name, secs))
+        else:
+            print("[FAIL] %-12s %.1fs (退出码 %d)" % (name, secs, rc))
+            failed.append((name, out))
+
+    if failed:
+        print()
+        for name, out in failed:
+            print("=== %s ===" % name)
+            for line in out.splitlines()[-12:]:
+                print(line)
+            print()
+        print("并行验收未通过：%d/%d 条车道失败（总耗时 %.1fs）" % (len(failed), len(lanes), wall))
+        return 1
+
+    print("并行验收通过：%d 条车道全部通过（总耗时 %.1fs）" % (len(lanes), wall))
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     g = ap.add_mutually_exclusive_group()
@@ -304,7 +428,12 @@ def main() -> int:
     g.add_argument("--e2e", action="store_true", help="跑本地 Edge CDP 端到端测试")
     ap.add_argument("--allow-missing", action="store_true", help="外部命令缺失时跳过而非失败")
     ap.add_argument("--quiet", action="store_true", help="只输出失败项")
+    ap.add_argument("--accept-parallel", action="store_true", help="并行验收：前置构建后并发跑 js 门禁、移动 E2E、深浅色截图与红线/文档检查，汇总各车道结果")
+    ap.add_argument("--skip-build", action="store_true", help="与 --accept-parallel 搭配：跳过前置 webapp 构建，直接对现有 webapp/dist 跑并行验收")
     args = ap.parse_args()
+
+    if args.accept_parallel:
+        return run_accept_parallel(skip_build=args.skip_build)
 
     if args.fast:
         steps = fast_steps(allow_missing=args.allow_missing)

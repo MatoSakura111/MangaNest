@@ -21,7 +21,8 @@ function libMeta(b) {
   // 「整库/容器」提前算：下面 m.container 直接复用它，不重复算第二遍。
   var isContainerBook = !isArchBook && (typeof LIBPURE !== 'undefined')
     && LIBPURE.isContainerBook(b, LIB.books);
-  var thumb = libCoverUrl(b, isContainerBook);
+  var thumb = libCoverUrl(b, isContainerBook,
+    (typeof libCoverThumbWidth === 'function') ? libCoverThumbWidth() : 0);
   var m = {
     url: ((b.pages || [])[0] || {}).url || '',
  //：这本书在哪个库（后端给的人话标签；没上传过的是空串）

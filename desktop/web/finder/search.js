@@ -164,17 +164,21 @@ window.MHFINDER_SEARCH = function (C) {
         }
         return S.SEARCH_Q;
       }
+      function isMobileBody() {
+        return !!(document.body && document.body.classList.contains('mh-mobile'));
+      }
+
       function startSearch(q, mode, want) {
         q = String(q || '').trim();
         /* 一开始搜就把联想收掉：它挂在输入框下面，留着会盖住结果卡片 */
         C.suggest.hide();
-        if (q && document.body && document.body.classList.contains('mh-mobile')) {
+        if (isMobileBody()) {
           try { input.blur(); } catch (e) { }
         }
         /* 新一次搜索从干净的一页开始：上一部的提示 / 资源源错误都不再显示。 */
         if (toast.clear) toast.clear();
         if (errBox) { errBox.hidden = true; errBox.innerHTML = ''; }
-        if (!q) { toast('先输入番名'); input.focus(); return; }
+        if (!q) { toast('先输入番名'); if (!isMobileBody()) input.focus(); return; }
         /* 首页封面 / 联想条目点进来时带上它自己的年份：同名 IP 的总集篇、
            剧场版、不同季度太多，只拿一个裸标题去源站比赛会摸错门。 */
         OS_WANT = want || null;
@@ -234,8 +238,9 @@ window.MHFINDER_SEARCH = function (C) {
         var want = OS_WANT;
         OS_WANT = null;                     /* 只给本次在线看用，别挂到下一次 */
         var q = (S.SEARCH_Q || input.value || '').trim();
-        if (!q) { toast('先输入番名，再点「在线看」'); input.focus(); return; }
+        if (!q) { toast('先输入番名，再点「在线看」'); if (!isMobileBody()) input.focus(); return; }
         if (osBusy) return;
+        if (isMobileBody()) { try { input.blur(); } catch (e) { } }
         osBusy = true;
         osBtn.disabled = true;
         var gen = ++S.OS_GEN;
@@ -414,6 +419,8 @@ window.MHFINDER_SEARCH = function (C) {
         modesEl.addEventListener('click', function (ev) {
           var b = ev.target.closest && ev.target.closest('button[data-afmode]');
           if (!b || b.disabled) return;
+          if (S.AF_SUG_PICKED_AT && Date.now() - S.AF_SUG_PICKED_AT < 350) return;
+          if (isMobileBody()) { try { input.blur(); } catch (e) { } }
           var m = b.getAttribute('data-afmode');
           if (m === 'os') {
             if (S.TOPIC === 'result' && S.AFMODE === 'os') {

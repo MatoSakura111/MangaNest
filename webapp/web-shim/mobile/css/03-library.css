@@ -1,15 +1,18 @@
 /* ============================================================================
-   5. Continue Reading Carousel, Touch Cards & Empty States
+   5. Continue Reading / Watching — compact horizontal resume strip
+   One row of 200px wide cards: 46x62 thumbnail left, two text lines right.
    ============================================================================ */
 body.mh-web.mh-mobile main #railResume {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 0;
   margin: 0 0 14px;
   padding: 0;
   border: 0;
   flex: none;
-  max-height: none;
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 
 body.mh-web.mh-mobile main #railResume[hidden],
@@ -19,65 +22,158 @@ body.mh-web.mh-mobile #tab-lib.onlinemode #railResume {
 
 body.mh-web.mh-mobile main #railResume .rrtitle {
   padding: 0 2px;
-  margin: 0;
-  font-size: 13px;
+  margin: 0 0 8px;
+  font-size: 15px;
   font-weight: 600;
+  color: var(--ink);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: none;
+}
+
+body.mh-web.mh-mobile main #railResume .rrtitle a,
+body.mh-web.mh-mobile main #railResume .rrtitle button {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
   color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 500;
 }
 
 body.mh-web.mh-mobile main #railResume .rrscroll {
   display: flex;
   flex-direction: row;
   flex-wrap: nowrap;
+  align-items: flex-start;
   gap: 10px;
+  max-height: none;
   overflow-x: auto;
   overflow-y: hidden;
-  overscroll-behavior-x: contain;
-  padding: 0 2px 4px;
-  scroll-snap-type: x proximity;
   -webkit-overflow-scrolling: touch;
+  scroll-snap-type: x proximity;
   scrollbar-width: none;
+  padding: 0;
+  margin: 0;
+  -webkit-mask-image: none;
+  mask-image: none;
+  overscroll-behavior-x: contain;
 }
 
 body.mh-web.mh-mobile main #railResume .rrscroll::-webkit-scrollbar {
   display: none;
+  width: 0;
+  height: 0;
 }
 
 body.mh-web.mh-mobile main #railResume .rrcard {
-  flex: 0 0 232px;
-  width: 232px;
-  min-width: 0;
-  height: auto;
-  min-height: 76px;
-  padding: 8px 10px;
-  scroll-snap-align: start;
+  flex: 0 0 200px;
   display: flex;
+  flex-direction: row;
   align-items: center;
   gap: 10px;
-  border: 1px solid var(--m-border);
-  border-radius: 14px;
-  background: var(--m-card-bg);
-  backdrop-filter: var(--m-blur-surface);
-  -webkit-backdrop-filter: var(--m-blur-surface);
+  width: 200px;
+  min-width: 0;
+  height: auto;
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   box-shadow: none;
+  text-align: left;
+  scroll-snap-align: start;
+}
+
+body.mh-web.mh-mobile main #railResume .rrcard.mh-rz-card {
+  align-items: center;
+}
+
+body.mh-web.mh-mobile main #railResume .rrcard:active {
+  opacity: .78;
 }
 
 body.mh-web.mh-mobile main #railResume .rrcov {
-  width: 42px;
-  height: 56px;
-  flex: none;
-  border-radius: 7px;
+  display: block;
+  flex: 0 0 46px;
+  width: 46px;
+  height: 62px;
+  aspect-ratio: 3 / 4;
   object-fit: cover;
+  border-radius: 6px;
+  background: var(--line);
 }
 
 body.mh-web.mh-mobile main #railResume .rrbody {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  flex: 1 1 auto;
+  width: auto;
   min-width: 0;
+  padding: 0;
+  gap: 2px;
 }
 
 body.mh-web.mh-mobile main #railResume .rrbody b {
-  font-size: 14px;
+  display: block;
+  font-size: 13px;
+  line-height: 1.35;
+  font-weight: 600;
+  color: var(--ink);
+  margin: 0;
   min-height: 0;
-  -webkit-line-clamp: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+body.mh-web.mh-mobile main #railResume .rrbody i {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-style: normal;
+  font-size: 11.5px;
+  color: var(--ink-2);
+  margin-top: 0;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+body.mh-web.mh-mobile main #railResume .rr-ep {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ink-2);
+}
+
+body.mh-web.mh-mobile main #railResume .rr-tot {
+  flex: none;
+  margin-left: 0;
+  color: var(--ink-2);
+}
+
+body.mh-web.mh-mobile main #railResume .rrbar {
+  display: block;
+  width: 100%;
+  height: 2px;
+  margin-top: 6px;
+  background: var(--line);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+body.mh-web.mh-mobile main #railResume .rrbar > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  border-radius: inherit;
 }
 
 /* Empty states */
@@ -90,36 +186,78 @@ body.mh-web.mh-mobile .libdrop {
 body.mh-web.mh-mobile .libdrop .re-drop {
   min-width: 0;
   width: min(320px, 100%);
-  padding: 24px 20px;
-  border: 1px solid var(--m-border);
-  border-radius: 20px;
-  background: var(--m-card-bg);
-  backdrop-filter: var(--m-blur-surface);
-  -webkit-backdrop-filter: var(--m-blur-surface);
+  padding: 28px 20px 22px;
+  border: 1px solid var(--hair);
+  border-radius: 14px;
+  background: transparent;
+  box-shadow: none;
   opacity: 1;
 }
 
 body.mh-web.mh-mobile .libdrop .re-drop b {
-  font-size: 16px;
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 600;
   text-wrap: balance;
 }
 
 body.mh-web.mh-mobile .libdrop .re-drop span {
-  font-size: 13px;
+  color: var(--ink-2);
+  font-size: 12.5px;
   text-wrap: pretty;
 }
 
 body.mh-web.mh-mobile main .libdrop > .dropact {
-  height: 44px;
-  padding: 0 24px;
-  border-radius: 999px;
-  border: 1px solid var(--m-pill-border);
-  background: var(--m-card-bg-2);
-  backdrop-filter: var(--m-blur-surface);
-  -webkit-backdrop-filter: var(--m-blur-surface);
+  flex: 0 1 auto;
+  width: auto;
+  max-width: 100%;
+  height: 38px;
+  min-height: 38px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
   color: var(--ink);
-  font-size: 14.5px;
-  font-weight: 600;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: normal;
+  text-align: center;
+  overflow: visible;
+  text-overflow: clip;
+  box-shadow: none;
+}
+
+/* 动画空态两枚动作链接：纯文字链（去 8% 填充底），保留 38px 触控高度，不再 flex:1 拉满 */
+body.mh-web.mh-mobile .libdrop .anidrop-acts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  max-width: 340px;
+}
+
+body.mh-web.mh-mobile .libdrop .anidrop-acts > .dropact {
+  flex: 0 1 auto;
+  width: auto;
+  min-width: 0;
+  max-width: 100%;
+  height: 38px;
+  min-height: 38px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: normal;
+  text-align: center;
+  overflow: visible;
+  text-overflow: clip;
+  box-shadow: none;
 }
 
 /* Cards & List Rows */
@@ -164,12 +302,30 @@ body.mh-web.mh-mobile.mh-tablet .thumbgrid {
 body.mh-web.mh-mobile .thumbcell {
   min-width: 0;
   overflow: hidden;
-  border-radius: var(--radius, 14px);
-  border: 1px solid var(--m-border);
-  background: var(--m-card-bg);
-  backdrop-filter: var(--m-blur-surface);
-  -webkit-backdrop-filter: var(--m-blur-surface);
+  border-radius: 8px;
+  border: 0;
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   box-shadow: none;
+}
+
+body.mh-web.mh-mobile .thumbcell img,
+body.mh-web.mh-mobile .thumbcell .tcslide,
+body.mh-web.mh-mobile .thumbcell .anicov,
+body.mh-web.mh-mobile .thumbcell .thumbph {
+  border-radius: 8px;
+}
+
+body.mh-web.mh-mobile .anicell {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+body.mh-web.mh-mobile .anicell .anicov,
+body.mh-web.mh-mobile .anicell .anicov img {
+  border-radius: 8px;
 }
 
 body.mh-web.mh-mobile #tab-lib .thumbcell .tcname,
@@ -177,10 +333,15 @@ body.mh-web.mh-mobile #tab-anime .thumbcell .tcname,
 body.mh-web.mh-mobile .oncell .tcname {
   min-width: 0;
   padding: 6px 7px 2px;
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   line-height: 1.32;
   min-height: calc(2.64em + 8px);
+  color: var(--ink);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 body.mh-web.mh-mobile #tab-lib .thumbcell .tcmeta,
@@ -188,12 +349,60 @@ body.mh-web.mh-mobile #tab-anime .thumbcell .tcmeta,
 body.mh-web.mh-mobile .oncell .tcmeta {
   min-width: 0;
   padding: 0 7px 7px;
-  font-size: 11px;
+  font-size: 11.5px;
   font-variant-numeric: tabular-nums;
   color: var(--ink-2);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* Unified flat badges / source pills / text links inside library cards. */
+body.mh-web.mh-mobile .thumbcell .offsig,
+body.mh-web.mh-mobile .thumbcell .setsig,
+body.mh-web.mh-mobile .thumbcell .fmt,
+body.mh-web.mh-mobile .thumbcell .qtag,
+body.mh-web.mh-mobile .thumbcell .srcdup,
+body.mh-web.mh-mobile .thumbcell .srcchip,
+body.mh-web.mh-mobile .thumbcell .onup,
+body.mh-web.mh-mobile .librow .offsig,
+body.mh-web.mh-mobile .librow .setsig,
+body.mh-web.mh-mobile .librow .fmt,
+body.mh-web.mh-mobile .librow .qtag,
+body.mh-web.mh-mobile .librow .srcdup,
+body.mh-web.mh-mobile .librow .srcchip,
+body.mh-web.mh-mobile .librow .tag {
+  padding: 1px 5px;
+  border: 0;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  box-shadow: none;
+  color: var(--ink-2);
+  font-size: 10.5px;
+  font-style: normal;
+  font-weight: 500;
+  line-height: 1.4;
+  vertical-align: baseline;
+}
+
+body.mh-web.mh-mobile .thumbcell a,
+body.mh-web.mh-mobile .thumbcell .tcstore,
+body.mh-web.mh-mobile .thumbcell .tclink,
+body.mh-web.mh-mobile .thumbcell .tclinkdot,
+body.mh-web.mh-mobile .thumbcell .tclinkdot:hover,
+body.mh-web.mh-mobile .librow .srcchip,
+body.mh-web.mh-mobile .librow a {
+  color: var(--ink-2);
+  text-decoration: none;
+}
+
+/* Mobile: resource download controls are removed from library cards. */
+body.mh-web.mh-mobile .thumbcell [data-dl],
+body.mh-web.mh-mobile .oncell [data-dl],
+body.mh-web.mh-mobile .anicell [data-dl],
+body.mh-web.mh-mobile .librow [data-dl],
+body.mh-web.mh-mobile .stripcell [data-dl] {
+  display: none;
 }
 
 body.mh-web.mh-mobile .mh-card-fav {
@@ -240,11 +449,22 @@ body.mh-web.mh-mobile .librow {
   padding: 12px;
   gap: 12px;
   min-height: 76px;
-  border-radius: var(--radius, 16px);
-  border: 1px solid var(--m-border);
-  background: var(--m-card-bg);
-  backdrop-filter: var(--m-blur-surface);
-  -webkit-backdrop-filter: var(--m-blur-surface);
+  border-radius: 12px;
+  border: 0;
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
+}
+
+body.mh-web.mh-mobile .librow .librthumb {
+  border: 0;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+}
+
+body.mh-web.mh-mobile .librow .librthumb img {
+  border-radius: 8px;
 }
 
 body.mh-web.mh-mobile .librow .rowchk {
@@ -298,4 +518,355 @@ body.mh-web.mh-mobile .rowact {
 
 body.mh-web.mh-mobile .rowact:active {
   background: var(--pill-hover, var(--m-pill-bg));
+}
+
+/* ============================================================================
+   Mobile overrides: neutral empty-state colors + 3-line resume card layout
+   ============================================================================ */
+
+/* Empty states (comic + anime library): no accent-blue icon, heading, or links */
+body.mh-web.mh-mobile .libdrop .re-drop .re-ico {
+  color: var(--ink-2);
+  opacity: 1;
+}
+
+body.mh-web.mh-mobile .libdrop .re-drop b,
+body.mh-web.mh-mobile .libdrop .re-drop b.idxaccent {
+  color: var(--ink);
+}
+
+body.mh-web.mh-mobile main .libdrop > .dropact,
+body.mh-web.mh-mobile .libdrop .anidrop-acts > .dropact {
+  border: 0;
+  box-shadow: none;
+  color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+}
+
+body.mh-web.mh-mobile main .libdrop > .dropact:hover,
+body.mh-web.mh-mobile main .libdrop > .dropact:active,
+body.mh-web.mh-mobile main .libdrop > .dropact:focus-visible,
+body.mh-web.mh-mobile .libdrop .anidrop-acts > .dropact:hover,
+body.mh-web.mh-mobile .libdrop .anidrop-acts > .dropact:active,
+body.mh-web.mh-mobile .libdrop .anidrop-acts > .dropact:focus-visible {
+  border: 0;
+  border-color: transparent;
+  box-shadow: none;
+  color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+}
+
+body.mh-web.mh-mobile main .libdrop > .dropact[data-ani="find"],
+body.mh-web.mh-mobile .libdrop .anidrop-acts > .dropact[data-ani="find"],
+body.mh-web.mh-mobile main .libdrop > .dropact[data-ani="find"]:hover,
+body.mh-web.mh-mobile main .libdrop > .dropact[data-ani="find"]:active,
+body.mh-web.mh-mobile main .libdrop > .dropact[data-ani="find"]:focus-visible,
+body.mh-web.mh-mobile .libdrop .anidrop-acts > .dropact[data-ani="find"]:hover,
+body.mh-web.mh-mobile .libdrop .anidrop-acts > .dropact[data-ani="find"]:active,
+body.mh-web.mh-mobile .libdrop .anidrop-acts > .dropact[data-ani="find"]:focus-visible {
+  border: 0;
+  border-color: transparent;
+  box-shadow: none;
+  color: var(--ink-2);
+  background: transparent;
+}
+
+/* Continue-watching compact card: 3 left-aligned lines (title / 看到第X集 / 共N集) */
+body.mh-web.mh-mobile main #railResume .rrcard {
+  overflow: hidden;
+  box-sizing: border-box;
+  padding-right: 4px;
+}
+
+body.mh-web.mh-mobile main #railResume .rrbody {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+  width: 0;
+  min-width: 0;
+  max-width: calc(100% - 56px);
+  padding: 0 4px 0 0;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+body.mh-web.mh-mobile main #railResume .rrbody b {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.3;
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+body.mh-web.mh-mobile main #railResume .rrbody i {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 2px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font-style: normal;
+  font-size: 11px;
+  line-height: 1.2;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
+body.mh-web.mh-mobile main #railResume .rr-ep {
+  display: block;
+  flex: 0 1 auto;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-2);
+  font-size: 11px;
+  line-height: 1.2;
+}
+
+body.mh-web.mh-mobile main #railResume .rr-tot {
+  display: block;
+  flex: 0 0 auto;
+  max-width: 100%;
+  margin-left: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-2);
+  opacity: .8;
+  font-size: 10.5px;
+  line-height: 1.2;
+}
+
+body.mh-web.mh-mobile main #railResume .rrbar {
+  width: 100%;
+  max-width: 100%;
+  margin-top: 4px;
+}
+
+/* ============================================================================
+   5b. Progress manager modal (`.rrepmodal` / `.rrep-*`)
+   Dynamic DOM (desktop/web/rail-resume.js):
+   .modal.rrepmodal > .modalbox.rrepbox > (.mhead + .mbody > .rrep-row + .rrep-chk + .rrep-grid > .rrep-chip + .rrep-acts > button + .rrep-sp)
+   root display is intentionally NOT overridden so `.modal[hidden]` keeps working.
+   ============================================================================ */
+body.mh-web.mh-mobile .modal.rrepmodal:not(.page) {
+  padding: max(12px, var(--m-safe-t)) max(12px, var(--m-safe-r)) max(12px, var(--m-safe-b)) max(12px, var(--m-safe-l));
+  overscroll-behavior: contain;
+}
+
+body.mh-web.mh-mobile .modal.rrepmodal > .modalbox.rrepbox {
+  width: min(100%, 420px);
+  max-width: 420px;
+  min-width: 0;
+  max-height: min(84dvh, 640px);
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  border-radius: 22px;
+  border: 1px solid var(--m-border);
+  background: var(--m-drawer-bg);
+  box-shadow: none;
+  overflow: hidden;
+}
+
+body.mh-web.mh-mobile .modal.rrepmodal > .modalbox.rrepbox > .mhead {
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 12px 10px 16px;
+  border-bottom: 1px solid var(--hair);
+  box-shadow: none;
+  font-size: 16px;
+}
+
+body.mh-web.mh-mobile .modal.rrepmodal > .modalbox.rrepbox > .mhead b {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+body.mh-web.mh-mobile .modal.rrepmodal > .modalbox.rrepbox > .mbody {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 8px 16px 16px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+
+body.mh-web.mh-mobile .modal.rrepmodal .rrep-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 10px;
+  min-width: 0;
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--ink);
+}
+
+body.mh-web.mh-mobile .modal.rrepmodal .rrep-row > label {
+  flex: 0 0 auto;
+  min-width: 0;
+  color: var(--ink);
+}
+
+body.mh-web.mh-mobile .modal.rrepmodal .rrep-row > span {
+  flex: 1 1 120px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--sub);
+}
+
+body.mh-web.mh-mobile .modal.rrepmodal .rrep-in {
+  width: 96px;
+  min-width: 0;
+  max-width: 100%;
+  height: 44px;
+  min-height: 44px;
+  padding: 0 10px;
+  box-sizing: border-box;
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  border: 1px solid var(--m-border-strong);
+  border-radius: 12px;
+  background: var(--m-card-bg-2, var(--surface-1));
+  color: var(--ink);
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+
+body.mh-web.mh-mobile .modal.rrepmodal .rrep-in::-webkit-outer-spin-button,
+body.mh-web.mh-mobile .modal.rrepmodal .rrep-in::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  appearance: none;
+  margin: 0;
+}
+
+body.mh-web.mh-mobile .modal.rrepmodal .rrep-chk {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  min-width: 0;
+  margin: 0 0 10px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--sub);
+  cursor: pointer;
+}
+
+body.mh-web.mh-mobile .modal.rrepmodal .rrep-chk input[type="checkbox"] {
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+body.mh-web.mh-mobile .modal.rrepmodal .rrep-chk span {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+body.mh-web.mh-mobile .modal.rrepmodal .rrep-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+  max-height: min(36dvh, 260px);
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: 2px 2px 4px;
+  margin: 0 0 12px;
+  scrollbar-width: none;
+}
+
+body.mh-web.mh-mobile .modal.rrepmodal .rrep-grid::-webkit-scrollbar {
+  display: none;
+}
+
+body.mh-web.mh-mobile .modal.rrepmodal .rrep-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: auto;
+  min-width: 0;
+  height: 44px;
+  min-height: 44px;
+  padding: 0 4px;
+  border: 1px solid var(--m-border);
+  border-radius: 10px;
+  background: var(--m-card-bg-2, var(--surface-1));
+  box-shadow: none;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  touch-action: manipulation;
+}
+
+body.mh-web.mh-mobile .modal.rrepmodal .rrep-chip:active {
+  background: var(--m-pill-bg);
+}
+
+body.mh-web.mh-mobile .modal.rrepmodal .rrep-chip.on {
+  background: color-mix(in oklab, var(--accent) 12%, transparent);
+  border-color: color-mix(in oklab, var(--accent) 46%, var(--m-border));
+  color: var(--accent);
+  font-weight: 600;
+  box-shadow: none;
+}
+
+body.mh-web.mh-mobile .modal.rrepmodal .rrep-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--hair);
+}
+
+body.mh-web.mh-mobile .modal.rrepmodal .rrep-sp {
+  display: none;
+}
+
+body.mh-web.mh-mobile .modal.rrepmodal .rrep-acts > button {
+  flex: 1 1 88px;
+  min-width: 0;
+  min-height: 44px;
+  height: 44px;
+  padding: 0 12px;
+  border-radius: 999px;
+  font-size: 13.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+body.mh-web.mh-mobile .modal.rrepmodal .rrep-acts > button[data-rrep="save"] {
+  flex: 1.5 1 104px;
 }

@@ -5,6 +5,23 @@
    ============================================================================ */
 'use strict';
 
+/* 书卡封面请求宽度（物理像素）的唯一来源：core/layout.js 的 applyThumbSize()
+   按实际卡片宽度 × devicePixelRatio 写进 window.MH_THUMB_W；没有时用 300 兜底。
+   按 180/240/300/360/420 五档向上取整，避免宽度抖动打爆缓存。
+   小于 420 的默认值能把 63 本书卡解码后的位图内存压到原来约一半。 */
+var LIB_COVER_W_FALLBACK = 300;
+var LIB_COVER_W_BUCKETS = [180, 240, 300, 360, 420];
+
+/** 给服务端缩略图 URL 选固定档位宽度：相邻几像素归到同一档，保证 URL 稳定命中缓存。 */
+function libCoverThumbWidth() {
+  var w = (typeof window !== 'undefined' && window.MH_THUMB_W) ? Number(window.MH_THUMB_W) : 0;
+  if (!(w > 0)) return LIB_COVER_W_FALLBACK;
+  for (var i = 0; i < LIB_COVER_W_BUCKETS.length; i++) {
+    if (w <= LIB_COVER_W_BUCKETS[i]) return LIB_COVER_W_BUCKETS[i];
+  }
+  return 420;
+}
+
 /** 一本书的封面地址 —— **全项目唯一实现**。
  *
  *  谁在用：漫画库网格卡、合集卡封面轮播、悬停浮层、上传页合集卡、阅读器「下一卷」。
@@ -21,10 +38,14 @@
  *
  *  @param {object} b  /api/library 的**原始**条目（不是 libMeta 的结果）
  *  @param {boolean} [containerBook] libMeta 已经算过的「整库/容器」结论，省一次全表比
+ *  @param {number} [width] 可选请求宽度（物理像素），仅对服务端缩略图接口生效
  *  @returns {string} 空串 = 这本书确实没有封面（调用方给占位，别去猜地址）
  */
-function libCoverUrl(b, containerBook) {
+function libCoverUrl(b, containerBook, width) {
   b = b || {};
+  var w = Number(width) || 0;
+  var wq = '';
+  if (w > 0) wq = 'w=' + Math.max(48, Math.min(420, Math.round(w)));
   var thumbNone = b.thumbSource === 'none';
   var isArchBook = !!(b.archiveFile || b.archiveExt || b.rawArchive || b.archiveKind || b.archiveCount);
   var fileGone = (b.localExists === false);
@@ -38,19 +59,23 @@ function libCoverUrl(b, containerBook) {
       && LIBPURE.isContainerBook(b, (typeof LIB !== 'undefined' && LIB.books) || []))
     : !!containerBook;
 
-  if (b.thumbSource === 'local') return '/api/thumb/' + b.id;
+  if (b.thumbSource === 'local') return '/api/thumb/' + b.id + (wq ? '?' + wq : '');
   if (b.thumbSource === 'cloud' && b.thumb) return b.thumb;
   if (b.thumbSource === 'pack' && b.id) {
     return '/api/cloud/thumb?store=' + encodeURIComponent(b.store || '')
       + '&id=' + encodeURIComponent(b.id);
   }
-  if (isArchBook && b.path && !fileGone) return '/api/thumbfile?path=' + encodeURIComponent(b.path);
-  if (b.thumbSource === 'arch' && b.path) return '/api/thumbfile?path=' + encodeURIComponent(b.path);
+  if (isArchBook && b.path && !fileGone) {
+    return '/api/thumbfile?path=' + encodeURIComponent(b.path) + (wq ? '&' + wq : '');
+  }
+  if (b.thumbSource === 'arch' && b.path) {
+    return '/api/thumbfile?path=' + encodeURIComponent(b.path) + (wq ? '&' + wq : '');
+  }
   if (!thumbNone && b.cover) return b.cover;
   if (!isArchBook && !container && !b.cloudOnly
       && b.path && !fileGone
       && (!b.thumbSource || b.thumbSource === 'none')) {
-    return '/api/thumbdir?path=' + encodeURIComponent(b.path);
+    return '/api/thumbdir?path=' + encodeURIComponent(b.path) + (wq ? '&' + wq : '');
   }
   return '';
 }

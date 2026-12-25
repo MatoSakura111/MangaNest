@@ -1808,7 +1808,18 @@ test('Mobile web frontend contract: opaque context sheets, toast layering, reade
   assert.equal(mobJs.includes("anime: { sub: '番剧目录、播放设置与自动连播'"), true);
   assert.equal(mobJs.includes('.modal.anidetail .eplist .eprow'), true);
   assert.equal(mobJs.includes('function attachToastSwipeDismiss('), true);
-  assert.equal(mobJs.includes('再返回一次退出网页'), true);
+  // Swipe-back on root must never exit the page: guarded sentinel re-pins instead of history.back()
+  assert.equal(mobJs.includes('再返回一次退出网页'), false);
+  assert.equal(mobJs.includes('__mhGuard: 1'), true);
+  assert.equal(mobJs.includes('mhGuard: 1'), true);
+  assert.equal(mobJs.includes('function pushGuardSentinel('), true);
+  assert.equal(mobJs.includes('已在首页，再滑动也不会退出'), true);
+  const rootGuardIdx = mobJs.indexOf('Root page: never navigate away');
+  assert.equal(rootGuardIdx >= 0, true);
+  const rootGuardStart = mobJs.lastIndexOf('\n', rootGuardIdx) + 1;
+  const rootGuardBlock = mobJs.slice(rootGuardStart, mobJs.indexOf('已在首页', rootGuardIdx));
+  const rootGuardCode = rootGuardBlock.split('\n').filter((l) => !l.trim().startsWith('//')).join('\n');
+  assert.equal(rootGuardCode.includes('history.back('), false);
 
   // Core MHESC back delegate & toast pause/resume
   assert.equal(coreJs.includes('setBackDelegate:'), true);

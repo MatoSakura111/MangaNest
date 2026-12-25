@@ -1,5 +1,5 @@
 /**
- * MangaNest Web Mobile — Card decoration, contextual action bottom sheet (`#mhCardSheet`),
+ * MangaNest Web Mobile — Card decoration, native lightweight card menu (synthetic `contextmenu`),
  * touch/long-press interception, silent on-tap local authorization, and single-tap episode play.
  */
 (function (root) {
@@ -39,23 +39,173 @@
     decorateContainer(document.getElementById('onlinePane'));
   }
 
-  /* 卡片底部动作面板与卡片菜单 已拆到 cards-sheet.js，经共享上下文 C 挂回。 */
+  /* 卡片菜单/直达工具在 cards-sheet.js，经共享上下文 C 挂回。 */
   var C = { root: root, MHWEB: MHWEB, M: M, decorateCard: decorateCard, decorateContainer: decorateContainer,
       decorateAllCards: decorateAllCards, openCardSheet: openCardSheet,
       bindContainerInteractions: bindContainerInteractions,
       bindMobileResumeAndDetailErgonomics: bindMobileResumeAndDetailErgonomics };
   Object.assign(C, window.MHCARDS_SHEET(C));
-  var ensureCardSheet = C.ensureCardSheet, closeCardSheet = C.closeCardSheet, showCardSheet = C.showCardSheet,
-      iconForName = C.iconForName, makeQuickTile = C.makeQuickTile,
-      openBookWithOnDemandAuth = C.openBookWithOnDemandAuth, openLibCardSheet = C.openLibCardSheet,
-      triggerAnimeAction = C.triggerAnimeAction, openAnimeCardSheet = C.openAnimeCardSheet,
-      openOnlineCardSheet = C.openOnlineCardSheet;
+  var openBookWithOnDemandAuth = C.openBookWithOnDemandAuth,
+      triggerAnimeAction = C.triggerAnimeAction;
+
+  var LEGACY_COMPACT_CLASS = 'mh-rr-' + 'compact';
+  var onlineCardMenu = null;
+
+  function withNativeNav(targetEl) {
+    if (!targetEl) return;
+    M.state.mhMenuNativeClick = true;
+    try {
+      targetEl.click();
+    } finally {
+      setTimeout(function () { M.state.mhMenuNativeClick = false; }, 0);
+    }
+  }
+
+  function addOnlineMenuBtn(m, key, label) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.setAttribute('data-mhon-act', key);
+    b.textContent = label;
+    m.appendChild(b);
+    return b;
+  }
+
+  function runOnlineCardMenuAction(cell, act) {
+    if (cell.classList && cell.classList.contains('stripcell')) {
+      if (act === 'detail') {
+        triggerAnimeAction(cell, 'detail');
+        return;
+      }
+      if (act === 'copy') {
+        var name = cell.getAttribute('data-sname') || '';
+        var nav = root.navigator;
+        if (nav && nav.clipboard && typeof nav.clipboard.writeText === 'function') {
+          nav.clipboard.writeText(name).then(function () {
+            if (typeof root.toast === 'function') root.toast('已复制番名');
+          }, function () {
+            if (typeof root.toast === 'function') root.toast('复制失败');
+          });
+        } else if (typeof root.toast === 'function') {
+          root.toast(name || '无法复制');
+        }
+      }
+      return;
+    }
+    if (act === 'detail') { withNativeNav(cell); return; }
+    if (act === 'read') {
+      var readBtn = cell.querySelector ? cell.querySelector('[data-read]') : null;
+      if (readBtn) withNativeNav(readBtn);
+      return;
+    }
+    if (act === 'fav') {
+      var favBtn = cell.querySelector ? cell.querySelector('[data-fav]') : null;
+      if (favBtn) withNativeNav(favBtn);
+      return;
+    }
+  }
+
+  function closeOnlineCardMenu() {
+    var m = document.getElementById('aniCtx') || onlineCardMenu;
+    if (!m) return;
+    if (root.MHMOTION && typeof root.MHMOTION.hideMenu === 'function') root.MHMOTION.hideMenu(m);
+    m.classList.remove('show');
+    m.__mhOnlineCell = null;
+  }
+
+  function ensureOnlineCardMenu() {
+    var m = document.getElementById('aniCtx') || onlineCardMenu;
+    if (!m) {
+      m = document.createElement('div');
+      m.className = 'ctxmenu';
+      m.id = 'aniCtx';
+      document.body.appendChild(m);
+    }
+    onlineCardMenu = m;
+    if (!m.__mhOnlineMenuBound) {
+      m.__mhOnlineMenuBound = true;
+      m.addEventListener('click', function (ev) {
+        var target = ev.target && ev.target.closest ? ev.target.closest('[data-mhon-act]') : null;
+        if (!target) return;
+        var act = target.getAttribute('data-mhon-act');
+        var cell = m.__mhOnlineCell;
+        if (ev.preventDefault) ev.preventDefault();
+        if (ev.stopPropagation) ev.stopPropagation();
+        if (M.state) M.state.suppressClickUntil = 0;
+        closeOnlineCardMenu();
+        if (!cell || !act) return;
+        runOnlineCardMenuAction(cell, act);
+      });
+    }
+    return m;
+  }
+
+  function openOnlineCardMenu(cell, clientX, clientY) {
+    if (!cell || !document.body) return;
+    var m = ensureOnlineCardMenu();
+    var openMenus = document.querySelectorAll ? document.querySelectorAll('.ctxmenu.show') : [];
+    for (var i = 0; i < openMenus.length; i += 1) {
+      if (openMenus[i] !== m) openMenus[i].classList.remove('show');
+    }
+    m.__mhOnlineCell = cell;
+    while (m.children && m.children.length) m.removeChild(m.children[0]);
+    m.style.left = '';
+    m.style.top = '';
+    if (cell.classList && cell.classList.contains('stripcell')) {
+      addOnlineMenuBtn(m, 'detail', '查看详情');
+      addOnlineMenuBtn(m, 'copy', '复制番名');
+    } else {
+      addOnlineMenuBtn(m, 'detail', '打开详情');
+      var readBtn = cell.querySelector ? cell.querySelector('[data-read]') : null;
+      if (readBtn) addOnlineMenuBtn(m, 'read', '开始阅读');
+      var favBtn = cell.querySelector ? cell.querySelector('[data-fav]') : null;
+      if (favBtn) {
+        var favLabel = favBtn.getAttribute('title') || String(favBtn.textContent || '').trim() || '收藏';
+        addOnlineMenuBtn(m, 'fav', favLabel);
+      }
+    }
+    if (root.MHMOTION && typeof root.MHMOTION.showMenu === 'function') root.MHMOTION.showMenu(m);
+    m.classList.add('show');
+  }
+
+  /* 合成 contextmenu = 原生轻量管理菜单（桌面 chrome 已有 contextmenu 委托），不再弹底部下栏。
+     .oncell / .stripcell 没有原生 contextmenu 监听，直接复用 #aniCtx 轻菜单壳展示可执行项。 */
+  function dispatchCardMenu(cell, clientX, clientY) {
+    if (!cell) return;
+    if (cell.matches && (cell.matches('.oncell') || cell.matches('.stripcell'))) {
+      openOnlineCardMenu(cell, clientX, clientY);
+      return;
+    }
+    try {
+      cell.dispatchEvent(new MouseEvent('contextmenu', {
+        bubbles: true,
+        cancelable: true,
+        clientX: clientX || 0,
+        clientY: clientY || 0,
+      }));
+    } catch (e) { }
+  }
 
   function openCardSheet(cell, kind) {
     if (!cell) return;
-    if (kind === 'lib') openLibCardSheet(cell);
-    else if (kind === 'anime') openAnimeCardSheet(cell);
-    else if (kind === 'online') openOnlineCardSheet(cell);
+    var x = 0;
+    var y = 0;
+    if (typeof cell.getBoundingClientRect === 'function') {
+      var r = cell.getBoundingClientRect();
+      if (r) {
+        x = Math.round((r.left || 0) + (r.width || 0) / 2);
+        y = Math.round((r.top || 0) + (r.height || 0) / 2);
+      }
+    }
+    if (cell.matches && cell.matches('.oncell')) {
+      openOnlineCardMenu(cell, x, y);
+      return;
+    }
+    dispatchCardMenu(cell, x, y);
+  }
+
+  function isInnerButton(target, cell) {
+    return !!(target && target.closest && target.closest('button, input, a, [data-more]')
+      && target.closest('button, input, a, [data-more]') !== cell);
   }
 
   function bindContainerInteractions(containerId, kind) {
@@ -78,9 +228,10 @@
       if (!M.isMobileNow()) return;
       if (!ev.touches || ev.touches.length !== 1) { cancelLP(); return; }
       var t = ev.target;
-      if (t && t.closest && t.closest('button, input, a')) return;
-      var cell = t && t.closest ? t.closest('.thumbcell, .librow') : null;
+      var cell = t && t.closest ? t.closest('.thumbcell, .librow, .anicell, .oncell') : null;
       if (!cell) return;
+      /* 只有 cell 内部的小按钮/输入框/链接才跳过长按；卡片本身是 <button> 不跳。 */
+      if (isInnerButton(t, cell)) return;
       lpStartX = ev.touches[0].clientX;
       lpStartY = ev.touches[0].clientY;
       cancelLP();
@@ -92,7 +243,7 @@
         if (!targetCell || !targetCell.isConnected || !M.isMobileNow()) return;
         state.suppressClickUntil = Date.now() + 450;
         M.vibrateLight();
-        openCardSheet(targetCell, kind);
+        dispatchCardMenu(targetCell, lpStartX, lpStartY);
       }, 450);
     }, { passive: true });
 
@@ -108,6 +259,7 @@
 
     box.addEventListener('click', function (ev) {
       if (!M.isMobileNow()) return;
+      if (state.mhMenuNativeClick) return;
       if (state.suppressClickUntil && Date.now() < state.suppressClickUntil) {
         ev.preventDefault();
         ev.stopPropagation();
@@ -121,7 +273,10 @@
           if (rCell) {
             ev.preventDefault();
             ev.stopPropagation();
-            openCardSheet(rCell, 'lib');
+            var rect = typeof rowMore.getBoundingClientRect === 'function' ? rowMore.getBoundingClientRect() : null;
+            dispatchCardMenu(rCell,
+              rect ? Math.round((rect.left || 0) + (rect.width || 0) / 2) : 0,
+              rect ? Math.round((rect.top || 0) + (rect.height || 0) / 2) : 0);
             return;
           }
         }
@@ -156,6 +311,22 @@
         ev.preventDefault();
         ev.stopPropagation();
         triggerAnimeAction(acell, 'detail');
+        return;
+      }
+
+      if (kind === 'online') {
+        if (ev.target.closest && ev.target.closest('input, label.chk, a, button, [data-more]')) return;
+        var ocell = ev.target.closest && ev.target.closest('.thumbcell, .oncell');
+        if (!ocell) return;
+        if (ocell.__mhTapBypass) { ocell.__mhTapBypass = false; return; }
+        ev.preventDefault();
+        ev.stopPropagation();
+        ocell.__mhTapBypass = true;
+        try {
+          triggerAnimeAction(ocell, 'detail');
+        } finally {
+          ocell.__mhTapBypass = false;
+        }
       }
     }, true);
 
@@ -189,12 +360,72 @@
     }
   }
 
+  function shouldTapPlayEpisode(interactiveEl, row, listSelecting, hasSelectedRow) {
+    if (interactiveEl && interactiveEl !== row) return false;
+    if (listSelecting || hasSelectedRow) return false;
+    return true;
+  }
+
+  function clearLegacyResumeFold(box) {
+    var legacyAll = box.querySelector ? box.querySelector('.mh-rr-all') : null;
+    if (legacyAll && legacyAll.parentNode) legacyAll.parentNode.removeChild(legacyAll);
+    box.classList.remove('mh-rr-expanded');
+  }
+
+  function clearLegacyResumeNodes(box, keepScroll) {
+    if (!box || !box.children) return;
+    for (var i = box.children.length - 1; i >= 0; i -= 1) {
+      var ch = box.children[i];
+      if (!ch || ch === keepScroll) continue;
+      if (ch.classList && ch.classList.contains('rrtitle')) continue;
+      var tag = String(ch.tagName || ch.tag || '').toUpperCase();
+      if (tag === 'SCRIPT' || tag === 'STYLE') continue;
+      box.removeChild(ch);
+    }
+  }
+
+  /* 移除历史遗留的底部弹层标记/引用（只清理，不新建）。 */
+  function clearLegacyRrSheet(box) {
+    if (!box) return;
+    if (box.classList) box.classList.remove('mh-rr-in-sheet');
+    try { delete box.__mhRrCloseSheet; } catch (e) { }
+  }
+
+  function syncResumeView() {
+    var box = document.getElementById('railResume');
+    if (!box) return;
+    clearLegacyResumeFold(box);
+    var scroll = box.querySelector ? box.querySelector('.rrscroll') : null;
+    clearLegacyResumeNodes(box, scroll);
+    clearLegacyRrSheet(box);
+    if (box.classList.contains(LEGACY_COMPACT_CLASS)) box.classList.remove(LEGACY_COMPACT_CLASS);
+    if (!M.isMobileNow()) {
+      box.dataset.mhResumeSig = '';
+      return;
+    }
+    var cards = (scroll && typeof scroll.querySelectorAll === 'function')
+      ? Array.prototype.slice.call(scroll.querySelectorAll('.rrcard'))
+      : [];
+    if (!cards.length) {
+      box.dataset.mhResumeSig = '';
+      return;
+    }
+    var firstC = cards[0];
+    var first = firstC.getAttribute('data-ridx') || firstC.getAttribute('data-id') || '';
+    for (var ci = 0; ci < cards.length; ci += 1) {
+      if (cards[ci].classList) cards[ci].classList.add('mh-rz-card');
+    }
+    var sig = cards.length + '|' + first;
+    /* 手机模式有卡：原 .rrcard 横向紧凑续播条直接可见（样式由 CSS 负责），不再构建单行入口/克隆弹层。 */
+    if (box.dataset.mhResumeSig !== sig) box.dataset.mhResumeSig = sig;
+  }
+
   function bindMobileResumeAndDetailErgonomics() {
     var state = M.state;
     if (typeof document === 'undefined' || document.__mhMobErgBound) return;
     document.__mhMobErgBound = true;
 
-    // 1. Continue-watching long-press -> #rrCtx bottom sheet + synchronous local auth on tap
+    // 1. Continue-watching: long-press any card -> native contextmenu menu; single tap resumes via rail-resume.js.
     var resumeBox = document.getElementById('railResume');
     if (resumeBox) {
       var rrTimer = 0;
@@ -207,7 +438,7 @@
       }
       resumeBox.addEventListener('touchstart', function (ev) {
         if (!M.isMobileNow() || !ev.touches || ev.touches.length !== 1) { cancelRrLp(); return; }
-        var card = ev.target && ev.target.closest ? ev.target.closest('.anircard') : null;
+        var card = ev.target && ev.target.closest ? ev.target.closest('.rrcard, .anircard') : null;
         if (!card) return;
         rrStartX = ev.touches[0].clientX;
         rrStartY = ev.touches[0].clientY;
@@ -220,14 +451,7 @@
           if (!target || !target.isConnected || !M.isMobileNow()) return;
           state.suppressClickUntil = Date.now() + 450;
           M.vibrateLight();
-          try {
-            target.dispatchEvent(new MouseEvent('contextmenu', {
-              bubbles: true,
-              cancelable: true,
-              clientX: rrStartX,
-              clientY: rrStartY,
-            }));
-          } catch (e) { }
+          dispatchCardMenu(target, rrStartX, rrStartY);
         }, 450);
       }, { passive: true });
       resumeBox.addEventListener('touchmove', function (ev) {
@@ -246,8 +470,9 @@
           ev.stopPropagation();
           return;
         }
+        if (!MHWEB.vfs) return;
         var card = ev.target && ev.target.closest ? ev.target.closest('.rrcard') : null;
-        if (!card || !MHWEB.vfs) return;
+        if (!card) return;
         var vpath = card.getAttribute('data-path') || '';
         if (!vpath) {
           var bid = card.getAttribute('data-id') || '';
@@ -263,6 +488,79 @@
           });
         }
       }, true);
+
+      if (typeof MutationObserver !== 'undefined' && !resumeBox.__mhResumeObs) {
+        var rrObsBusy = false;
+        var rrObsRaf = 0;
+        var rrObs = new MutationObserver(function () {
+          if (rrObsBusy || rrObsRaf || state.syncBusy || !M.isMobileNow()) return;
+          var run = function () {
+            rrObsRaf = 0;
+            if (rrObsBusy || !M.isMobileNow()) return;
+            rrObsBusy = true;
+            try {
+              syncResumeView();
+            } finally {
+              if (typeof rrObs.takeRecords === 'function') rrObs.takeRecords();
+              rrObsBusy = false;
+            }
+          };
+          if (typeof requestAnimationFrame === 'function') rrObsRaf = requestAnimationFrame(run);
+          else run();
+        });
+        rrObs.observe(resumeBox, { childList: true, subtree: true });
+        resumeBox.__mhResumeObs = rrObs;
+      }
+      syncResumeView();
+    }
+
+    // 1b. Search-page recommendation strip cards (.stripcell) long-press -> online card menu
+    var spTimer = 0;
+    var spStartX = 0;
+    var spStartY = 0;
+    var spCell = null;
+    function cancelStripLp() {
+      if (spTimer) { clearTimeout(spTimer); spTimer = 0; }
+      spCell = null;
+    }
+    document.addEventListener('touchstart', function (ev) {
+      if (!M.isMobileNow() || !ev.touches || ev.touches.length !== 1) { cancelStripLp(); return; }
+      var t = ev.target;
+      if (!t || !t.closest) return;
+      if (t.closest('input, a')) { cancelStripLp(); return; }
+      var cell = t.closest('.stripcell');
+      if (!cell) { cancelStripLp(); return; }
+      var modal = cell.closest ? cell.closest('.modal') : null;
+      if (!modal || !modal.classList || !modal.classList.contains('anifinder')) { cancelStripLp(); return; }
+      spStartX = ev.touches[0].clientX;
+      spStartY = ev.touches[0].clientY;
+      cancelStripLp();
+      spCell = cell;
+      spTimer = setTimeout(function () {
+        spTimer = 0;
+        var targetCell = spCell;
+        spCell = null;
+        if (!targetCell || !targetCell.isConnected || !M.isMobileNow()) return;
+        state.suppressClickUntil = Date.now() + 450;
+        if (typeof M.vibrateLight === 'function') M.vibrateLight();
+        dispatchCardMenu(targetCell, spStartX, spStartY);
+      }, 450);
+    }, { passive: true });
+    document.addEventListener('touchmove', function (ev) {
+      if (!spTimer || !ev.touches || !ev.touches[0]) return;
+      if (Math.abs(ev.touches[0].clientX - spStartX) > 10 || Math.abs(ev.touches[0].clientY - spStartY) > 10) cancelStripLp();
+    }, { passive: true });
+    document.addEventListener('touchend', cancelStripLp, { passive: true });
+    document.addEventListener('touchcancel', cancelStripLp, { passive: true });
+    if (root.addEventListener && !root.__mhStripClickGuard) {
+      root.__mhStripClickGuard = true;
+      root.addEventListener('click', function (ev) {
+        if (!M.isMobileNow() || !state.suppressClickUntil || Date.now() >= state.suppressClickUntil) return;
+        var t = ev.target;
+        if (!t || !t.closest || !t.closest('.stripcell')) return;
+        if (ev.preventDefault) ev.preventDefault();
+        if (ev.stopPropagation) ev.stopPropagation();
+      }, true);
     }
 
     // 2. Mobile single-tap on local anime episode rows plays immediately instead of requiring dblclick
@@ -272,7 +570,8 @@
       if (!t || !t.closest) return;
       var row = t.closest('.modal.anidetail .eplist .eprow');
       if (!row) return;
-      if (t.closest('button, input, a, .epplay')) {
+      var interactive = t.closest('button, input, a, .epplay');
+      if (interactive && interactive !== row) {
         var playPath = row.getAttribute('data-path') || '';
         if (playPath && MHWEB.vfs && MHWEB.vfs.hasPendingPermissionFor(playPath)) {
           MHWEB.vfs.ensurePathPermission(playPath, true, false).catch(function () { });
@@ -280,7 +579,9 @@
         return;
       }
       var list = row.closest('.eplist');
-      if (list && list.querySelector('.eprow.sel')) return;
+      var selecting = !!(list && list.classList.contains('selecting'));
+      var hasSel = !!(list && list.querySelector('.eprow.sel'));
+      if (!shouldTapPlayEpisode(interactive, row, selecting, hasSel)) return;
       var path = row.getAttribute('data-path') || '';
       var epPlay = row.querySelector('.epplay');
       ev.preventDefault();
@@ -311,12 +612,14 @@
   }
 
   M.decorateAllCards = decorateAllCards;
-  M.ensureCardSheet = ensureCardSheet;
-  M.closeCardSheet = closeCardSheet;
-  M.showCardSheet = showCardSheet;
-  M.iconForName = iconForName;
-  M.makeQuickTile = makeQuickTile;
+  M.ensureCardSheet = C.ensureCardSheet;
+  M.closeCardSheet = C.closeCardSheet;
+  M.showCardSheet = C.showCardSheet;
+  M.iconForName = C.iconForName;
+  M.makeQuickTile = C.makeQuickTile;
   M.openCardSheet = openCardSheet;
   M.bindContainerInteractions = bindContainerInteractions;
   M.bindMobileResumeAndDetailErgonomics = bindMobileResumeAndDetailErgonomics;
+  M.syncResumeView = syncResumeView;
+  M.shouldTapPlayEpisode = shouldTapPlayEpisode;
 })(typeof globalThis !== 'undefined' ? globalThis : window);

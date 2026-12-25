@@ -132,13 +132,13 @@ pub async fn get_qbt(State(st): State<Arc<AppState>>) -> Response {
     axum::Json(btdl::status(&st).await).into_response()
 }
 
-/// `POST /api/anime/qbt/start` —— 引擎随进程启动，这条只回状态（前端契约不变）。
+/// `POST /api/anime/qbt/start` —— 显式启动引擎并回状态（前端契约不变）。
 pub async fn post_qbt_start(State(st): State<Arc<AppState>>, body: Bytes) -> Response {
     let _b = match parse_object(&body) {
         Ok(m) => m,
         Err(r) => return r,
     };
-    let now = btdl::status(&st).await;
+    let now = btdl::start(&st).await;
     if now.get("running").and_then(Value::as_bool).unwrap_or(false) {
         axum::Json(json!({"ok": true, "already": true, "status": now})).into_response()
     } else {

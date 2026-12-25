@@ -167,7 +167,7 @@ body.mh-web.mh-mobile .rail nav button.active::before {
 body.mh-web.mh-mobile .rail nav button.active {
   background: transparent;
   border-color: transparent;
-  color: var(--accent);
+  color: var(--ink);
 }
 
 body.mh-web.mh-mobile .rail nav button .nico {
@@ -197,7 +197,7 @@ body.mh-web.mh-mobile .rail nav button .rl b {
 }
 
 body.mh-web.mh-mobile .rail nav button.active .rl b {
-  color: var(--accent);
+  color: var(--ink);
   font-weight: 600;
   animation: none;
   transform: none;
@@ -262,11 +262,16 @@ body.mh-web.mh-mobile #wizard .wz-card .hint {
 
 body.mh-web.mh-mobile #wizard .wzpick button {
   min-height: 48px;
-  background: var(--m-card-bg);
-  border-color: var(--m-border);
+  background: transparent;
+  border-color: var(--hair);
   color: var(--ink);
+  box-shadow: none;
 }
 
 body.mh-web.mh-mobile #wizard .wzpick button span {
   color: var(--ink-2);
+}
+
+body.dark.mh-web.mh-mobile .rail {
+  background: color-mix(in srgb, var(--bg, #14161a) 92%, transparent);
 }

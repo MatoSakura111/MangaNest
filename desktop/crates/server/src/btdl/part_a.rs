@@ -101,30 +101,76 @@ pub(super) async fn engine(state: &AppState) -> Result<Arc<Api>, String> {
         .cloned()
 }
 
-/// `GET /api/anime/qbt` —— 引擎状态。名字保留，前端不用改。
+/// 纯查询类接口（状态 / 任务列表）只在引擎已启动时才允许触碰引擎。
+pub(super) fn query_ready(engine_started: bool) -> bool {
+    engine_started
+}
+
+/// 引擎未启动时的状态应答：纯查询不得借机冷启动 DHT / UPnP 会话。
+pub(super) fn idle_status() -> Value {
+    json!({
+        "ok": true,
+        "running": false,
+        "started": false,
+        "engine": "librqbit",
+        "version": ENGINE_VERSION,
+        "base": "",
+    })
+}
+
+/// 引擎未启动时的任务列表应答。
+pub(super) fn idle_tasks() -> Value {
+    json!({"ok": true, "engine": "librqbit", "items": [], "engineStarted": false})
+}
+
+/// 引擎已启动时的成功状态应答。
+fn status_ok_doc() -> Value {
+    json!({
+        "ok": true,
+        "running": true,
+        "started": true,
+        "engine": "librqbit",
+        "version": ENGINE_VERSION,
+        "base": "",
+    })
+}
+
+fn status_err_doc(e: String) -> Value {
+    json!({
+        "ok": false,
+        "running": false,
+        "engine": "librqbit",
+        "error": e,
+    })
+}
+
+/// `GET /api/anime/qbt` —— 引擎状态。名字保留，前端不用改；未启动时只回未运行态。
 pub async fn status(state: &AppState) -> Value {
+    if !query_ready(started()) {
+        return idle_status();
+    }
     match engine(state).await {
-        Ok(_) => json!({
-            "ok": true,
-            "running": true,
-            "engine": "librqbit",
-            "version": ENGINE_VERSION,
-            "base": "",
-        }),
-        Err(e) => json!({
-            "ok": false,
-            "running": false,
-            "engine": "librqbit",
-            "error": e,
-        }),
+        Ok(_) => status_ok_doc(),
+        Err(e) => status_err_doc(e),
     }
 }
 
-/// `GET /api/anime/dl/list` —— 任务列表。
+/// `POST /api/anime/qbt/start` —— 显式启动引擎（含恢复持久化任务）并回状态。
+pub async fn start(state: &AppState) -> Value {
+    match engine(state).await {
+        Ok(_) => status_ok_doc(),
+        Err(e) => status_err_doc(e),
+    }
+}
+
+/// `GET /api/anime/dl/list` —— 任务列表。引擎未启动时回空列表，不冷启动会话。
 ///
 /// ⚠ 必须用 `api_torrent_list_ext { with_stats: true }`：不带 stats 的列表里
 /// `stats` 是 `None`，前端会看到进度恒 0、状态恒 initializing（真机踩过）。
 pub async fn tasks(state: &AppState, limit: usize) -> Value {
+    if !query_ready(started()) {
+        return idle_tasks();
+    }
     let api = match engine(state).await {
         Ok(a) => a,
         Err(e) => return json!({"ok": false, "error": e, "items": []}),
@@ -138,7 +184,7 @@ pub async fn tasks(state: &AppState, limit: usize) -> Value {
         .and_then(Value::as_array)
         .map(|a| a.iter().take(limit).map(map_task).collect())
         .unwrap_or_default();
-    json!({"ok": true, "engine": "librqbit", "items": items})
+    json!({"ok": true, "engine": "librqbit", "items": items, "engineStarted": true})
 }
 
 /// 一条 librqbit 任务 → 前端要的形状。

@@ -451,6 +451,8 @@ input.dirty{border-color:var(--warn);box-shadow:0 0 0 3px var(--warn-soft)}
 #libStoreName{display:inline-block;max-width:5.5em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 #viewSw{display:none}
+#tab-lib #uploadDefaultStoreBtn{background:rgba(128,140,155,.07);color:var(--ink-2);font-size:12px;font-weight:500;border-color:transparent;height:28px;padding:0 10px;border-radius:8px;corner-shape:round}
+#tab-lib #uploadDefaultStoreBtn:hover:not(:disabled){background:rgba(128,140,155,.13);color:var(--ink)}
 .libhead .libbar {margin-left:auto;display:flex;align-items:center;gap:var(--sp-2);flex-wrap:nowrap;flex:0 0 auto;}
 
 .libicons {display:flex;align-items:center;gap:6px;}
@@ -591,9 +593,10 @@ input.dirty{border-color:var(--warn);box-shadow:0 0 0 3px var(--warn-soft)}
 .cellchk input[type=checkbox] {
   width:16px;height:16px;border:1px solid rgba(255,255,255,.36);border-radius:5px;
   background:rgba(12,15,22,.48);box-shadow:0 1px 4px rgba(0,0,0,.26);
-  opacity:.5;transition:opacity var(--t-fast) ease,background var(--t-fast) ease,
+  opacity:1;transition:opacity var(--t-fast) ease,background var(--t-fast) ease,
     border-color var(--t-fast) ease,transform var(--t-fast) ease;
   cursor:pointer;
 }
-.thumbcell:hover .cellchk input[type=checkbox],
-.thumbcell:focus-within .cellchk input[type=checkbox] {opacity:.95}
+.thumbcell > .cellchk{opacity:0;pointer-events:none;transition:opacity .15s ease}
+.thumbcell:hover > .cellchk,.thumbcell:focus-within > .cellchk{opacity:1;pointer-events:auto}
+.thumbcell.sel > .cellchk,.thumbcell > .cellchk:has(input:checked){opacity:1;pointer-events:auto}

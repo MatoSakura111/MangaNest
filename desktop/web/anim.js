@@ -135,27 +135,36 @@
      这里统一成一个过场：先整块淡出 + 极轻微收缩（120ms），换内容，再淡回（160ms），
      内容的逐项淡入照旧交给 listIn（时长/位移量仍用同一套常量）。
      两个方向走同一条路，慢动作看也长得一样。 */
+  /* 还原 viewSwap 临时加的 will-change，避免整块容器常驻合成层；
+     传入 tok 时仅当前令牌可清，防止被中断的旧补间误清后一次补间。 */
+  function clearWillChange(box, prev, tok) {
+    if (!box || !box.style) return;
+    if (tok != null && box.__swapTok !== tok) return;
+    box.style.willChange = prev || '';
+  }
   ANIM.viewSwap = function (box, swap) {
-    if (!box || typeof swap !== 'function') { if (swap) { try { swap(); } catch (e) { } } return; }
-    if (reduced()) { try { swap(); } catch (e) { } return; }
+    if (!box || typeof swap !== 'function') { if (swap) { try { swap(); } catch (e) { } } clearWillChange(box, ''); return; }
+    if (reduced()) { try { swap(); } catch (e) { } clearWillChange(box, ''); return; }
     var tok = (box.__swapTok = (box.__swapTok || 0) + 1);
+    var prevWC = box.style.willChange;
+    if (prevWC === 'opacity, transform') prevWC = '';
     box.style.willChange = 'opacity, transform';
     tween(120, function (e) {
-      if (tok !== box.__swapTok) return;
+      if (tok !== box.__swapTok) { clearWillChange(box, prevWC, tok); return; }
       box.style.opacity = String(1 - 0.55 * e);
       box.style.transform = 'scale(' + (1 - 0.008 * e).toFixed(4) + ')';
     }, function () {
-      if (tok !== box.__swapTok) return;
+      if (tok !== box.__swapTok) { clearWillChange(box, prevWC, tok); return; }
       try { swap(); } catch (e) { }
       tween(160, function (e) {
-        if (tok !== box.__swapTok) return;
+        if (tok !== box.__swapTok) { clearWillChange(box, prevWC, tok); return; }
         box.style.opacity = String(0.45 + 0.55 * e);
         box.style.transform = 'scale(' + (0.992 + 0.008 * e).toFixed(4) + ')';
       }, function () {
-        if (tok !== box.__swapTok) return;
+        if (tok !== box.__swapTok) { clearWillChange(box, prevWC, tok); return; }
         box.style.opacity = '';
         box.style.transform = '';
-        box.style.willChange = '';
+        clearWillChange(box, prevWC, tok);
       });
     });
   };

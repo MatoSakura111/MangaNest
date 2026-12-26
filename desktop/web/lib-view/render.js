@@ -4,7 +4,7 @@
 function libRow(b) {
   var m = libMeta(b);
   var img = m.thumb
-    ? '<img class="skel" src="' + escAttr(m.thumb) + '" loading="lazy" decoding="async" alt="" data-act="img">'
+    ? '<img class="skel" width="300" height="400" src="' + escAttr(m.thumb) + '" loading="lazy" decoding="async" alt="" data-act="img">'
     : archThumbPh(m, false);
   var warn = m.container
     ? '<div class="librwarn"><b class="bad">整库 / 容器条目</b> —— 这不是一本书，'
@@ -297,7 +297,11 @@ function renderLibrary() {
     if (seq !== _libRenderSeq) return;
     var end = Math.min(books.length, i + CHUNK);
     var buf = [];
-    for (; i < end; i++) buf.push(renderOne(books[i]));
+    for (; i < end; i++) {
+      /* 首屏前 6 张封面 fetchpriority=high，其余 low（按渲染序号，不写死模板） */
+      var pri = i < 6 ? 'high' : 'low';
+      buf.push(renderOne(books[i]).replace('<img ', '<img fetchpriority="' + pri + '" '));
+    }
     var tmp = document.createElement('div');
     tmp.innerHTML = buf.join('');
     var frag = document.createDocumentFragment();

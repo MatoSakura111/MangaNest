@@ -439,6 +439,17 @@ function stopCloudDelPollIfIdle() {
   }
 }
 
+/* 页面隐藏即暂停云端删除轮询；恢复可见且仍有任务才续上（收口仍为 stopCloudDelPollIfIdle） */
+try {
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) {
+      if (_cloudDelTimer) { clearInterval(_cloudDelTimer); _cloudDelTimer = 0; }
+    } else if (!_cloudDelTimer && Object.keys(_cloudDelJobs).length) {
+      _cloudDelTimer = setInterval(function () { pollCloudDelJobs().catch(function () { }); }, 700);
+    }
+  });
+} catch (e) { }
+
 function handleCloudDelDone(key, job, st, goneReason) {
   delete _cloudDelJobs[key];
   var name = (job && job.label) || (job && job.cid) || '';

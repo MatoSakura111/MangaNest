@@ -16,59 +16,59 @@ const PRESETS = [
 ];
 
 const LOOK_DEF = {
-  bg: '#0d1524', accent: '#4fc3f7', autoAccent: true, darkMode: true,
+  bg: '#070c16', accent: '#38bdf8', autoAccent: false, darkMode: true,
   tone: 'dark',
-  maskRatio: 0.54, cardAlpha: 0.14,
-  scrimBlur: 0,
+  maskRatio: 0.52, cardAlpha: 0.24,
+  scrimBlur: 26,
   bgZoom: 100, bgPosX: 50, bgPosY: 50,
-  radius: 16,
-  bgSat: 100, bgBri: 100, bgCont: 100,
-  glassTint: '#13233c',
-  wash: '#1b3a6b', washA: 0.18,
-  lv: 8,
+  radius: 18,
+  bgSat: 112, bgBri: 100, bgCont: 104,
+  glassTint: '#132238',
+  wash: '#0ea5e9', washA: 0.24,
+  lv: 9,
 };
 
 const GLASS_PRESETS = [
-  { name: '暗夜釉色', desc: '深蓝釉 · 浅字',
-    look: { tone: 'dark', darkMode: true, bg: '#0d1524', glassTint: '#13233c',
-            cardAlpha: 0.14, maskRatio: 0.54, radius: 16, accent: '#4fc3f7',
-            bgSat: 100, bgBri: 100, bgCont: 100,
-            wash: '#1b3a6b', washA: 0.18 } },
-  { name: '黑客绿', desc: '终端绿 · 浅字',
-    look: { tone: 'dark', darkMode: true, bg: '#08160f', glassTint: '#0f2a20',
-            cardAlpha: 0.12, maskRatio: 0.60, radius: 10, accent: '#00e07a',
-            bgSat: 118, bgBri: 96, bgCont: 116,
-            wash: '#06402a', washA: 0.22 } },
-  { name: '深海青', desc: '青底 · 浅字',
-    look: { tone: 'dark', darkMode: true, bg: '#061a21', glassTint: '#0c2730',
-            cardAlpha: 0.13, maskRatio: 0.52, radius: 14, accent: '#3ee0d0',
-            bgSat: 104, bgBri: 98, bgCont: 104,
-            wash: '#04414f', washA: 0.20 } },
-  { name: '纯透明', desc: '零遮罩 · 浅字 · 通透',
-    look: { tone: 'dark', darkMode: true, bg: '#0b0e14', glassTint: '#11161f',
-            cardAlpha: 0.40, maskRatio: 0.20, radius: 16, accent: '#4fc3f7',
-            bgSat: 100, bgBri: 100, bgCont: 100,
-            wash: '#000000', washA: 0 } },
-  { name: '白玉', desc: '厚白玻璃 · 深字',
-    look: { tone: 'light', darkMode: false, bg: '#eef2f8', glassTint: '#fbfcff',
-            cardAlpha: 0.05, maskRatio: 0.16, radius: 18, accent: '#1f6feb',
-            bgSat: 90, bgBri: 106, bgCont: 96,
-            wash: '#ffffff', washA: 0.16 } },
-  { name: '霜蓝', desc: '冷蓝 · 薄玻璃 · 深字',
-    look: { tone: 'light', darkMode: false, bg: '#dfe8f7', glassTint: '#e9f1ff',
-            cardAlpha: 0.05, maskRatio: 0.16, radius: 14, accent: '#0a5bd3',
-            bgSat: 112, bgBri: 102, bgCont: 104,
-            wash: '#bcd8ff', washA: 0.18 } },
-  { name: '暖砂', desc: '暖调 · 柔玻璃 · 深字',
-    look: { tone: 'light', darkMode: false, bg: '#f5eee2', glassTint: '#fdf6ea',
-            cardAlpha: 0.05, maskRatio: 0.16, radius: 20, accent: '#b26a00',
-            bgSat: 86, bgBri: 104, bgCont: 96,
-            wash: '#f3cf94', washA: 0.20 } },
-  { name: '青瓷', desc: '青灰纸感 · 深字 · 硬边',
-    look: { tone: 'light', darkMode: false, bg: '#e6efe9', glassTint: '#f3faf5',
-            cardAlpha: 0.05, maskRatio: 0.16, radius: 12, accent: '#2f7d5a',
-            bgSat: 78, bgBri: 98, bgCont: 108,
-            wash: '#cfe8d8', washA: 0.22 } },
+  { name: '深海蓝', desc: '深墨蓝 · 蓝青极光 · 浅字',
+    look: { tone: 'dark', darkMode: true, autoAccent: false, bg: '#070c16', glassTint: '#132238',
+            cardAlpha: 0.24, maskRatio: 0.52, scrimBlur: 26, radius: 18, accent: '#38bdf8',
+            bgSat: 112, bgBri: 100, bgCont: 104,
+            wash: '#0ea5e9', washA: 0.24 } },
+  { name: '曜石黑', desc: '纯黑曜石 · 冰青高光 · 浅字',
+    look: { tone: 'dark', darkMode: true, autoAccent: false, bg: '#06080d', glassTint: '#151b26',
+            cardAlpha: 0.22, maskRatio: 0.58, scrimBlur: 28, radius: 18, accent: '#22d3ee',
+            bgSat: 105, bgBri: 98, bgCont: 108,
+            wash: '#0891b2', washA: 0.18 } },
+  { name: '极光青', desc: '深海青墨 · 青碧极光 · 浅字',
+    look: { tone: 'dark', darkMode: true, autoAccent: false, bg: '#041316', glassTint: '#0b2b30',
+            cardAlpha: 0.24, maskRatio: 0.50, scrimBlur: 26, radius: 18, accent: '#2dd4bf',
+            bgSat: 115, bgBri: 100, bgCont: 105,
+            wash: '#0d9488', washA: 0.24 } },
+  { name: '暗夜釉色', desc: '经典深蓝釉 · 蓝宝石光 · 浅字',
+    look: { tone: 'dark', darkMode: true, autoAccent: false, bg: '#0b1326', glassTint: '#16264a',
+            cardAlpha: 0.24, maskRatio: 0.54, scrimBlur: 26, radius: 18, accent: '#60a5fa',
+            bgSat: 108, bgBri: 100, bgCont: 104,
+            wash: '#1d4ed8', washA: 0.20 } },
+  { name: '冷雾冰', desc: '冷白磨砂冰 · 清透蓝 · 深字',
+    look: { tone: 'light', darkMode: false, autoAccent: false, bg: '#e5eef9', glassTint: '#f6faff',
+            cardAlpha: 0.62, maskRatio: 0.12, scrimBlur: 28, radius: 18, accent: '#0284c7',
+            bgSat: 105, bgBri: 102, bgCont: 100,
+            wash: '#38bdf8', washA: 0.16 } },
+  { name: '白玉', desc: '奶白琉璃 · 天青强调 · 深字',
+    look: { tone: 'light', darkMode: false, autoAccent: false, bg: '#eef3fa', glassTint: '#ffffff',
+            cardAlpha: 0.64, maskRatio: 0.12, scrimBlur: 26, radius: 18, accent: '#0ea5e9',
+            bgSat: 96, bgBri: 104, bgCont: 98,
+            wash: '#7dd3fc', washA: 0.14 } },
+  { name: '奶油纸', desc: '暖奶油纸 · 晴空蓝 · 深字',
+    look: { tone: 'light', darkMode: false, autoAccent: false, bg: '#f4f2ee', glassTint: '#fffdf9',
+            cardAlpha: 0.68, maskRatio: 0.10, scrimBlur: 24, radius: 20, accent: '#0284c7',
+            bgSat: 92, bgBri: 103, bgCont: 98,
+            wash: '#fbbf24', washA: 0.12 } },
+  { name: '青瓷', desc: '青灰纸感 · 湖水青 · 深字',
+    look: { tone: 'light', darkMode: false, autoAccent: false, bg: '#e6f0ee', glassTint: '#f6fcfa',
+            cardAlpha: 0.62, maskRatio: 0.12, scrimBlur: 26, radius: 16, accent: '#0d9488',
+            bgSat: 90, bgBri: 102, bgCont: 100,
+            wash: '#2dd4bf', washA: 0.14 } },
 ];
 
 const hexToRgb = h => {
@@ -115,14 +115,11 @@ function normalizeLook(raw) {
   return out;
 }
 
-/** 出厂外观（新装 / 配置里没有 look 时）：白玉。
- *  与 LOOK_DEF（暗夜釉色，只是 normalizeLook 缺省兜底）不是一回事：
+/** 出厂外观（新装 / 配置里没有 look 时）：深海蓝。
+ *  与 LOOK_DEF（normalizeLook 缺省兜底）分开定义：
  *  凡「没有用户外观」的入口（启动遮罩、首次加载、配置同步）都必须落到这一份，
  *  不能再各自拼一个默认，否则同一台机器会先暗后亮、或者被旧 localStorage 带跑。 */
-const FACTORY_LOOK = (() => {
-  const jade = GLASS_PRESETS.filter(p => p.name === '白玉')[0];
-  return normalizeLook({ ...LOOK_DEF, ...((jade && jade.look) || {}), lv: LOOK_DEF.lv });
-})();
+const FACTORY_LOOK = normalizeLook({ ...GLASS_PRESETS[0].look, lv: LOOK_DEF.lv });
 
 function suggestAccent(bg) {
   const [r1, g1, b1] = hexToRgb(bg);

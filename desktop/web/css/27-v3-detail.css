@@ -1,0 +1,214 @@
+/* v3 detail lane: deep liquid glass detail modal — magazine cover + borderless chapter stream */
+
+/* ---- overlay: keep cover-glow background-image intact, only deepen scrim color ---- */
+body .modal.anidetail{
+  background-color: rgba(3, 7, 18, .5);
+}
+
+/* ---- shell: liquid glass modalbox ---- */
+body .modal.anidetail.dl-c .modalbox,
+body .modal.ondetail-dlg .modalbox{
+  background-color: var(--v3-glass-3, rgba(14, 24, 44, .86));
+  border: 0;
+  border-radius: 26px;
+  corner-shape: squircle;
+  backdrop-filter: blur(32px) saturate(1.75);
+  -webkit-backdrop-filter: blur(32px) saturate(1.75);
+  box-shadow: inset 0 1.5px 0 rgba(255, 255, 255, .2), inset 0 0 0 1px rgba(255, 255, 255, .07), 0 36px 80px -28px rgba(0, 0, 0, .8);
+  overflow: hidden;
+}
+body:not(.dark) .modal.anidetail.dl-c .modalbox,
+body:not(.dark) .modal.ondetail-dlg .modalbox{
+  box-shadow: inset 0 1.5px 0 rgba(255, 255, 255, .98), inset 0 0 0 1px rgba(255, 255, 255, .7), 0 32px 70px -28px rgba(30, 58, 138, .3);
+}
+
+/* ---- head: merged into content, no divider line ---- */
+body .modal.anidetail.dl-c .mhead,
+body .modal.ondetail-dlg .mhead{
+  background: transparent;
+  border: 0;
+  border-bottom: 0;
+  box-shadow: none;
+  padding: 14px 22px 6px;
+}
+body .modal.anidetail.dl-c .mhead .iconbtn,
+body .modal.anidetail.dl-c .mhead [data-a="close"],
+body .modal.anidetail.dl-c .mhead .ghost.small,
+body .modal.ondetail-dlg .mhead .iconbtn,
+body .modal.ondetail-dlg .mhead [data-a="close"]{
+  border: 0;
+  border-radius: 10px;
+  corner-shape: squircle;
+  background: var(--v3-btn-bg, rgba(255, 255, 255, .06));
+  box-shadow: var(--v3-rim-soft);
+}
+
+/* ---- body: keep original grid columns, only rhythm ---- */
+body .modal.anidetail.dl-c .mbody,
+body .modal.ondetail-dlg .mbody{
+  background: transparent;
+  padding: 8px 24px 22px;
+  gap: 24px;
+}
+
+/* ---- left: magazine cover with glow, no framed info boxes ---- */
+body .modal.anidetail.dl-c .dlleft .andetcov,
+body .modal.ondetail-dlg .dlleft .andetcov{
+  border-radius: 20px;
+  corner-shape: squircle;
+  overflow: hidden;
+  border: 0;
+  box-shadow: 0 26px 48px -22px rgba(0, 0, 0, .78), 0 12px 40px -14px rgba(var(--accent-rgb, 56, 189, 248), .32), inset 0 0 0 1px rgba(255, 255, 255, .14);
+}
+body:not(.dark) .modal.anidetail.dl-c .dlleft .andetcov,
+body:not(.dark) .modal.ondetail-dlg .dlleft .andetcov{
+  box-shadow: 0 24px 44px -22px rgba(30, 58, 138, .34), 0 10px 32px -16px rgba(var(--accent-rgb, 56, 189, 248), .26), inset 0 0 0 1px rgba(255, 255, 255, .6);
+}
+body .modal.anidetail.dl-c .dlleft .andetcov::before,
+body .modal.ondetail-dlg .dlleft .andetcov::before{
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .14), inset 0 1px 0 rgba(255, 255, 255, .22);
+}
+body .modal.anidetail.dl-c .dlleft .andetcov img,
+body .modal.ondetail-dlg .dlleft .andetcov img{
+  border-radius: inherit;
+  display: block;
+}
+
+body .modal.anidetail.dl-c .dlleft .infolist,
+body .modal.ondetail-dlg .dlleft .infolist{
+  background: transparent;
+  border: 0;
+  border-top: 0;
+  box-shadow: none;
+  padding: 14px 2px 0;
+  gap: 8px;
+}
+body .modal.anidetail.dl-c .dlleft .infolist dt,
+body .modal.ondetail-dlg .dlleft .infolist dt{
+  color: var(--sub);
+  border: 0;
+}
+body .modal.anidetail.dl-c .dlleft .infolist dd,
+body .modal.ondetail-dlg .dlleft .infolist dd{
+  color: var(--ink);
+  border: 0;
+}
+body .modal.anidetail.dl-c .dlleft .cardosfacts,
+body .modal.anidetail.dl-c .dlleft .cardostags,
+body .modal.ondetail-dlg .dlleft .cardosfacts,
+body .modal.ondetail-dlg .dlleft .cardostags{
+  border-top: 0;
+  box-shadow: none;
+}
+body .modal.anidetail.dl-c .cardosrc .ossrc,
+body .modal.ondetail-dlg .cardosrc .ossrc{
+  border: 0;
+  border-radius: 10px;
+  corner-shape: squircle;
+  background: rgba(255, 255, 255, .035);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08);
+}
+body:not(.dark) .modal.anidetail.dl-c .cardosrc .ossrc,
+body:not(.dark) .modal.ondetail-dlg .cardosrc .ossrc{
+  background: rgba(255, 255, 255, .55);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .9), 0 0 0 1px rgba(15, 23, 42, .05);
+}
+
+/* ---- right: nav toolbar merged, chapter stream without boxes ---- */
+body .modal.anidetail.dl-c .dlrightnav,
+body .modal.ondetail-dlg .dlrightnav{
+  background: transparent;
+  border: 0;
+  border-top: 0;
+  border-bottom: 0;
+  box-shadow: none;
+  padding: 2px 0 12px;
+}
+body .modal.anidetail.dl-c .dlrightnav .ghost.small,
+body .modal.anidetail.dl-c .dlrightnav .danger.small,
+body .modal.ondetail-dlg .dlrightnav .ghost.small{
+  border: 0;
+  background: var(--v3-btn-bg, rgba(255, 255, 255, .06));
+  box-shadow: var(--v3-rim-soft);
+  border-radius: 10px;
+  corner-shape: squircle;
+}
+
+body .modal.anidetail.dl-c .eplist .eprow{
+  background: transparent;
+  border: 0;
+  border-radius: 11px;
+  corner-shape: squircle;
+  box-shadow: none;
+  transition: background .2s ease, transform .35s cubic-bezier(.34, 1.4, .5, 1), box-shadow .2s ease;
+}
+body .modal.anidetail.dl-c .eplist .eprow::before{
+  background: rgba(128, 150, 180, .10);
+}
+body:not(.dark) .modal.anidetail.dl-c .eplist .eprow::before{
+  background: rgba(15, 23, 42, .07);
+}
+body .modal.anidetail.dl-c .eplist .eprow:hover{
+  background: rgba(255, 255, 255, .06);
+  box-shadow: none;
+  transform: translateY(-1px);
+}
+body:not(.dark) .modal.anidetail.dl-c .eplist .eprow:hover{
+  background: rgba(255, 255, 255, .75);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .9), 0 8px 20px -14px rgba(30, 58, 138, .28);
+}
+body .modal.anidetail.dl-c .eplist .eprow.last,
+body .modal.anidetail.dl-c .eplist .eprow.nextup{
+  background: linear-gradient(90deg, rgba(var(--accent-rgb, 56, 189, 248), .18), rgba(var(--accent-rgb, 56, 189, 248), .06));
+  box-shadow: inset 3px 0 0 var(--accent);
+  color: var(--ink);
+}
+body .modal.anidetail.dl-c .eplist .eprow.last:hover,
+body .modal.anidetail.dl-c .eplist .eprow.nextup:hover{
+  background: linear-gradient(90deg, rgba(var(--accent-rgb, 56, 189, 248), .24), rgba(var(--accent-rgb, 56, 189, 248), .09));
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+/* online-source comic detail: chapter grid de-boxed */
+body .modal.ondetail-dlg .ondet-chs .onch{
+  border: 0;
+  background: transparent;
+  border-radius: 11px;
+  corner-shape: squircle;
+  box-shadow: inset 0 -1px 0 rgba(128, 150, 180, .10);
+  transition: background .2s ease, transform .35s cubic-bezier(.34, 1.4, .5, 1);
+}
+body .modal.ondetail-dlg .ondet-chs .onch:hover{
+  background: rgba(255, 255, 255, .06);
+  box-shadow: none;
+  transform: translateY(-1px);
+}
+body:not(.dark) .modal.ondetail-dlg .ondet-chs .onch:hover{
+  background: rgba(255, 255, 255, .75);
+  box-shadow: 0 8px 20px -14px rgba(30, 58, 138, .28);
+}
+body .modal.ondetail-dlg .ondet-chs .onch.cur{
+  opacity: 1;
+  background: linear-gradient(90deg, rgba(var(--accent-rgb, 56, 189, 248), .18), rgba(var(--accent-rgb, 56, 189, 248), .06));
+  box-shadow: inset 3px 0 0 var(--accent);
+  color: var(--ink);
+}
+body .modal.ondetail-dlg .ondet-chs .onch.read{
+  opacity: .58;
+}
+body .modal.ondetail-dlg .ondet-chs .onch.cur i{
+  color: var(--accent);
+  font-weight: 600;
+}
+
+@media (max-width: 720px){
+  body .modal.anidetail.dl-c .mhead,
+  body .modal.ondetail-dlg .mhead{
+    padding: 12px 16px 4px;
+  }
+  body .modal.anidetail.dl-c .mbody,
+  body .modal.ondetail-dlg .mbody{
+    padding: 12px 16px 18px;
+    gap: 18px;
+  }
+}

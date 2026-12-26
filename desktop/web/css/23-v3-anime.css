@@ -1,0 +1,356 @@
+/* v3 anime lane: 动画库页深邃液态玻璃封面墙 + 融入式轻顶行 */
+
+/* ── 1. 动画顶行 .anihead：融入背景的一行轻控件，不画外框 ───────────── */
+body #tab-anime .anihead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  min-height: 44px;
+  margin: 2px 0 16px;
+  padding: 4px 2px;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+body #tab-anime .anihead .anil {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+/* 搜索放大镜圆钮：36×36 蓝青淡玻璃胶囊 */
+body #tab-anime .anihead .anifind {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  corner-shape: squircle;
+  display: grid;
+  place-items: center;
+  background: rgba(var(--accent-rgb, 56, 189, 248), .14);
+  box-shadow: inset 0 0 0 1px rgba(var(--accent-rgb, 56, 189, 248), .3);
+  color: var(--accent);
+  transition: background .22s ease, box-shadow .22s ease, transform .42s var(--ease-spring-2, cubic-bezier(.34, 1.56, .64, 1));
+}
+body #tab-anime .anihead .anifind:hover:not(:disabled) {
+  background: rgba(var(--accent-rgb, 56, 189, 248), .22);
+  box-shadow: inset 0 0 0 1px rgba(var(--accent-rgb, 56, 189, 248), .42);
+  color: var(--accent);
+}
+body #tab-anime .anihead .anifind:active:not(:disabled) {
+  transform: scale(.94);
+}
+
+/* 「XX 部 · 在读 N」：纯文字，不加框 */
+body #tab-anime .anihead #aniSum {
+  height: auto;
+  padding-left: 0;
+  margin-left: 0;
+  border-left: 0;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.2;
+  letter-spacing: .01em;
+  color: var(--sub);
+}
+
+/* 右侧工具：视图分段 + 排序分段 + 更多 */
+body #tab-anime .anihead .anir {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  flex: none;
+}
+body #tab-anime .anihead .anifwrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+body #tab-anime .anihead .seg {
+  margin: 0;
+  flex: none;
+}
+body #tab-anime .anihead .seg button {
+  height: 28px;
+  line-height: 28px;
+  font-size: 12px;
+}
+
+/* 更多图标钮：32×32 无框圆角 10px，hover 淡亮底，静止无边框 */
+body #tab-anime .anihead #aniMore {
+  width: 32px;
+  height: 32px;
+  flex: none;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--sub);
+  transition: background .22s ease, color .22s ease, transform .42s var(--ease-spring-2, cubic-bezier(.34, 1.56, .64, 1));
+}
+body #tab-anime .anihead #aniMore:hover:not(:disabled) {
+  background: var(--v3-btn-hi, rgba(255, 255, 255, .1));
+  box-shadow: none;
+  color: var(--ink);
+}
+body #tab-anime .anihead #aniMore:active:not(:disabled) {
+  transform: scale(.94);
+}
+
+/* 未看完 / 已看完小弹层：液态玻璃浮层 */
+body #tab-anime .anifpop {
+  background: var(--v3-glass-3, rgba(19, 34, 56, .9));
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+  border: 0;
+  border-radius: 14px;
+  corner-shape: squircle;
+  box-shadow: var(--v3-drop, 0 24px 48px -24px rgba(0, 0, 0, .72)), var(--v3-rim, inset 0 1px 0 rgba(255, 255, 255, .11));
+}
+
+/* ── 2. 动画封面卡 .thumbcell.anicell：3:4 整卡封面 + 底部浮名 ───────── */
+body #tab-anime .thumbcell.anicell,
+body .thumbcell.anicell {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  border: 0;
+  padding: 0;
+  border-radius: 22px;
+  corner-shape: squircle;
+  overflow: hidden;
+  background: var(--surface-3, #111a2b);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: var(--v3-rim-soft, inset 0 0 0 1px rgba(255, 255, 255, .06)), 0 22px 44px -24px rgba(0, 0, 0, .65);
+  transition: transform .5s cubic-bezier(.22, 1.15, .36, 1), box-shadow .4s cubic-bezier(.2, .8, .2, 1), background .3s ease;
+}
+@media (hover: hover) {
+  body #tab-anime .thumbcell.anicell:hover,
+  body .thumbcell.anicell:hover {
+    border-color: transparent;
+    background: var(--v3-glass-2, rgba(24, 42, 68, .62));
+    transform: translateY(-4px);
+    box-shadow: var(--v3-rim, inset 0 1px 0 rgba(255, 255, 255, .1)),
+      0 32px 56px -22px rgba(0, 0, 0, .78),
+      0 12px 32px -14px rgba(var(--accent-rgb, 56, 189, 248), .28);
+  }
+}
+
+/* 封面容器：强制 3:4，撑出整卡高度 */
+body #tab-anime .thumbcell.anicell .anicov,
+body .thumbcell.anicell .anicov {
+  position: relative;
+  width: 100%;
+  flex: none;
+  aspect-ratio: 3 / 4;
+  overflow: hidden;
+  border-radius: 0;
+  box-shadow: none;
+  background: #101828;
+}
+
+/* 封面图：铺满 .anicov，不撑出额外高度（opacity 仍由 .ok 状态接管） */
+body #tab-anime .thumbcell.anicell .anicov img,
+body .thumbcell.anicell .anicov img {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  aspect-ratio: auto;
+  object-fit: cover;
+  object-position: top center;
+  border-radius: inherit;
+  corner-shape: squircle;
+}
+@media (hover: hover) {
+  body #tab-anime .thumbcell.anicell:hover .anicov img,
+  body .thumbcell.anicell:hover .anicov img {
+    transform: scale(1.045);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  body #tab-anime .thumbcell.anicell:hover .anicov img,
+  body .thumbcell.anicell:hover .anicov img {
+    transform: none;
+  }
+}
+
+/* 元信息行隐藏：封面整卡，信息由悬浮层与浮名承担 */
+body #tab-anime .thumbcell.anicell .tcmeta,
+body .thumbcell.anicell .tcmeta {
+  display: none;
+}
+
+/* 底部书名浮层：底部渐变玻璃浮白字 */
+body #tab-anime .thumbcell.anicell .tcname,
+body .thumbcell.anicell .tcname {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: var(--z-float);
+  margin: 0;
+  padding: 38px 14px 13px;
+  min-height: 0;
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.4;
+  letter-spacing: -.01em;
+  color: #f6f9ff;
+  background: linear-gradient(180deg, rgba(4, 8, 18, 0) 0%, rgba(4, 8, 18, .56) 46%, rgba(4, 8, 18, .9) 100%);
+  text-shadow: 0 1px 6px rgba(0, 0, 0, .4);
+  -webkit-line-clamp: 2;
+}
+
+/* BGM 评分角标：右上角蓝青玻璃胶囊（左上角是勾选圈 .cellchk，避让） */
+body #tab-anime .thumbcell.anicell .anicov > .aniscore,
+body .thumbcell.anicell .anicov > .aniscore {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  left: auto;
+  bottom: auto;
+  z-index: calc(var(--z-float) + 1);
+  margin: 0;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-style: normal;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.45;
+  letter-spacing: .01em;
+  white-space: nowrap;
+  background: rgba(6, 12, 26, .62);
+  backdrop-filter: blur(12px) saturate(1.4);
+  -webkit-backdrop-filter: blur(12px) saturate(1.4);
+  color: #7dd3fc;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .18);
+}
+
+/* 悬停浮层：底部主按钮 + 次级胶囊，上半封面不糊 */
+body #tab-anime .thumbcell.anicell .tchover,
+body .thumbcell.anicell .tchover {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-float);
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-content: flex-end;
+  justify-content: flex-start;
+  align-items: flex-end;
+  gap: 7px;
+  padding: 14px;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+  background: linear-gradient(180deg, rgba(5, 10, 22, 0) 0%, rgba(5, 10, 22, .28) 38%, rgba(5, 10, 22, .78) 100%);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  transition: opacity .3s ease;
+}
+body #tab-anime .thumbcell.anicell:hover .tchover,
+body #tab-anime .thumbcell.anicell:focus-within .tchover,
+body .thumbcell.anicell:hover .tchover,
+body .thumbcell.anicell:focus-within .tchover {
+  opacity: 1;
+  pointer-events: auto;
+}
+body #tab-anime .thumbcell.anicell.sel .tchover,
+body .thumbcell.anicell.sel .tchover {
+  opacity: 0;
+  pointer-events: none;
+}
+
+body #tab-anime .thumbcell.anicell .tchover button,
+body .thumbcell.anicell .tchover button {
+  flex: 1 1 calc(50% - 7px);
+  width: auto;
+  min-width: 0;
+  height: 32px;
+  min-height: 0;
+  max-height: none;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 10px;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  background: rgba(14, 22, 38, .58);
+  color: #eaf2ff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .2), inset 0 0 0 1px rgba(255, 255, 255, .12);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  transition: transform .35s cubic-bezier(.34, 1.5, .5, 1), background .2s ease;
+}
+body #tab-anime .thumbcell.anicell .tchover button:hover,
+body .thumbcell.anicell .tchover button:hover {
+  background: rgba(26, 38, 60, .74);
+  color: #fff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .26), inset 0 0 0 1px rgba(255, 255, 255, .18);
+}
+body #tab-anime .thumbcell.anicell .tchover button:active,
+body .thumbcell.anicell .tchover button:active {
+  transform: scale(.96);
+}
+
+/* 主按钮：立即播放（data-aniact="play"）占整行排第一，查看 / 更多并排第二行 */
+body #tab-anime .thumbcell.anicell .tchover button[data-aniact="play"],
+body .thumbcell.anicell .tchover button[data-aniact="play"] {
+  order: -1;
+  flex: 1 1 100%;
+  height: 36px;
+  font-size: 12.5px;
+  border-radius: 12px;
+  corner-shape: squircle;
+  background: linear-gradient(180deg, rgba(var(--accent-rgb, 56, 189, 248), .95), rgba(2, 132, 199, .92));
+  color: #fff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35), 0 10px 22px -10px rgba(var(--accent-rgb, 56, 189, 248), .65);
+}
+body #tab-anime .thumbcell.anicell .tchover button[data-aniact="play"]:hover,
+body .thumbcell.anicell .tchover button[data-aniact="play"]:hover {
+  background: linear-gradient(180deg, rgba(var(--accent-rgb, 56, 189, 248), 1), rgba(3, 116, 176, .96));
+  color: #fff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .42), 0 14px 28px -10px rgba(var(--accent-rgb, 56, 189, 248), .75);
+}
+
+/* ── 3. 详细列表模式 .librows > .librow：液态玻璃横条 ───────────────── */
+body #tab-anime .anibody .librows {
+  gap: 8px;
+}
+body #tab-anime .anibody .librow {
+  border: 0;
+  border-radius: 16px;
+  corner-shape: squircle;
+  background: var(--v3-glass-1, rgba(19, 34, 56, .55));
+  box-shadow: var(--v3-rim-soft, inset 0 0 0 1px rgba(255, 255, 255, .05));
+  transition: background .25s ease, box-shadow .25s ease, transform .4s cubic-bezier(.34, 1.4, .5, 1);
+}
+body #tab-anime .anibody .librow:hover {
+  background: var(--v3-glass-2, rgba(24, 42, 68, .62));
+  box-shadow: var(--v3-rim, inset 0 1px 0 rgba(255, 255, 255, .1));
+  transform: translateY(-1px);
+}
+body #tab-anime .anibody .librow.sel {
+  background: var(--v3-glass-2, rgba(24, 42, 68, .62));
+  box-shadow: inset 0 0 0 1px rgba(var(--accent-rgb, 56, 189, 248), .55);
+}

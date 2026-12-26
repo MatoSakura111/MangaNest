@@ -113,6 +113,18 @@ async function queueSelected() {
   pollQueue();
 }
 
+/* 页面隐藏即暂停队列轮询，恢复可见即续上；空闲时仍由 pollQueue 内部唯一收口（queueTimer 语义不变） */
+try {
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) {
+      if (queueTimer) { clearInterval(queueTimer); queueTimer = null; }
+    } else if (!queueTimer) {
+      queueTimer = setInterval(pollQueue, 1200);
+      pollQueue();
+    }
+  });
+} catch (e) { }
+
 /** 提示被拒绝的容器目录（防止误把整个漫画库加入队列） */
 function warnSkippedContainers(res) {
   const sk = (res && res.skippedContainers) || [];

@@ -334,19 +334,17 @@
       </div>
 
       <div class="railgroup">工作台</div>
-      <nav>
+      <nav id="topNavMain">
         <button class="active" data-tab="lib"><svg class="nico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.2 6c2.6-1.4 5.3-1.4 7.8.6 2.5-2 5.2-2 7.8-.6v12.2c-2.6-1.2-5.3-1.2-7.8.7-2.5-1.9-5.2-1.9-7.8-.7z" fill="currentColor" stroke="none" opacity=".18"/><path d="M4.2 6c2.6-1.4 5.3-1.4 7.8.6 2.5-2 5.2-2 7.8-.6v12.2c-2.6-1.2-5.3-1.2-7.8.7-2.5-1.9-5.2-1.9-7.8-.7z"/><path d="M12 6.6v12.3"/></svg><span class="rl"><b>漫画</b><i>本机漫画 · 云端清单</i></span></button>
         <button data-tab="anime"><svg class="nico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2.5"/><path d="M10 9.6l4.6 2.4-4.6 2.4z" fill="currentColor" stroke="none" opacity=".26"/><path d="M10 9.6l4.6 2.4-4.6 2.4z"/></svg><span class="rl"><b>动画</b><i>番剧库 · 在线追番</i></span></button>
       </nav>
 
       <div class="railgroup">偏好</div>
-      <nav>
+      <nav id="topNavPref">
         <button data-tab="look"><svg class="nico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor" stroke="none" opacity=".28"/></svg><span class="rl"><b>外观</b><i>配色 · 壁纸 · 质感</i></span></button>
         <button data-tab="set"><svg class="nico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8.2h8.4M16.6 8.2H20M4 15.8h3.4M11.6 15.8H20"/><circle cx="14.5" cy="8.2" r="2.1"/><circle cx="9.5" cy="15.8" r="2.1"/></svg><span class="rl"><b>设置</b><i>频道 · 多仓库 · 目录</i></span></button>
       </nav>
 
-
-      <div class="railresume" id="railResume" hidden></div>
 
       <div class="railtags" id="railTags">
         <div class="rtsearch">
@@ -396,10 +394,7 @@
           <span class="rl"><b>回收站</b><i hidden>已移除 <b id="railRecycleN">0</b> 本</i></span>
         </button>
       </nav>
-    </aside>
 
-  <main>
-    <section id="tab-lib">
       <div class="libhead">
         <button id="libStoreBtn" class="ghost small storetab" type="button" hidden
                 title="全部藏书：点这里切换书库筛选">
@@ -450,6 +445,14 @@
           </span>
         </div>
       </div>
+
+      <nav class="topbtn-nav" style="display:contents"><button class="top-ico" id="topRecycleBtn" type="button" data-tab="recycle" title="回收站" aria-label="回收站"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 7h15"/><path d="M9.5 7V5.4h5V7"/><path d="M6.6 7l.9 11.2h9l.9-11.2"/></svg></button></nav>
+      <nav class="topbtn-nav" style="display:contents"><button class="top-setbtn" id="topSetBtn" type="button" data-tab="set" title="设置" aria-label="设置"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.2h8.4M16.6 8.2H20M4 15.8h3.4M11.6 15.8H20"/><circle cx="14.5" cy="8.2" r="2.1"/><circle cx="9.5" cy="15.8" r="2.1"/></svg><span>设置</span></button></nav>
+    </aside>
+
+  <main>
+    <section id="tab-lib">
+      <div class="railresume" id="railResume" hidden></div>
       <div id="libStale" class="libstale" hidden></div>
       <div id="recatGuide" class="recatguide" hidden></div>
       <div id="libContent"></div>
@@ -1688,6 +1691,11 @@
 <script src="/lib-set.js"></script>
 <script src="/lib-prefs.js"></script>
 <script src="/anim.js"></script>
+<script src="/anim-governor.js"></script>
+<script src="/liquid-glass.js"></script>
+<script src="/topbar.js"></script>
+<script src="/toast-stack.js"></script>
+<script src="/badge-glow.js"></script>
 <script src="/anim/tabfade.js"></script>
 <script src="/reader.js"></script>
 <script src="/reader/enhance.js"></script>

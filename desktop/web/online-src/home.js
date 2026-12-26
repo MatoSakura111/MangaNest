@@ -62,8 +62,8 @@ window.MHONLINE_HOME = function (O) {
     var fav = O.favHas(c.id);
     return '<div class="thumbcell oncell" data-c="' + esc0(c.id) + '"'
       + ' data-notip="1" title="' + esc0(c.title || '') + '">'
-      + (cover ? '<img class="skel" src="' + esc0(cover) + '" loading="lazy" decoding="async" alt="">'
-        : '<img class="skel" data-cover="' + esc0(c.id) + '" loading="lazy" decoding="async" alt="">')
+      + (cover ? '<img class="skel" width="300" height="400" src="' + esc0(cover) + '" loading="lazy" decoding="async" alt="">'
+        : '<img class="skel" width="300" height="400" data-cover="' + esc0(c.id) + '" loading="lazy" decoding="async" alt="">')
       + '<div class="tcname">' + esc0(c.title || '（没有书名）') + '</div>'
       + '<div class="tcmeta"><span>' + esc0(sub) + '</span></div>'
       + '<div class="tchover">'
@@ -88,7 +88,7 @@ window.MHONLINE_HOME = function (O) {
       if (h.total > 0) meta.push('第 ' + ((Number(h.page) || 0) + 1) + '/' + h.total + ' 页');
       var hcov = safeImgUrl(O.onlineImgThumbUrl(h.cover, 160));
       return '<div class="onhist-row" data-hs="' + esc0(h.s) + '" data-hc="' + esc0(h.id) + '" data-hep="' + esc0(h.ep || '') + '">'
-        + '<div class="onhist-cov">' + (hcov ? '<img src="' + esc0(hcov) + '" loading="lazy" decoding="async" alt="">' : '') + '</div>'
+        + '<div class="onhist-cov">' + (hcov ? '<img width="300" height="400" src="' + esc0(hcov) + '" loading="lazy" decoding="async" alt="">' : '') + '</div>'
         + '<div class="onhist-info"><b>' + esc0(h.title || '（没有书名）') + '</b>'
         + '<span>' + esc0(meta.filter(Boolean).join(' · ')) + '</span></div>'
         + '<button class="ghost small" type="button" data-hopen="1">继续</button>'

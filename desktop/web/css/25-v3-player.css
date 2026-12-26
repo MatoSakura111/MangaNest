@@ -1,0 +1,344 @@
+/* v3 player lane: player liquid glass dock and menus */
+
+/* 顶栏：渐隐透明顶带（保留 --pd-bar-fill 的透明度控制，去掉硬底边） */
+body .pdock .pdtop::before{
+  height:92px;
+  opacity:calc(var(--pd-scrim-a,1) * .6);
+  background:linear-gradient(180deg,
+    rgba(5,10,22,.62) 0%,rgba(5,10,22,.34) 40%,rgba(5,10,22,.12) 72%,rgba(5,10,22,0) 100%);
+}
+body .pdock .pdtop-in{
+  height:var(--pd-top,44px);
+  padding:0 12px 0 16px;
+  color:#f4f8ff;
+  background-color:rgba(8,14,28,calc(var(--pd-bar-fill,0) * .7));
+  background-image:linear-gradient(180deg,rgba(5,10,22,.62),rgba(5,10,22,0));
+  border:0;
+  -webkit-backdrop-filter:blur(8px);
+  backdrop-filter:blur(8px);
+}
+body .pdock .pdtop-in b{color:#f7faff}
+body .pdock .pdtop-in #pdSub{color:rgba(232,238,247,.82)}
+body .pdock .pdtop-in #pdSub.say{color:#f4f8ff}
+
+/* 底栏外定位层：全宽透明，只负责把胶囊托在底部并四周留距 */
+body .pdock .pdbottom{
+  padding:0 24px 18px;
+  background:transparent;
+  border:0;
+  box-shadow:none;
+  -webkit-backdrop-filter:none;
+  backdrop-filter:none;
+}
+body .pdock .pdbottom::before{
+  height:150px;
+  opacity:calc(var(--pd-scrim-a,1) * .55);
+  background:linear-gradient(to top,
+    rgba(0,0,0,.52) 0%,rgba(0,0,0,.32) 34%,rgba(0,0,0,.12) 68%,rgba(0,0,0,0) 100%);
+}
+
+/* 悬浮窄毛玻璃胶囊本体：上面一行细进度条，下面一排圆润控制钮 */
+body .pdock .pdbottom-in{
+  position:relative;
+  margin:0 auto;
+  width:fit-content;
+  max-width:min(1120px,100%);
+  min-width:min(680px,100%);
+  display:flex;
+  flex-direction:column;
+  gap:6px 0;
+  padding:8px 16px;
+  border:0;
+  border-radius:22px;
+  corner-shape:squircle;
+  background-color:rgba(12,20,38,.62);
+  background-image:linear-gradient(180deg,rgba(255,255,255,.08),rgba(255,255,255,0));
+  -webkit-backdrop-filter:blur(28px) saturate(1.8);
+  backdrop-filter:blur(28px) saturate(1.8);
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,.2),
+    inset 0 0 0 1px rgba(255,255,255,.09),
+    0 24px 48px -20px rgba(0,0,0,.72);
+  color:#f4f8ff;
+}
+body .pdock .pdbottom-in .pdrow{
+  height:40px;
+  gap:8px;
+}
+body .pdock .pdbottom-in .pdrow-l,
+body .pdock .pdbottom-in .pdrow-r{gap:4px}
+body .pdock .pdbottom-in .pdsep{background:rgba(255,255,255,.16)}
+body .pdock .pdbottom-in .pdtime{
+  color:rgba(232,238,247,.82);
+  padding:0 6px;
+}
+
+/* 按钮：无框圆润 squircle */
+body .pdock button.pdbtn{
+  width:34px;
+  height:34px;
+  padding:0;
+  border:0;
+  border-radius:11px;
+  corner-shape:squircle;
+  background:transparent;
+  box-shadow:none;
+  color:rgba(244,248,255,.92);
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  flex:0 0 auto;
+  transition:background .2s ease,transform .38s cubic-bezier(.34,1.5,.5,1),color .2s ease;
+}
+body .pdock button.pdbtn:hover:not(:disabled){
+  background:rgba(255,255,255,.14);
+  border-color:transparent;
+  color:#ffffff;
+  box-shadow:none;
+}
+body .pdock button.pdbtn:active:not(:disabled){transform:scale(.9)}
+
+/* 播放/暂停主按钮：40×40 蓝青圆角玻璃主钮 */
+body .pdock button#pdPlay{
+  width:40px;
+  height:40px;
+  border-radius:13px;
+  background:rgba(var(--accent-rgb,56,189,248),.28);
+  color:#ffffff;
+  box-shadow:
+    inset 0 0 0 1px rgba(var(--accent-rgb,56,189,248),.45),
+    inset 0 1px 0 rgba(255,255,255,.22);
+}
+body .pdock button#pdPlay:hover:not(:disabled){
+  background:rgba(var(--accent-rgb,56,189,248),.42);
+  color:#ffffff;
+}
+body .pdock button.pdbtn svg{width:17px;height:17px}
+body .pdock button#pdPlay svg{width:19px;height:19px}
+
+/* 顶栏关闭钮保持原有红色危险态 */
+body .pdock .pdtop-actions button.pdclose{
+  width:30px;
+  height:30px;
+  border-radius:10px;
+}
+body .pdock .pdtop-actions button.pdclose:hover:not(:disabled){
+  background:rgba(210,48,42,.86);
+  color:#ffffff;
+}
+
+/* 胶囊内文字按钮（弹幕/字幕/音轨/选集/源/增强）：圆润无框 */
+body .pdock button.pdchip{
+  height:32px;
+  padding:0 11px;
+  border:0;
+  border-radius:11px;
+  corner-shape:squircle;
+  background:transparent;
+  box-shadow:none;
+  color:rgba(244,248,255,.92);
+  transition:background .2s ease,color .2s ease,transform .38s cubic-bezier(.34,1.5,.5,1);
+}
+body .pdock button.pdchip:hover:not(:disabled){
+  background:rgba(255,255,255,.14);
+  border-color:transparent;
+  color:#ffffff;
+  box-shadow:none;
+}
+body .pdock button.pdchip:active:not(:disabled){transform:scale(.94)}
+body .pdock button.pdchip.on{
+  background:rgba(var(--accent-rgb,56,189,248),.2);
+  color:#ffffff;
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,.18),
+    inset 0 0 0 1px rgba(var(--accent-rgb,56,189,248),.3);
+}
+body .pdock button.pdchip.on svg{color:#bae6fd;opacity:1}
+body .pdock button.pdchip.on:hover:not(:disabled){
+  background:rgba(var(--accent-rgb,56,189,248),.28);
+  color:#ffffff;
+}
+body .pdock button.pdchip.risky.on{
+  background:var(--pd-bad-soft);
+  color:var(--pd-bad);
+  box-shadow:none;
+}
+
+/* 进度条：细亮青色，JS 把进度写进 --fill，这里按真实变量渲染 */
+body .pdock .pdbottom-in .pdprog{height:16px}
+body .pdock .pdbottom-in .pdseek{
+  --slider-track-h:4px;
+  --slider-thumb:13px;
+  --slider-fill:#38bdf8;
+  --slider-track:rgba(255,255,255,.22);
+  --slider-thumb-bg:#f0f9ff;
+  height:16px;
+}
+body .pdock .pdbottom-in .pdseek::-webkit-slider-runnable-track{
+  height:4px;
+  border:0;
+  border-radius:999px;
+  background:linear-gradient(90deg,#0ea5e9 0,#38bdf8 var(--fill,0%),rgba(255,255,255,.22) var(--fill,0%) 100%);
+  box-shadow:0 0 12px rgba(56,189,248,.22);
+}
+body .pdock .pdbottom-in .pdseek::-webkit-slider-thumb{
+  -webkit-appearance:none;
+  appearance:none;
+  width:13px;
+  height:13px;
+  border:0;
+  border-radius:50%;
+  background:#f0f9ff;
+  opacity:0;
+  transform:scale(.85);
+  box-shadow:0 0 0 3px rgba(56,189,248,.28),0 0 12px rgba(56,189,248,.85);
+  transition:opacity .16s ease,transform .16s ease,box-shadow .16s ease;
+}
+body .pdock .pdbottom-in .pdseek:hover::-webkit-slider-thumb,
+body .pdock .pdbottom-in .pdseek:active::-webkit-slider-thumb,
+body .pdock .pdbottom-in .pdseek:focus-visible::-webkit-slider-thumb{
+  opacity:1;
+  transform:scale(1);
+}
+body .pdock .pdbottom-in .pdseek::-moz-range-track{
+  height:4px;
+  border:0;
+  border-radius:999px;
+  background:rgba(255,255,255,.22);
+}
+body .pdock .pdbottom-in .pdseek::-moz-range-progress{
+  height:4px;
+  border-radius:999px;
+  background:linear-gradient(90deg,#0ea5e9,#38bdf8);
+  box-shadow:0 0 12px rgba(56,189,248,.55);
+}
+body .pdock .pdbottom-in .pdseek::-moz-range-thumb{
+  width:13px;
+  height:13px;
+  border:0;
+  border-radius:50%;
+  background:#f0f9ff;
+  opacity:0;
+  transform:scale(.85);
+  box-shadow:0 0 0 3px rgba(56,189,248,.28),0 0 12px rgba(56,189,248,.85);
+  transition:opacity .16s ease,transform .16s ease,box-shadow .16s ease;
+}
+body .pdock .pdbottom-in .pdseek:hover::-moz-range-thumb,
+body .pdock .pdbottom-in .pdseek:active::-moz-range-thumb,
+body .pdock .pdbottom-in .pdseek:focus-visible::-moz-range-thumb{
+  opacity:1;
+  transform:scale(1);
+}
+body .pdock .pdbottom-in .pdvol{
+  --slider-track-h:3.5px;
+  --slider-thumb:11px;
+  --slider-track:rgba(255,255,255,.22);
+  --slider-fill:rgba(244,248,255,.92);
+}
+
+/* 进度预览气泡：同款深玻璃 */
+body .pdock .pdprev-pop{
+  background:rgba(14,22,40,.78);
+  border:0;
+  border-radius:14px;
+  corner-shape:squircle;
+  color:#f4f8ff;
+  -webkit-backdrop-filter:blur(24px) saturate(1.7);
+  backdrop-filter:blur(24px) saturate(1.7);
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,.16),
+    0 16px 36px -16px rgba(0,0,0,.7);
+}
+
+/* 选集抽屉 / 增强侧板：液态玻璃面板（深底固定配深玻璃字色变量，避免浅色预设下发黑字） */
+body .pdock .pdmenu{
+  bottom:calc(var(--pd-bar) + 40px);
+  background:rgba(14,22,40,.74);
+  -webkit-backdrop-filter:blur(30px) saturate(1.75);
+  backdrop-filter:blur(30px) saturate(1.75);
+  border:0;
+  border-radius:20px;
+  corner-shape:squircle;
+  color:#f4f8ff;
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,.16),
+    0 24px 50px -20px rgba(0,0,0,.7);
+  --p-ink:#f4f8ff;
+  --pd-dim:rgba(232,238,247,.82);
+  --p-card:rgba(255,255,255,.06);
+  --p-card-edge:rgba(255,255,255,.1);
+  --p-row-hover:rgba(255,255,255,.12);
+  --p-row-on:rgba(255,255,255,.16);
+  --p-seg-track:rgba(0,0,0,.28);
+  --p-seg-thumb:rgba(255,255,255,.18);
+  --p-badge-bg:rgba(255,255,255,.1);
+  --p-sw-off:rgba(255,255,255,.2);
+  --pd-line:rgba(255,255,255,.1);
+}
+body .pdock .pdmenu .pdmh{border-bottom:1px solid rgba(255,255,255,.1)}
+body .pdock .pdmenu button.pdopt.on,
+body .pdock .pdmenu button.pdq.on{
+  background:rgba(var(--accent-rgb,56,189,248),.2);
+  border-color:rgba(var(--accent-rgb,56,189,248),.34);
+  color:#ffffff;
+}
+body .pdock .pdmenu button.pdopt.on:hover:not(:disabled),
+body .pdock .pdmenu button.pdq.on:hover:not(:disabled){
+  background:rgba(var(--accent-rgb,56,189,248),.28);
+  border-color:rgba(var(--accent-rgb,56,189,248),.48);
+  color:#ffffff;
+}
+body .pdock .pdmenu button.pdopt.risky.on,
+body .pdock .pdmenu button.pdopt.risky.on:hover:not(:disabled){
+  background:var(--pd-bad-soft);
+  border-color:var(--pd-bad-line);
+  color:var(--pd-bad);
+}
+body .pdock .pdmenu .pdseg button.on,
+body .pdock .pdmenu .pdg-modes button.on{
+  background:rgba(var(--accent-rgb,56,189,248),.2);
+  color:#ffffff;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.16);
+}
+body .pdock .pdmenu .pdseg button.risky.on{
+  background:var(--pd-bad-soft);
+  color:var(--pd-bad);
+  box-shadow:none;
+}
+
+/* 右键菜单：液态玻璃 */
+body .pdctx{
+  background:rgba(14,22,40,.74);
+  -webkit-backdrop-filter:blur(30px) saturate(1.75);
+  backdrop-filter:blur(30px) saturate(1.75);
+  border:0;
+  border-radius:18px;
+  corner-shape:squircle;
+  color:#f4f8ff;
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,.16),
+    0 24px 50px -20px rgba(0,0,0,.7);
+  --p-ink:#f4f8ff;
+  --pd-dim:rgba(232,238,247,.82);
+  --p-row-hover:rgba(255,255,255,.12);
+  --p-row-on:rgba(255,255,255,.16);
+  --p-badge-bg:rgba(255,255,255,.1);
+  --pd-line:rgba(255,255,255,.1);
+}
+body .pdctx .pdctx-i.on{
+  background:rgba(var(--accent-rgb,56,189,248),.2);
+  color:#ffffff;
+  font-weight:600;
+}
+body .pdctx .pdctx-i:hover{background:rgba(255,255,255,.12);color:#ffffff}
+body .pdctx .pdctx-subm{
+  background:rgba(14,22,40,.8);
+  border:0;
+  border-radius:14px;
+  corner-shape:squircle;
+  -webkit-backdrop-filter:blur(24px) saturate(1.7);
+  backdrop-filter:blur(24px) saturate(1.7);
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,.16),
+    0 20px 44px -18px rgba(0,0,0,.7);
+}

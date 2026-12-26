@@ -104,7 +104,7 @@ async function syncLookFromServer() {
     applyLook();
     if (needUpgrade) saveLook();
   } else {
-    /* 配置里没有有效 look = 新数据目录 / 首次启动：**以出厂白玉为准**。
+    /* 配置里没有有效 look = 新数据目录 / 首次启动：**以出厂预设（深海蓝）为准**。
        以前这里直接 saveLook()，把 loadLook 从旧 localStorage 捡来的暗色写进新配置，
        结果「新装第一次是暗的、重启还是暗的」。config 是唯一真相，缓存不能反过来定调。 */
     look = normalizeLook(FACTORY_LOOK);
@@ -343,7 +343,7 @@ function applyLook() {
   // "浅底深字"这才成立。
   r.setProperty('--ink', tone === 'dark' ? INK.dark.ink : INK.light.ink);
   r.setProperty('--ink-2', tone === 'dark' ? INK.dark.ink2 : INK.light.ink2);
-  r.setProperty('--line', dark ? 'rgba(255,255,255,.13)' : 'rgba(15,23,42,.10)');
+  r.setProperty('--line', dark ? 'rgba(255,255,255,.075)' : 'rgba(15,23,42,.07)');
   r.setProperty('--input', dark ? 'rgba(255,255,255,.07)' : 'rgba(255,255,255,.72)');
   r.setProperty('--hover', dark ? 'rgba(255,255,255,.08)' : 'rgba(15,23,42,.05)');
   r.setProperty('--shadow', dark ? '0 8px 30px rgba(0,0,0,.45)' : '0 8px 30px rgba(15,23,42,.10)');
@@ -378,10 +378,10 @@ function applyLook() {
   // —— 玻璃三件套（style.css 第 4 节读这几个）——
   // 浓度与遮罩是**两件事**：浓度=玻璃自己多不透明，遮罩=把背后的画面压一档。
   // 只有两者分开，「很透的玻璃 + 很清楚的字」才能同时成立（要的就是这个）。
-  // 浅色预设的玻璃浓度上限 .16：用户要求尽可能低；深色预设都 ≤.17，不受影响。
+  // 浅色液态玻璃允许更高磨砂浓度（上限 .85），保证冷雾冰/白玉有真磨砂厚度。
   // 已保存的旧预设也走这条 clamp，不用改 config。
   var glassA = numOr(look.cardAlpha, LOOK_DEF.cardAlpha);
-  if (!look.darkMode && glassA > 0.16) glassA = 0.16;
+  if (!look.darkMode && glassA > 0.85) glassA = 0.85;
   r.setProperty('--glass-alpha', String(glassA));
 
   // 模糊只有一个量：scrimBlur 同时驱动壁纸层（style.css 的 #bgLayer）与所有面板的毛玻璃，

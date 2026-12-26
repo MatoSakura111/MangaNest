@@ -35,7 +35,7 @@ var LIBTHUMB = (function () {
      是假话（「启动的时候三分之一出不来」）。压好的 webp 会落盘，
      第二次进书架是纯读文件。 */
   var PASSES = [600, 1600, 3500, 12000, 30000];
-  var timer = null, seq = 0, bound = false;
+  var timer = null, seq = 0, bound = false, sweepGen = 0;
 
   /** 加缓存破坏参数：/api/thumb/12 → ?_r=1；/api/thumbfile?path=x → &_r=1。 */
   function bust(src, n) {
@@ -52,12 +52,10 @@ var LIBTHUMB = (function () {
     return img.naturalWidth === 0;
   }
 
-  /** 在视口附近（含上下各 300px 的余量）——视口外的不算坏。 */
+  /** 可见性用 offsetParent/isConnected 判定，不再逐图 getBoundingClientRect 强制同步布局。 */
   function near(img) {
-    var r = img.getBoundingClientRect();
-    if (!r.width && !r.height) return false;
-    var vh = window.innerHeight || document.documentElement.clientHeight || 800;
-    return r.bottom > -300 && r.top < vh + 300;
+    if (!img || !img.isConnected) return false;
+    return img.offsetParent !== null;
   }
 
   function placeholder(img) {
@@ -68,15 +66,20 @@ var LIBTHUMB = (function () {
     if (img.parentNode) img.parentNode.replaceChild(ph, img);
   }
 
-  /** 一遍扫描。round: 0/1 = 重试，2 = 重试后仍失败就换占位。 */
+  /** 一遍扫描。round: 0/1 = 重试，2 = 重试后仍失败就换占位；每 5 轮全量扫描，同图最多重试 3 次。 */
   function sweep(box, round) {
     if (!box || !box.querySelectorAll) return 0;
+    var gen = ++sweepGen;
+    var full = gen % 5 === 0;
     var imgs = box.querySelectorAll('img[data-act="img"]');
     var hit = 0;
     for (var i = 0; i < imgs.length; i++) {
       var img = imgs[i];
-      if (!img.complete || img.naturalWidth > 0) continue;
+      if (img.naturalWidth > 0) { img.__mhSeen = gen; continue; }
+      if (!img.complete) continue;
+      if (!full && img.__mhSeen && img.dataset.hretry !== '1') continue;
       if (!broken(img) || !near(img)) continue;
+      img.__mhSeen = gen;
       /* 云端图（整包封面 / 逐页封面）多给两轮：它们都要先下原图 */
       var patience = /\/api\/cloud\/(thumb|img)/.test(img.getAttribute('src') || '') ? 4 : 2;
       if (round >= patience) {
@@ -85,6 +88,8 @@ var LIBTHUMB = (function () {
         continue;
       }
       if (img.dataset.hretry === '1') continue;
+      if ((img.__mhRetry || 0) >= 3) continue; // 同图最多重试 3 次，避免重复下载与解码
+      img.__mhRetry = (img.__mhRetry || 0) + 1;
       img.dataset.hretry = '1';
       img.loading = 'eager';                 // 摘掉懒加载：这是首帧卡住的主要原因
       img.src = bust(img.getAttribute('data-src') || img.getAttribute('src'), seq++);
@@ -109,6 +114,8 @@ var LIBTHUMB = (function () {
         var t = ev.target;
         if (!t || t.tagName !== 'IMG' || t.dataset.herrfixed === '1') return;
         t.dataset.herrfixed = '1';
+        if ((t.__mhRetry || 0) >= 3) return; // 同图最多重试 3 次
+        t.__mhRetry = (t.__mhRetry || 0) + 1;
         t.loading = 'eager';
         t.src = bust(t.getAttribute('src'), seq++);
       }, true);

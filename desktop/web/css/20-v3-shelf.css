@@ -1,0 +1,281 @@
+/* v3 shelf lane: 整卡 3:4 封面大图 · 底部玻璃浮书名 · Apple squircle
+   注：旧 `#tab-lib .libhead…` 顶栏规则已废弃（`.libhead` 已搬进顶部 rail，由 18-v3-shell.css 负责）。 */
+
+/* ── 1. 封面卡片通用骨架（漫画书架 + 动画卡共用 body .thumbgrid > .thumbcell） ── */
+body .thumbgrid > .thumbcell {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  border: 0;
+  padding: 0;
+  border-radius: 22px;
+  corner-shape: squircle;
+  overflow: hidden;
+  background: var(--surface-3, #111a2b);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, .08), 0 18px 34px -20px rgba(0, 0, 0, .68);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  transform: none;
+  contain-intrinsic-block-size: auto 300px;
+  transition: transform .45s cubic-bezier(.22, 1.15, .36, 1), box-shadow .35s cubic-bezier(.2, .8, .2, 1);
+}
+body:not(.dark) .thumbgrid > .thumbcell {
+  box-shadow: 0 0 0 1px rgba(15, 23, 42, .06), 0 16px 32px -20px rgba(30, 58, 138, .22);
+}
+
+#tab-lib #libContent .thumbgrid { gap: 20px; }
+
+/* ── 2. 封面铺满：整卡就是 3:4 大图 ─────────────────────────────────── */
+body .thumbgrid > .thumbcell > img {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 3 / 4;
+  object-fit: cover;
+  object-position: top center;
+  border-radius: inherit;
+  corner-shape: squircle;
+}
+body .thumbgrid > .thumbcell > .tcslide {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  border-radius: 0;
+  box-shadow: none;
+  overflow: hidden;
+}
+body .thumbgrid > .thumbcell > .tcslide > img {
+  border-radius: inherit;
+  corner-shape: squircle;
+}
+body .thumbgrid > .thumbcell > .thumbph {
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  border-bottom: 0;
+  border-radius: inherit;
+  corner-shape: squircle;
+}
+/* 动画封面（原比例即 3:4，保持一致） */
+body .thumbgrid > .thumbcell .anicov {
+  position: relative;
+  width: 100%;
+  flex: none;
+  aspect-ratio: 3 / 4;
+  border-radius: 0;
+  box-shadow: none;
+  overflow: hidden;
+  background: var(--surface-3, #111a2b);
+}
+
+/* 悬停：卡片微抬 + 柔和外阴影 + 亮边 */
+@media (hover: hover) {
+  body .thumbgrid > .thumbcell:hover {
+    transform: translateY(-3px);
+    background: var(--surface-3, #111a2b);
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, .14), 0 26px 46px -22px rgba(0, 0, 0, .78),
+      0 10px 28px -14px rgba(var(--accent-rgb, 56, 189, 248), .26);
+  }
+  body:not(.dark) .thumbgrid > .thumbcell:hover {
+    box-shadow: 0 0 0 1px rgba(15, 23, 42, .08), 0 24px 42px -22px rgba(30, 58, 138, .3),
+      0 10px 26px -14px rgba(var(--accent-rgb, 56, 189, 248), .2);
+  }
+}
+
+/* 封面慢推：悬停丝滑放大 */
+body .thumbgrid > .thumbcell > img,
+body .thumbgrid > .thumbcell > .tcslide > img,
+body .thumbgrid > .thumbcell .anicov img {
+  transition: opacity .52s cubic-bezier(.22, .61, .36, 1), transform .65s cubic-bezier(.2, .8, .2, 1);
+}
+@media (hover: hover) {
+  body .thumbgrid > .thumbcell:hover > img,
+  body .thumbgrid > .thumbcell:hover > .tcslide > img,
+  body .thumbgrid > .thumbcell:hover .anicov img {
+    transform: scale(1.05);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  body .thumbgrid > .thumbcell:hover > img,
+  body .thumbgrid > .thumbcell:hover > .tcslide > img,
+  body .thumbgrid > .thumbcell:hover .anicov img {
+    transform: none;
+  }
+}
+
+/* ── 3. 底部玻璃浮层书名（字浮在封面上，整卡严格 3:4） ─────────────── */
+body .thumbgrid > .thumbcell .tcmeta { display: none; }
+
+#tab-lib .thumbgrid > .thumbcell .tcname,
+#tab-anime .thumbgrid > .thumbcell .tcname,
+body .thumbgrid > .thumbcell .tcname {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: var(--z-float);
+  margin: 0;
+  padding: 38px 15px 14px;
+  min-height: 0;
+  font-size: 13px;
+  line-height: 1.4;
+  font-weight: 650;
+  letter-spacing: -.01em;
+  color: #f6f9ff;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, .45);
+  background: linear-gradient(180deg, rgba(4, 8, 18, 0) 0%, rgba(4, 8, 18, .56) 46%, rgba(4, 8, 18, .9) 100%);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* 动画评分角标：左上角复选框让位 → 右上角毛玻璃小胶囊 */
+body .thumbgrid > .thumbcell .anicov > .aniscore {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  left: auto;
+  bottom: auto;
+  z-index: var(--z-float);
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(8, 14, 28, .62);
+  backdrop-filter: blur(12px) saturate(1.3);
+  -webkit-backdrop-filter: blur(12px) saturate(1.3);
+  color: #7dd3fc;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: .01em;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .18), inset 0 0 0 1px rgba(255, 255, 255, .12), 0 4px 12px -4px rgba(0, 0, 0, .45);
+}
+
+/* ── 4. 悬停操作层：底部玻璃操作带（上半截封面保持 100% 清晰） ──────── */
+#tab-lib #libContent .thumbcell .tchover,
+#tab-anime .thumbgrid > .thumbcell .tchover {
+  position: absolute;
+  inset: 0;
+  z-index: calc(var(--z-float) + 1);
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-content: flex-end;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  padding: 60px 12px 12px;
+  background: linear-gradient(180deg, rgba(5, 10, 22, 0) 0%, rgba(5, 10, 22, .10) 38%, rgba(5, 10, 22, .62) 100%);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  overflow: hidden;
+  transition: opacity .3s ease;
+}
+#tab-lib #libContent .thumbcell .tchover .tclink,
+#tab-anime .thumbgrid > .thumbcell .tchover .tclink { display: none; }
+
+/* 次级按钮：两列小玻璃胶囊 */
+#tab-lib #libContent .thumbcell .tchover button,
+#tab-anime .thumbgrid > .thumbcell .tchover button {
+  flex: 1 1 calc(50% - 3px);
+  min-width: 0;
+  width: auto;
+  height: 30px;
+  min-height: 30px;
+  max-height: 30px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 10px;
+  corner-shape: squircle;
+  background: rgba(14, 22, 38, .55);
+  backdrop-filter: blur(12px) saturate(1.2);
+  -webkit-backdrop-filter: blur(12px) saturate(1.2);
+  color: #e6eefb;
+  font-size: 11px;
+  font-weight: 600;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .18), inset 0 0 0 1px rgba(255, 255, 255, .12);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#tab-lib #libContent .thumbcell .tchover button:hover,
+#tab-anime .thumbgrid > .thumbcell .tchover button:hover {
+  background: rgba(30, 42, 66, .72);
+  color: #fff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .26), inset 0 0 0 1px rgba(255, 255, 255, .2);
+}
+
+/* 主按钮：宽版底部主玻璃胶囊（占整行） */
+#tab-lib #libContent .thumbcell .tchover button.primary,
+#tab-lib #libContent .thumbcell .tchover button[data-act="reader"],
+#tab-anime .thumbgrid > .thumbcell .tchover button.primary,
+#tab-anime .thumbgrid > .thumbcell .tchover button[data-aniact="play"] {
+  flex: 1 1 100%;
+  height: 34px;
+  min-height: 34px;
+  max-height: 34px;
+  padding: 0 12px;
+  border-radius: 12px;
+  corner-shape: squircle;
+  font-size: 12px;
+  font-weight: 700;
+  background: linear-gradient(180deg, rgba(56, 189, 248, .92), rgba(14, 165, 233, .85));
+  color: #fff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .38), inset 0 0 0 1px rgba(255, 255, 255, .18),
+    0 10px 22px -10px rgba(var(--accent-rgb, 56, 189, 248), .7);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+#tab-lib #libContent .thumbcell .tchover button.primary:hover,
+#tab-lib #libContent .thumbcell .tchover button[data-act="reader"]:hover,
+#tab-anime .thumbgrid > .thumbcell .tchover button.primary:hover,
+#tab-anime .thumbgrid > .thumbcell .tchover button[data-aniact="play"]:hover {
+  background: linear-gradient(180deg, rgba(96, 208, 255, .98), rgba(30, 176, 240, .92));
+  color: #fff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .46), inset 0 0 0 1px rgba(255, 255, 255, .24),
+    0 12px 26px -10px rgba(var(--accent-rgb, 56, 189, 248), .8);
+}
+
+/* 追光描边：仅悬停显示，平时 opacity:0 零开销（卡片内 isolation 作用域最顶层） */
+#tab-lib #libContent .thumbcell::after,
+#tab-anime .thumbgrid > .thumbcell::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: calc(var(--z-float) + 2);
+  border-radius: inherit;
+  corner-shape: squircle;
+  padding: 1.5px;
+  background: radial-gradient(220px circle at var(--mx, 50%) var(--my, 50%), rgba(var(--accent-rgb, 56, 189, 248), .9), transparent 70%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  opacity: 0;
+  transition: opacity .35s ease;
+  pointer-events: none;
+}
+@media (hover: hover) {
+  #tab-lib #libContent .thumbcell:hover::after,
+  #tab-anime .thumbgrid > .thumbcell:hover::after { opacity: 1; }
+}
+
+/* ── 5. 列表模式卡片 .book ─────────────────────────────────────────── */
+#tab-lib .book,
+body.dark #tab-lib .book {
+  border: 0;
+  border-radius: calc(var(--radius) - 2px);
+  corner-shape: squircle;
+  background: var(--v3-glass-1, rgba(19, 34, 56, .52));
+  background-image: none;
+  box-shadow: var(--v3-rim-soft, inset 0 0 0 1px rgba(255, 255, 255, .06)), 0 10px 24px -16px rgba(0, 0, 0, .45);
+  transition: transform .4s cubic-bezier(.34, 1.4, .5, 1), box-shadow .3s ease, background .25s ease;
+}
+#tab-lib .book:hover,
+body.dark #tab-lib .book:hover {
+  border-color: transparent;
+  background: var(--v3-glass-2, rgba(24, 42, 68, .62));
+  box-shadow: var(--v3-rim, inset 0 1px 0 rgba(255, 255, 255, .1)), 0 16px 32px -16px rgba(0, 0, 0, .5);
+  transform: translateY(-1px);
+}

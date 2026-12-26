@@ -62,7 +62,7 @@ window.MHANIME_CARDS = function (AC) {
        隔几秒再试就能拿到。以前一失败就 remove，界面看到的就是永久色块
        （他 2026-11-14 的原话：「无职转生这么热门的动画你都找不到封面？」）。 */
     return '<div class="anicov has-img">'
-      + '<img src="' + escAttr(src) + '" data-src="' + escAttr(src) + '" alt="" loading="lazy" decoding="async"'
+      + '<img src="' + escAttr(src) + '" data-src="' + escAttr(src) + '" width="300" height="400" alt="" loading="lazy" decoding="async"'
       + ' onload="this.parentNode.classList.add(\'ok\')"'
       + ' onerror="aniCoverRetry(this)">'
 
@@ -179,7 +179,7 @@ window.MHANIME_CARDS = function (AC) {
       : (first ? ('/api/anime/cover?dir=' + encodeURIComponent(s.dir)
          + '&path=' + encodeURIComponent(first) + '&w=108') : ''));
     var thumb = thumbSrc
-      ? '<img class="skel" src="' + escAttr(thumbSrc) + '" data-src="' + escAttr(thumbSrc) + '" decoding="async"'
+      ? '<img class="skel" src="' + escAttr(thumbSrc) + '" data-src="' + escAttr(thumbSrc) + '" width="300" height="400" loading="lazy" decoding="async"'
         + ' onload="this.classList.add(\'skeldone\');this.parentNode.classList.add(\'ok\')"'
         + ' onerror="aniCoverRetry(this)" alt="">'
       : '<span class="thumbph"></span>';

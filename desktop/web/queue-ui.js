@@ -271,6 +271,35 @@
   function mountMore(host) {
     host.querySelector('#pickAny').onclick = function () { addAny(); };
     host.querySelector('#retryMissing').onclick = function () { retryMissing(); };
+    /* 顶栏三颗无字图标里的「连接自检 / 书库体检」在顶栏视觉隐藏，
+       在这里以清晰中文文字行提供入口（仍转调原按钮，onclick 已绑好）。 */
+    if (!host.querySelector('[data-moreextra="selfcheck"]')) {
+      var grp = document.createElement('div');
+      grp.className = 'spgroup';
+      grp.innerHTML =
+        '<div class="spgt">书库工具</div>'
+        + '<button class="spitem" data-moreextra="selfcheck" data-tipsub type="button">'
+        + '<b>连接自检（机器人 / 网络 / 取图）</b>'
+        + '<span>五项一次跑完：机器人 · 频道 · 网络 · 取图 · 链接</span>'
+        + '</button>'
+        + '<button class="spitem" data-moreextra="health" data-tipsub type="button">'
+        + '<b>书库体检与合集建议</b>'
+        + '<span>离线只读：检查缺页、重复与可合并的合集</span>'
+        + '</button>';
+      host.appendChild(grp);
+    }
+    var sc = host.querySelector('[data-moreextra="selfcheck"]');
+    if (sc) sc.onclick = function () {
+      if (typeof PANEL !== 'undefined' && PANEL.close) PANEL.close();
+      var b = document.getElementById('libSelfCheck');
+      if (b) b.click();
+    };
+    var hb = host.querySelector('[data-moreextra="health"]');
+    if (hb) hb.onclick = function () {
+      if (typeof PANEL !== 'undefined' && PANEL.close) PANEL.close();
+      var b = document.getElementById('libHealthBtn');
+      if (b) b.click();
+    };
   }
 
   function openMore() {

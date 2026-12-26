@@ -1,0 +1,352 @@
+/* v3 settings lane: settings and appearance glass cards */
+
+/* ==================== 1. Settings skeleton + sticky glass toolbar ==================== */
+#tab-set .setstack{ max-width:920px; margin:0 auto; }
+#tab-set .ws-shell{ gap:22px; padding-bottom:36px; }
+
+#tab-set .ws-topbar{
+  position:sticky; top:8px; z-index:var(--z-float);
+  display:flex; align-items:center; justify-content:space-between;
+  gap:12px; flex-wrap:wrap; padding:6px 8px;
+  border:0; border-radius:18px; corner-shape:squircle;
+  background:rgba(var(--glass-tint,19,34,56),calc(var(--glass-alpha,.24) * .85 + .06));
+  backdrop-filter:blur(24px) saturate(1.5);
+  -webkit-backdrop-filter:blur(24px) saturate(1.5);
+  box-shadow:var(--v3-rim-soft, inset 0 1px 0 rgba(255,255,255,.12)),
+    0 10px 24px -16px rgba(0,0,0,.4);
+}
+body:not(.dark) #tab-set .ws-topbar{
+  background:rgba(var(--glass-tint,255,255,255),calc(var(--glass-alpha,.62) * .55 + .22));
+  box-shadow:var(--v3-rim-soft, inset 0 1px 0 rgba(255,255,255,.12)),
+    0 10px 24px -16px rgba(30,58,138,.14);
+}
+
+#tab-set .ws-nav.seg{ display:flex; }
+#tab-set .ws-nav.seg .seg-thumb{
+  background:linear-gradient(180deg,rgba(255,255,255,.20),rgba(255,255,255,.12));
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.28), inset 0 0 0 1px rgba(var(--accent-rgb,56,189,248),.22), 0 4px 12px -4px rgba(0,0,0,.35);
+}
+#tab-set .ws-nav .ws-tab{ height:32px; line-height:32px; padding:0 14px; font-size:12.5px; }
+
+#tab-set .ws-topacts{ gap:10px; }
+#tab-set .ws-topacts #saveCfg{ height:36px; padding:0 18px; font-size:12.5px; font-weight:700; }
+#tab-set .ws-topacts #rerunWizard2{ height:36px; padding:0 14px; border-radius:999px; }
+#tab-set .ws-topacts .savenote{
+  height:30px; border-radius:999px;
+  background:rgba(var(--accent-rgb,56,189,248),.14);
+  color:var(--accent); border:0;
+  box-shadow:inset 0 0 0 1px rgba(var(--accent-rgb,56,189,248),.26);
+  font-weight:600;
+}
+#tab-set .ws-topacts .savenote.bad{
+  background:var(--danger-soft); color:var(--danger);
+  box-shadow:inset 0 0 0 1px var(--danger-line);
+}
+
+#tab-set .ws-pane{ gap:22px; }
+#tab-set .ws-sec{ gap:10px; }
+#tab-set .ws-ghead{ padding:2px 8px 0; }
+#tab-set .ws-gtitle{ font-size:12px; font-weight:700; letter-spacing:.07em; color:var(--sub); }
+
+/* ==================== 2. Settings glass group panels + rows ==================== */
+#tab-set .ws-group{
+  border:0; border-radius:calc(var(--radius) + 6px);
+  corner-shape:squircle;
+  background:var(--v3-glass-1,rgba(19,34,56,.56));
+  background-image:none;
+  backdrop-filter:blur(26px) saturate(1.65);
+  -webkit-backdrop-filter:blur(26px) saturate(1.65);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.17),inset 0 0 0 1px rgba(255,255,255,.075),
+    0 24px 48px -24px rgba(0,0,0,.75);
+  overflow:hidden;
+}
+body:not(.dark) #tab-set .ws-group{
+  box-shadow:inset 0 1.5px 0 rgba(255,255,255,.98),inset 0 0 0 1px rgba(255,255,255,.72),
+    0 20px 40px -24px rgba(30,58,138,.22);
+}
+#tab-set .ws-group-danger{
+  box-shadow:0 0 0 1px var(--danger-line),
+    inset 0 1px 0 rgba(255,255,255,.17),inset 0 0 0 1px rgba(255,255,255,.075),
+    0 24px 48px -24px rgba(0,0,0,.75);
+}
+body:not(.dark) #tab-set .ws-group-danger{
+  box-shadow:0 0 0 1px var(--danger-line),
+    inset 0 1.5px 0 rgba(255,255,255,.98),inset 0 0 0 1px rgba(255,255,255,.72),
+    0 20px 40px -24px rgba(30,58,138,.22);
+}
+
+#tab-set .ws-group>.ws-row+.ws-row,
+#tab-set .ws-group>.ws-row+.ws-fold,
+#tab-set .ws-group>.ws-fold+.ws-row,
+#tab-set .ws-group>.ws-fold+.ws-fold{
+  border-top:0;
+  box-shadow:inset 0 1px 0 var(--v3-line-soft,rgba(255,255,255,.05));
+}
+
+#tab-set .ws-row{
+  padding:16px 20px; min-height:60px; gap:20px;
+  transition:background .2s ease;
+}
+#tab-set .ws-row:hover{ background:var(--v3-row-hi,rgba(255,255,255,.03)); }
+#tab-set .ws-row-info{ gap:4px; }
+#tab-set .ws-row-t{ font-size:13.5px; font-weight:600; letter-spacing:-.005em; color:var(--ink); line-height:1.4; }
+#tab-set .ws-row-d{ font-size:12px; color:var(--sub); line-height:1.5; }
+
+#tab-set .ws-row-ctl{ gap:8px; }
+#tab-set .ws-row-ctl button.ghost,
+#tab-set .ws-pathbox button{
+  height:34px; padding:0 14px; border-radius:10px; font-size:12px;
+}
+#tab-set .ws-row-ctl select,
+#tab-set .ws-row-ctl .csel{ min-height:36px; border-radius:10px; }
+#tab-set .ws-row-ctl > .csel{ min-width:0; width:auto; }
+#tab-set .ws-row-ctl select{ width:auto; min-width:0; padding-right:28px; }
+/* 下拉平时无外框无底色，仅悬停浮出柔和玻璃底 */
+#tab-set .ws-row-ctl select,
+#tab-set .ws-row-ctl > .csel > .csel-face{
+  min-height:36px;
+  border:0;
+  border-radius:10px;
+  background:transparent;
+  box-shadow:none;
+  transition:background .2s ease,box-shadow .2s ease;
+}
+body #tab-set .ws-row-ctl .csel > .csel-face{
+  display:inline-flex;
+  align-items:center;
+  justify-content:flex-start;
+  gap:10px;
+  height:34px;
+  min-height:34px;
+  padding:0 10px;
+  width:auto;
+}
+body #tab-set .ws-row-ctl .csel > .csel-face .lab{
+  color:var(--ink);
+  font-size:12.5px;
+  font-weight:500;
+}
+body #tab-set .ws-row-ctl .csel > .csel-face .cv{
+  color:var(--sub);
+  flex:none;
+}
+#tab-set .ws-row-ctl .csel > .csel-face:hover .cv,
+#tab-set .ws-row-ctl .csel.open > .csel-face .cv{
+  color:var(--ink);
+}
+#tab-set .ws-row-ctl select:hover,
+#tab-set .ws-row-ctl > .csel > .csel-face:hover{
+  background:var(--v3-btn-bg);
+  box-shadow:var(--v3-rim-soft);
+}
+#tab-set .ws-row-ctl select:focus-visible,
+#tab-set .ws-row-ctl .csel.open>.csel-face,
+#tab-set .ws-row-ctl .csel>.csel-face:focus-visible{
+  border-color:color-mix(in srgb,var(--accent) 48%,var(--line-strong));
+  background:var(--v3-btn-bg);
+  box-shadow:0 0 0 2px var(--accent-soft);
+}
+/* 一眼能懂的直白行：隐藏多余的小字说明（复杂路径行保留说明） */
+#tab-set .ws-row:has(#startTab) .ws-row-d,
+#tab-set .ws-row:has(#readingPref) .ws-row-d,
+#tab-set .ws-row:has(#shellChk) .ws-row-d,
+#tab-set .ws-row:has(#advFrame) .ws-row-d,
+#tab-set .ws-row:has(#advSuper) .ws-row-d{ display:none; }
+
+#tab-set .ws-fold-sum{
+  padding:15px 20px; border-radius:0;
+  transition:background .2s ease;
+}
+#tab-set .ws-fold-sum:hover{ background:var(--v3-row-hi,rgba(255,255,255,.03)); }
+#tab-set .ws-fold-body{
+  border-top:0;
+  box-shadow:inset 0 1px 0 var(--v3-line-soft,rgba(255,255,255,.05));
+  padding:14px 20px 18px;
+}
+
+#tab-set .setcard,
+#tab-set .panel{
+  background:var(--v3-glass-1,rgba(19,34,56,.56));
+  background-image:none;
+  backdrop-filter:blur(26px) saturate(1.65);
+  -webkit-backdrop-filter:blur(26px) saturate(1.65);
+  border:0;
+  border-radius:calc(var(--radius) + 6px);
+  corner-shape:squircle;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.17),inset 0 0 0 1px rgba(255,255,255,.075),
+    0 24px 48px -24px rgba(0,0,0,.75);
+}
+body:not(.dark) #tab-set .setcard,
+body:not(.dark) #tab-set .panel{
+  box-shadow:inset 0 1.5px 0 rgba(255,255,255,.98),inset 0 0 0 1px rgba(255,255,255,.72),
+    0 20px 40px -24px rgba(30,58,138,.22);
+}
+
+/* ==================== 3. Appearance: preset tray + mini aurora glass cards ==================== */
+#tab-look .presettray{
+  margin:0 0 20px; padding:20px 22px 22px;
+  border:0; border-radius:calc(var(--radius) + 6px);
+  corner-shape:squircle;
+  background:var(--v3-glass-1,rgba(19,34,56,.56));
+  background-image:none;
+  backdrop-filter:blur(26px) saturate(1.65);
+  -webkit-backdrop-filter:blur(26px) saturate(1.65);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.17),inset 0 0 0 1px rgba(255,255,255,.075),
+    0 24px 48px -24px rgba(0,0,0,.75);
+}
+body:not(.dark) #tab-look .presettray{
+  box-shadow:inset 0 1.5px 0 rgba(255,255,255,.98),inset 0 0 0 1px rgba(255,255,255,.72),
+    0 20px 40px -24px rgba(30,58,138,.22);
+}
+#tab-look .presettray .pt-h{ margin:0 0 14px; display:flex; align-items:baseline; gap:10px; }
+#tab-look .presettray .pt-h b{ font-size:14px; font-weight:700; letter-spacing:-.01em; color:var(--ink); }
+#tab-look .presettray .pt-h span{ font-size:11.5px; color:var(--sub); }
+
+#tab-look .presettray .glass-presets{
+  display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px;
+}
+@media (max-width:1180px){
+  #tab-look .presettray .glass-presets{ grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
+
+#tab-look .glasscard{
+  position:relative; display:flex; flex-direction:column; align-items:stretch;
+  gap:3px; height:auto; min-height:0;
+  padding:10px 10px 11px; margin:0;
+  border:0; border-radius:18px; corner-shape:squircle;
+  background:var(--v3-btn-bg,rgba(255,255,255,.05));
+  text-align:left;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.17),inset 0 0 0 1px rgba(255,255,255,.075);
+  cursor:pointer;
+  transition:transform .45s cubic-bezier(.34,1.5,.5,1),box-shadow .3s ease,background .3s ease;
+}
+body:not(.dark) #tab-look .glasscard{
+  box-shadow:inset 0 1.5px 0 rgba(255,255,255,.98),inset 0 0 0 1px rgba(255,255,255,.72),
+    0 10px 22px -16px rgba(30,58,138,.18);
+}
+#tab-look .glasscard .gc-dot{ display:none; }
+
+#tab-look .glasscard .gc-prev{
+  position:relative; display:block; width:100%; height:66px;
+  border-radius:12px; margin-bottom:8px; overflow:hidden;
+  background:
+    radial-gradient(85% 95% at 18% 12%,color-mix(in srgb,var(--gc-acc) 48%,transparent) 0%,transparent 72%),
+    radial-gradient(90% 90% at 92% 92%,color-mix(in srgb,var(--gc-wash) 52%,transparent) 0%,transparent 72%),
+    var(--gc-bg);
+  box-shadow:inset 0 0 0 1px rgba(255,255,255,.14);
+}
+#tab-look .glasscard .gc-prev::before{
+  content:""; position:absolute; left:11px; top:13px;
+  width:56%; height:40px; border-radius:9px;
+  background:color-mix(in srgb,var(--gc-tint) 56%,transparent);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.42),inset 0 0 0 1px rgba(255,255,255,.22),0 6px 14px -4px rgba(0,0,0,.25);
+  backdrop-filter:blur(5px);
+  -webkit-backdrop-filter:blur(5px);
+}
+#tab-look .glasscard .gc-prev::after{
+  content:""; position:absolute; right:12px; bottom:14px;
+  width:26px; height:6px; border-radius:999px;
+  background:var(--gc-acc);
+  box-shadow:0 0 12px 1px color-mix(in srgb,var(--gc-acc) 70%,transparent);
+}
+
+@media (hover:hover){
+  #tab-look .glasscard:hover{
+    transform:translateY(-3px);
+    background:var(--v3-btn-hi,rgba(255,255,255,.09));
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.24),inset 0 0 0 1px rgba(255,255,255,.11),
+      0 16px 30px -18px rgba(0,0,0,.45);
+  }
+  body:not(.dark) #tab-look .glasscard:hover{
+    box-shadow:inset 0 1.5px 0 rgba(255,255,255,1),inset 0 0 0 1px rgba(255,255,255,.82),
+      0 16px 30px -18px rgba(30,58,138,.24);
+  }
+}
+#tab-look .glasscard:active{ transform:scale(.98); transition:transform .1s ease; }
+
+#tab-look .glasscard.on,
+#tab-look .glasscard.on:hover{
+  background:linear-gradient(180deg,rgba(var(--accent-rgb,56,189,248),.14),rgba(var(--accent-rgb,56,189,248),.07));
+  border:0;
+  box-shadow:0 0 0 1.5px var(--accent),0 0 0 5px rgba(var(--accent-rgb,56,189,248),.14),
+    inset 0 1px 0 rgba(255,255,255,.17),inset 0 0 0 1px rgba(255,255,255,.075);
+}
+body:not(.dark) #tab-look .glasscard.on,
+body:not(.dark) #tab-look .glasscard.on:hover{
+  box-shadow:0 0 0 1.5px var(--accent),0 0 0 5px rgba(var(--accent-rgb,56,189,248),.14),
+    inset 0 1.5px 0 rgba(255,255,255,.98),inset 0 0 0 1px rgba(255,255,255,.72);
+}
+
+#tab-look .glasscard b{
+  font-size:12.5px; font-weight:700; color:var(--ink); padding:0 2px; line-height:1.35;
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+}
+#tab-look .glasscard.on b{ color:var(--ink); font-weight:700; }
+#tab-look .glasscard i{
+  font-size:11px; font-weight:500; color:var(--sub); padding:0 2px; line-height:1.35;
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-style:normal;
+}
+
+/* ==================== 4. Appearance: two-column lookcard panels ==================== */
+#tab-look .lookgrid{ gap:20px; }
+#tab-look .lookcard{
+  min-height:0; height:100%;
+  padding:20px 22px 22px;
+  border:0; border-radius:calc(var(--radius) + 6px);
+  corner-shape:squircle;
+  background:var(--v3-glass-1,rgba(19,34,56,.56));
+  background-image:none;
+  backdrop-filter:blur(26px) saturate(1.65);
+  -webkit-backdrop-filter:blur(26px) saturate(1.65);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.17),inset 0 0 0 1px rgba(255,255,255,.075),
+    0 24px 48px -24px rgba(0,0,0,.75);
+  gap:14px;
+  transition:box-shadow .3s ease;
+}
+body:not(.dark) #tab-look .lookcard{
+  box-shadow:inset 0 1.5px 0 rgba(255,255,255,.98),inset 0 0 0 1px rgba(255,255,255,.72),
+    0 20px 40px -24px rgba(30,58,138,.22);
+}
+#tab-look .lookcard:hover{ border-color:transparent; }
+
+#tab-look .lookcard>.section-title{
+  display:flex; align-items:center; gap:9px;
+  margin:0; padding:0 0 4px; border-bottom:0;
+  font-size:14px; font-weight:700; letter-spacing:-.01em; color:var(--ink);
+}
+#tab-look .lookcard>.section-title::before{
+  content:""; width:4px; height:14px; border-radius:999px;
+  background:linear-gradient(180deg,var(--accent),#2dd4bf);
+  box-shadow:0 0 10px rgba(var(--accent-rgb,56,189,248),.5);
+  flex:none;
+}
+
+#tab-look .lookcard .slider-row{ grid-template-columns:80px minmax(0,1fr) 50px; gap:14px; margin-bottom:11px; }
+#tab-look .lookcard .slider-row label{ font-size:12.5px; color:var(--ink-2); font-weight:500; }
+#tab-look .lookcard .slider-row .val{ font-size:12px; font-weight:600; color:var(--ink); font-variant-numeric:tabular-nums; }
+
+#tab-look .lookcard .actions{ display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin:0 0 4px; }
+#tab-look .lookcard .swatch,
+#tab-look .actions .swatch{
+  width:32px; height:32px; min-height:32px; border-radius:11px;
+  border:0;
+  box-shadow:var(--v3-rim,inset 0 1px 0 rgba(255,255,255,.1)),0 4px 12px -4px rgba(0,0,0,.3);
+  cursor:pointer;
+  transition:transform .4s cubic-bezier(.34,1.6,.5,1);
+}
+#tab-look .lookcard .swatch:hover,
+#tab-look .actions .swatch:hover{ transform:scale(1.1); }
+
+/* Reader background swatches (.rbgpicker > button.rbgdot > i + span) */
+#tab-look .lookcard .rbgdot i{
+  box-shadow:inset 0 0 0 1px rgba(255,255,255,.18),0 3px 10px -3px rgba(0,0,0,.4);
+  transition:transform .4s cubic-bezier(.34,1.6,.5,1),box-shadow .3s ease,border-color .3s ease;
+}
+#tab-look .lookcard .rbgdot:hover i{
+  transform:scale(1.12);
+  box-shadow:inset 0 0 0 1px rgba(255,255,255,.24),0 0 0 3px rgba(var(--accent-rgb,56,189,248),.22),0 4px 12px -3px rgba(0,0,0,.4);
+}
+#tab-look .lookcard .rbgdot.on i{
+  border-color:transparent;
+  box-shadow:0 0 0 1.5px var(--accent),0 0 0 4px rgba(var(--accent-rgb,56,189,248),.16),0 4px 12px -3px rgba(0,0,0,.4);
+}

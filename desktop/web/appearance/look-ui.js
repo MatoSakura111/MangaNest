@@ -127,6 +127,25 @@ function migrateLook(raw) {
       out.washA = 0;
     }
   }
+  // —— lv9 液态玻璃迁移 ——
+  // 先按旧预设底色快照匹配，命中就整套换成对应的新预设；未命中的自定义配色
+  // 保留用户配色，只把玻璃模糊/浓度/圆角抬进液态玻璃区间。
+  const bg9 = String(raw.bg || '').toLowerCase();
+  var map9 = { '#eef2f8': 5, '#dfe8f7': 4, '#f5eee2': 6, '#e6efe9': 7, '#0d1524': 0, '#061a21': 2 };
+  if (v < 9) {
+    if (map9[bg9] !== undefined) {
+      const n9 = GLASS_PRESETS[map9[bg9]].look;
+      Object.keys(n9).forEach(k => { out[k] = n9[k]; });
+    } else {
+      if (!out.wash || Number(out.washA) <= 0) { out.wash = out.accent || '#38bdf8'; out.washA = 0.12; }
+      if (out.tone !== 'dark' && out.tone !== 'light') out.tone = (raw.darkMode === false ? 'light' : 'dark');
+      out.darkMode = out.tone === 'dark';
+      out.scrimBlur = Number(raw.scrimBlur) > 0 ? Number(raw.scrimBlur) : 26;
+      if (out.tone === 'dark') out.cardAlpha = clamp(Math.max(Number(out.cardAlpha) || 0, 0.24), 0.2, 0.5);
+      else out.cardAlpha = Number(raw.cardAlpha) > 0.2 ? clamp(Number(raw.cardAlpha), 0.4, 0.85) : 0.62;
+      out.radius = Math.max(Number(out.radius) || 18, 16);
+    }
+  }
   out.lv = LOOK_DEF.lv;
   return out;
 }
@@ -140,7 +159,7 @@ function loadLook() {
      桌面壳的 WebView 使用 private_mode，每次启动 localStorage 都是空的；
      而启动遮罩（/veil.js）读的是 config，所以这里也以 config 为准：
      config 有就照它（并把 localStorage 当缓存补上）；没有才看 localStorage；
-     都没有才用出厂（白玉）。 */
+     都没有才用出厂（深海蓝）。 */
   var mh = (typeof window !== 'undefined' && window.MH_LOOK && window.MH_LOOK.bg)
     ? window.MH_LOOK : null;
   if (mh) {
@@ -149,7 +168,7 @@ function loadLook() {
     try { localStorage.setItem('look', JSON.stringify(look)); } catch (e) { }
     return;
   }
-  /* **新装**默认白玉 —— 只在一点 look 都没有时生效，老用户调过的样子一个字不动。 */
+  /* **新装**默认深海蓝 —— 只在一点 look 都没有时生效，老用户调过的样子一个字不动。 */
   if (!saved) {
     look = Object.assign({}, FACTORY_LOOK);
     return;
@@ -208,13 +227,21 @@ function renderGlassPresets() {
     sw.style.background = p.look.accent;
     sw.title = '强调色 ' + p.look.accent + ' · ' + (pTone === 'light' ? '浅底深字' : '深底浅字');
 
+    const prev = document.createElement('span');
+    prev.className = 'gc-prev';
+    prev.setAttribute('aria-hidden', 'true');
+    prev.style.setProperty('--gc-bg', p.look.bg);
+    prev.style.setProperty('--gc-tint', p.look.glassTint);
+    prev.style.setProperty('--gc-acc', p.look.accent);
+    prev.style.setProperty('--gc-wash', p.look.wash || p.look.accent);
+
     const nm = document.createElement('b');
     nm.textContent = p.name;
 
     const ds = document.createElement('i');
     ds.textContent = p.desc;
 
-    b.append(sw, nm, ds);
+    b.append(prev, sw, nm, ds);
     b.onclick = () => applyGlassPreset(i);
     g.appendChild(b);
   });
@@ -237,7 +264,7 @@ function glassPresetMatches(p) {
   return true;
 }
 
-/** 给命中的那张玻璃预设卡加 .on（其它清掉）。出厂默认 = 暗夜釉色，
+/** 给命中的那张玻璃预设卡加 .on（其它清掉）。出厂默认 = 深海蓝，
  *  所以**首次打开就已经有一张是选中的**，用户不用再点一次。 */
 function markGlassPreset() {
   const g = $('glassPresets');
@@ -257,8 +284,8 @@ function applyGlassPreset(i) {
   //   唯一保留的是与配色无关的本机取景设置（换预设永远不动壁纸）。
   look = normalizeLook({
     ...p.look,
-    autoAccent: look.autoAccent,
-    scrimBlur: look.scrimBlur,
+    autoAccent: p.look.autoAccent !== undefined ? p.look.autoAccent : look.autoAccent,
+    scrimBlur: p.look.scrimBlur !== undefined ? p.look.scrimBlur : look.scrimBlur,
     bgZoom: look.bgZoom, bgPosX: look.bgPosX, bgPosY: look.bgPosY,
     lv: LOOK_DEF.lv,
   });

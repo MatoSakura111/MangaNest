@@ -989,6 +989,14 @@ window.MHONLINE_DOWNLOAD = function (O) {
           if (t) setProg(t);
         }
 
+        /* 页面隐藏即暂停弹层同步轮询；恢复可见即续上，弹层已关仍由 syncFromRun 内部收口 */
+        try {
+          document.addEventListener('visibilitychange', function () {
+            if (document.hidden) { if (timer) { clearInterval(timer); timer = null; } }
+            else if (!timer) timer = setInterval(syncFromRun, 300);
+          });
+        } catch (e) { }
+
         function setCheckedFn(fn) {
           list.forEach(function (c) {
             if (!c.exists) checked[String(c.index)] = !!fn(c);

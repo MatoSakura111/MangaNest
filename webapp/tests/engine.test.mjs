@@ -1316,7 +1316,7 @@ test('onlineAnime.getSubject resolves [bgm-ID] from dir or local animeIndex befo
   assert.deepEqual(byName.tags, ['校园', '喜剧']);
 });
 
-test('GLASS_PRESETS replaces 紫色心情 with 纯透明 at row 1 end and preserves --glass-tint in no-bg CSS', () => {
+test('GLASS_PRESETS v9 8 presets (4 dark / 4 light, no purple) and preserves --glass-tint in no-bg CSS', () => {
   const repoRoot = path.resolve(__dirname, '../..');
   const appSrc = fs.readFileSync(path.join(repoRoot, 'desktop', 'web', 'ui-appearance.js'), 'utf8');
   const adminSrc = fs.readFileSync(path.join(repoRoot, 'webapp', 'admin.html'), 'utf8');
@@ -1337,23 +1337,60 @@ test('GLASS_PRESETS replaces 紫色心情 with 纯透明 at row 1 end and preser
 
   const presets = sandbox.__presets;
   assert.equal(presets.length, 8);
-  assert.equal(presets.some((p) => p.name === '紫色心情'), false);
-  assert.equal(presets[3].name, '纯透明');
-  assert.equal(presets[3].look.cardAlpha, 0.40);
-  assert.equal(presets[3].look.washA, 0);
+  assert.equal(presets.some((p) => p.name === '紫色心情' || p.name === '纯透明'), false);
   assert.deepEqual(
-    Array.from(presets.slice(4), (p) => p.look.cardAlpha),
-    [0.05, 0.05, 0.05, 0.05],
+    Array.from(presets, (p) => p.name),
+    ['深海蓝', '曜石黑', '极光青', '暗夜釉色', '冷雾冰', '白玉', '奶油纸', '青瓷'],
   );
+  assert.deepEqual(
+    Array.from(presets, (p) => p.look.tone),
+    ['dark', 'dark', 'dark', 'dark', 'light', 'light', 'light', 'light'],
+  );
+  assert.deepEqual(
+    Array.from(presets, (p) => p.look.cardAlpha),
+    [0.24, 0.22, 0.24, 0.24, 0.62, 0.64, 0.68, 0.62],
+  );
+  assert.deepEqual(
+    Array.from(presets, (p) => p.look.scrimBlur),
+    [26, 28, 26, 26, 28, 26, 24, 26],
+  );
+  assert.deepEqual(
+    Array.from(presets, (p) => p.look.accent),
+    ['#38bdf8', '#22d3ee', '#2dd4bf', '#60a5fa', '#0284c7', '#0ea5e9', '#0284c7', '#0d9488'],
+  );
+  // preset 0 = 深海蓝（也是出厂 FACTORY_LOOK 来源）
+  assert.equal(presets[0].look.bg, '#070c16');
+  assert.equal(presets[0].look.cardAlpha, 0.24);
+  assert.equal(presets[0].look.maskRatio, 0.52);
+  assert.equal(presets[0].look.radius, 18);
+  assert.equal(presets[0].look.scrimBlur, 26);
+  // preset 4 = 冷雾冰（row 2 首项浅色）
+  assert.equal(presets[4].look.bg, '#e5eef9');
+  assert.equal(presets[4].look.cardAlpha, 0.62);
+  assert.equal(presets[4].look.scrimBlur, 28);
+  assert.equal(presets[4].look.accent, '#0284c7');
+  const hexRgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
   for (let i = 0; i < 4; i += 1) {
     assert.equal(presets[i].look.tone, 'dark', `row 1 preset ${presets[i].name} must be dark`);
   }
   for (let i = 4; i < 8; i += 1) {
     assert.equal(presets[i].look.tone, 'light', `row 2 preset ${presets[i].name} must be light`);
   }
+  for (const p of presets) {
+    assert.ok(p.look.scrimBlur > 0, `${p.name} scrimBlur must be > 0`);
+    assert.ok(p.look.cardAlpha > 0, `${p.name} cardAlpha must be > 0`);
+    const [r, g, b] = hexRgb(p.look.accent);
+    assert.ok(g > r && b > r, `${p.name} accent ${p.look.accent} must be blue/cyan/teal, not violet`);
+  }
 
   assert.equal(adminSrc.includes("name: '紫色心情'"), false);
-  assert.ok(adminSrc.includes('/look-core.js') && coreSrc.includes("name: '纯透明'"));
+  assert.equal(adminSrc.includes("name: '纯透明'"), false);
+  assert.ok(adminSrc.includes('/look-core.js'));
+  for (const name of ['深海蓝', '曜石黑', '极光青', '暗夜釉色', '冷雾冰', '白玉', '奶油纸', '青瓷']) {
+    assert.ok(coreSrc.includes(`name: '${name}'`), `look-core.js must define preset ${name}`);
+  }
+  assert.equal(coreSrc.includes("name: '紫色心情'"), false);
+  assert.equal(coreSrc.includes("name: '纯透明'"), false);
 
   const noBgBlock = cssSrc.slice(cssSrc.indexOf('body:not(.has-bg):not(.dark){'), cssSrc.indexOf('body:not(.has-bg) .statusbar'));
   assert.ok(noBgBlock.includes('rgb(var(--glass-tint))'), 'no-bg surfaces must derive from --glass-tint');

@@ -48,7 +48,7 @@ window.MHONLINE_FAV = function (O) {
         + ' data-fc="' + esc0(f.id) + '" data-fk="' + esc0(k) + '" data-notip="1" title="' + esc0(f.title || '') + '">'
         + '<label class="check chk cellchk" title="选中这一本">'
         + '<input type="checkbox" data-fsel="1"' + (on ? ' checked' : '') + '><span></span></label>'
-        + '<img class="skel" src="' + esc0(cov) + '" loading="lazy" decoding="async" alt=""'
+        + '<img class="skel" width="300" height="400" src="' + esc0(cov) + '" loading="lazy" decoding="async" alt=""'
         + ' data-fkey="' + esc0(k) + '"'
         + ' data-fsrc="' + esc0(f.s) + '" data-fid="' + esc0(f.id) + '">'
         + '<div class="tcname">' + esc0(f.title || '（没有书名）')

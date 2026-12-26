@@ -268,7 +268,14 @@ function watchSlideVis(box) {
 function slideTick() {
   if (document.hidden) return;
   if (typeof currentTab === 'function' && currentTab() !== 'lib') return;
-  var list = document.querySelectorAll('.tcslide');
+  /* 缓存节点列表：任一节点脱离文档或每 10 次轮询强制重扫，避免每拍全量 querySelectorAll。 */
+  var list = slideTick._list;
+  slideTick._n = (slideTick._n || 0) + 1;
+  var needScan = !list || !list.length || slideTick._n % 10 === 0;
+  if (!needScan) {
+    for (var c = 0; c < list.length; c++) { if (!list[c].isConnected) { needScan = true; break; } }
+  }
+  if (needScan) list = slideTick._list = document.querySelectorAll('.tcslide');
   if (!list.length) return;
   for (var k = 0; k < list.length; k++) {
     var box = list[k];
@@ -277,26 +284,32 @@ function slideTick() {
     if (n < 2) continue;
     if (window.IntersectionObserver && box._slideVis === false) continue;
     if (box.dataset.covers) {
-      try {
-        var rest = JSON.parse(box.dataset.covers);
-        if (Array.isArray(rest) && rest.length) {
-          var nextUrl = rest.shift();
-          if (nextUrl) {
-            var newImg = document.createElement('img');
-            newImg.className = 'skel';
-            newImg.setAttribute('data-act', 'img');
-            newImg.setAttribute('loading', 'eager');
-            newImg.setAttribute('decoding', 'async');
-            newImg.alt = '';
-            newImg.src = nextUrl;
-            box.appendChild(newImg);
-          }
-          if (rest.length) box.dataset.covers = JSON.stringify(rest);
-          else delete box.dataset.covers;
-        } else {
-          delete box.dataset.covers;
+      /* covers JSON 首次解析后缓存在元素上（box 重建即自然失效），不再每拍重复 JSON.parse。 */
+      if (!box.__mhCovers) {
+        try {
+          var parsed = JSON.parse(box.dataset.covers);
+          box.__mhCovers = Array.isArray(parsed) ? parsed : [];
+        } catch (e) { delete box.dataset.covers; box.__mhCovers = null; }
+      }
+      var rest = box.__mhCovers;
+      if (rest && rest.length) {
+        var nextUrl = rest.shift();
+        if (nextUrl) {
+          var newImg = document.createElement('img');
+          newImg.className = 'skel';
+          newImg.setAttribute('data-act', 'img');
+          newImg.setAttribute('loading', 'eager');
+          newImg.setAttribute('decoding', 'async');
+          newImg.alt = '';
+          newImg.src = nextUrl;
+          box.appendChild(newImg);
         }
-      } catch (e) { delete box.dataset.covers; }
+        if (rest.length) box.dataset.covers = JSON.stringify(rest);
+        else { delete box.dataset.covers; box.__mhCovers = null; }
+      } else {
+        delete box.dataset.covers;
+        box.__mhCovers = null;
+      }
     }
     var imgs = box.children;
     /* 只在**已经有像素**的图里换（「幻灯片播放无法完成」）。
@@ -372,7 +385,7 @@ function thumbCell(b) {
          `img[data-act="img"]`，没这个标记的图首帧卡在启动遮罩里就再也不会重试。 */
       slide = '<div class="tcslide" data-n="' + urls.length + '" data-i="0"'
         + ' data-covers="' + escAttr(JSON.stringify(urls.slice(1))) + '">'
-        + '<img class="skel on" data-act="img" src="' + escAttr(urls[0])
+        + '<img class="skel on" data-act="img" width="300" height="400" src="' + escAttr(urls[0])
         + '" loading="lazy" decoding="async" alt="">'
         + '</div>';
     }
@@ -383,7 +396,7 @@ function thumbCell(b) {
 
   var cover = m.thumb || setCover;
   var img = slide || (cover
-    ? '<img class="skel" src="' + escAttr(cover) + '" loading="lazy" decoding="async" alt="" data-act="img">'
+    ? '<img class="skel" width="300" height="400" src="' + escAttr(cover) + '" loading="lazy" decoding="async" alt="" data-act="img">'
     : archThumbPh(m, true));
  /* .9 合集：这一格代表"一套"而不是"一本"。
      只加一枚标记，**不动点击行为**（点卡照常阅读 → 开的就是第一卷）——

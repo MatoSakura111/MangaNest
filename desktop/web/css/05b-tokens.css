@@ -75,7 +75,7 @@
 .book .ringtick{stroke:var(--ok);stroke-width:2.6;}
 .book .ring.ok{background:color-mix(in srgb,var(--ok) 12%,transparent);border-radius:50%;}
 
-:where(.rail,.statusbar,.lookcard,.setcard,.setinfo,.panel,
+:where(.statusbar,.lookcard,.setcard,.setinfo,.panel,
        .qdrawer-in,.modalbox,#ctxMenu,#aniCtx,.book){
   --g-tint:var(--glass-tint,255,255,255);
 }
@@ -95,7 +95,7 @@
                     rgba(var(--scrim-rgb,255,255,255),var(--scrim,0))),
     linear-gradient(rgba(var(--wash-rgb,255,255,255),var(--wash-alpha,0)),
                     rgba(var(--wash-rgb,255,255,255),var(--wash-alpha,0)));
-}.qdrawer-in, .modalbox, #ctxMenu, #aniCtx{
+}.qdrawer-in, .modalbox{
   background-color:var(--surface-3);
   box-shadow:var(--shadow-float);
   backdrop-filter:blur(max(18px,var(--glass-blur,0px))) saturate(1.45);
@@ -107,15 +107,40 @@
   border:1px solid var(--line);
   box-shadow:var(--shadow-sm);
 }
-body.dark .qdrawer-in, body.dark .modalbox, body.dark #ctxMenu, body.dark #aniCtx{
+body.dark .qdrawer-in, body.dark .modalbox{
   box-shadow:var(--shadow-float);
   border-color:var(--line-strong);
 }
 
-.rail, .statusbar{
+/* 右键菜单 / 下拉浮层：深石墨毛玻璃 squircle */
+#ctxMenu, #aniCtx{
+  background:rgba(24,25,29,.90);
+  border:0;
+  border-radius:24px;
+  corner-shape:squircle;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.12), 0 18px 48px rgba(0,0,0,.42);
+  backdrop-filter:blur(28px) saturate(1.4);
+  -webkit-backdrop-filter:blur(28px) saturate(1.4);
+}
+body:not(.dark) #ctxMenu, body:not(.dark) #aniCtx{
+  background:rgba(250,251,253,.92);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.9), 0 18px 48px rgba(15,17,21,.18);
+}
+#ctxMenu button, #aniCtx button{
+  min-height:32px;height:32px;border:0;border-radius:10px;
+  corner-shape:squircle;background:transparent;box-shadow:none;font-size:12.5px;
+}
+#ctxMenu button:hover:not(:disabled), #aniCtx button:hover:not(:disabled){
+  background:rgba(128,140,155,.16);border-color:transparent;box-shadow:none;
+}
+body:not(.dark) #ctxMenu button:hover:not(:disabled), body:not(.dark) #aniCtx button:hover:not(:disabled){
+  background:rgba(128,140,155,.18);
+}
+
+.statusbar{
   background-color:transparent;background-image:none;
 }
-body.dark .rail, body.dark .statusbar{
+body.dark .statusbar{
   background-color:transparent;background-image:none;
 }
 
@@ -145,7 +170,7 @@ body.dark .book{
 }
 
 select{color-scheme:light}
-body.dark,body.dark select{color-scheme:dark}
+body.dark select{color-scheme:dark}
 
 #bgTint{pointer-events:none;z-index:1;}
 #bgLayer{z-index:0;}
@@ -360,9 +385,6 @@ body:not(.has-bg) .modal:not(.page) .modalbox{
   background:var(--sel-bg);border-color:var(--sel-edge);color:var(--ink);
 }
 .rtchip.over .rtn{color:var(--ink);}
-.railend button.over{
-  background:rgba(196,43,28,.12);color:#c42b1c;
-}
 @keyframes mhHintIn{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}
 .rtdraghint{
   animation:mhHintIn .12s ease-out both;

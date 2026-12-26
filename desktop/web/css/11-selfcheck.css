@@ -32,3 +32,31 @@
 }
 .scfix b{color:var(--text);font-weight:600}
 .sc-note{min-height:1em}
+
+/* self-check health strip: restrained graphite, no glow */
+.sc-uptime{
+  display:flex;align-items:center;gap:10px;
+  margin:10px 0 2px;padding:0 2px;
+  background:transparent;border:0;border-radius:0;box-shadow:none;
+}
+.sc-up-label{
+  font-size:11px;font-weight:600;letter-spacing:.02em;
+  color:var(--sub);white-space:nowrap;
+}
+.sc-up-bars{
+  flex:1;display:flex;align-items:center;gap:2px;
+  height:14px;min-width:0;
+}
+.sc-up-bar{
+  flex:1;min-width:3px;height:14px;border-radius:2px;
+  background:rgba(128,140,155,.22);cursor:default;
+  transition:opacity .2s ease;
+}
+.sc-up-bar.ok{background:var(--accent);opacity:.8}
+.sc-up-bar.warn{background:rgba(251,191,36,.8)}
+.sc-up-bar.bad{background:rgba(248,113,113,.85)}
+.sc-up-bar.idle{background:rgba(128,140,155,.22)}
+.sc-up-pct{
+  font-size:11px;font-weight:600;font-variant-numeric:tabular-nums;
+  color:var(--sub);min-width:40px;text-align:right;
+}

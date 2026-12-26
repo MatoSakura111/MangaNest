@@ -234,6 +234,7 @@ function renderGlassPresets() {
     prev.style.setProperty('--gc-tint', p.look.glassTint);
     prev.style.setProperty('--gc-acc', p.look.accent);
     prev.style.setProperty('--gc-wash', p.look.wash || p.look.accent);
+    prev.innerHTML = '<i class="gc-bar"></i><span class="gc-grid"><span></span><span></span><span></span><span></span></span>';
 
     const nm = document.createElement('b');
     nm.textContent = p.name;
@@ -319,7 +320,7 @@ function syncBgUI() {
    壁纸引擎自己也是留一线的。 */
 const SLIDERS = [
   // 取景三项：zoom <= 100 显示「铺满」（始终 cover，防止缩到小于窗口）
-  { sid: 'sldBgZoom', vid: 'valBgZoom', key: 'bgZoom', fmt: v => (v > 100 ? v + '%' : '铺满') },
+  { sid: 'sldBgZoom', vid: 'valBgZoom', key: 'bgZoom', fmt: v => (Number(v) === 100 ? '100% · 铺满' : v + '%') },
   { sid: 'sldBgPosX', vid: 'valBgPosX', key: 'bgPosX', fmt: v => v + '%' },
   { sid: 'sldBgPosY', vid: 'valBgPosY', key: 'bgPosY', fmt: v => v + '%' },
   { sid: 'sldMask', vid: 'valMask', key: 'maskRatio', scale: 0.01, fmt: v => v + '%' },

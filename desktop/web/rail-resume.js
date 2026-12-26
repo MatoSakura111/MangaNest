@@ -1,49 +1,30 @@
-/* 左栏「继续阅读 / 继续观看」：最近在读的至多 10 本 / 最近看过的至多 10 集。
- ★ 分类面板抽成抽屉之后左栏空出一大片，
-     这块补的是"离开阅读器就找不回刚才那本"。
- ★ （同一晚，用户五条意见）：
-     ① 收起→展开时整块是"瞬移"出现的 → 改成交错淡入（关键帧在 07-flows.css）；
-     ② 读完两本这里不刷新 → reader.js 关阅读器时喊 MHRESUME.reload()；
-     ③ 只显示两本太少 + 标题字体自创 → 最多 10 本、可滚动；标题**直接用
-        `.railgroup`**（「工作台」「偏好」那套），不再自己定字号。
- ★ 「动画的继续阅读左侧栏仍旧是漫画，我要求做好
-     动画的继续阅读并且完全不在此处留下漫画的痕迹」。所以这块**跟着页签换数据源**：
-     动画页 = `/api/anime/resume`（继续观看，点一下交给播放器）；
-     其它页 = `/api/reading/resume`（继续阅读，点一下回阅读器）。
-     两边各自渲染、互不串味 —— 动画页里一本漫画都不会出现。
-
-   ⚠ 书名/番名是磁盘里的目录名，必须转义再拼 HTML —— 用 core.js 那份全局 esc。 */
+/* 左栏「继续阅读 / 继续观看」：漫画与动画各自渲染到固定原生容器
+   （#railResume / #aniResume），数据源与点击行为不变；海报 3:4 竖版展示进度。
+   书名/番名是磁盘目录名，必须转义再拼 HTML —— 用 core.js 那份全局 esc / escAttr。 */
 (function () {
-  var box = document.getElementById('railResume');
-  if (!box) return;
+  var libBox = document.getElementById('railResume');
+  var aniBox = document.getElementById('aniResume');
+  var box = libBox;
+  if (!libBox && !aniBox) return;
 
-  var MAX = 10;                 // 与后端两个 resume 端点的 cap 对齐
-  var SEQ = 0;
+  var MAX = 6;                  // 一排 5~6 张竖版海报
+  var seqM = 0;                 // 漫画请求序号（防乱序）
+  var seqA = 0;                 // 动画请求序号（防乱序）
   var ANI_ITEMS = [];           // 最近一次渲染的继续观看列表（供在线续播与右键操作回查）
-
- /* ★ （「漫画的继续阅读会出现在偏好内容的左侧栏，
-     这不应该也严厉禁止」）：这块只属于「打开去看内容」的两页（漫画 / 动画）。
-     外观、设置、回收站这些页的左栏只有导航 —— **不摆内容卡、也不发请求**。 */
-  var TABS = { lib: 1, anime: 1 };
-
-  function currentTab() {
-    return (document.body && document.body.getAttribute('data-tab')) || '';
-  }
-  function isAnime() { return currentTab() === 'anime'; }
-  function shows() { return !!TABS[currentTab()]; }
 
   /* ---------------- 漫画：继续阅读 ---------------- */
   function cardOf(it, i) {
     var pct = it.total > 0 ? Math.round(it.page / it.total * 100) : 0;
     if (pct < 1) pct = 1;
     return '<button class="rrcard" type="button" data-id="' + esc(it.id) + '"'
-      + ' style="--rr-i:' + i + '"'
       + ' title="' + esc(it.title) + '">'
-      + '<img class="rrcov skel" width="300" height="400" src="/api/thumb/' + encodeURIComponent(it.id) + '?w=108" alt="" loading="lazy" decoding="async">'
+      + '<span class="rrpic">'
+      + '<img class="rrcov skel" width="300" height="400" src="/api/thumb/' + encodeURIComponent(it.id) + '?w=320" alt="" loading="lazy" decoding="async">'
+      + '<span class="rrbar"><span style="width:' + pct + '%"></span></span>'
+      + '</span>'
       + '<span class="rrbody">'
       + '<b>' + esc(it.title) + '</b>'
       + '<i>' + (it.page || 0) + ' / ' + (it.total || 0) + ' 页</i>'
-      + '<span class="rrbar"><span style="width:' + pct + '%"></span></span>'
       + '</span></button>';
   }
 
@@ -78,32 +59,35 @@
     var startSec = (it.nextUp || it.done) ? 0 : Math.floor(Number(it.pos) || 0);
     var src = it.online
       ? (it.cover
-        ? mhAnimeCoverSrc(it.cover, 108)
-        : (it.dir ? ('/api/anime/cover?dir=' + encodeURIComponent(it.dir) + '&w=108') : ''))
+        ? mhAnimeCoverSrc(it.cover, 320)
+        : (it.dir ? ('/api/anime/cover?dir=' + encodeURIComponent(it.dir) + '&w=320') : ''))
       : ('/api/anime/cover?dir=' + encodeURIComponent(it.dir || '')
-        + '&path=' + encodeURIComponent(it.path || '') + '&w=108');
+        + '&path=' + encodeURIComponent(it.path || '') + '&w=320');
     var covHtml = src
       ? '<img class="rrcov skel" width="300" height="400" src="' + src + '" alt="" loading="lazy" decoding="async">'
       : '<span class="rrcov"></span>';
-    var totHtml = cnt > 0 ? ('<span class="rr-tot">共 ' + cnt + ' 集</span>') : '';
+    var info = cnt > 0 ? (subText + ' · 共' + cnt + ' 集') : subText;
+    if (info.length > 24) info = info.slice(0, 23) + '…';
     var pinHtml = it.pinned ? '<span class="rr-pin" aria-label="已置顶"></span>' : '';
     return '<button class="rrcard anircard' + (it.pinned ? ' is-pinned' : '') + '" type="button" data-ridx="' + i + '"'
       + ' data-path="' + escAttr(it.path || '') + '"'
       + ' data-start="' + startSec + '"'
-      + ' style="--rr-i:' + i + '" title="' + escAttr(tipText) + '">'
-      + covHtml
+      + ' title="' + escAttr(tipText) + '">'
+      + '<span class="rrpic">' + covHtml
+      + '<span class="rrbar"><span style="width:' + pct + '%"></span></span>'
+      + '</span>'
       + '<span class="rrbody">'
       + '<b>' + pinHtml + esc(it.name) + '</b>'
-      + '<i><span class="rr-ep">' + esc(subText) + '</span>' + totHtml + '</i>'
-      + '<span class="rrbar"><span style="width:' + pct + '%"></span></span>'
+      + '<i>' + esc(info) + '</i>'
       + '</span></button>';
   }
 
-  function paint(title, cards) {
-    if (!cards.length) { box.hidden = true; box.innerHTML = ''; return; }
-    box.innerHTML = '<div class="railgroup rrtitle">' + title + '</div>'
+  function paint(target, title, cards) {
+    if (!target) return;
+    if (!cards.length) { target.hidden = true; target.innerHTML = ''; return; }
+    target.innerHTML = '<div class="rrtitle">' + esc(title) + '</div>'
       + '<div class="rrscroll">' + cards.join('') + '</div>';
-    box.hidden = false;
+    target.hidden = false;
   }
 
   function playResumeItem(item, startOverride) {
@@ -441,7 +425,7 @@
     ev.preventDefault();
   }, true);
 
-  box.addEventListener('contextmenu', function (ev) {
+  function onCtx(ev) {
     /* 漫画条目复用原生书库右键菜单（LIB.byId + showLibCtx / #ctxMenu），不走动画 #rrCtx */
     var mb = ev.target && ev.target.closest ? ev.target.closest('.rrcard[data-id]') : null;
     if (mb) {
@@ -464,9 +448,9 @@
     ev.preventDefault();
     ev.stopPropagation();
     showRrCtx(ev.clientX, ev.clientY, item, 'idx:' + ridx);
-  });
+  }
 
-  box.addEventListener('click', function (ev) {
+  function onClick(ev) {
     var b = ev.target && ev.target.closest ? ev.target.closest('.rrcard') : null;
     if (!b) return;
     if (b.classList.contains('anircard')) {
@@ -477,49 +461,70 @@
     }
     var id = b.getAttribute('data-id');
     if (id && typeof readerOpen === 'function') readerOpen(id);
-  });
-
-  var busy = false;
-  function load() {
-    if (!shows()) { SEQ++; busy = false; paint('', []); return; }
-    if (busy) return;
-    busy = true;
-    var seq = ++SEQ;
-    var anime = isAnime();
-    var p;
-    try { p = api(anime ? '/api/anime/resume' : '/api/reading/resume'); }
-    catch (e) { busy = false; return; }
-    p.then(function (d) {
-      if (seq !== SEQ) return;
-      var items = (d && d.items) || [];
-      if (anime) {
-        ANI_ITEMS = items.slice(0, MAX);
-        paint('继续观看', ANI_ITEMS.map(aniCardOf));
-      } else {
-        ANI_ITEMS = [];
-        paint('继续阅读', items.slice(0, MAX).map(cardOf));
-      }
-    })
-      .catch(function () { if (seq === SEQ) { box.hidden = true; box.innerHTML = ''; } })
-      .then(function () { busy = false; });
   }
 
-  function reload() { SEQ++; busy = false; load(); }
+  if (libBox) {
+    libBox.addEventListener('contextmenu', onCtx);
+    libBox.addEventListener('click', onClick);
+  }
+  if (aniBox) {
+    aniBox.addEventListener('contextmenu', onCtx);
+    aniBox.addEventListener('click', onClick);
+  }
+
+  function loadManga() {
+    if (!libBox) return;
+    var seq = ++seqM;
+    var p;
+    try { p = api('/api/reading/resume'); }
+    catch (e) { return; }
+    p.then(function (d) {
+      if (seq !== seqM) return;
+      var items = (d && d.items) || [];
+      paint(libBox, '继续阅读', items.slice(0, MAX).map(cardOf));
+    }).catch(function () {
+      if (seq !== seqM) return;
+      libBox.hidden = true;
+      libBox.innerHTML = '';
+    });
+  }
+
+  function loadAnime() {
+    if (!aniBox) return;
+    var seq = ++seqA;
+    var p;
+    try { p = api('/api/anime/resume'); }
+    catch (e) { return; }
+    p.then(function (d) {
+      if (seq !== seqA) return;
+      var items = (d && d.items) || [];
+      ANI_ITEMS = items.slice(0, MAX);
+      paint(aniBox, '继续观看', ANI_ITEMS.map(aniCardOf));
+    }).catch(function () {
+      if (seq !== seqA) return;
+      ANI_ITEMS = [];
+      aniBox.hidden = true;
+      aniBox.innerHTML = '';
+    });
+  }
+
+  function reload() {
+    if (document.hidden) return;
+    loadManga();
+    loadAnime();
+  }
 
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', load);
-  } else { load(); }
+    document.addEventListener('DOMContentLoaded', reload);
+  } else { reload(); }
 
   if (document.body) {
-    var last = currentTab();
-    window.addEventListener('mh:tabchange', function () {
-      var t = currentTab();
-      if (t !== last) { last = t; reload(); }
-    });
-    window.addEventListener('mh:anime-progress', function () {
-      if (isAnime()) reload();
-    });
+    window.addEventListener('mh:tabchange', function () { reload(); });
+    window.addEventListener('mh:anime-progress', function () { loadAnime(); });
   }
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden) reload();
+  });
 
   window.MHRESUME = { reload: reload };
 })();

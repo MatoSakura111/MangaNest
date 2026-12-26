@@ -478,25 +478,17 @@ var _sharedHover = null;
 function buildHoverHtml(b) {
   var m = libMeta(b);
   var cloudOk = window.__mhCloudReady === true && !window.MHWEB;
-  var linkLine = b && b._set ? escText(setLinkLine(b))
-    : (m.diskOnly ? (cloudOk ? (m.isArchive ? '（还没上传过这个归档包）' : '（还没有阅读页）') : '')
-      : escText(m.url || '（无链接）'));
-  return ((m.store || linkLine)
-    ? ('<div class="tclink">'
-      + (m.store ? '<i class="tcstore">' + escText(m.store) + '</i>' : '')
-      + linkLine + '</div>')
-    : '')
-    + '<button data-act="reader" title="用内置阅读器直接看这本（不跳浏览器）">'
+  return (m.store ? '<div class="tclink"><i class="tcstore">' + escText(m.store) + '</i></div>' : '')
+    + '<button data-act="reader" class="primary" title="用内置阅读器直接看">'
     + ICON.text('read', '阅读', 15) + '</button>'
-    + (m.diskOnly ? '' : '<button data-act="open">' + ICON.text('link', '打开阅读页', 15) + '</button>')
     + '<button data-act="local"' + (m.localGone ? ' disabled' : '')
     + ' title="' + escAttr(m.localGone ? '本地文件夹已不在（先点工具条的「对齐目录」试试）'
-      : '在资源管理器里打开这个漫画文件夹') + '">'
+      : '在资源管理器里打开') + '">'
     + ICON.text('folder', '打开本地', 15) + '</button>'
     + (m.diskOnly
-      ? (cloudOk ? '<button class="primary" data-act="queue">' + ICON.text('queue', '加入队列', 15) + '</button>' : '')
-      : '<button data-act="copy">' + ICON.text('copy', '复制链接', 15) + '</button>'
-        + '<button data-act="download"' + (m.canDownload ? ' class="primary"' : '') + '>'
+      ? (cloudOk ? '<button data-act="queue">' + ICON.text('queue', '加入队列', 15) + '</button>' : '')
+      : '<button data-act="open">' + ICON.text('link', '打开阅读页', 15) + '</button>'
+        + '<button data-act="download"' + (m.canDownload ? '' : ' disabled') + '>'
         + ICON.text('download', '下载', 15) + '</button>');
 }
 function wireSharedHover(box) {

@@ -422,10 +422,6 @@ document.addEventListener('keydown', function (ev) {
       ONLINE.focusSearch();
       return;
     }
-    var rail = document.querySelector('.rail');
-    if (rail && document.body.classList.contains('rail-compact')) {
-      document.body.classList.remove('rail-compact');
-    }
     var rt = document.getElementById('rtSearch');
     if (rt) { rt.focus(); rt.select(); }
   }

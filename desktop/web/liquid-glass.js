@@ -1,5 +1,5 @@
-/* 契约：液态玻璃微交互——滑块轨道填充 --p、书架卡片追光坐标 --mx/--my、
-   书架弹性重排 FLIP。零轮询、单 rAF 合并写样式、尊重 hidden 与 reduced-motion；
+/* 契约：液态玻璃微交互——滑块轨道填充 --p / --p-num、
+   书架重排 FLIP。零轮询、单 rAF 合并写样式、尊重 hidden 与 reduced-motion；
    仅暴露 window.MHLiquidGlass.refresh，不改选择器、不新增定时器与全局变量。 */
 (function () {
   'use strict';
@@ -22,12 +22,14 @@
     var min = Number(el.min || 0);
     var max = Number(el.max || 100);
     var val = Number(el.value || 0);
-    var pct = max > min
-      ? Math.max(0, Math.min(100, (val - min) / (max - min) * 100))
+    var ratio = max > min
+      ? Math.max(0, Math.min(1, (val - min) / (max - min)))
       : 0;
-    if (lastPct.get(el) === pct) return;
-    lastPct.set(el, pct);
+    var pct = ratio * 100;
+    if (lastPct.get(el) === ratio) return;
+    lastPct.set(el, ratio);
     el.style.setProperty('--p', pct.toFixed(2) + '%');
+    el.style.setProperty('--p-num', ratio.toFixed(4));
   }
 
   function paintAllRanges(root) {
@@ -41,39 +43,7 @@
     paintRange(e.target);
   }, { capture: true, passive: true });
 
-  /* ---------------- 2) 卡片追光坐标 --mx / --my ---------------- */
-  var ptrCard = null;
-  var ptrX = 0;
-  var ptrY = 0;
-  var ptrRaf = 0;
-
-  function flushPointer() {
-    ptrRaf = 0;
-    var card = ptrCard;
-    if (!card || !card.isConnected) return;
-    if (document.hidden || reduced()) return;
-    var r = card.getBoundingClientRect();
-    if (!r.width || !r.height) return;
-    var x = ptrX - r.left;
-    var y = ptrY - r.top;
-    card.style.setProperty('--mx', x.toFixed(1) + 'px');
-    card.style.setProperty('--my', y.toFixed(1) + 'px');
-  }
-
-  function onMove(e) {
-    if (e.pointerType === 'touch' || document.hidden) return;
-    var t = e.target;
-    var card = t && t.closest ? t.closest('.thumbcell') : null;
-    if (!card) return;
-    ptrCard = card;
-    ptrX = e.clientX;
-    ptrY = e.clientY;
-    if (!ptrRaf) ptrRaf = requestAnimationFrame(flushPointer);
-  }
-
-  document.addEventListener('pointermove', onMove, { passive: true });
-
-  /* ---------------- 3) 书架弹性重排 FLIP ---------------- */
+  /* ---------------- 2) 书架重排 FLIP ---------------- */
   var pendingBefore = null;
   var flipBefore = null;
   var flipRaf = 0;
@@ -133,8 +103,8 @@
           { transform: 'translate(' + dx.toFixed(1) + 'px,' + dy.toFixed(1) + 'px)' },
           { transform: 'translate(0px, 0px)' }
         ], {
-          duration: 560,
-          easing: 'cubic-bezier(.22, 1.22, .36, 1)',
+          duration: 200,
+          easing: 'cubic-bezier(.2, .8, .2, 1)',
           fill: 'none'
         });
         played++;

@@ -138,6 +138,11 @@
 @supports (height:1dvh){:root{--modal-max-h:86dvh}}
 
 body.dark{
+  --brand:#e8eaee; --brand-fg:#0f1115; --brand-hover:#cfd3d6;
+  --b-line:rgba(255,255,255,.10); --b-line-strong:rgba(255,255,255,.16);
+  --b-shadow:0 1px 2px rgba(0,0,0,.3); --b-shadow-sm:0 1px 1px rgba(0,0,0,.25);
+  --face:rgba(24,28,34,.60);--face-2:rgba(24,28,34,.42);--face-3:rgba(34,40,48,.88);--hair-2:rgba(255,255,255,.17);--thumb:rgba(255,255,255,.24);--thumb-h:rgba(255,255,255,.40);--track:rgba(255,255,255,.16);
+  color-scheme:dark;
   --bg: #0d1524;
   --text: #eef1f6;
   --sub: #b7c3d3;

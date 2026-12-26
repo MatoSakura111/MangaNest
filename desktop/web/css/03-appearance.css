@@ -240,7 +240,7 @@ body.android #viewSw{display:none}
 .modalbox .dpgrid.m-sm .dppick{height:18px;margin-top:2px;padding:0 5px;font-size:10.5px;opacity:.55}
 
 .thumbcell .tchover .tclink{opacity:0;transition:opacity var(--t-mid)}
-.tchover button{display:none}
+.thumbcell .tchover button{display:none}
 @media (hover: hover){
   .thumbcell:hover .tchover{opacity:1}
   .thumbcell:hover .tchover .tclink{opacity:.85}

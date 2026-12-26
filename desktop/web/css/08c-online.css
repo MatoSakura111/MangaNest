@@ -15,22 +15,25 @@
 .on-tip{color:var(--sub);font-size:12.5px;line-height:1.6}
 .on-sub{color:var(--sub);font-size:11.5px;font-variant-numeric:tabular-nums}
 
-/* ---- 顶栏（对齐 .libhead 视觉节奏） ---- */
-.onbar{display:flex;align-items:center;gap:10px;margin:0 0 14px;padding-bottom:10px;
-  border-bottom:1px solid var(--hair);flex-wrap:wrap}
+/* ---- 顶栏（一行融入的工具行：无玻璃外框、无底色、无阴影） ---- */
+.onbar{display:flex;flex-direction:row;align-items:center;gap:10px;margin:0 0 14px;
+  padding:0 0 12px;border:0;border-bottom:1px solid var(--hair);border-radius:0;
+  background:transparent;box-shadow:none;flex-wrap:wrap;
+  -webkit-backdrop-filter:none;backdrop-filter:none}
+#onlinePane #onHead{background:transparent;border:0;border-radius:0;box-shadow:none;
+  -webkit-backdrop-filter:none;backdrop-filter:none}
 .onbar .sp{flex:1 1 auto}
 .onbar .storetab,
 .onbar .onsrc{display:inline-flex;align-items:center;gap:6px;flex:0 0 auto;
   height:32px;min-height:32px;padding:0 12px;font-size:12.5px;font-weight:600;
-  border-radius:var(--radius-sm);border:1px solid transparent;
+  border-radius:999px;border:1px solid transparent;
   box-shadow:none;color:var(--ink);
   -webkit-backdrop-filter:none;
   backdrop-filter:none}
 .onbar .storetab{background:transparent}
 .onbar .storetab:hover:not(:disabled){background:var(--hover);border-color:transparent}
-/* 源切换下拉触发器保留浅底，与搜索框/分段器保持清晰的可点层级 */
-.onbar .onsrc{background:var(--pill-bg)}
-.onbar .onsrc:hover:not(:disabled){background:var(--pill-hover);border-color:transparent}
+.onbar .onsrc{background:rgba(128,140,155,.12)}
+.onbar .onsrc:hover:not(:disabled){background:rgba(128,140,155,.20);border-color:transparent}
 .onbar .storetab svg,
 .onbar .onsrc svg{width:14px;height:14px;flex:0 0 auto;fill:none;stroke:currentColor;
   stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
@@ -42,19 +45,35 @@
   color:var(--ink-2);border-left:1px solid var(--line-strong);font-variant-numeric:tabular-nums}
 .oncount[hidden]{display:none}
 
-.onbar-r{margin-left:auto;display:flex;align-items:center;gap:8px;flex-wrap:nowrap;min-width:0}
+.onbar-r{margin-left:auto;display:flex;align-items:center;gap:4px;flex:none;flex-wrap:nowrap}
 .onbar [hidden]{display:none}
 /* 收藏多选批量条：沿用 .dock 外观，仅在线源收藏页出现（显隐由 JS 控）。 */
 body:not([data-tab="lib"]) .ondock{display:none}
 .onmode-seg em[hidden]{display:none}
-/* 搜索框：夹在源按钮与计数之间、靠左对齐；宽度封顶留出中段余量，
-   这样右侧收藏页多出「当前源/全部源」时也不会挤动浏览/收藏/历史与图标组的位置。 */
-.onbar .onsearch{flex:0 1 auto;width:clamp(170px,27cqi,300px);min-width:140px;max-width:300px}
+/* 搜索框：圆角药丸、淡底无框；窄窗可伸缩不挤爆右侧图标。 */
+.onbar .onsearch{flex:1 1 200px;width:auto;min-width:140px;max-width:320px;height:32px;
+  border-radius:999px;background:rgba(128,140,155,.10);border:1px solid transparent;box-shadow:none}
+.onbar .onsearch:hover{border-color:transparent;background:rgba(128,140,155,.14)}
+.onbar .onsearch:focus-within{border-color:var(--accent);background:rgba(128,140,155,.10);box-shadow:none}
+.onbar .onsearch > svg{left:12px}
+.onbar .onsearch input{padding:0 28px 0 32px}
+.onbar .onsearch .rtclear{border-radius:999px}
 .onmode-seg button em{font-style:normal;font-size:11px;opacity:.68;margin-left:4px;
   font-variant-numeric:tabular-nums}
+/* 浏览 / 收藏 / 历史：文字下划线页签，不画大胶囊框 */
+#onHead .seg{background:transparent;border:0;padding:0;box-shadow:none;gap:12px;overflow:visible}
+#onHead .seg .seg-thumb{display:none}
+#onHead .seg button{height:30px;background:transparent;color:var(--ink-2);font-weight:600;
+  border-radius:0;box-shadow:none;padding:0 4px;border-bottom:2px solid transparent}
+#onHead .seg button.on{color:var(--ink);background:transparent;border-bottom-color:var(--accent);box-shadow:none}
 .onbar .libicons .iconbtn{position:relative}
 .onbar .libicons .iconbtn.on::after{content:'';position:absolute;top:5px;right:5px;
   width:5px;height:5px;border-radius:50%;background:var(--accent)}
+.onbar .iconbtn{width:30px;height:30px;min-height:30px;padding:0;border:0;border-radius:9px;
+  background:transparent;box-shadow:none;color:var(--ink-2);display:grid;place-items:center}
+.onbar .iconbtn:hover:not(:disabled){background:var(--hover);border-color:transparent;color:var(--ink);box-shadow:none}
+.onbar .iconbtn svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.75;
+  stroke-linecap:round;stroke-linejoin:round}
 #onReload.spin svg{animation:mhSpin .75s cubic-bezier(.4,0,.2,1)}
 #onReload.spin{pointer-events:none}
 /* 窄窗响应：按在线面板自身宽度（而非视口）折行，右侧组整行左对齐，不漂浮、不碎成三行。 */
@@ -122,23 +141,32 @@ body:not([data-tab="lib"]) .ondock{display:none}
 .onchips{display:flex;gap:6px;flex-wrap:wrap}
 
 .ongrid{gap:16px}
-.oncell{cursor:pointer}
-.oncell img{background:var(--hover)}
+.oncell{cursor:pointer;position:relative;aspect-ratio:3/4;border-radius:22px;corner-shape:squircle;
+  overflow:hidden;background:transparent;border:0;box-shadow:none}
+.oncell > img{width:100%;height:100%;object-fit:cover;display:block;background:var(--hover)}
+.oncell .tcname{position:absolute;left:0;right:0;bottom:0;z-index:2;margin:0;
+  padding:26px 11px 10px;min-height:0;max-height:none;
+  font-size:12.5px;line-height:1.35;font-weight:600;color:#f8f8fa;text-align:left;
+  text-shadow:0 1px 3px rgba(0,0,0,.55);
+  background:linear-gradient(180deg, rgba(0,0,0,0) 0%, rgba(0,0,0,.28) 55%, rgba(0,0,0,.68) 100%);
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;pointer-events:none}
+.oncell .tcmeta{display:none}
 .oncell .tcmeta span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ondfav.on{color:var(--warn);border-color:var(--warn-line);background:var(--warn-soft)}
 .oncell .tcname .onup{display:inline-block;margin-left:6px;font-size:11px;font-weight:600;
   color:var(--ink-2);background:var(--pill-bg);border:1px solid var(--hair);
   border-radius:var(--radius-xs);padding:0 5px}
 
-.onhist-list{display:flex;flex-direction:column;border:1px solid var(--hair);
-  border-radius:var(--radius);overflow:hidden;background:var(--surface-1)}
+.onhist-list{display:flex;flex-direction:column;border:0;border-radius:0;
+  overflow:visible;background:transparent}
 .onhist-row{display:flex;align-items:center;gap:12px;padding:9px 12px;cursor:pointer;
-  border-bottom:1px solid var(--hair);transition:background var(--t-fast);
+  border:0;border-bottom:1px solid var(--hair);border-radius:10px;corner-shape:squircle;
+  background:transparent;transition:background var(--t-fast);
 }
 .onhist-row:last-child{border-bottom:0}
-.onhist-row:hover{background:var(--row-hover)}
+.onhist-row:hover{background:var(--row-hover);border-bottom-color:transparent}
 .onhist-cov{width:34px;height:46px;flex:0 0 34px;border-radius:var(--radius-xs);overflow:hidden;
-  background:var(--hover);border:1px solid var(--hair)}
+  background:var(--hover);border:0}
 .onhist-cov img{width:100%;height:100%;object-fit:cover;display:block}
 .onhist-info{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:2px}
 .onhist-info b{font-size:13px;font-weight:600;color:var(--ink);
@@ -168,17 +196,17 @@ body:not([data-tab="lib"]) .ondock{display:none}
   display:grid;grid-template-columns:repeat(auto-fill,minmax(164px,1fr));
   align-content:start;gap:8px}
 .onch{height:auto;min-height:38px;display:flex;align-items:center;justify-content:flex-start;gap:8px;
-  padding:8px 12px;border:1px solid var(--hair);border-radius:var(--radius-sm);
-  background:var(--surface-1);color:var(--ink);font-size:12.5px;font-weight:500;
+  padding:8px 12px;border:0;border-radius:10px;corner-shape:squircle;
+  background:rgba(128,140,155,.08);color:var(--ink);font-size:12.5px;font-weight:500;
   text-align:left;cursor:pointer;box-shadow:none;
-  transition:background var(--t-fast),border-color var(--t-fast),color var(--t-fast);
+  transition:background var(--t-fast),color var(--t-fast);
 }
 .onch i{font-style:normal;color:var(--sub);font-size:11.5px;min-width:20px;
   text-align:right;font-variant-numeric:tabular-nums}
 .onch span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.onch:hover{background:var(--surface-2);border-color:var(--line-strong)}
+.onch:hover{background:rgba(128,140,155,.14)}
 .onch.read{opacity:.58}
-.onch.cur{opacity:1;border-color:var(--sel-edge);background:var(--sel-bg);color:var(--ink)}
+.onch.cur{opacity:1;background:rgba(56,189,248,.12);color:var(--accent);box-shadow:none}
 .onch.cur i{color:var(--accent);font-weight:600}
 @media (max-width:720px){
   .modal.ondetail-dlg .mbody{grid-template-columns:1fr;overflow-y:auto;gap:18px;padding:14px}

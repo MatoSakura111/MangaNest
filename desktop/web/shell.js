@@ -71,8 +71,18 @@ var SHELL = (function () {
   function layout(on) {
     document.body.classList.toggle('shelled', !!on);
     var r = document.documentElement;
-    if (on) r.style.setProperty('--shell-h', BAR_H + 'px');
+    /* 新顶栏自带布局，--shell-h 偏移归零（全站 var(--shell-h,40px) 不再垫高） */
+    if (on) r.style.setProperty('--shell-h', '0px');
     else r.style.removeProperty('--shell-h');
+  }
+
+  /** 把 #shActs 收进新顶栏的 .rail-win，并隐藏旧的 #shell 条（幂等）。 */
+  function mountTopbar() {
+    var acts = $id('shActs');
+    var railWin = document.querySelector('.rail .rail-win');
+    if (acts && railWin && acts.parentNode !== railWin) railWin.appendChild(acts);
+    var bar = $id('shell');
+    if (bar) { bar.hidden = true; bar.setAttribute('hidden', ''); }
   }
 
   /* ------------------------------------------------------------ 页面名 */
@@ -156,6 +166,7 @@ var SHELL = (function () {
 
   /* --------------------------------------------------------------- 渲染 */
   function render(info) {
+    mountTopbar();
     S.info = info;
     S.api = bridge();
 
@@ -164,10 +175,7 @@ var SHELL = (function () {
     layout(on);
 
     var bar = $id('shell');
-    if (bar) {
-      bar.hidden = !on;
-      if (on) bar.removeAttribute('hidden');
-    }
+    if (bar) { bar.hidden = true; bar.setAttribute('hidden', ''); }
     document.body.classList.toggle('shell-degraded', !!(info && info.degraded));
     if (!on) { S.ready = true; return false; }
 
@@ -192,18 +200,6 @@ var SHELL = (function () {
     syncFull();
     syncPage();
 
-    if (bar && window.ANIM && bar.animate) { /* 只做一次入场，不参与后续补间 */ }
-    if (bar && window.ANIM && typeof ANIM.tween === 'function') {
-      var t0 = performance.now();
-      bar.style.marginTop = '-4px';
-      ANIM.tween(140, function (p) {
-        bar.style.opacity = String(Math.min(1, p * 1.6));
-        bar.style.marginTop = (-4 + 4 * p) + 'px';
-      }, function () {
-        bar.style.opacity = '1';
-        bar.style.marginTop = '0';
-      });
-    }
     topEdge();
     edgeStrips();
     bindResize();
@@ -288,12 +284,13 @@ var SHELL = (function () {
   /** 栏顶 6px 抠成 no-drag，让"上边缘 / 上面两个角"也能缩放。
       没这一条的话整条栏都是拖动区，上边缘永远被系统当成标题栏。 */
   function topEdge() {
-    var bar = $id('shell');
-    if (!bar || $id('shTopEdge')) return;
+    var host = document.querySelector('.rail') || document.body;
+    if (!host || $id('shTopEdge')) return;
     var e = document.createElement('div');
     e.id = 'shTopEdge';
     e.setAttribute('aria-hidden', 'true');
-    bar.appendChild(e);
+    e.style.cssText = 'position:fixed;top:0;left:0;right:0;height:5px';
+    host.appendChild(e);
   }
 
   /* ------------------------------------------------------------ 边缘命中条 */
@@ -410,8 +407,9 @@ var SHELL = (function () {
       /* 手势被打断（切窗口、触控取消）时把按下点清掉，别让下一次点击拿到旧坐标 */
       window.addEventListener('pointercancel', function () { SHELL_PRESS = null; });
       window.addEventListener('blur', function () { SHELL_PRESS = null; });
-      bindDrag(bar);
     }
+    var rail = document.querySelector('.rail');
+    if (rail) bindDrag(rail);
 
     window.addEventListener('resize', function () {
       if (!S.on) return;
@@ -474,6 +472,7 @@ var SHELL = (function () {
 
   /* --------------------------------------------------------------- 入口 */
   function init() {
+    mountTopbar();
     bind();
     var drawn = false;
     var t0 = Date.now();

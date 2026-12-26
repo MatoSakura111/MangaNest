@@ -1525,7 +1525,7 @@ test('Anime progress manage endpoint supports custom episode, pin, hide, mark_al
   assert.equal(flowCss.includes('@property --mn-fade-top'), true);
   assert.equal(finderJs.includes('<span class="stripcap">'), true);
   assert.equal(detCss.includes('var(--poster-shadow)'), true);
-  assert.equal(detCss.includes('border-radius:var(--radius);'), true);
+  assert.match(detCss, /\.andetcov\s*\{[^}]*corner-shape:\s*squircle/);
   assert.equal(appJs.includes("'--radius-md'"), true);
   assert.equal(appJs.includes("'--pd-r'"), true);
   assert.equal(pdCss.includes('::-webkit-slider-runnable-track'), true);
@@ -1570,8 +1570,13 @@ test('Anime progress manage endpoint supports custom episode, pin, hide, mark_al
   const aniJs = ['anime.js', ...fs.readdirSync(path.join(repoRoot, 'desktop', 'web', 'anime')).filter((f) => f.endsWith('.js')).map((f) => 'anime/' + f)]
     .map((f) => fs.readFileSync(path.join(repoRoot, 'desktop', 'web', f), 'utf8')).join('\n');
   const aniDetJs = fs.readFileSync(path.join(repoRoot, 'desktop', 'web', 'anime-detail.js'), 'utf8');
-  assert.equal(railJs.includes('mountResizer'), true);
-  assert.equal(flowCss.includes('.railresize{'), true);
+  assert.equal(railJs.includes('mountResizer'), false);
+  assert.equal(railJs.includes('railResize'), false);
+  assert.equal(railJs.includes('railCompact'), false);
+  assert.equal(railJs.includes('mh_rail_w'), false);
+  assert.equal(/[.#]railresize\b/.test(flowCss), false);
+  assert.equal(railJs.includes('rtFly'), true);
+  assert.equal(railJs.includes('MHRT'), true);
   assert.equal(pdJs.includes('bindMenuResize'), true);
   assert.equal(pdCss.includes('.pdmenu-resize{'), true);
   assert.equal(coreJs.includes("id: 'finished'"), true);

@@ -75,7 +75,7 @@
     } catch (e) { /* 忽略 */ }
     return dflt;
   }
-  function railW() { return cssNum('--rail-w', 212); }
+  function railW() { return 0; }
   function sbH() { return cssNum('--sb-h', 44); }
 
   /* 抽屉打开时球要横着让开多少。
@@ -221,6 +221,22 @@
   window.addEventListener('spdrawer:change', applyPos);
   applyPos();
 
+  /** 空载态：球上无任务且队列无行时给球加 is-idle（CSS 据此安静退后）。 */
+  function syncIdleBall() {
+    if (!ball) return;
+    var n = Number((qballNum && qballNum.textContent) || 0);
+    var rows = document.querySelectorAll('.qitem').length;
+    ball.classList.toggle('is-idle', n === 0 && rows === 0);
+  }
+  syncIdleBall();
+  if (qballNum && typeof MutationObserver === 'function') {
+    new MutationObserver(syncIdleBall).observe(qballNum, {
+      childList: true, characterData: true, subtree: true
+    });
+  }
+  window.addEventListener('mh:queueactive', syncIdleBall);
+  window.addEventListener('mh:tabchange', syncIdleBall);
+
   if (ball) {
     ball.addEventListener('click', function () {
       if (dragged) { dragged = false; return; }   // 刚拖完，别顺手把抽屉打开
@@ -229,9 +245,6 @@
   }
   if (qClose) qClose.addEventListener('click', closeDrawer);
 
-  window.addEventListener('mh:rail-resize', function () {
-    if (ball && !dragging) applyPos();
-  });
 
   // Esc 关闭：只认键名，不拦默认行为（别影响别处的 Esc）
   document.addEventListener('keydown', function (e) {

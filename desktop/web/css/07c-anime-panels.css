@@ -24,8 +24,8 @@
 
 .rtfly .rth .rtcur{display:none;}
 
-#railTip,.mhtip{
-  position:fixed;z-index:var(--z-drag-over);pointer-events:none;   
+.mhtip{
+  position:fixed;z-index:var(--z-drag-over);pointer-events:none;
   display:flex;flex-direction:column;gap:1px;
   padding:6px 10px 7px;border-radius:var(--radius-sm);
   background:rgba(22,26,32,.94);color:#fff;
@@ -34,13 +34,12 @@
   transition:opacity var(--t-fast) ease,transform var(--t-fast) ease;
   max-width:220px;
 }
-#railTip.on,.mhtip.on{opacity:1;transform:none;}
-#railTip b,.mhtip b{line-height:1.35;white-space:nowrap;}
-#railTip i,.mhtip i{
+.mhtip.on{opacity:1;transform:none;}
+.mhtip b{line-height:1.35;white-space:nowrap;}
+.mhtip i{
   font-style:normal;line-height:1.4;color:rgba(255,255,255,.62);
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
 }
-body:not(.rail-compact) #railTip{display:none;}
 
 .mhtip{max-width:280px;}
 .mhtip i{white-space:normal;overflow:visible;text-overflow:clip;}
@@ -49,7 +48,6 @@ body:not(.rail-compact) #railTip{display:none;}
 
 @media (prefers-reduced-motion:reduce){
   body.rail-anim .stage,body.rail-anim .rail{transition:none;}
-  .railfold svg,.rtfly{transition:none;}
 }
 
 .chanaudit{margin:6px 0 10px;padding:10px 12px;border:1px solid var(--line);
@@ -206,8 +204,18 @@ body:not(.rail-compact) #railTip{display:none;}
 .afpgap{font-size:12.5px;color:var(--ink-2);opacity:.95;padding:0 2px}
 .afpginfo{margin-left:auto;width:156px;text-align:right;white-space:nowrap;font-style:normal;font-size:11.5px;color:var(--ink-2);opacity:.95;font-variant-numeric:tabular-nums}
 
-.anihead{flex-wrap:wrap}
-.anir{flex-wrap:wrap}
+.anihead{
+  display:flex;flex-direction:row;flex-wrap:nowrap;align-items:center;
+  justify-content:space-between;gap:12px;
+  padding:0 0 12px;margin:0 0 14px;
+  border:0;border-bottom:0;border-radius:0;
+  background:transparent;box-shadow:none;
+  backdrop-filter:none;-webkit-backdrop-filter:none;
+  overflow:visible;
+}
+.anihead .anil{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:nowrap;}
+.anir{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:nowrap;margin-left:auto;flex:none;}
+#tab-anime .anihead .seg button{padding:0 10px;font-size:12px;white-space:nowrap;}
 
 .anosrcp .oslist{margin-top:4px}
 

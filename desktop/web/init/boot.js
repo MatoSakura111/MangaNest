@@ -202,8 +202,8 @@ function applyStartTab() {
     // 版本号的唯一真源是 `/api/version`（`Cargo.toml` 的 workspace 版本）。
     // core.js 里那个只是兜底，拿到接口就覆盖 —— 否则界面和更新日志对不上。
     if (v && v.version) APP_VER = String(v.version);
-    $('footInfo').textContent = 'v' + APP_VER + ' · 数据目录：' + v.dataDir;
-    $('footInfo').title = '后端 ' + v.version;
+    $('footInfo').textContent = 'v' + APP_VER;
+    $('footInfo').title = 'v' + v.version + ' · 数据目录：' + v.dataDir;
     // 设置页第三栏的「软件信息」与页脚同源（改造 7）
     $('setVer').textContent = 'v' + APP_VER;
  // 左栏那个版本号以前是**写死在 index.html 里的**（.13），永远不动 ——

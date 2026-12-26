@@ -469,30 +469,30 @@ async function rememberFolder(path) {
    放进 DOM 就没法在 node 沙盒里断言（test_lib_interact.js 为此而写）。
    var 才能被 vm 沙盒读到（见 ui-library.js 里 LIB_TAP_MS 的说明）。 */
 /* 书架网格列数契约：列数 N 写入根变量 --thumb-cols，CSS 用 repeat(N, minmax(0,1fr)) 铺满整行。 */
-var THUMB_COL_IDEAL_W = 180;
+var THUMB_COL_IDEAL_W = 208;
 var _autoCols = 0;
 
-/** Wallpaper Engine 式列数：手动指定 3..8 固定不变；自动模式带 ±30px 滞回死区，
+/** Wallpaper Engine 式列数：手动指定 3..8 固定不变；自动模式带 0.5*step ± 24px 滞回死区，
  *  小幅拖窗口列数 N 不变（卡片只随 1fr 轨道平滑微调），只有跨过真实档位边界才换 N。 */
 function _thumbColsFor(width, manual, prev) {
   const m = Number(manual);
   if (manual !== null && manual !== '' && isFinite(m) && m >= 3 && m <= 8) return Math.round(m);
   const w = Number(width) || 0;
-  if (w <= 0) return 5;
+  if (w <= 0) return 6;
   const step = THUMB_COL_IDEAL_W;
   const p = Number(prev);
-  if (isFinite(p) && p >= 3 && p <= 8) {
-    const lo = (p - 0.5) * step - 30;
-    const hi = (p + 0.5) * step + 30;
+  if (isFinite(p) && p >= 3 && p <= 10) {
+    const lo = (p - 0.5) * step - 24;
+    const hi = (p + 0.5) * step + 24;
     if (w >= lo && w <= hi) return Math.round(p);
   }
-  return Math.max(3, Math.min(8, Math.round(w / step)));
+  return Math.max(3, Math.min(10, Math.round(w / step)));
 }
 
 /** 写入唯一根变量 --thumb-cols；1fr 网格轨道负责铺满整行，不再设卡片 max-width 或像素列宽。 */
 function applyThumbSize() {
   try {
-    const manual = (typeof PREF !== 'undefined' && PREF && PREF.thumbCols !== undefined && PREF.thumbCols !== null) ? Number(PREF.thumbCols) : 5;
+    const manual = (typeof PREF !== 'undefined' && PREF && PREF.thumbCols !== undefined && PREF.thumbCols !== null) ? Number(PREF.thumbCols) : 0;
     const d = document.documentElement;
     d.style.removeProperty('--thumb-min');
     d.style.removeProperty('--thumb-max');
@@ -505,7 +505,7 @@ function applyThumbSize() {
       const mainEl = document.querySelector('main');
       if (mainEl) refW = mainEl.clientWidth || 0;
     }
-    if (!refW) refW = (window.innerWidth || 1163) - 190;
+    if (!refW) refW = (window.innerWidth || 1163) - 56;
     const cols = _thumbColsFor(refW, manual, _autoCols);
     if (!manual) _autoCols = cols;
     d.style.setProperty('--thumb-cols', String(cols));
@@ -554,29 +554,4 @@ function applyThumbSize() {
   document.addEventListener('load', settle, true);
   document.addEventListener('error', settle, true);
 })();
-/* 左栏滚动条 overlay 化：隐藏原生条，hover 时显示自绘 thumb，不占宽、不横移。 */
-(function railOverlayScroll() {
-  function init() {
-    var rail = document.querySelector('.rail');
-    if (!rail || rail.querySelector('.railscroll')) return;
-    var bar = document.createElement('div');
-    bar.className = 'railscroll';
-    bar.innerHTML = '<i></i>';
-    rail.appendChild(bar);
-    var thumb = bar.firstChild;
-    function sync() {
-      var sh = rail.scrollHeight, ch = rail.clientHeight, bh = bar.clientHeight;
-      if (!bh || sh <= ch + 1) { bar.classList.remove('on'); return; }
-      var h = Math.max(24, bh * ch / sh);
-      thumb.style.height = h + 'px';
-      thumb.style.top = (rail.scrollTop / (sh - ch) * (bh - h)) + 'px';
-      bar.classList.add('on');
-    }
-    rail.addEventListener('scroll', sync, { passive: true });
-    window.addEventListener('resize', sync);
-    if (window.ResizeObserver) new ResizeObserver(sync).observe(rail);
-    sync();
-  }
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
-  else init();
-})();
+

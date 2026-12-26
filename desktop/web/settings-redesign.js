@@ -12,6 +12,31 @@
     return typeof document !== 'undefined' ? document.getElementById(id) : null;
   }
 
+  /* 开关旁重复的「开启 / 启用」文字节点：删掉。
+     只删纯文本节点或纯文字 <span>（不含任何子元素），且 trim 后严格等于「开启」或「启用」；
+     不碰 checkbox，也不碰业务说明文字。 */
+  var SWITCH_TEXT_RE = /^(开启|启用)$/;
+  function cleanSwitchTextNodes(rootEl) {
+    var scope = rootEl || (typeof document !== 'undefined' ? document : null);
+    if (!scope || !scope.querySelectorAll) return;
+    var labels = scope.querySelectorAll('#tab-set label.check');
+    for (var i = 0; i < labels.length; i++) {
+      var kids = labels[i].childNodes;
+      for (var j = kids.length - 1; j >= 0; j--) {
+        var node = kids[j];
+        if (node.nodeType === 3) {
+          if (SWITCH_TEXT_RE.test(String(node.textContent || '').trim())) {
+            node.parentNode.removeChild(node);
+          }
+        } else if (node.nodeType === 1 && node.tagName !== 'INPUT' && !node.children.length) {
+          if (SWITCH_TEXT_RE.test(String(node.textContent || '').trim())) {
+            node.parentNode.removeChild(node);
+          }
+        }
+      }
+    }
+  }
+
   function buildSettingsRedesign() {
     var tabSet = byId('tab-set');
     if (!tabSet || tabSet.dataset.wsBound === '1') return;
@@ -139,6 +164,24 @@
         }
       });
       obs.observe(tabSet, { attributes: true, attributeFilter: ['class'] });
+    } catch (e) { }
+
+    /* 设置页静态/动态开关旁冗余文字清理 + 子页重渲染兜底（rAF 合并节流，只删文本不改属性） */
+    cleanSwitchTextNodes(tabSet);
+    try {
+      var cleanRaf = 0;
+      var textObs = new MutationObserver(function (muts) {
+        var hasAdded = false;
+        for (var m = 0; m < muts.length; m++) {
+          if (muts[m].addedNodes && muts[m].addedNodes.length) { hasAdded = true; break; }
+        }
+        if (!hasAdded || cleanRaf) return;
+        cleanRaf = requestAnimationFrame(function () {
+          cleanRaf = 0;
+          cleanSwitchTextNodes(tabSet);
+        });
+      });
+      textObs.observe(tabSet, { childList: true, subtree: true });
     } catch (e) { }
   }
 

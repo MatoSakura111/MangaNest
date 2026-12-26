@@ -422,7 +422,8 @@ function libPickThumbCols() {
     { label: '每行 4 个', value: '4' },
     { label: '每行 5 个', value: '5' },
     { label: '每行 6 个', value: '6' },
-    { label: '每行 7 个', value: '7' }
+    { label: '每行 7 个', value: '7' },
+    { label: '每行 8 个', value: '8' }
   ].map(function (o) {
     o.primary = (cur === Number(o.value));
     return o;

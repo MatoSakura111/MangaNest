@@ -554,7 +554,8 @@
   };
 
   /* 回收站也是拖放目标：拖过去 = 连书一起删（问一次）。 */
-  var binEl = document.querySelector('nav.railend button[data-tab="recycle"]');
+  var binEl = document.getElementById('topRecycleBtn')
+    || document.querySelector('nav button[data-tab="recycle"]');
   if (binEl) {
     binEl.ondragover = function (ev) {
       if (!dragFrom) return;

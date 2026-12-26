@@ -33,26 +33,30 @@ test('manual column count 3..8 is always respected and never changes with width'
     assert.equal(api._thumbColsFor(600, n, 5), n);
     assert.equal(api._thumbColsFor(2200, n, 8), n);
   }
-  // invalid manual falls back to auto
-  assert.equal(api._thumbColsFor(900, 2, 5), 5);
-  assert.equal(api._thumbColsFor(900, 99, 5), 5);
+  // invalid manual falls back to auto: 900 / 208 = 4.327 -> round 4 (prev=5 hysteresis band is [912,1168], 900 outside)
+  assert.equal(api._thumbColsFor(900, 2, 5), 4);
+  assert.equal(api._thumbColsFor(900, 99, 5), 4);
 });
 
-test('auto mode hysteresis keeps N steady across small window drags and only shifts past wide bounds', () => {
+test('auto mode uses ideal 208px columns (3..10 clamp) with +/-0.5 step +/-24px hysteresis around prev', () => {
   const { api } = loadCols();
-  // min window content ~925px -> 5 columns
+  // prev=0 (no hysteresis): 925 / 208 = 4.447 -> 4
   const n0 = api._thumbColsFor(925, 0, 0);
-  assert.equal(n0, 5);
-  // small +/- 70px drags stay at 5 columns
-  assert.equal(api._thumbColsFor(860, 0, n0), 5);
-  assert.equal(api._thumbColsFor(1010, 0, n0), 5);
-  // widening well past upper hysteresis bound switches to 6; narrowing back inside band keeps 6 (hysteresis)
-  const n6 = api._thumbColsFor(1080, 0, n0);
-  assert.equal(n6, 6);
-  assert.equal(api._thumbColsFor(1030, 0, n6), 6);
-  // extreme narrow clamps to >=3, extreme wide clamps to <=8
+  assert.equal(n0, 4);
+  // p=4 hysteresis band: [(4-0.5)*208-24, (4+0.5)*208+24] = [704, 960]
+  assert.equal(api._thumbColsFor(860, 0, n0), 4);
+  assert.equal(api._thumbColsFor(940, 0, n0), 4);
+  // past upper bound 960: 1010 / 208 = 4.855 -> 5
+  const n5 = api._thumbColsFor(1010, 0, n0);
+  assert.equal(n5, 5);
+  // p=5 hysteresis band: [(5-0.5)*208-24, (5+0.5)*208+24] = [912, 1168]; 960 inside keeps 5
+  assert.equal(api._thumbColsFor(960, 0, n5), 5);
+  // extreme narrow clamps to >=3, extreme wide clamps to <=10
   assert.equal(api._thumbColsFor(300, 0, 5), 3);
-  assert.equal(api._thumbColsFor(5000, 0, 6), 8);
+  assert.equal(api._thumbColsFor(5000, 0, 6), 10);
+  // exact rounding samples without hysteresis
+  assert.equal(api._thumbColsFor(1860, 0, 0), 9);
+  assert.equal(api._thumbColsFor(2280, 0, 0), 10);
 });
 
 test('applyThumbSize writes --thumb-cols on root and clears legacy pixel caps', () => {

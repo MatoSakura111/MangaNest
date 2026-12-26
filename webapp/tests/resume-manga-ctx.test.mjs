@@ -112,13 +112,15 @@ const ANIME_ITEM = {
   duration: 1200,
 };
 
-function makeEnv({ tab = 'lib', apiItems = [] } = {}) {
+function makeEnv({ tab = 'lib', apiItems = [], mangaItems = [] } = {}) {
   const created = [];
   const libCalls = [];
   const bodyEl = makeEl('body');
   bodyEl.setAttribute('data-tab', tab);
   const box = makeEl('div', ['railresume']);
   box.id = 'railResume';
+  const aniBox = makeEl('div', ['railresume']);
+  aniBox.id = 'aniResume';
 
   const book = { id: 'b1', title: '漫画B1', pages: 100 };
   const byIdCalls = [];
@@ -130,7 +132,9 @@ function makeEnv({ tab = 'lib', apiItems = [] } = {}) {
     esc: (s) => String(s == null ? '' : s),
     escAttr: (s) => String(s == null ? '' : s),
     mhAnimeCoverSrc: () => '/api/anime/cover?dir=stub',
-    api: () => Promise.resolve({ items: apiItems }),
+    api: (url) => Promise.resolve({
+      items: String(url).includes('/api/anime/resume') ? apiItems : mangaItems,
+    }),
     LIB: {
       byId(id) { byIdCalls.push(id); return id === 'b1' ? book : null; },
     },
@@ -144,7 +148,11 @@ function makeEnv({ tab = 'lib', apiItems = [] } = {}) {
   sandbox.document = {
     body: bodyEl,
     readyState: 'complete',
-    getElementById(id) { return id === 'railResume' ? box : null; },
+    getElementById(id) {
+      if (id === 'railResume') return box;
+      if (id === 'aniResume') return aniBox;
+      return null;
+    },
     createElement(tag) {
       const el = makeEl(tag);
       created.push(el);
@@ -160,7 +168,7 @@ function makeEnv({ tab = 'lib', apiItems = [] } = {}) {
     await new Promise((r) => setImmediate(r));
   };
 
-  return { sandbox, box, created, book, libCalls, byIdCalls, flush };
+  return { sandbox, box, aniBox, created, book, libCalls, byIdCalls, flush };
 }
 
 function fireContextMenu(box, card, x = 111, y = 222) {
@@ -198,12 +206,12 @@ test('manga .rrcard[data-id] contextmenu opens native LIB menu via showLibCtx (n
 });
 
 test('anime .anircard contextmenu still opens #rrCtx and never calls showLibCtx', async () => {
-  const { box, created, libCalls, flush } = makeEnv({ tab: 'anime', apiItems: [ANIME_ITEM] });
+  const { aniBox, created, libCalls, flush } = makeEnv({ tab: 'anime', apiItems: [ANIME_ITEM] });
   await flush();
 
   const anime = makeEl('button', ['rrcard', 'anircard']);
   anime.setAttribute('data-ridx', '0');
-  const ev = fireContextMenu(box, anime, 150, 250);
+  const ev = fireContextMenu(aniBox, anime, 150, 250);
 
   const rrCtx = created.find((el) => el.id === 'rrCtx');
   assert.ok(rrCtx, '#rrCtx element created');
@@ -224,6 +232,6 @@ test('contextmenu preventDefault on both manga and anime cards', async () => {
   await aniEnv.flush();
   const anime = makeEl('button', ['rrcard', 'anircard']);
   anime.setAttribute('data-ridx', '0');
-  const evAnime = fireContextMenu(aniEnv.box, anime);
+  const evAnime = fireContextMenu(aniEnv.aniBox, anime);
   assert.equal(evAnime.prevented, true, 'anime card prevents native browser menu');
 });

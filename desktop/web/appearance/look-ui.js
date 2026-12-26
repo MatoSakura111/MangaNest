@@ -62,6 +62,13 @@ function migrateLook(raw) {
   if (String(raw.bg || '').toLowerCase() === '#cfd8e3' && Number(raw.cardAlpha) <= 0.09) {
     return { ...GLASS_PRESETS[7].look, lv: LOOK_DEF.lv };
   }
+  /* 旧出厂深海蓝快照 → 深空石墨：只有底色与玻璃色都还是旧出厂值才整套换掉，
+     手动调过或选过其它预设的不受影响。 */
+  if (Number(raw.lv || 0) < 10
+      && String(raw.bg || '').toLowerCase() === '#070c16'
+      && String(raw.glassTint || '').toLowerCase() === '#132238') {
+    return { ...LOOK_DEF };
+  }
   const v = Number(raw.lv || 0);
   if (v >= LOOK_DEF.lv) return raw;
   // —— lv4：出厂默认改成「暗夜釉色」——

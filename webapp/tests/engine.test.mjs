@@ -1340,7 +1340,7 @@ test('GLASS_PRESETS v9 8 presets (4 dark / 4 light, no purple) and preserves --g
   assert.equal(presets.some((p) => p.name === '紫色心情' || p.name === '纯透明'), false);
   assert.deepEqual(
     Array.from(presets, (p) => p.name),
-    ['深海蓝', '曜石黑', '极光青', '暗夜釉色', '冷雾冰', '白玉', '奶油纸', '青瓷'],
+    ['深空石墨', '曜石黑', '极光青', '暗夜釉色', '冷雾冰', '白玉', '奶油纸', '青瓷'],
   );
   assert.deepEqual(
     Array.from(presets, (p) => p.look.tone),
@@ -1358,8 +1358,9 @@ test('GLASS_PRESETS v9 8 presets (4 dark / 4 light, no purple) and preserves --g
     Array.from(presets, (p) => p.look.accent),
     ['#38bdf8', '#22d3ee', '#2dd4bf', '#60a5fa', '#0284c7', '#0ea5e9', '#0284c7', '#0d9488'],
   );
-  // preset 0 = 深海蓝（也是出厂 FACTORY_LOOK 来源）
-  assert.equal(presets[0].look.bg, '#070c16');
+  // preset 0 = 深空石墨（也是出厂 FACTORY_LOOK 来源）
+  assert.equal(presets[0].look.bg, '#111113');
+  assert.equal(presets[0].look.glassTint, '#1c1d21');
   assert.equal(presets[0].look.cardAlpha, 0.24);
   assert.equal(presets[0].look.maskRatio, 0.52);
   assert.equal(presets[0].look.radius, 18);
@@ -1386,7 +1387,7 @@ test('GLASS_PRESETS v9 8 presets (4 dark / 4 light, no purple) and preserves --g
   assert.equal(adminSrc.includes("name: '紫色心情'"), false);
   assert.equal(adminSrc.includes("name: '纯透明'"), false);
   assert.ok(adminSrc.includes('/look-core.js'));
-  for (const name of ['深海蓝', '曜石黑', '极光青', '暗夜釉色', '冷雾冰', '白玉', '奶油纸', '青瓷']) {
+  for (const name of ['深空石墨', '曜石黑', '极光青', '暗夜釉色', '冷雾冰', '白玉', '奶油纸', '青瓷']) {
     assert.ok(coreSrc.includes(`name: '${name}'`), `look-core.js must define preset ${name}`);
   }
   assert.equal(coreSrc.includes("name: '紫色心情'"), false);

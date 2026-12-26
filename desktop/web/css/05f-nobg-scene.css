@@ -15,28 +15,18 @@ body:not(.has-bg) #bgLayer::before{
   position: fixed;
   inset: 0;
   background-color: var(--bg);
-  background-image:
-    radial-gradient(circle, rgba(15,23,42,.10) .8px, transparent .95px),
-    radial-gradient(1100px 720px at 10% -12%, color-mix(in srgb, var(--accent) 19%, transparent) 0%, transparent 60%),
-    radial-gradient(920px 700px at 104% 4%, color-mix(in srgb, rgb(var(--wash-rgb, 255,255,255)) 46%, transparent) 0%, transparent 62%),
-    radial-gradient(1000px 760px at 76% 112%, color-mix(in srgb, var(--accent) 12%, transparent) 0%, transparent 64%),
-    linear-gradient(164deg, color-mix(in srgb, var(--bg) 88%, #ffffff) 0%, var(--bg) 46%, color-mix(in srgb, var(--bg) 84%, #7c8ba6) 100%);
-  background-size: 22px 22px, auto, auto, auto, auto;
+  background-image: linear-gradient(180deg, color-mix(in srgb, var(--bg) 97%, #ffffff 3%) 0%, var(--bg) 38%, var(--bg) 100%);
+  background-size: auto;
   background-position: 0 0;
-  background-repeat: repeat, no-repeat, no-repeat, no-repeat, no-repeat;
+  background-repeat: no-repeat;
   pointer-events: none;
 }
 body:not(.has-bg).dark #bgLayer::before{
   background-color: var(--bg);
-  background-image:
-    radial-gradient(circle, rgba(255,255,255,.075) .8px, transparent .95px),
-    radial-gradient(1050px 720px at 8% -14%, color-mix(in srgb, var(--accent) 24%, transparent) 0%, transparent 58%),
-    radial-gradient(980px 760px at 104% 2%, color-mix(in srgb, rgb(var(--wash-rgb, 27,58,107)) 62%, transparent) 0%, transparent 62%),
-    radial-gradient(900px 700px at 70% 116%, color-mix(in srgb, var(--accent) 13%, transparent) 0%, transparent 64%),
-    linear-gradient(160deg, color-mix(in srgb, var(--bg) 86%, #3b6ea8) 0%, var(--bg) 46%, color-mix(in srgb, var(--bg) 82%, #000000) 100%);
-  background-size: 24px 24px, auto, auto, auto, auto;
+  background-image: linear-gradient(180deg, rgba(255,255,255,.018) 0%, rgba(255,255,255,0) 26%);
+  background-size: auto;
   background-position: 0 0;
-  background-repeat: repeat, no-repeat, no-repeat, no-repeat, no-repeat;
+  background-repeat: no-repeat;
 }
 
 /* ---- 2. 细颗粒（SVG fractalNoise，随主题调混合模式）---- */
@@ -57,33 +47,33 @@ body:not(.has-bg).dark #bgLayer::after{
 
 /* ---- 4. 表面层级：恢复柔和阴影 / 半透明边框 / 顶缘高光 ---- */
 body:not(.has-bg):not(.dark){
-  --chrome-bg: color-mix(in srgb, rgb(var(--glass-tint)) 78%, transparent);
-  --surface-1: color-mix(in srgb, rgb(var(--glass-tint)) 86%, var(--bg) 14%);
-  --surface-2: color-mix(in srgb, rgb(var(--glass-tint)) 94%, var(--bg) 6%);
-  --surface-3: rgb(var(--glass-tint));
+  --chrome-bg: color-mix(in srgb, var(--surface-1) 86%, transparent);
+  --surface-1: color-mix(in srgb, var(--bg) 94%, #ffffff 6%);
+  --surface-2: color-mix(in srgb, var(--bg) 88%, #ffffff 12%);
+  --surface-3: color-mix(in srgb, var(--bg) 80%, #ffffff 20%);
   --line: rgba(15,23,42,.10);
   --line-strong: rgba(15,23,42,.17);
   --hair: rgba(15,23,42,.085);
   --shadow-sm: 0 1px 2px rgba(15,23,42,.05), 0 3px 10px -4px rgba(15,23,42,.07);
-  --shadow-card: 0 1px 2px rgba(15,23,42,.04), 0 10px 26px -14px color-mix(in srgb, var(--accent) 34%, rgba(15,23,42,.34));
+  --shadow-card: 0 1px 2px rgba(15,23,42,.05), 0 8px 22px -14px rgba(15,23,42,.16);
   --shadow-card-hover: 0 2px 4px rgba(15,23,42,.05), 0 18px 38px -16px color-mix(in srgb, var(--accent) 36%, rgba(15,23,42,.40));
   --shadow-float: 0 22px 48px -14px rgba(15,23,42,.24), 0 6px 16px -6px rgba(15,23,42,.10);
-  --nav-active-bg: rgb(var(--glass-tint));
+  --nav-active-bg: var(--surface-2);
   --nav-active-edge: rgba(15,23,42,.12);
   --nav-active-shadow: 0 1px 2px rgba(15,23,42,.08), 0 4px 12px -6px rgba(15,23,42,.12);
   --glass-rim: inset 0 1px 0 rgba(255,255,255,.85);
 }
 body:not(.has-bg).dark{
-  --chrome-bg: color-mix(in srgb, rgb(var(--glass-tint)) 62%, transparent);
-  --surface-1: color-mix(in srgb, rgb(var(--glass-tint)) 84%, var(--bg) 16%);
-  --surface-2: color-mix(in srgb, rgb(var(--glass-tint)) 92%, var(--bg) 8%);
-  --surface-3: color-mix(in srgb, rgb(var(--glass-tint)) 94%, #ffffff 6%);
+  --chrome-bg: rgba(17,17,19,.86);
+  --surface-1: #18191b;
+  --surface-2: #212225;
+  --surface-3: #26272b;
   --line: rgba(255,255,255,.085);
   --line-strong: rgba(255,255,255,.16);
   --hair: rgba(255,255,255,.07);
   --shadow-sm: 0 1px 2px rgba(0,0,0,.26), 0 3px 10px -4px rgba(0,0,0,.32);
-  --shadow-card: 0 1px 2px rgba(0,0,0,.24), 0 12px 30px -16px color-mix(in srgb, var(--accent) 28%, rgba(0,0,0,.60));
-  --shadow-card-hover: 0 2px 6px rgba(0,0,0,.30), 0 20px 42px -16px color-mix(in srgb, var(--accent) 32%, rgba(0,0,0,.68));
+  --shadow-card: 0 1px 2px rgba(0,0,0,.26), 0 10px 24px -14px rgba(0,0,0,.45);
+  --shadow-card-hover: 0 2px 4px rgba(0,0,0,.3), 0 16px 34px -16px rgba(0,0,0,.55);
   --shadow-float: 0 22px 52px -12px rgba(0,0,0,.62), 0 6px 16px -6px rgba(0,0,0,.40);
   --nav-active-bg: rgba(255,255,255,.10);
   --nav-active-edge: rgba(255,255,255,.12);
@@ -93,29 +83,30 @@ body:not(.has-bg).dark{
 
 /* 卡片 / 面板：顶缘一道高光 + 柔和投影（有壁纸时这些本来就靠毛玻璃层次）*/
 body:not(.has-bg) :where(.book, .thumbcell, .lookcard, .panel, .setcard, .ws-group){
-  background-image: linear-gradient(180deg, rgba(255,255,255,.58) 0%, rgba(255,255,255,0) 44%);
-  border-color: var(--line);
-  box-shadow: var(--shadow-card);
+  background-image: none;
+  border-color: transparent;
+  box-shadow: none;
 }
 body:not(.has-bg).dark :where(.book, .thumbcell, .lookcard, .panel, .setcard, .ws-group){
-  background-image: linear-gradient(180deg, rgba(255,255,255,.065) 0%, rgba(255,255,255,0) 42%);
-  border-color: var(--line);
+  background-image: none;
+  border-color: transparent;
+  box-shadow: none;
 }
 body:not(.has-bg) :where(.book, .thumbcell){
   transition: transform var(--t-fast) ease, box-shadow var(--t-mid) ease, border-color var(--t-fast) ease, background-color var(--t-fast) ease;
 }
 body:not(.has-bg) :where(.book, .thumbcell):hover{
-  transform: translateY(-2px);
-  box-shadow: var(--shadow-card-hover);
-  border-color: var(--line-strong);
+  transform: none;
+  box-shadow: none;
+  border-color: transparent;
 }
 body:not(.has-bg) :where(.book, .thumbcell).sel{
-  box-shadow: inset 0 0 0 1px var(--accent), var(--shadow-card);
+  box-shadow: inset 0 0 0 1.5px var(--accent);
 }
 
 /* 弹层：无壁纸时保留描边与浮层投影 */
 body:not(.has-bg) :where(.modalbox, .qdrawer-in, #ctxMenu, #aniCtx, .catpanel, .csel-pop){
-  border-color: var(--line-strong);
+  border-color: transparent;
   box-shadow: var(--shadow-float);
 }
 

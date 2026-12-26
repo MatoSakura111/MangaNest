@@ -109,19 +109,6 @@ var MHTIP = (function () {
        规则：内容卡（封面 / 书名 / 缩略图）一律标 data-notip，鼠标扫过不弹；
        卡片里那些**解释性小标记**（合集、离线、同名重复）不标，仍然能弹说明。 */
     if (target.closest && target.closest('[data-notip]')) return null;
-    /* 左栏**收起态**那一列图标由 rail-compact.js 的 `#railTip` 负责（它读按钮里的
-       `<b>标题</b><i>副标题</i>`）。这里再弹一条，就是两个框叠在同一颗按钮上 ——
-        截图：左栏「分类」图标同时挂着「分类 / 筛选·新建·拖拽」和
-       一条只有「分类」的小黑条，来源就是它身上那句原生 `title`。
-       只让位给收起态：展开态没有 #railTip，title 还得靠这里收编。 */
-    if (document.body && document.body.classList.contains('rail-compact')
-        && target.closest('aside.rail')) {
-      /* 光"不弹"还不够：原生 title 是**系统**画的，约 1 秒后照弹，那时就变成
-         两个框叠在一起（用户截图那一幕）。所以先把 title 摘掉（文案进
-         data-tiptitle，展开态照样能弹），显示交给 #railTip。 */
-      adoptTitle(target.closest('[title]'));
-      return null;
-    }
     var subBox = target.closest ? target.closest(SEL) : null;
     if (subBox) {
       adoptTitle(subBox);                 // 同时挂了 title 的，也一并摘掉

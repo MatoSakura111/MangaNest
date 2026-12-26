@@ -128,19 +128,25 @@ body.shelled[data-tab="lib"] #libContent{padding-bottom:24px}
   user-select:none;-webkit-user-select:none;
 }
 .rail.scrolled{
-  background:color-mix(in srgb, var(--bg, #141517) 85%, transparent);
+  background:rgba(24,25,29,.84);
   -webkit-backdrop-filter:blur(24px) saturate(1.5);
   backdrop-filter:blur(24px) saturate(1.5);
-  box-shadow:inset 0 -1px 0 rgba(128,140,155,.16);
+  box-shadow:inset 0 -1px 0 rgba(128,140,155,.14);
+}
+body:not(.dark) .rail.scrolled{
+  background:rgba(252,252,253,.86);
+  -webkit-backdrop-filter:blur(24px) saturate(1.4);
+  backdrop-filter:blur(24px) saturate(1.4);
+  box-shadow:inset 0 -1px 0 rgba(15,23,42,.08);
 }
 .rail svg{fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;flex:none}
 
 .railbrand{display:flex;align-items:center;gap:8px;flex:0 0 auto;margin:0;padding:0}
 .railbrand-mark{
   width:22px;height:22px;border-radius:7px;corner-shape:squircle;overflow:hidden;
-  flex:none;display:grid;place-items:center;
+  flex:none;display:grid;place-items:center;background:rgba(128,140,155,.12);
 }
-.railbrand-mark img{width:20px;height:20px;display:block;border-radius:6px}
+.railbrand-mark img{width:20px;height:20px;display:block;border-radius:5px}
 .railbrand-txt{display:flex;align-items:center}
 .railbrand-txt b{font-size:13.5px;font-weight:700;letter-spacing:-.02em;color:var(--ink);white-space:nowrap}
 .railbrand-txt i{display:none}
@@ -148,10 +154,11 @@ body.shelled[data-tab="lib"] #libContent{padding-bottom:24px}
 nav.railtabs{
   display:flex;flex-direction:row;flex-wrap:nowrap;align-items:stretch;align-self:stretch;
   gap:2px;margin:0 0 0 10px;padding:0;flex:0 0 auto;overflow:visible;
+  background:transparent;border:0;border-radius:0;box-shadow:none;
 }
 .railtabs button{
   position:relative;display:inline-flex;align-items:center;justify-content:center;
-  height:auto;min-height:0;width:auto;padding:0 12px;border:0;border-radius:0;
+  height:auto;min-height:0;width:auto;margin:0;padding:0 12px;border:0;border-radius:0;
   background:transparent;box-shadow:none;color:var(--ink-2);opacity:.78;
   font-size:13px;font-weight:500;letter-spacing:.01em;cursor:pointer;
   transition:color .15s ease,background-color .15s ease;
@@ -176,11 +183,11 @@ nav.railtabs{
 .rail .rail-ico{
   position:relative;display:inline-flex;align-items:center;justify-content:center;
   width:30px;height:30px;min-width:30px;padding:0;border:0;border-radius:9px;
-  corner-shape:squircle;background:transparent;box-shadow:none;color:var(--ink-2);
-  cursor:pointer;transition:background-color .15s ease,color .15s ease;
+  corner-shape:squircle;background:transparent;box-shadow:none;color:var(--ink);opacity:.86;
+  cursor:pointer;transition:background-color .15s ease,color .15s ease,opacity .15s ease;
 }
 .rail .rail-ico svg{width:16px;height:16px;fill:none;stroke:currentColor}
-.rail .rail-ico:hover:not(:disabled){background:rgba(128,140,155,.16);color:var(--ink);box-shadow:none}
+.rail .rail-ico:hover:not(:disabled){background:rgba(128,140,155,.16);color:var(--ink);opacity:1;box-shadow:none}
 .rail .rail-ico.active,
 .rail .rail-ico.is-open{background:rgba(128,140,155,.18);color:var(--ink)}
 .rail .rail-ico.on{color:var(--accent)}

@@ -315,12 +315,12 @@ var RECYCLE = (function () {
     var n = Object.keys(picked).length;
     var b = el('rcRestore');
     if (b) {
-      b.textContent = n ? ('放回勾选的（' + n + '）') : '放回勾选的';
+      b.textContent = n ? ('放回 ' + n) : '放回';
       b.disabled = !n;
     }
     var pg = el('rcPurge');
     if (pg) {
-      pg.textContent = n ? ('彻底删除（' + n + '）') : '彻底删除';
+      pg.textContent = n ? ('删除 ' + n) : '彻底删除';
       pg.disabled = !n;
     }
     var c = el('rcCount');

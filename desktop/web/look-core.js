@@ -16,24 +16,24 @@ const PRESETS = [
 ];
 
 const LOOK_DEF = {
-  bg: '#070c16', accent: '#38bdf8', autoAccent: false, darkMode: true,
+  bg: '#111113', accent: '#38bdf8', autoAccent: false, darkMode: true,
   tone: 'dark',
   maskRatio: 0.52, cardAlpha: 0.24,
   scrimBlur: 26,
   bgZoom: 100, bgPosX: 50, bgPosY: 50,
   radius: 18,
-  bgSat: 112, bgBri: 100, bgCont: 104,
-  glassTint: '#132238',
-  wash: '#0ea5e9', washA: 0.24,
+  bgSat: 100, bgBri: 100, bgCont: 104,
+  glassTint: '#1c1d21',
+  wash: '#18191b', washA: 0,
   lv: 9,
 };
 
 const GLASS_PRESETS = [
-  { name: '深海蓝', desc: '深墨蓝 · 蓝青极光 · 浅字',
-    look: { tone: 'dark', darkMode: true, autoAccent: false, bg: '#070c16', glassTint: '#132238',
+  { name: '深空石墨', desc: '深空墨灰 · 克制中性 · 浅字',
+    look: { tone: 'dark', darkMode: true, autoAccent: false, bg: '#111113', glassTint: '#1c1d21',
             cardAlpha: 0.24, maskRatio: 0.52, scrimBlur: 26, radius: 18, accent: '#38bdf8',
-            bgSat: 112, bgBri: 100, bgCont: 104,
-            wash: '#0ea5e9', washA: 0.24 } },
+            bgSat: 100, bgBri: 100, bgCont: 104,
+            wash: '#18191b', washA: 0 } },
   { name: '曜石黑', desc: '纯黑曜石 · 冰青高光 · 浅字',
     look: { tone: 'dark', darkMode: true, autoAccent: false, bg: '#06080d', glassTint: '#151b26',
             cardAlpha: 0.22, maskRatio: 0.58, scrimBlur: 28, radius: 18, accent: '#22d3ee',

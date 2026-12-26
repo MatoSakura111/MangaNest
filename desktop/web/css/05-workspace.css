@@ -379,7 +379,7 @@ body.dark .qball:hover{background:rgba(26,31,38,.94);}
   padding:24px;
   border-radius:22px;
   corner-shape:squircle;
-  background:var(--surface-1);
+  background-color:var(--surface-1);
   border:1px solid var(--hair);
   box-shadow:none;
   height:100%;
@@ -441,7 +441,7 @@ body.dark .glasscard.on{
 
 .slider-row{display:grid;grid-template-columns:88px minmax(0,1fr) 50px;align-items:center;gap:12px;margin-bottom:10px;}
 .slider-row label{width:auto;margin:0;font-size:12px;font-weight:500;color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-.slider-row .val{width:auto;text-align:right;font-size:11.5px;font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums;}
+.slider-row .val{width:auto;text-align:right;font-size:11.5px;font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums;white-space:nowrap;min-width:74px;flex:none;}
 .slider-row input[type=range]{
   --thumb-w:16px;
   -webkit-appearance:none;appearance:none;
@@ -491,8 +491,17 @@ body.dark .glasscard.on{
   .book > b{font-size:12.5px;}
 }
 
-#tab-look #pickGlassColor .dot,
-#tab-look #pickAccent .dot{
-  width:38px;height:38px;border-radius:50%;
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.18);
+#tab-look button.pickdot{
+  width:38px;height:38px;min-width:38px;padding:0;border:0;border-radius:50%;
+  font-size:0;gap:0;background:transparent;box-shadow:none;
+  display:inline-flex;align-items:center;justify-content:center;flex:none;
+}
+#tab-look button.pickdot:hover{
+  background:transparent;transform:scale(1.06);
+}
+#tab-look button.pickdot .dot{
+  display:block;width:36px;height:36px;min-width:36px;margin:0;border:0;border-radius:50%;
+  background-clip:padding-box;
+  box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.32), 0 2px 6px rgba(0,0,0,.24);
+  transition:box-shadow .15s ease;
 }

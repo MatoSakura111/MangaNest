@@ -117,7 +117,7 @@ body.dark .qdrawer-in, body.dark .modalbox{
   background:rgba(24,25,29,.90);
   border:0;
   border-radius:24px;
-  corner-shape:squircle;
+  corner-shape:round;
   box-shadow:inset 0 1px 0 rgba(255,255,255,.12), 0 18px 48px rgba(0,0,0,.42);
   backdrop-filter:blur(28px) saturate(1.4);
   -webkit-backdrop-filter:blur(28px) saturate(1.4);
@@ -128,7 +128,7 @@ body:not(.dark) #ctxMenu, body:not(.dark) #aniCtx{
 }
 #ctxMenu button, #aniCtx button{
   min-height:32px;height:32px;border:0;border-radius:10px;
-  corner-shape:squircle;background:transparent;box-shadow:none;font-size:12.5px;
+  corner-shape:round;background:transparent;box-shadow:none;font-size:12.5px;
 }
 #ctxMenu button:hover:not(:disabled), #aniCtx button:hover:not(:disabled){
   background:rgba(128,140,155,.16);border-color:transparent;box-shadow:none;

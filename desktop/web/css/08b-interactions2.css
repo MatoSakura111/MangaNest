@@ -108,7 +108,7 @@ main{overflow-x:clip}
 #tab-recycle .rchead{display:flex;flex-wrap:nowrap;align-items:center;gap:8px;overflow:hidden;margin:0 0 12px;}
 #tab-recycle .rctitle{font-size:15px;font-weight:600;color:var(--ink);flex:none;white-space:nowrap;}
 #tab-recycle .rchead .sp{flex:1 1 auto;min-width:4px;}
-#tab-recycle .rchead button{white-space:nowrap;flex:none;border-radius:10px;corner-shape:squircle;}
+#tab-recycle .rchead button{white-space:nowrap;flex:none;height:32px;border-radius:10px;corner-shape:round;}
 #tab-recycle #rcCount{flex:none;white-space:nowrap;}
 #tab-recycle .rcList{display:grid;grid-template-columns:1fr 1fr;gap:6px 10px;margin-top:10px;}
 #tab-recycle .rcRow{display:flex;align-items:center;gap:11px;padding:7px 10px 7px 8px;

@@ -48,14 +48,14 @@
   height:14px;min-width:0;align-items:center;
 }
 .sc-up-bar{
-  width:100%;min-width:0;height:12px;border-radius:2px;
-  background:rgba(128,140,155,.24);cursor:default;
+  width:100%;min-width:0;height:14px;border-radius:2px;
+  background:rgba(128,140,155,.30);cursor:default;
   transition:opacity .2s ease;
 }
 .sc-up-bar.ok{background:var(--accent);opacity:.8}
 .sc-up-bar.warn{background:rgba(251,191,36,.8)}
 .sc-up-bar.bad{background:rgba(248,113,113,.85)}
-.sc-up-bar.idle{background:rgba(128,140,155,.24)}
+.sc-up-bar.idle{background:rgba(128,140,155,.30)}
 .sc-up-pct{
   font-size:11px;font-weight:600;font-variant-numeric:tabular-nums;
   color:var(--sub);min-width:40px;text-align:right;

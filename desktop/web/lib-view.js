@@ -474,7 +474,6 @@ function thumbCell(b) {
     + '</div>';
 }
 
-var _sharedHover = null;
 function buildHoverHtml(b) {
   var m = libMeta(b);
   var cloudOk = window.__mhCloudReady === true && !window.MHWEB;
@@ -494,20 +493,34 @@ function buildHoverHtml(b) {
 function wireSharedHover(box) {
   if (!box || box.__mhHoverBound) return;
   box.__mhHoverBound = true;
+  function findHover(cell) {
+    if (cell.children && typeof cell.children.length === 'number') {
+      for (var i = 0; i < cell.children.length; i++) {
+        var c = cell.children[i];
+        if (c && c.classList && c.classList.contains('tchover')) return c;
+      }
+      return null;
+    }
+    return cell.querySelector ? cell.querySelector('.tchover') : null;
+  }
   function mount(ev) {
     var cell = ev.target && ev.target.closest ? ev.target.closest('.thumbcell[data-id]') : null;
     if (!cell || cell.classList.contains('sel')) return;
     var id = cell.getAttribute('data-id');
     var b = (typeof LIB !== 'undefined' && LIB.byId) ? LIB.byId(id) : null;
     if (!b) return;
-    if (!_sharedHover) {
-      _sharedHover = document.createElement('div');
-      _sharedHover.className = 'tchover';
+    var h = findHover(cell);
+    if (h) {
+      if (h.dataset.bid === id) return;
+      h.dataset.bid = id;
+      h.innerHTML = buildHoverHtml(b);
+      return;
     }
-    if (_sharedHover.parentNode === cell && _sharedHover.dataset.bid === id) return;
-    _sharedHover.dataset.bid = id;
-    _sharedHover.innerHTML = buildHoverHtml(b);
-    cell.appendChild(_sharedHover);
+    h = document.createElement('div');
+    h.className = 'tchover';
+    h.dataset.bid = id;
+    h.innerHTML = buildHoverHtml(b);
+    cell.appendChild(h);
   }
   box.addEventListener('pointerenter', mount, true);
   box.addEventListener('focusin', mount, true);

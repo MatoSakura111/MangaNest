@@ -338,9 +338,9 @@ img.skel:not(.skeldone){
 }
 
 .aniscore.inline{
-  margin-left:2px;background:rgba(178,44,42,.82);color:#fff;
+  margin-left:2px;background:rgba(128,140,155,.15);color:var(--ink-2);
   backdrop-filter:none;-webkit-backdrop-filter:none;
-  box-shadow:none;border:0;border-radius:var(--radius-xs);padding:1px 7px;font-weight:600;
+  box-shadow:none;border:0;border-radius:999px;padding:2px 8px;font-weight:600;
 }
 
 .anicovfoot{position:absolute;left:8px;bottom:8px;z-index:3;display:flex;gap:var(--sp-1);}

@@ -169,10 +169,10 @@ button:focus-visible, label.filebtn:focus-visible{border-color:var(--line-strong
 
 /* 云端与上传操作条：按钮统一 32px squircle，主操作随主题取柔和对比底 */
 .ws-actbar button{height:32px;padding:0 13px;border-radius:10px;corner-shape:squircle;font-size:12.5px;box-shadow:none}
-.ws-actbar button.primary{background:rgba(128,140,155,.16);color:var(--ink);border-color:transparent}
-body.dark .ws-actbar button.primary{background:rgba(248,248,250,.94);color:#161618}
-.ws-actbar button.primary:hover:not(:disabled){background:rgba(128,140,155,.24);color:var(--ink)}
-body.dark .ws-actbar button.primary:hover:not(:disabled){background:#ffffff;color:#161618}
+.ws-actbar button.primary{background:rgba(128,140,155,.20);color:var(--ink);border-color:transparent}
+body.dark .ws-actbar button.primary{background:rgba(128,140,155,.20);color:var(--ink)}
+.ws-actbar button.primary:hover:not(:disabled){background:rgba(128,140,155,.28);color:var(--ink)}
+body.dark .ws-actbar button.primary:hover:not(:disabled){background:rgba(128,140,155,.28);color:var(--ink)}
 
 /* 设置行内按钮：与操作条同规格，禁用态统一降噪 */
 .ws-row-ctl button.small{height:32px;padding:0 13px;border-radius:10px;corner-shape:squircle;font-size:12px}

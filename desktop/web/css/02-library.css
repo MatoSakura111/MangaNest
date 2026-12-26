@@ -150,25 +150,10 @@ body.dark .cloudtag.off{background:rgba(255,255,255,.10)}
   .libhead .libbar{margin-left:0;width:100%;flex-wrap:wrap}
 }
 
-.librow{
-  
-  }
-.librthumb{
-  display:flex;align-items:center;justify-content:center}
 .librthumb img:hover{opacity:.9}
 .librthumb .thumbph{font-size:8px;padding:3px;line-height:1.3;text-align:center}
-
-.librtitle{line-height:1.55;
-  }
-.librmeta{flex-wrap:nowrap;overflow:hidden;
-  white-space:nowrap}
-
-.librmeta .tag{line-height:1.5;}
-.librmeta .cnttail{display:inline-flex;align-items:center;gap:5px;min-width:0;overflow:hidden}.librmeta .srcdup{font-style:normal;opacity:.7;margin-left:4px;cursor:help}
-
-.rowact{display:inline-flex;align-items:center;justify-content:center;gap:5px;
-  box-shadow:none;font:inherit;
-  cursor:pointer;white-space:nowrap}
+.librmeta .cnttail{display:inline-flex;align-items:center;gap:5px;min-width:0;overflow:hidden}
+.librmeta .srcdup{font-style:normal;opacity:.7;margin-left:4px;cursor:help}
 .rowact.more{padding:0 6px}
 
 .thumbgrid{

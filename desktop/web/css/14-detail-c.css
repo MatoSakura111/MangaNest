@@ -298,10 +298,19 @@ body:not(.dark) .modal.anidetail.dl-c .modalbox{
   margin-left:0;margin-right:0;padding-left:0;padding-right:0;
 }
 
-/* 非分屏模式给整页剧集列表一层柔和容器感 */
-.modal.anidetail.dl-c:not(.pd-split) .dlrightbody > .eplist{background:rgba(128,140,155,.045);border-radius:18px;corner-shape:round;padding:8px 10px;margin-top:6px;box-shadow:inset 0 1px 0 rgba(255,255,255,.04)}
-body:not(.dark) .modal.anidetail.dl-c:not(.pd-split) .dlrightbody > .eplist{background:rgba(15,23,42,.03);box-shadow:inset 0 0 0 1px rgba(15,23,42,.05)}
-.modal.anidetail.dl-c:not(.pd-split) .dlrightbody > .eplist .eprow{min-height:46px}
+/* 非分屏模式给本地与在线压缩面板的剧集列表一层柔和容器感 */
+.modal.anidetail.dl-c:not(.pd-split) .dlrightbody > .eplist:not(:empty),
+.modal.anidetail.dl-c:not(.pd-split) .dlrightbody .osepssec > .oslist.eplist:not(:empty){
+  background:rgba(128,140,155,.05);border-radius:18px;corner-shape:round;
+  padding:8px 10px;margin-top:6px;
+  box-shadow:inset 0 0 0 1px rgba(128,140,155,.08);
+}
+body:not(.dark) .modal.anidetail.dl-c:not(.pd-split) .dlrightbody > .eplist:not(:empty),
+body:not(.dark) .modal.anidetail.dl-c:not(.pd-split) .dlrightbody .osepssec > .oslist.eplist:not(:empty){
+  background:rgba(15,23,42,.03);
+  box-shadow:inset 0 0 0 1px rgba(15,23,42,.06);
+}
+.modal.anidetail.dl-c:not(.pd-split) .dlrightbody .eplist .eprow{min-height:44px}
 
 .modal.anidetail.dl-c .dlrightbody,
 .modal.anidetail.dl-c .anosrchost{scrollbar-gutter:stable}

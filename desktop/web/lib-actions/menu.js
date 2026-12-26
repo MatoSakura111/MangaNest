@@ -110,7 +110,7 @@ function libShowInfo(b) {
     + '<button class="ghost" type="button" data-a="copy">复制路径</button>'
     + '<button class="ghost" type="button" data-a="reveal">打开本地文件</button>'
     + '<button class="ghost" type="button" data-a="meta">编辑元数据</button>'
-    + '<button class="primary" type="button" data-a="ok">关闭</button></div></div>';
+    + '<button class="ghost" type="button" data-a="ok">关闭</button></div></div>';
   var done = false;
   var escPop = null;
   function close() {

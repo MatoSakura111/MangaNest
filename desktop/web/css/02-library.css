@@ -304,7 +304,7 @@ code{font-family:ui-monospace,Consolas,monospace;background:var(--hover);
   #libContent.libflash{animation:none}
 }
 
-.infobox .modalbox{width:var(--modal-w-md);height:var(--modal-h-md)}
+.infobox .modalbox{width:var(--modal-w-md);height:auto;max-height:var(--modal-h-md)}
 .infosrc{font-style:normal;font-size:11.5px;color:var(--sub);opacity:.95;margin-left:4px}
 .infosum{max-height:130px;overflow:auto}
 .infonone{color:var(--sub)}

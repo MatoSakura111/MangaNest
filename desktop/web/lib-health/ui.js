@@ -267,7 +267,7 @@
     copyMdBtn.addEventListener('click', function () {
       _.copyReport(_.buildMarkdownReport(state.audit), ' Markdown 清单');
     });
-    var doneBtn = el('button', 'primary small', '关闭');
+    var doneBtn = el('button', 'ghost small', '关闭');
     doneBtn.type = 'button';
     footActs.appendChild(copyJsonBtn);
     footActs.appendChild(copyMdBtn);

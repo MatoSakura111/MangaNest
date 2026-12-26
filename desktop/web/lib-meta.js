@@ -42,7 +42,7 @@ var LIBMETA = (function () {
       Array.prototype.forEach.call(dl.querySelectorAll('dt'), function (dt) {
         if (dt.textContent === '标识') idDt = dt;
       });
-      Array.prototype.forEach.call(tmp.children, function (el) {
+      Array.prototype.slice.call(tmp.children).forEach(function (el) {
         el.setAttribute('data-metarow', '1');
         if (idDt) dl.insertBefore(el, idDt);
         else dl.appendChild(el);

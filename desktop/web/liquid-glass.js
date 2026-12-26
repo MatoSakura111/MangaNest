@@ -26,10 +26,11 @@
       ? Math.max(0, Math.min(1, (val - min) / (max - min)))
       : 0;
     var pct = ratio * 100;
-    if (lastPct.get(el) === ratio) return;
+    var numStr = ratio.toFixed(4);
+    if (lastPct.get(el) === ratio && el.style.getPropertyValue('--p-num') === numStr) return;
     lastPct.set(el, ratio);
     el.style.setProperty('--p', pct.toFixed(2) + '%');
-    el.style.setProperty('--p-num', ratio.toFixed(4));
+    el.style.setProperty('--p-num', numStr);
   }
 
   function paintAllRanges(root) {

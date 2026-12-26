@@ -162,6 +162,14 @@ function _syncColorPreview() {
   $('hueVal').textContent = h + '°';
   $('satVal').textContent = s + '%';
   $('ligVal').textContent = l + '%';
+  ['hue', 'sat', 'lig'].forEach(function (id) {
+    var el = $(id);
+    if (!el) return;
+    var min = Number(el.min || 0), max = Number(el.max || 100);
+    var ratio = max > min ? Math.max(0, Math.min(1, (Number(el.value) - min) / (max - min))) : 0;
+    el.style.setProperty('--p', (ratio * 100).toFixed(2) + '%');
+    el.style.setProperty('--p-num', ratio.toFixed(4));
+  });
 }
 
 function _closeColor(v) {

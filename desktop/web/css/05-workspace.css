@@ -162,9 +162,6 @@ select.chan-kind,select.chan-rule-key{
   line-height:1.5;
 }
 
-.slider-row .val{
-  opacity:.85}
-
 body.dark main{background:transparent}
 
 .foot{
@@ -443,9 +440,9 @@ body.dark .glasscard.on{
 .glasscard i{font-style:normal;font-size:11px;line-height:1.35;color:var(--ink-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .glasscard.on b{color:var(--ink);font-weight:700;}
 
-.slider-row{display:grid;grid-template-columns:88px minmax(0,1fr) 50px;align-items:center;gap:12px;margin-bottom:10px;}
+.slider-row{display:grid;grid-template-columns:64px minmax(0,1fr) 76px;align-items:center;gap:12px;margin-bottom:10px;}
 .slider-row label{width:auto;margin:0;font-size:12px;font-weight:500;color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-.slider-row .val{width:auto;text-align:right;font-size:11.5px;font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums;white-space:nowrap;min-width:74px;flex:none;}
+.slider-row .val{width:auto;text-align:right;font-size:11.5px;font-weight:600;color:var(--ink);opacity:.85;font-variant-numeric:tabular-nums;white-space:nowrap;min-width:74px;flex:none;}
 .slider-row input[type=range]{
   --thumb-w:16px;
   -webkit-appearance:none;appearance:none;

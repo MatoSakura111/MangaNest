@@ -192,7 +192,7 @@ nav.railtabs{
 .rail .rail-ico.is-open{background:rgba(128,140,155,.18);color:var(--ink)}
 .rail .rail-ico.on{color:var(--accent)}
 
-body.online-mode-on #libCatBtn,body:not([data-tab="lib"]):not([data-tab="anime"]) #topViewBtn,body.online-mode-on #topViewBtn{visibility:hidden}
+body.online-mode-on #libCatBtn,body.online-mode-on #topViewBtn,body.online-mode-on #reloadLib,body.online-mode-on #libMoreBtn,body:not([data-tab="lib"]):not([data-tab="anime"]) #topViewBtn{visibility:hidden}
 
 .rail-win{display:flex;align-items:center;flex:none;flex-shrink:0;margin:0 0 0 4px}
 body:not(.shelled) .rail-win{display:none}

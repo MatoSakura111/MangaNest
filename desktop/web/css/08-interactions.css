@@ -83,47 +83,53 @@ body:not(.dark) .wizard{background:rgba(226,232,241,.72)}
 body.wiz-on{overflow:hidden}
 
 .wz-wrap{
-  width:min(720px,96vw);display:flex;flex-direction:column;gap:var(--sp-3);
-  
-  max-height:100%;
-  
+  width:min(700px,94vw);display:flex;flex-direction:column;gap:0;
+  max-height:calc(100vh - 48px);padding:20px 24px 14px;
+  border-radius:24px;corner-shape:round;border:0;
+  background:rgba(24,25,29,.92);color:var(--ink);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.10),0 24px 64px rgba(0,0,0,.45);
+  backdrop-filter:blur(28px) saturate(1.4);-webkit-backdrop-filter:blur(28px) saturate(1.4);
   transform:translateY(10px) scale(.995);
   transition:transform var(--t-slow) cubic-bezier(.2,.7,.3,1);
 }
 .wizard.in .wz-wrap{transform:none}
+body:not(.dark) .wz-wrap{background:rgba(252,252,253,.96);box-shadow:inset 0 1px 0 rgba(255,255,255,.85),0 20px 56px rgba(15,23,42,.16)}
 
-.wz-top{display:flex;align-items:center;gap:14px;padding:0 4px}
+.wz-top{display:flex;align-items:center;gap:14px;padding:0 0 14px;margin-bottom:16px;border-bottom:1px solid var(--hair);flex:none}
 .wz-brand{display:flex;align-items:baseline;gap:var(--sp-2);min-width:104px}
 .wz-brand b{font-size:15px;letter-spacing:.2px;color:var(--text)}
 .wz-count{font-size:11.5px;color:var(--sub);font-variant-numeric:tabular-nums}
 .wz-dots{margin-left:0;display:flex;gap:var(--sp-1)}
-.wz-dots button{
-  height:26px;padding:0 10px 0 8px;border-radius:999px;border:1px solid transparent;
-  background:transparent;color:var(--sub);font-size:11.5px;font-weight:600;
+#wizard .wz-dots button{
+  height:28px;padding:0 10px;border-radius:999px;border:0;
+  background:transparent;color:var(--sub);font-size:12px;font-weight:500;box-shadow:none;
   display:inline-flex;align-items:center;gap:6px;
 }
 .wz-dots button i{
   width:6px;height:6px;border-radius:50%;background:var(--hair-2,#c9d2dd);
   transition:background var(--t-mid),transform var(--t-mid);
 }
-.wz-dots button:hover{background:var(--face);color:var(--text)}
-.wz-dots button.on{border-color:var(--nav-active-edge);background:var(--nav-active-bg);color:var(--ink);box-shadow:var(--nav-active-shadow)}
+#wizard .wz-dots button:hover:not(:disabled){background:var(--hover);color:var(--text);box-shadow:none}
+#wizard .wz-dots button.on,#wizard .wz-dots button.on:hover:not(:disabled){border:0;background:var(--hover);color:var(--ink);box-shadow:none;font-weight:600}
 .wz-dots button.on i{background:var(--accent);transform:scale(1.25)}
 .wz-dots button.ok i{background:var(--ok)}
 .wz-dots button.ok{color:var(--text)}
 
-.wz-x{margin-left:auto}
+#wizard .wz-x{margin-left:auto;width:30px;height:30px;min-width:30px;padding:0;border:0;border-radius:9px;background:transparent;color:var(--sub);box-shadow:none}
+#wizard .wz-x:hover:not(:disabled){background:var(--hover);color:var(--ink);box-shadow:none}
 
 .wz-card{
-  padding:18px 20px 14px;
-  height:min(500px,calc(100vh - 150px));
+  padding:0;
+  height:auto;
+  max-height:min(520px,calc(100vh - 210px));
   min-height:0;
+  flex:0 1 auto;
   display:flex;flex-direction:column;
-  
-  overflow:auto;
-  
-  background:var(--bg);   
-  backdrop-filter:none;
+  overflow-y:auto;
+  background:transparent;
+  border:0;
+  box-shadow:none;
+  border-radius:0;
 }
 .wz-pane{display:none;flex:1 1 auto;flex-direction:column}
 .wz-pane.on{display:flex}
@@ -182,7 +188,7 @@ body.dark .wz-note.warn{border-color:rgba(240,180,41,.45);background:rgba(240,18
 #wizard button.wz-go:hover:not(:disabled){background:none;border:0;color:var(--accent)}
 #wizard button.wz-go:active:not(:disabled){transform:none}
 
-.wz-tip{margin:2px 4px 0;font-size:11.5px;color:var(--sub);text-align:center}
+.wz-tip{margin:12px 0 0;padding-top:10px;border-top:1px solid var(--hair);font-size:11.5px;color:var(--sub);text-align:center;flex:none}
 
 #wizard button{
   height:34px;padding:0 15px;border-radius:var(--radius-sm);
@@ -204,9 +210,9 @@ body.dark .wz-note.warn{border-color:rgba(240,180,41,.45);background:rgba(240,18
 
 @media (max-width:760px){
   .wizard{padding:12px}
-  .wz-dots button span{display:none}
-  .wz-dots button{padding:0 8px}
-  .wz-tip{display:none}
+  #wizard .wz-dots button span{display:none}
+  #wizard .wz-dots button{padding:0 8px}
+  .wz-tip{margin-top:10px}
 }
 @media (prefers-reduced-motion: reduce){
   .wz-wrap{transition:none;transform:none;opacity:1}

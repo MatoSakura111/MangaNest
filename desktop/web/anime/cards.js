@@ -143,13 +143,12 @@ window.MHANIME_CARDS = function (AC) {
       + meta
       + tag
       + '</div>'
-      /* 卡片遮罩与漫画库同款：整卡悬停浮出「查看 / 立即播放 / 更多」。
-         强调色给「查看」——点卡片本身就能播，查看才是要先看一眼的那一步。 */
+      /* 卡片遮罩与漫画库同款：主操作「立即播放」置顶，详情与更多作次级按钮。 */
       + '<div class="tchover">'
-      + '<button type="button" class="primary" data-aniact="detail" data-dir="' + escAttr(s.dir) + '">'
-      + AC.iconText('eye', '查看') + '</button>'
-      + '<button type="button" data-aniact="play" data-dir="' + escAttr(s.dir) + '">'
+      + '<button type="button" class="primary" data-aniact="play" data-dir="' + escAttr(s.dir) + '">'
       + AC.iconText('play', '立即播放') + '</button>'
+      + '<button type="button" data-aniact="detail" data-dir="' + escAttr(s.dir) + '">'
+      + AC.iconText('eye', '查看') + '</button>'
       + '<button type="button" data-aniact="more" data-dir="' + escAttr(s.dir) + '">'
       + AC.iconText('more', '更多') + '</button>'
       + '</div>'

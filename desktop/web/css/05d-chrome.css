@@ -282,6 +282,10 @@ button.qball:active{transform: translateY(0) scale(0.98)}
 .qball-in{display: flex; flex-direction: column; align-items: center; gap: 2px; line-height: 1; pointer-events: none}
 .qball-in b{font-size: 12.5px; font-weight: 700; color: #f4f5f7; font-variant-numeric: tabular-nums}
 .qball-in i{font-style: normal; font-size: 9.5px; letter-spacing: .02em; color: rgba(255,255,255,.72); font-weight: 600}
+body:not(.dark) .qball{background:rgba(252,252,253,.92);color:#1e232d;box-shadow:inset 0 0 0 1px rgba(15,23,42,.08),0 8px 22px rgba(15,23,42,.10)}
+body:not(.dark) button.qball:hover{background:rgba(255,255,255,.98);box-shadow:inset 0 0 0 1px rgba(15,23,42,.10),0 10px 26px rgba(15,23,42,.14)}
+body:not(.dark) .qball-in b{color:#1e232d}
+body:not(.dark) .qball-in i{color:rgba(30,35,45,.62)}
 
 .qdrawer{ position: fixed; top: 14px; right: 12px; bottom: auto; width: 0; max-height: calc(100vh - 28px - var(--dock-rise, 0px)); overflow: hidden; z-index: var(--z-qdrawer); border-radius: var(--radius); transition: width 200ms cubic-bezier(0.2, 0, 0, 1)}
 .qdrawer.open{width: var(--qd-w)}

@@ -133,7 +133,7 @@ body:not(.dark) .wz-wrap{background:rgba(252,252,253,.96);box-shadow:inset 0 1px
 }
 .wz-pane{display:none;flex:1 1 auto;flex-direction:column}
 .wz-pane.on{display:flex}
-.wz-pane .section-title{margin:0 0 14px;padding-bottom:10px}
+.wz-pane .section-title{margin:0 0 8px;padding-bottom:0;border-bottom:0;font-size:16px}
 .wz-pane .hint{font-size:11.5px;line-height:1.72}
 .wz-pane .hint.wz-sub{margin-top:0}
 .wz-pane .field{margin-bottom:12px}
@@ -188,7 +188,7 @@ body.dark .wz-note.warn{border-color:rgba(240,180,41,.45);background:rgba(240,18
 #wizard button.wz-go:hover:not(:disabled){background:none;border:0;color:var(--accent)}
 #wizard button.wz-go:active:not(:disabled){transform:none}
 
-.wz-tip{margin:12px 0 0;padding-top:10px;border-top:1px solid var(--hair);font-size:11.5px;color:var(--sub);text-align:center;flex:none}
+.wz-tip{margin:10px 0 0;font-size:11.5px;color:var(--sub);text-align:center;flex:none}
 
 #wizard button{
   height:34px;padding:0 15px;border-radius:var(--radius-sm);

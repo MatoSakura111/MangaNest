@@ -307,7 +307,6 @@
     "label.filebtn -> desktop/web/css/01-base.css, desktop/web/css/05c-controls.css",
     "label.filebtn:active -> desktop/web/css/01-base.css, desktop/web/css/05c-controls.css",
     "main -> desktop/web/css/03-appearance.css, desktop/web/css/05-workspace.css, desktop/web/css/05b-tokens.css, desktop/web/css/05d-chrome.css, desktop/web/css/07-flows.css, desktop/web/css/08b-interactions2.css",
-    "main>section -> desktop/web/css/05-workspace.css, desktop/web/css/05d-chrome.css",
     "nav -> desktop/web/css/01-base.css, desktop/web/css/03-appearance.css",
     "nav button -> desktop/web/css/01-base.css, desktop/web/css/03-appearance.css",
     "select -> desktop/web/css/05b-tokens.css, desktop/web/css/05c-controls.css, desktop/web/css/05f-nobg-scene.css",

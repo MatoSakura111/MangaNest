@@ -121,7 +121,7 @@ body.shelled[data-tab="lib"] #libContent{padding-bottom:24px}
   grid-column:1;grid-row:1;position:relative;top:auto;left:auto;z-index:var(--z-rail);
   height:50px;min-height:50px;max-height:50px;width:100%;box-sizing:border-box;
   display:flex;flex-direction:row;flex-wrap:nowrap;align-items:center;gap:6px;
-  padding:0 10px 0 14px;margin:0;overflow:visible;
+  padding:0 24px;margin:0;overflow:visible;
   background:transparent;border:0;border-radius:0;box-shadow:none;
   -webkit-backdrop-filter:none;backdrop-filter:none;
   transition:background-color .2s ease,box-shadow .2s ease,transform .2s ease,opacity .2s ease;
@@ -192,16 +192,15 @@ nav.railtabs{
 .rail .rail-ico.is-open{background:rgba(128,140,155,.18);color:var(--ink)}
 .rail .rail-ico.on{color:var(--accent)}
 
-body:not([data-tab="lib"]) #libCatBtn{opacity:.32}
-body:not([data-tab="lib"]):not([data-tab="anime"]) #topViewBtn{opacity:.32}
-body.online-mode-on #libCatBtn{opacity:.32}
+body.online-mode-on #libCatBtn,body:not([data-tab="lib"]):not([data-tab="anime"]) #topViewBtn,body.online-mode-on #topViewBtn{visibility:hidden}
 
 .rail-win{display:flex;align-items:center;flex:none;flex-shrink:0;margin:0 0 0 4px}
 body:not(.shelled) .rail-win{display:none}
 
+@media (max-width: 1180px){.rail{padding:0 20px}}
 @media (max-width: 960px){
   .railbrand-txt{display:none}
-  .rail{gap:4px;padding:0 8px}
+  .rail{gap:4px;padding:0 20px}
   .railtabs{margin-left:6px}
   .railtabs button{padding:0 9px}
   .railsep{margin:0 3px}

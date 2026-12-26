@@ -101,6 +101,8 @@ var MHTIP = (function () {
 
   /** 这个元素该弹什么？返回 null 表示不弹。 */
   function infoOf(target) {
+    if (!target) return null;
+    if (target.tagName === 'OPTION' || target.tagName === 'SELECT') return null;
  /* `data-notip` = 这一块不要浮签。
         截图：「咋这个悬浮的图片功能又又又出来了」—— 书卡带着
        `title="书名 + 双击阅读"`，我把 title 收编之后，鼠标停在封面上就弹一条
@@ -164,6 +166,7 @@ var MHTIP = (function () {
 
   /* 滚动 / 按下 / 键盘（Esc）一律收起：浮签跟着光标走，页面一动就过期了。 */
   document.addEventListener('scroll', hide, { passive: true, capture: true });
+  window.addEventListener('mh:tabchange', hide);
   document.addEventListener('mousedown', hide, true);
   document.addEventListener('keydown', function (ev) {
     if (ev.key === 'Escape' || ev.key === 'Esc') hide();

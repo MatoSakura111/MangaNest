@@ -52,10 +52,9 @@ details.exp.group{border-radius:var(--radius-sm);background:transparent}
 
 .chanlist{display:flex;flex-direction:column;gap:var(--sp-2);margin-bottom:10px}
 
-.chanrow{border:1px solid var(--b-line);border-radius:var(--radius-sm);
-  background:var(--input);padding:10px 12px 2px}
+.chanrow{border:1px solid var(--hair);border-radius:16px;corner-shape:squircle;background:rgba(128,140,155,.05);padding:12px 14px 10px}
 
-.chanrow:hover{border-color:var(--b-line-strong)}
+.chanrow:hover{border-color:rgba(128,140,155,.24)}
 
 .chanhead{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:8px}
 
@@ -74,12 +73,14 @@ details.exp.group{border-radius:var(--radius-sm);background:transparent}
 
 .chan-badge[data-empty]{background:transparent;color:var(--sub);border-color:transparent}
 
-.chanrow .field{margin-bottom:8px}
+.chanrow .field{margin-bottom:10px}
+
+.chanrow > .hint{display:block;margin:2px 0 10px;line-height:1.5;color:var(--sub)}
 
 .chanhead .chan-prov{flex:0 0 auto;font-weight:600}
 
 .chan-foot{display:flex;align-items:center;gap:var(--sp-2);margin:0 0 8px;
-  padding-top:6px;border-top:1px dashed var(--b-line)}
+  padding-top:8px;border-top:1px solid var(--hair)}
 
 .chan-use{flex:1 1 auto;min-width:0;font-size:11.5px;line-height:1.5;
   color:var(--sub);font-variant-numeric:tabular-nums}

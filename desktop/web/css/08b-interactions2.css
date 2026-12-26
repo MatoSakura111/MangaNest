@@ -109,7 +109,10 @@ main{overflow-x:clip}
 #tab-recycle .rctitle{font-size:15px;font-weight:600;color:var(--ink);flex:none;white-space:nowrap;}
 #tab-recycle .rchead .sp{flex:1 1 auto;min-width:4px;}
 #tab-recycle .rchead button{white-space:nowrap;flex:none;height:32px;border-radius:10px;corner-shape:round;}
+#tab-recycle .rchead button:disabled{background:rgba(128,140,155,.10);color:var(--ink-2);opacity:.48;box-shadow:none;border-color:transparent}
+#tab-recycle .rchead button.danger:disabled{color:var(--ink-2);background:rgba(128,140,155,.08)}
 #tab-recycle #rcCount{flex:none;white-space:nowrap;}
+#tab-recycle #rcTip{margin:0 0 12px;font-size:12px;line-height:1.55;color:var(--sub)}
 #tab-recycle .rcList{display:grid;grid-template-columns:1fr 1fr;gap:6px 10px;margin-top:10px;}
 #tab-recycle .rcRow{display:flex;align-items:center;gap:11px;padding:7px 10px 7px 8px;
   min-width:0;border:0;border-radius:14px;corner-shape:squircle;background:rgba(128,140,155,.07);

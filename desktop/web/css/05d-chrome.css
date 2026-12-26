@@ -75,15 +75,12 @@ main {
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior: contain;
-  padding: 16px 28px 56px;
+  padding: 20px 24px 52px;
   background: transparent;
 }
 body.dark main { background: transparent; }
-main > section { max-width: 2280px; margin-left: auto; margin-right: auto; }
+main > section { max-width: none; margin: 0; }
 
-@media (min-width: 1700px) {
-  main > section { max-width: 2280px; }
-}
 @media (max-width: 1180px) {
   main { padding: 16px 20px 52px; }
 }
@@ -220,18 +217,9 @@ button.danger:active:not(:disabled){
   transition:opacity 160ms ease;
 }
 
-@media (min-width:2100px){
-  main{padding:28px 40px 24px}
-  main>section{max-width:2280px}
-}
-@media (min-width:2700px){
-  main{padding:32px 48px 28px}
-  main>section{max-width:2280px}
-}
-@media (min-width:3300px){
-  main{padding:36px 56px 32px}
-  main>section{max-width:2280px}
-}
+@media (min-width:2100px){ main{padding:24px 24px 28px} }
+@media (min-width:2700px){ main{padding:26px 24px 28px} }
+@media (min-width:3300px){ main{padding:28px 24px 28px} }
 
 .dock{
   position: fixed; z-index: var(--z-dock);

@@ -81,9 +81,9 @@ function chanNote(kind, text) {
 function chanKindOptions(cur) {
   const files = cur === 'files';
   // 卡片头只有 ~112px 宽，长文案会被 select 截断（"传图 + 建 Tele…"），
-  // 所以短标签 + title 给完整含义。value 仍是 pages/files，逻辑不受影响。
-  return '<option value="pages"' + (files ? '' : ' selected') + ' title="上传图片到 Telegraph 并生成阅读页">建页上传</option>'
-    + '<option value="files"' + (files ? ' selected' : '') + ' title="只把图片存到频道，不生成 Telegraph 阅读页">只存文件</option>';
+  // 所以用短标签；value 仍是 pages/files，逻辑不受影响。
+  return '<option value="pages"' + (files ? '' : ' selected') + '>建页上传</option>'
+    + '<option value="files"' + (files ? ' selected' : '') + '>只存文件</option>';
 }
 
 /** 库的类型。Telegram = 老样子（频道 + Bot + Worker 出图）；

@@ -513,12 +513,18 @@ body.shelled .modal.anifinder:not(.pd-split):not(.pd-full){top:var(--shell-h,40p
 }
 #tab-look .glasscard .gc-prev .gc-grid span{
   display:block;height:100%;min-height:0;border-radius:5px;
-  background:linear-gradient(180deg,
-    color-mix(in srgb, var(--gc-acc, #38bdf8) 14%, var(--gc-tint, #ffffff) 26%) 0%,
-    color-mix(in srgb, var(--gc-acc, #38bdf8) 14%, var(--gc-tint, #ffffff) 26%) 74%,
-    rgba(128,140,155,.28) 74%, rgba(128,140,155,.28) 100%);
+  background:
+    linear-gradient(180deg, rgba(255,255,255,var(--gc-shine,.10)) 0%, rgba(255,255,255,0) 45%, rgba(0,0,0,var(--gc-deep,0)) 74%, rgba(0,0,0,0) 74%),
+    linear-gradient(180deg,
+      color-mix(in srgb, var(--gc-acc, #38bdf8) 14%, var(--gc-tint, #ffffff) 26%) 0%,
+      color-mix(in srgb, var(--gc-acc, #38bdf8) 14%, var(--gc-tint, #ffffff) 26%) 74%,
+      rgba(128,140,155,.26) 74%, rgba(128,140,155,.26) 100%);
   box-shadow:inset 0 0 0 1px rgba(128,140,155,.16);
 }
+#tab-look .glasscard .gc-prev .gc-grid span:nth-child(2){--gc-shine:.16;--gc-deep:.08}
+#tab-look .glasscard .gc-prev .gc-grid span:nth-child(3){--gc-shine:.04;--gc-deep:.12}
+#tab-look .glasscard .gc-prev .gc-grid span:nth-child(4){--gc-shine:.13;--gc-deep:.03}
+@media (max-width: 1180px){#tab-look .glasscard .gc-prev{height:104px}}
 #tab-look .glasscard > b{font-size:13.5px;font-weight:700;color:var(--ink);padding:0 2px;}
 #tab-look .glasscard > i{
   font-style:normal;font-size:11.5px;color:var(--sub);line-height:1.4;

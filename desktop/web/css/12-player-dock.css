@@ -385,10 +385,11 @@ button.pdskip[hidden]{display:none}
 .pdmenu{
   position:absolute;right:var(--pd-inset, 14px);
   top:calc(var(--pd-top) + 8px);
-  bottom:calc(var(--pd-bar) + 8px);
+  bottom:auto;
+  max-height:calc(100% - var(--pd-top) - var(--pd-bar) - 24px);
   z-index:var(--z-player-panel);
   width:0;overflow:hidden;
-  background:rgba(24,24,28,.78);
+  background:rgba(24,25,29,.84);
   -webkit-backdrop-filter:blur(24px) saturate(1.4);
   backdrop-filter:blur(24px) saturate(1.4);
   border:0;
@@ -420,7 +421,7 @@ button.pdskip[hidden]{display:none}
   box-shadow:0 0 0 2px var(--pd-ac-soft);
 }
 
-.pdmwrap{width:var(--pd-menu);height:100%;display:flex;flex-direction:column;
+.pdmwrap{width:var(--pd-menu);height:auto;max-height:calc(100vh - var(--pd-top) - var(--pd-bar) - 24px);min-height:0;display:flex;flex-direction:column;
   opacity:0;transform:translateX(8px);
   transition:opacity .18s ease,transform .22s cubic-bezier(.2,.7,.3,1)}
 .pdock.menu-on .pdmwrap{opacity:1;transform:none}
@@ -445,7 +446,7 @@ button.pdskip[hidden]{display:none}
 .pdmh-b.on{background:var(--pd-ac-soft);color:var(--pd-ac)}
 
 .pdmscroll{
-  flex:1 1 auto;overflow-y:auto;overflow-x:hidden;
+  flex:0 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;
   padding:10px 10px 14px;
   scroll-padding-block:28px;
   scrollbar-width:none;

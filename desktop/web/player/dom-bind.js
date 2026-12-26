@@ -43,6 +43,7 @@ window.MHPD_DOM = function (C) {
     var v = Number(el.value || 0);
     var p = max > min ? ((v - min) / (max - min)) * 100 : 0;
     el.style.setProperty('--fill', p.toFixed(2) + '%');
+    el.style.setProperty('--p-num', (p / 100).toFixed(4));
     el.style.setProperty('--attr-min', String(min));
     el.style.setProperty('--attr-max', String(max));
     el.style.setProperty('--control-value', String(v));

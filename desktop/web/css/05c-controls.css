@@ -257,7 +257,6 @@ input[type=checkbox]:disabled{opacity:.48;cursor:not-allowed;}
 
 /* 紧凑型开关：用于缓存行、右键菜单开关、批量弹窗与队列选项。 */
 #tab-recycle .rcRow .check{margin:0}
-.cacherow input[type=checkbox],
 .ctxpick .ctxrow input[type=checkbox],
 .dlpick input[type=checkbox],
 .linkrow.setrow input[type=checkbox],
@@ -265,7 +264,6 @@ input[type=checkbox]:disabled{opacity:.48;cursor:not-allowed;}
 .importopt input[type=checkbox]{
   width:30px;height:18px;
 }
-.cacherow input[type=checkbox]::after,
 .ctxpick .ctxrow input[type=checkbox]::after,
 .dlpick input[type=checkbox]::after,
 .linkrow.setrow input[type=checkbox]::after,
@@ -273,7 +271,6 @@ input[type=checkbox]:disabled{opacity:.48;cursor:not-allowed;}
 .importopt input[type=checkbox]::after{
   width:12px;height:12px;left:0;top:3px;
 }
-.cacherow input[type=checkbox]:checked::after,
 .ctxpick .ctxrow input[type=checkbox]:checked::after,
 .dlpick input[type=checkbox]:checked::after,
 .linkrow.setrow input[type=checkbox]:checked::after,
@@ -282,12 +279,12 @@ input[type=checkbox]:disabled{opacity:.48;cursor:not-allowed;}
   transform:translateX(15px);
 }
 
-/* 仅漫画/动画/扫描书卡保留勾选框。 */
+/* 漫画/动画/扫描书卡、回收站列表与缓存清理多选框。 */
 .cellchk input[type=checkbox],
 .rowchk input[type=checkbox],
 .book .chk input[type=checkbox],
 #queueBox .qPick,
-#tab-recycle .rcRow input[type=checkbox]{
+#tab-recycle .rcRow input[type=checkbox],.cacherow input[type=checkbox],#cacheAll{
   width:16px;height:16px;border-radius:5px;
   border:1.5px solid var(--line-strong);background:var(--input);
   box-shadow:none;
@@ -296,7 +293,7 @@ input[type=checkbox]:disabled{opacity:.48;cursor:not-allowed;}
 .rowchk input[type=checkbox]::after,
 .book .chk input[type=checkbox]::after,
 #queueBox .qPick::after,
-#tab-recycle .rcRow input[type=checkbox]::after{
+#tab-recycle .rcRow input[type=checkbox]::after,.cacherow input[type=checkbox]::after,#cacheAll::after{
   content:"";position:absolute;left:4.5px;top:1px;width:4px;height:8px;
   border-radius:0;background:transparent;box-shadow:none;
   border:solid #fff;border-width:0 2px 2px 0;
@@ -307,7 +304,7 @@ input[type=checkbox]:disabled{opacity:.48;cursor:not-allowed;}
 .rowchk input[type=checkbox]:checked::after,
 .book .chk input[type=checkbox]:checked::after,
 #queueBox .qPick:checked::after,
-#tab-recycle .rcRow input[type=checkbox]:checked::after{
+#tab-recycle .rcRow input[type=checkbox]:checked::after,.cacherow input[type=checkbox]:checked::after,#cacheAll:checked::after{
   opacity:1;transform:rotate(45deg) scale(1);
 }
 @media (prefers-reduced-motion:reduce){

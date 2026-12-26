@@ -180,7 +180,7 @@ main > section { max-width: none; margin: 0; }
   transition: background var(--t-fast), border-color var(--t-fast);
 }
 .cacherow:hover, .dbrow:hover { background: var(--row-hover); border-color: var(--line); }
-.cacherow { grid-template-columns: 34px minmax(0, 1fr) 110px 80px 80px; }
+.cacherow { grid-template-columns: 24px minmax(0, 1fr) 110px 80px 80px; }
 .cacherow .cname b, .dbrow .dbname b { font-size: 13px; font-weight: 600; color: var(--ink); }
 .cacherow .cname i, .dbrow .dbname i { font-style: normal; font-size: 11.5px; color: var(--ink-2); margin-top: 2px; }
 .csize, .dbsize { text-align: right; color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }

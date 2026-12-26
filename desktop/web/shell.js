@@ -312,7 +312,7 @@ var SHELL = (function () {
    */
   var EDGE_STRIP = [
     ['shEdgeL', 'position:fixed;left:0;top:0;bottom:0;width:' + EDGE + 'px;z-index:10055'],
-    ['shEdgeR', 'position:fixed;right:0;top:0;bottom:0;width:' + EDGE + 'px;z-index:10055'],
+    ['shEdgeR', 'position:fixed;right:0;top:50px;bottom:0;width:' + EDGE + 'px;z-index:10055'],
     ['shEdgeB', 'position:fixed;left:0;right:0;bottom:0;height:' + EDGE + 'px;z-index:10055']
   ];
 

@@ -18,7 +18,7 @@ body:not(.dark) .modal.anidetail.dl-c .modalbox{
   box-shadow:none;
 }
 .modal.anidetail.dl-c .mhead .iconbtn{
-  width:30px;height:30px;min-height:30px;padding:0;border:0;border-radius:9px;
+  width:30px;height:30px;min-height:30px;padding:0;border:0;border-radius:10px;
   background:transparent;box-shadow:none;color:var(--ink-2);display:grid;place-items:center;
 }
 .modal.anidetail.dl-c .mhead .iconbtn:hover:not(:disabled){
@@ -110,13 +110,16 @@ body:not(.dark) .modal.anidetail.dl-c .modalbox{
 .modal.anidetail.dl-c .dlrnav-r [hidden]{display:none}
 
 .modal.anidetail.dl-c .cardmain .andetseg{
-  --seg-r:min(var(--radius-sm),17px);
+  --seg-r:8px;
   flex:none;display:flex;align-items:center;gap:2px;margin-left:auto;
+  height:32px;padding:2px;border-radius:10px;background:rgba(128,140,155,.10);
 }
 /* 本地已有本身带 margin-left:auto；两者相邻时取消分段滑块的 auto，防止把本地已有顶到正中间 */
 .modal.anidetail.dl-c .cardmain .oskeep:not([hidden]) + .andetseg{margin-left:0}
+.modal.anidetail.dl-c .cardmain .oskeep{height:32px;min-height:32px;padding:0 13px;border:0;border-radius:10px;background:var(--pill-bg);color:var(--ink-2);font-size:12.5px;font-weight:600;box-shadow:none;white-space:nowrap}
+.modal.anidetail.dl-c .cardmain .oskeep:hover:not(:disabled){background:var(--pill-hover);color:var(--ink);border-color:transparent;box-shadow:none}
 .modal.anidetail.dl-c .cardmain .andetseg button{
-  height:28px;line-height:28px;padding:0 14px;font-size:12.5px;
+  height:28px;line-height:28px;padding:0 12px;font-size:12.5px;
 }
 
 .modal.anidetail.dl-c.osing .dlrnav-l [data-a="fill"],
@@ -300,7 +303,7 @@ body:not(.dark) .modal.anidetail.dl-c .modalbox{
   box-shadow:inset 0 1px 0 var(--hair);
 }
 .modal.anidetail.dl-c .andfootlinks button{
-  height:30px;padding:0 12px;border:0;border-radius:var(--radius-xs);
+  height:32px;padding:0 12px;border:0;border-radius:10px;
   background:var(--pill-bg);color:var(--ink-2);
   font-size:12px;font-weight:500;box-shadow:none;
 }
@@ -309,32 +312,32 @@ body:not(.dark) .modal.anidetail.dl-c .modalbox{
 }
 .modal.anidetail.dl-c .andfootacts [data-a="dir"],
 .modal.anidetail.dl-c .andfootacts .andfinbtn{
-  height:34px;padding:0 13px;border-radius:var(--radius-sm);
-  border:1px solid var(--glass-sheet-edge);
-  background:var(--pill-bg);color:var(--ink);font-weight:500;box-shadow:none;
+  height:32px;padding:0 13px;border-radius:10px;
+  border:0;
+  background:var(--pill-bg);color:var(--ink-2);font-weight:500;box-shadow:none;
   display:inline-flex;align-items:center;gap:6px;
 }
 .modal.anidetail.dl-c .andfootacts [data-a="dir"]:hover:not(:disabled),
 .modal.anidetail.dl-c .andfootacts .andfinbtn:hover:not(:disabled){
-  background:var(--pill-hover);border-color:var(--line-strong);color:var(--ink);box-shadow:none;
+  background:var(--pill-hover);border-color:transparent;color:var(--ink);box-shadow:none;
 }
 .modal.anidetail.dl-c .andfootacts .andfinbtn svg{
   width:14px;height:14px;flex:none;opacity:.72;transition:opacity var(--t-fast) ease,transform var(--t-fast) ease;
 }
 .modal.anidetail.dl-c .andfootacts .andfinbtn.on{
   background:var(--nav-active-bg);
-  border-color:var(--nav-active-edge);
+  border-color:transparent;
   color:var(--ink);font-weight:600;box-shadow:var(--nav-active-shadow);
 }
 .modal.anidetail.dl-c .andfootacts .andfinbtn.on svg{opacity:1}
 .modal.anidetail.dl-c .andfootacts .andfinbtn.on:hover:not(:disabled){
   background:color-mix(in srgb,var(--accent) 20%,transparent);
-  border-color:color-mix(in srgb,var(--accent) 46%,transparent);
+  border-color:transparent;
   color:var(--accent);
 }
 .modal.anidetail.dl-c .andfootacts [data-a="play"]{
-  height:36px;padding:0 20px;border-radius:var(--radius-sm);
-  font-size:13px;font-weight:600;letter-spacing:.01em;
+  height:32px;padding:0 18px;border-radius:10px;
+  font-size:12.5px;font-weight:600;letter-spacing:.01em;
 }
 
 @media (max-width:1080px){

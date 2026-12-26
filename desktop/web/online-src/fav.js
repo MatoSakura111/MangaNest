@@ -58,8 +58,7 @@ window.MHONLINE_FAV = function (O) {
         + '<div class="tchover">'
         + '<button type="button" class="primary" data-fopen="1">详情</button>'
         + '<button type="button" data-fdel="1" title="取消收藏">取消收藏</button>'
-        + '</div></div>'
-        + '</div>';
+        + '</div></div>';
     }).join('') + '</div>';
   }
 

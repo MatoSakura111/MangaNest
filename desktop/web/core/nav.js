@@ -135,13 +135,10 @@ function esc(s) {
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
-/** 三条点的加载图示：和启动遮罩 `#bootVeil .boot-dots` 同一套呼吸（rlBounce）。
- *
- *  「用这种加载的图示动画就行了，当然不要把正在加载搞进去」——
- *  所以这里**只出动画、一个字都不写**，要解释就由调用方在旁边给一句短的。
+/** 全站统一细线旋转圆弧加载指示器，动画由 anim-governor 离屏暂停。
  *  发现页三张榜、选集、设置里的缓存统计都用它，不再各写一句「正在取…」。 */
 function dotsHtml() {
-  return '<span class="afdots" role="status" aria-label="加载中"><i></i><i></i><i></i></span>';
+  return '<span class="afdots mhspin" role="status" aria-label="加载中"></span>';
 }
 
 /** 字节数说人话（B / KB / MB / GB）。

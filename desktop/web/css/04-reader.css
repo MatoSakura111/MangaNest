@@ -177,15 +177,17 @@
 .rslider.dragging .rslider-thumb{transform:translate(-50%,-50%) scale(1.16)}
 
 .rnav{
-  position:absolute;top:50%;transform:translateY(-50%);z-index:5;
-  width:44px;height:44px;min-width:44px;padding:0;
-  border:1px solid rgba(255,255,255,.14);border-radius:50%;
-  background:rgba(12,14,18,.62);color:#eef1f6;font-size:20px;line-height:1;
-  cursor:pointer;opacity:.22;transition:opacity var(--t-mid) ease;
+  position:absolute;top:50%;transform:translateY(-50%);z-index:var(--z-float);
+  width:36px;height:36px;min-width:36px;padding:0;
+  border:0;border-radius:50%;
+  background:color-mix(in srgb, var(--rbg) 76%, transparent);color:var(--rfg);font-size:20px;line-height:1;
+  box-shadow:0 2px 10px rgba(0,0,0,.14);
+  cursor:pointer;opacity:.22;transition:opacity var(--t-mid) ease, background .15s ease, color .15s ease;
 }
+.rnav svg{stroke-width:1.75}
 #readerPrev{left:14px}
 #readerNext{right:14px}
-.rnav:hover{opacity:1;background:rgba(30,36,46,.86)}
+.rnav:hover{opacity:1;background:var(--rhover);color:var(--rfg)}
 .rnav:disabled{opacity:0;pointer-events:none}
 #readerLayer.rmode-vertical .rnav{display:none}
 
@@ -201,41 +203,42 @@
   will-change:opacity,transform;
 }
 #readerMenu[hidden]{display:none}
-.rmenu-sec{margin-bottom:8px}
+.rmenu-sec{margin-bottom:11px}
 .rmenu-sec:last-child{margin-bottom:0}
-.rmenu-title{font-size:11px;color:var(--rdim);margin-bottom:5px;
-  letter-spacing:.3px}
-.rmenu-modes{display:grid;grid-template-columns:1fr 1fr;gap:5px}
+.rmenu-title{font-size:11.5px;font-weight:600;letter-spacing:.03em;color:var(--rdim);margin-bottom:7px}
+.rmenu-modes{display:grid;grid-template-columns:1fr 1fr;gap:6px}
 #readerMenu .rmenu-modes .rmode[data-mode="vertical"]{grid-column:1 / -1}
 #readerMenu .rmode{
-  height:28px;padding:0 8px;font:inherit;font-size:12px;font-weight:400;
+  height:30px;padding:0 10px;font:inherit;font-size:12px;font-weight:500;
   display:inline-flex;align-items:center;justify-content:center;
-  border:1px solid transparent;border-radius:10px;corner-shape:squircle;
-  background:transparent;color:var(--rfg);cursor:pointer;
+  border:0;border-radius:10px;corner-shape:squircle;
+  background:color-mix(in srgb, var(--rfg) 8%, transparent);color:var(--rfg);cursor:pointer;
   white-space:nowrap;box-shadow:none;
+  transition:background .15s ease, color .15s ease;
 }
 #readerMenu .rmode:hover:not(:disabled){
-  background:var(--rhover);border-color:transparent;color:var(--rfg);box-shadow:none;
+  background:color-mix(in srgb, var(--rfg) 12%, transparent);color:var(--rfg);box-shadow:none;
 }
 #readerMenu .rmode.on,#readerMenu .rmode.on:hover:not(:disabled){
-  background:var(--rhover);border-color:color-mix(in srgb, var(--rfg) 25%, transparent);
-  color:var(--rfg);font-weight:600;box-shadow:none;
+  background:color-mix(in srgb, var(--rfg) 18%, transparent);
+  color:var(--rfg);font-weight:600;border-color:transparent;box-shadow:none;
 }
 #readerMenu .rmenu-inline{display:flex;align-items:center;gap:8px}
 #readerMenu .rmenu-lab{font-size:11px;color:var(--rdim);flex:0 0 22px}
 #readerMenu .rmenu-inline .rbgpicker{flex:1;display:grid;grid-template-columns:repeat(6,1fr);gap:4px}
 #readerMenu .rmenu-inline .rbgdot{width:auto;max-width:none;height:auto;padding:2px 0;margin:0}
 #readerMenu .rmenu-inline .rbgdot i{width:26px;height:26px}
-.rmenu-row{display:flex;align-items:center;gap:6px}
-#readerMenu .rmenu-row .rmode{flex:0 0 auto;padding:0 10px}
+.rmenu-row{display:flex;align-items:center;gap:7px}
+#readerMenu .rmenu-row .rmode{flex:0 0 auto;padding:0 11px}
 #readerJump{
-  flex:1 1 auto;min-width:0;height:28px;padding:0 9px;
-  border:1px solid var(--rline);border-radius:var(--radius-xs);
-  background:var(--rhover);color:var(--rfg);font:inherit;font-size:12.5px;
+  flex:1 1 auto;min-width:0;height:30px;padding:0 10px;
+  border:0;border-radius:10px;corner-shape:squircle;
+  background:color-mix(in srgb, var(--rfg) 7%, transparent);color:var(--rfg);font:inherit;font-size:12.5px;
+  box-shadow:none;
 }
 #readerJump::placeholder{color:var(--rdim)}
-#readerJump:focus{outline:none;border-color:var(--line-strong);
-  box-shadow:var(--focus-ring)}
+#readerJump:focus{outline:none;
+  box-shadow:inset 0 0 0 1.5px color-mix(in srgb, var(--rfg) 30%, transparent)}
 .rmenu-hint{margin-top:6px;font-size:11.5px;line-height:1.7;color:var(--rdim)}
 .rmenu-val{float:right;color:var(--rdim);font-variant-numeric:tabular-nums;font-size:12.5px}
 .rmenu-sec .rslider{margin:2px 0 6px}
@@ -275,6 +278,7 @@
 #readerMenu .rbgpicker{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:2px}
 #readerMenu .rbgdot{width:auto;padding:2px 0}
 #readerMenu .rbgdot i{border-color:var(--rline)}
+#readerMenu .rbgdot.on i{border-color:var(--rfg)}
 #readerMenu .rbgdot span{color:var(--rdim)}
 #readerMenu .rbgdot.on span{color:var(--rfg)}
 

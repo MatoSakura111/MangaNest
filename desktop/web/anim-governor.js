@@ -7,7 +7,7 @@
     '#bootVeil .boot-dots i',
     '.wz-ring svg',
     '.wz-ring .ra',
-    '.afdots i',
+    '.mhspin',
     '.srowstrip.is-loading .stripcell',
     'img.skel:not(.skeldone)',
     '.anispin',

@@ -511,8 +511,8 @@ body.shelled .modal.anifinder:not(.pd-split):not(.pd-full){top:var(--shell-h,40p
 }
 #tab-look .glasscard .gc-prev .gc-grid span{
   display:block;aspect-ratio:3/4;border-radius:5px;
-  background:color-mix(in srgb, var(--gc-tint, #fff) 70%, #64748b 30%);
-  box-shadow:inset 0 0 0 1px rgba(100,116,139,.18);
+  background:color-mix(in srgb, var(--gc-acc, #38bdf8) 11%, var(--gc-tint, #ffffff) 26%);
+  box-shadow:inset 0 0 0 1px rgba(255,255,255,.08);
 }
 #tab-look .glasscard > b{font-size:13.5px;font-weight:700;color:var(--ink);padding:0 2px;}
 #tab-look .glasscard > i{

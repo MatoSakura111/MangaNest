@@ -68,7 +68,7 @@ var RUNSTORE = (function () {
     var r = rowOf(key) || list[0];
     var label = r ? r.label : '还没有选库';
     if (btn) {
-      btn.textContent = label;
+      btn.textContent = '传到 ' + label;
       btn.title = '默认上传库：点这里切换（新加入队列的书传到这）';
       btn.setAttribute('aria-label', '默认上传库：' + label + '（点这里切换）');
     }

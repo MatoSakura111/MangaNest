@@ -296,9 +296,9 @@ body:not(.dark):not(.has-bg) .qdrawer .qdrawer-in{background:rgba(248,248,250,.8
 
 #qdCount{font-size: 11.5px; color: var(--ink-2); white-space: nowrap; font-variant-numeric: tabular-nums; flex: 0 1 auto; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis}
 .qd-head .ghost.small{flex: none}
-.qd-empty{flex: none; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; text-align: center; padding: 22px 12px; color: var(--ink-2); font-size: 12px}
+.qd-empty{flex:1 1 auto;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;text-align:center;padding:36px 12px;color:var(--ink-2);font-size:12px;min-height:160px}
 
-.qd-empty-ico{width: 48px; height: 48px; display: flex; align-items: center; justify-content: center; border-radius: 50%; border: 1px solid var(--hair); color: var(--ink-2); opacity: .62}
+.qd-empty-ico{width:52px;height:52px;display:flex;align-items:center;justify-content:center;border-radius:50%;border:0;background:rgba(128,140,155,.08);color:var(--ink-2);opacity:.62}
 .qd-empty b{font-size: 13px; font-weight: 500; color: var(--ink-2)}
 
 @keyframes mhSpin{from { transform: rotate(0deg); } to { transform: rotate(360deg); }}
@@ -369,9 +369,10 @@ body:not(.dark) .ws-shell .ws-group{background:rgba(15,23,42,.045);box-shadow:in
 .ws-row{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:11px 18px;min-height:48px}
 .ws-row-block{flex-direction:column;align-items:stretch;gap:10px}
 .ws-row-block>.ws-row-info{flex:none}
-#wsOsList{display:grid;grid-template-columns:repeat(auto-fill,minmax(148px,1fr));gap:8px}
-#wsOsList>label{margin:0;padding:8px 12px;border-radius:var(--radius-sm);border:1px solid var(--hair);background:var(--surface-2);transition:background var(--t-fast),border-color var(--t-fast)}
-#wsOsList>label:hover{background:var(--row-hover);border-color:var(--line)}
+#wsOsList{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:8px}
+#wsOsList>label{margin:0;padding:10px 14px;border-radius:12px;corner-shape:squircle;border:1px solid var(--hair);background:rgba(128,140,155,.05);display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:12.5px;font-weight:500;color:var(--ink);cursor:pointer;transition:background var(--t-fast),border-color var(--t-fast)}
+#wsOsList>label:hover{background:rgba(128,140,155,.09);border-color:rgba(128,140,155,.24)}
+#wsOsList>label:has(input:checked){background:rgba(56,189,248,.07);border-color:rgba(56,189,248,.28)}
 .ws-row-info{display:flex;flex-direction:column;gap:3px;min-width:0;flex:1 1 220px}
 .ws-row-t{font-size:13px;font-weight:600;color:var(--text,inherit);line-height:1.35}
 .ws-row-d{font-size:12px;color:var(--sub,inherit);line-height:1.4}

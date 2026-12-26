@@ -50,13 +50,17 @@ window.MHANIME_SETTINGS = (function () {
       host.innerHTML = '';
       list.forEach(function (s) {
         var lab = document.createElement('label');
+        lab.className = 'ws-os-pill';
+        lab.title = '点击启用或停用该在线源';
         var cb = document.createElement('input');
         cb.type = 'checkbox';
         cb.setAttribute('data-ws-os', s.id);
         cb.checked = os[s.id] !== false;
         cb.onchange = function () { saveAll(true); };
+        var txt = document.createElement('span');
+        txt.textContent = s.label || s.id;
+        lab.appendChild(txt);
         lab.appendChild(cb);
-        lab.appendChild(document.createTextNode(' ' + (s.label || s.id)));
         host.appendChild(lab);
       });
       if (!list.length) host.textContent = '源清单读取失败';

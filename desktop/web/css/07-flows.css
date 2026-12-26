@@ -351,11 +351,11 @@ body.online-mode-on .railresume#railResume{display:none;}
   border-radius:0;opacity:1;filter:none;
 }
 .railresume .rrbar{
-  position:absolute;left:0;right:0;bottom:0;height:4px;
-  background:rgba(0,0,0,.32);border-radius:0;overflow:hidden;
+  position:absolute;left:10px;right:10px;bottom:10px;height:3px;
+  border-radius:999px;background:rgba(0,0,0,.42);overflow:hidden;
 }
 .railresume .rrbar > span{
-  display:block;height:100%;background:#38bdf8;border-radius:0;
+  display:block;height:100%;background:#38bdf8;border-radius:999px;
 }
 .railresume .rrbody{
   display:flex;flex-direction:column;gap:2px;min-width:0;padding:0;
@@ -514,11 +514,13 @@ body.shelled .modal.anifinder:not(.pd-split):not(.pd-full){top:var(--shell-h,40p
 #tab-look .glasscard .gc-prev .gc-grid span{
   display:block;height:100%;min-height:0;border-radius:5px;
   background:
-    linear-gradient(180deg, rgba(255,255,255,var(--gc-shine,.10)) 0%, rgba(255,255,255,0) 45%, rgba(0,0,0,var(--gc-deep,0)) 74%, rgba(0,0,0,0) 74%),
+    linear-gradient(90deg, transparent 12%, rgba(235,240,248,.36) 12% 66%, transparent 66%) 0 80% / 100% 4px no-repeat,
+    linear-gradient(90deg, transparent 12%, rgba(235,240,248,.18) 12% 46%, transparent 46%) 0 88% / 100% 3px no-repeat,
+    linear-gradient(180deg, rgba(255,255,255,var(--gc-shine,.10)) 0%, rgba(255,255,255,0) 45%, rgba(0,0,0,var(--gc-deep,0)) 74%, rgba(0,0,0,0) 74%) 0 0 / 100% 100% no-repeat,
     linear-gradient(180deg,
       color-mix(in srgb, var(--gc-acc, #38bdf8) 14%, var(--gc-tint, #ffffff) 26%) 0%,
       color-mix(in srgb, var(--gc-acc, #38bdf8) 14%, var(--gc-tint, #ffffff) 26%) 74%,
-      rgba(128,140,155,.26) 74%, rgba(128,140,155,.26) 100%);
+      rgba(128,140,155,.22) 74%, rgba(128,140,155,.22) 100%);
   box-shadow:inset 0 0 0 1px rgba(128,140,155,.16);
 }
 #tab-look .glasscard .gc-prev .gc-grid span:nth-child(2){--gc-shine:.16;--gc-deep:.08}

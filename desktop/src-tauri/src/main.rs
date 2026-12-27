@@ -87,6 +87,7 @@ fn exe_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
+
 fn init_log() {
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -336,10 +337,9 @@ fn make_window(
             /* 拖边框 / 最大化 / 还原都走这里，700ms 节流（见 win_state）。 */
             tauri::WindowEvent::Resized(_) => {
                 crate::win_state::save(&ev_win, &ev_store, false);
-                /* 主窗最小化/还原联动小窗（owned 窗口系统不保证隐藏/恢复）。 */
-                crate::mini_window::on_main_minimized(
-                    ev_win.is_minimized().unwrap_or(false),
-                );
+                /* 主窗最小化/还原联动小窗（owned 窗口系统不保证隐藏/恢复）。
+                   回调里不能调 ev_win.is_minimized()（会自等主线程死锁）。 */
+                crate::mini_window::on_main_resized();
             }
             tauri::WindowEvent::Moved(_) => {
                 crate::win_state::save(&ev_win, &ev_store, false);
@@ -454,6 +454,12 @@ fn main() {
             /* 小窗页面加载同源 `/mini.html`，建窗时要用实际端口。 */
             crate::mini_window::set_port(port);
             make_window(app, port, win_w, win_h, win_max, store, app_state)?;
+            /* 小窗预建（隐藏）：WebviewWindowBuilder::build 在 run_on_main_thread
+               回调里会自等死锁，只能在 setup 的 UI 主线程建一次。失败只记日志，
+               小窗不可用不影响主界面。 */
+            if let Err(e) = crate::mini_window::precreate(app.handle()) {
+                tracing::error!(error = %e, "小窗预建失败");
+            }
             /* 起播状态迁移要立刻到页面，不能等 300ms 的进度轮询。
                libmpv 不在开机预载：它静态依赖整套 FFmpeg/Vulkan/GL（38 个 DLL），
                首次播放 load_backend 惰性加载并缓存即可，避免不播视频也常驻内存。 */

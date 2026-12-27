@@ -44,6 +44,10 @@
     var tone = GLASS_DEF.tone;
 
     function paint() {
+      var min = Number(a.min || 0), max = Number(a.max || 100);
+      var ratio = max > min ? Math.max(0, Math.min(1, (Number(a.value) - min) / (max - min))) : 0;
+      a.style.setProperty('--p', (ratio * 100).toFixed(2) + '%');
+      a.style.setProperty('--p-num', ratio.toFixed(4));
       if (aV) aV.textContent = Math.round(Number(a.value)) + '%';
       box.querySelectorAll('[data-tone]').forEach(function (b) {
         b.classList.toggle('on', b.getAttribute('data-tone') === tone);

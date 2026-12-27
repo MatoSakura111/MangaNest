@@ -507,6 +507,10 @@ function syncLookControls() {
     if (!el) continue;
     const disp = sliderDisplay(s);
     el.value = String(disp);
+    const min = Number(el.min || 0), max = Number(el.max || 100);
+    const ratio = max > min ? Math.max(0, Math.min(1, (Number(el.value) - min) / (max - min))) : 0;
+    el.style.setProperty('--p', (ratio * 100).toFixed(2) + '%');
+    el.style.setProperty('--p-num', ratio.toFixed(4));
     const val = $(s.vid);
     if (val) val.textContent = s.fmt(disp);
   }

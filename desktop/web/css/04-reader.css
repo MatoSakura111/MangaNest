@@ -262,16 +262,16 @@
 .rbgdot i{
   width:26px;height:26px;border-radius:50%;display:block;align-self:center;
   flex:none;
-  border:1px solid var(--line);
-  box-shadow:inset 0 0 0 1px rgba(255,255,255,.16);
-  transition:transform var(--t-fast) ease,box-shadow var(--t-fast) ease,border-color var(--t-fast) ease;
+  border:0;
+  box-shadow:inset 0 0 0 1px rgba(128,140,155,.38),0 1px 3px rgba(0,0,0,.16);
+  transition:transform var(--t-fast) ease,box-shadow var(--t-fast) ease;
 }
 .rbgdot span{font-size:10.5px;line-height:1.2;color:var(--sub);white-space:nowrap}
 .rbgdot:hover i{transform:scale(1.08)}
 .rbgdot:hover span{color:var(--ink)}
 .rbgdot.on i{
-  border-color:var(--rfg);transform:scale(1.06);
-  box-shadow:0 0 0 2px var(--rbg),0 0 0 3.5px var(--rfg);
+  border-color:transparent;transform:scale(1.05);
+  box-shadow:0 0 0 2px var(--rbg,var(--bg)),0 0 0 3.5px var(--rfg,var(--ink));
 }
 .rbgdot.on span{color:var(--ink);font-weight:600}
 

@@ -14,7 +14,7 @@ body{
 
 #glassLayer{
   position:fixed;inset:0;z-index:1;pointer-events:none;
-  background-color:rgba(var(--glass-tint,255,255,255),var(--glass-alpha,.34));
+  background-color:rgba(var(--glass-tint,255,255,255),var(--bg-glass-alpha,.10));
   transition:opacity var(--t-slow);
 }
 body:not(.has-bg) #bgLayer{background-color:var(--bg)}

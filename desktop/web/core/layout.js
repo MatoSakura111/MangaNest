@@ -497,11 +497,22 @@ function applyThumbSize() {
     const d = document.documentElement;
     d.style.removeProperty('--thumb-min');
     d.style.removeProperty('--thumb-max');
+    const isManual = (manual !== null && manual !== '' && isFinite(manual) && manual >= 5 && manual <= 8);
     let refW = 0, refCols = 0;
     const grids = document.querySelectorAll('.thumbgrid');
     for (let i = 0; i < grids.length; i++) {
       const g = grids[i];
-      if (!(g.clientWidth > 0)) continue;
+      if (!(g.clientWidth > 0)) {
+        /* 隐藏页签里的网格量不到宽度：手动档套用手动值；自动档清掉窄窗时留下的过期行内值，
+           回落到根变量，等它可见（mh:tabchange / resize / 重渲染）时再按真实宽度重算。 */
+        if (isManual) {
+          if (g.style.getPropertyValue('--thumb-cols')) g.style.setProperty('--thumb-cols', String(Math.round(manual)));
+        } else {
+          g.style.removeProperty('--thumb-cols');
+          delete g._mhPrevCols;
+        }
+        continue;
+      }
       const cols = _thumbColsFor(g.clientWidth, manual, g._mhPrevCols);
       g.style.setProperty('--thumb-cols', String(cols));
       g._mhPrevCols = cols;
@@ -535,6 +546,8 @@ function applyThumbSize() {
     }
   }
   window.addEventListener('resize', onResize);
+  window.addEventListener('mh:tabchange', onResize);
+  window.addEventListener('mh:librender', onResize);
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', applyThumbSize, { once: true });
   } else {

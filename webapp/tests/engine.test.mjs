@@ -1356,7 +1356,7 @@ test('GLASS_PRESETS v9 8 presets (4 dark / 4 light, no purple) and preserves --g
   );
   assert.deepEqual(
     Array.from(presets, (p) => p.look.maskRatio),
-    [0.32, 0.36, 0.30, 0.34, 0.10, 0.10, 0.08, 0.10],
+    [0.28, 0.32, 0.26, 0.30, 0.19, 0.19, 0.19, 0.19],
   );
   assert.deepEqual(
     Array.from(presets, (p) => p.look.accent),
@@ -1366,7 +1366,7 @@ test('GLASS_PRESETS v9 8 presets (4 dark / 4 light, no purple) and preserves --g
   assert.equal(presets[0].look.bg, '#111113');
   assert.equal(presets[0].look.glassTint, '#1c1d21');
   assert.equal(presets[0].look.cardAlpha, 0.38);
-  assert.equal(presets[0].look.maskRatio, 0.32);
+  assert.equal(presets[0].look.maskRatio, 0.28);
   assert.equal(presets[0].look.radius, 18);
   assert.equal(presets[0].look.scrimBlur, 8);
   // preset 4 = 冷雾冰（row 2 首项浅色）

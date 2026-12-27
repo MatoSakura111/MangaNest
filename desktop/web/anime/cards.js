@@ -339,6 +339,7 @@ window.MHANIME_CARDS = function (AC) {
       wrap.removeAttribute('aria-busy');
     }
     appendChunk();
+    if (window.applyThumbSize) { try { window.applyThumbSize(); } catch (e) {} }
   }
 
   var FIRST_PAINT = false;

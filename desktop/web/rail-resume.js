@@ -82,75 +82,114 @@
       + '</span></button>';
   }
 
-  /* ---------------- 横向海报条：可滑态与右滑按钮 ---------------- */
+  /* ---------------- 横向海报条：滚轮横滑 + 鼠标拖拽 ---------------- */
   var railBound = (typeof WeakSet === 'function') ? new WeakSet() : null;
+  var suppressClickUntil = 0;
+
+  function nowMs() {
+    return (typeof performance === 'object' && performance && typeof performance.now === 'function')
+      ? performance.now() : Date.now();
+  }
 
   function railScrollOf(target) {
     return (target && typeof target.querySelector === 'function')
       ? target.querySelector('.rrscroll') : null;
   }
 
-  function refreshCanMore(target) {
-    var scroll = railScrollOf(target);
-    if (!scroll || !scroll.classList) return;
-    var more = (Number(scroll.scrollLeft) || 0) + (Number(scroll.clientWidth) || 0)
-      < (Number(scroll.scrollWidth) || 0) - 8;
-    scroll.classList.toggle('can-more', more);
-    var wrap = scroll.parentNode;
-    if (wrap && wrap.classList && wrap.classList.contains('rrwrap')) {
-      wrap.classList.toggle('can-more', more);
-    }
-  }
-
-  function scheduleCanMore(target) {
-    if (typeof requestAnimationFrame === 'function') {
-      requestAnimationFrame(function () { refreshCanMore(target); });
-    } else {
-      refreshCanMore(target);
-    }
-  }
-
-  function onRailScroll(ev) {
-    var sc = ev && ev.target;
-    if (!sc || !sc.classList || !sc.classList.contains('rrscroll')) return;
-    var host = sc.closest ? sc.closest('.railresume') : null;
-    if (host) refreshCanMore(host);
-  }
-
-  function onRailNext(ev) {
-    var btn = ev && ev.target && ev.target.closest ? ev.target.closest('.rrnext') : null;
-    if (!btn) return;
-    var wrap = btn.parentNode;
-    var scroll = (wrap && typeof wrap.querySelector === 'function') ? wrap.querySelector('.rrscroll') : null;
-    if (!scroll) return;
-    var step = Math.max(135, Math.round((Number(scroll.clientWidth) || 0) * 0.8));
-    if (typeof scroll.scrollTo === 'function') {
-      scroll.scrollTo({ left: (Number(scroll.scrollLeft) || 0) + step, behavior: 'smooth' });
-    } else {
-      scroll.scrollLeft = (Number(scroll.scrollLeft) || 0) + step;
-    }
-    var host = scroll.closest ? scroll.closest('.railresume') : null;
-    if (host) scheduleCanMore(host);
-  }
-
-  function bindRailBox(target) {
-    if (!target) return;
+  function bindRailScroll(sc) {
+    if (!sc || typeof sc.addEventListener !== 'function') return;
     if (railBound) {
-      if (railBound.has(target)) return;
-      railBound.add(target);
+      if (railBound.has(sc)) return;
+      railBound.add(sc);
     }
-    target.addEventListener('scroll', onRailScroll, { capture: true, passive: true });
-    target.addEventListener('click', onRailNext);
+    var drag = null;
+
+    sc.addEventListener('wheel', function (e) {
+      var dx = Number(e.deltaX) || 0;
+      var dy = Number(e.deltaY) || 0;
+      if (Math.abs(dx) > Math.abs(dy)) return;   /* 触控板原生横滑：走默认 */
+      if (!(Math.abs(dy) > 0 && Math.abs(dx) < 10)) return;
+      var left = Number(sc.scrollLeft) || 0;
+      var cw = Number(sc.clientWidth) || 0;
+      var sw = Number(sc.scrollWidth) || 0;
+      if (dy < 0) {
+        if (left <= 0) return;
+      } else if (!(left + cw < sw - 2)) {
+        return;
+      }
+      if (typeof e.preventDefault === 'function') e.preventDefault();
+      sc.scrollLeft = left + dy;
+    }, { passive: false });
+
+    sc.addEventListener('pointerdown', function (e) {
+      if (!e || e.button !== 0) return;
+      drag = {
+        id: e.pointerId,
+        startX: Number(e.clientX) || 0,
+        startLeft: Number(sc.scrollLeft) || 0,
+        downAt: nowMs(),
+        maxDx: 0,
+        moved: false,
+        captured: false
+      };
+    });
+
+    sc.addEventListener('pointermove', function (e) {
+      if (!drag || !e || drag.id !== e.pointerId) return;
+      var dx = (Number(e.clientX) || 0) - drag.startX;
+      var adx = Math.abs(dx);
+      if (adx > drag.maxDx) drag.maxDx = adx;
+      if (!drag.moved) {
+        if (adx <= 6) return;
+        drag.moved = true;
+        if (typeof sc.setPointerCapture === 'function') {
+          try { sc.setPointerCapture(e.pointerId); drag.captured = true; } catch (err) { }
+        }
+        if (sc.style) {
+          sc.style.cursor = 'grabbing';
+          sc.style.userSelect = 'none';
+          sc.style.webkitUserSelect = 'none';
+        }
+      }
+      sc.scrollLeft = drag.startLeft - dx;
+      if (typeof e.preventDefault === 'function') e.preventDefault();
+    });
+
+    function endDrag(e) {
+      if (!drag || (e && drag.id !== e.pointerId)) return;
+      var d = drag;
+      drag = null;
+      if (d.captured && typeof sc.releasePointerCapture === 'function') {
+        try { sc.releasePointerCapture(d.id); } catch (err) { }
+      }
+      if (sc.style) {
+        sc.style.cursor = '';
+        sc.style.userSelect = '';
+        sc.style.webkitUserSelect = '';
+      }
+      if (d.moved || (nowMs() - d.downAt >= 450 && d.maxDx > 3)) {
+        suppressClickUntil = nowMs() + 120;
+      }
+    }
+    sc.addEventListener('pointerup', endDrag);
+    sc.addEventListener('pointercancel', endDrag);
+  }
+
+  function onGuardClick(ev) {
+    if (suppressClickUntil && nowMs() < suppressClickUntil) {
+      suppressClickUntil = 0;
+      if (typeof ev.stopImmediatePropagation === 'function') ev.stopImmediatePropagation();
+      if (typeof ev.preventDefault === 'function') ev.preventDefault();
+    }
   }
 
   function paint(target, title, cards) {
     if (!target) return;
     if (!cards.length) { target.hidden = true; target.innerHTML = ''; return; }
     target.innerHTML = '<div class="rrtitle">' + esc(title) + '</div>'
-      + '<div class="rrwrap"><div class="rrscroll">' + cards.join('') + '</div>'
-      + '<button class="rrnext" type="button" aria-label="查看更多">\u203A</button></div>';
+      + '<div class="rrscroll">' + cards.join('') + '</div>';
     target.hidden = false;
-    scheduleCanMore(target);
+    bindRailScroll(railScrollOf(target));
   }
 
   function playResumeItem(item, startOverride) {
@@ -529,12 +568,12 @@
   if (libBox) {
     libBox.addEventListener('contextmenu', onCtx);
     libBox.addEventListener('click', onClick);
-    bindRailBox(libBox);
+    libBox.addEventListener('click', onGuardClick, true);
   }
   if (aniBox) {
     aniBox.addEventListener('contextmenu', onCtx);
     aniBox.addEventListener('click', onClick);
-    bindRailBox(aniBox);
+    aniBox.addEventListener('click', onGuardClick, true);
   }
 
   function loadManga() {

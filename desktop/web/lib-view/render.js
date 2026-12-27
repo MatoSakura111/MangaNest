@@ -281,6 +281,7 @@ function renderLibrary() {
   var renderOne = isRows ? libRow : thumbCell;
   var hostClass = isRows ? 'librows' : 'thumbgrid';
   box.innerHTML = ignoredNote() + '<div class="' + hostClass + '"></div>';
+  if (typeof applyThumbSize === 'function') { try { applyThumbSize(); } catch (e) {} }
   wireIgnoredNote(box);
   var host = box.querySelector('.' + hostClass);
   if (!host) return;

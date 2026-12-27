@@ -81,7 +81,7 @@
 }
 
 #bgLayer{
-  filter:blur(var(--glass-blur,0px))
+  filter:blur(var(--scrim-blur,0px))
          brightness(var(--bg-bri,100%))
          contrast(var(--bg-con,100%))
          saturate(var(--bg-sat,100%));

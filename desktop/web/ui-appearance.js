@@ -385,6 +385,9 @@ function applyLook() {
   var glassA = numOr(look.cardAlpha, LOOK_DEF.cardAlpha);
   if (!look.darkMode && glassA > 0.85) glassA = 0.85;
   r.setProperty('--glass-alpha', String(glassA));
+  // 全屏玻璃层 #glassLayer 只取低浓度衬托（--bg-glass-alpha），避免满强度叠加压死壁纸；
+  // 卡片面板仍由 --glass-alpha 控制。
+  r.setProperty('--bg-glass-alpha', String(glassA * 0.28));
 
   // 模糊只有一个量：scrimBlur 同时驱动壁纸层（style.css 的 #bgLayer）与所有面板的毛玻璃，
   // 默认 0 就是"壁纸原样 + 面板不磨砂"。--card-blur / --img-blur 已彻底作废。

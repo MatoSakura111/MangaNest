@@ -1,5 +1,8 @@
 /* ============================ 读取 / 渲染 ============================ */
 
+/** 上传壁纸前的预设底色（也存 localStorage lookPresetBg，跨重启恢复用） */
+let _bgPresetBg = '';
+
 /** 旧版本的 look 迁移到当前语义（lv 2 起）。
  *  为什么必须迁移：老版本 maskRatio 默认 0、cardAlpha 默认 0.72 ——
  *  那是「实心白卡片」时代的取值。新皮肤的玻璃只看 --glass-alpha 与 --scrim，
@@ -297,6 +300,8 @@ function applyGlassPreset(i) {
     bgZoom: look.bgZoom, bgPosX: look.bgPosX, bgPosY: look.bgPosY,
     lv: LOOK_DEF.lv,
   });
+  _bgPresetBg = look.bg;
+  try { localStorage.setItem('lookPresetBg', _bgPresetBg); } catch (e) { }
   syncLookControls();
   saveLook(); applyLook(); syncBgUI();
   markGlassPreset();
@@ -378,21 +383,16 @@ function bindLook() {
       cv.getContext('2d').drawImage(img, 0, 0, w, h);
       const comp = cv.toDataURL('image/jpeg', 0.92);
 
-      // 取左上角平均色作为背景主色
-      const sm = document.createElement('canvas');
-      sm.width = 1; sm.height = 1;
-      sm.getContext('2d').drawImage(img, 0, 0, 1, 1);
-      const [r, g, b] = sm.getContext('2d').getImageData(0, 0, 1, 1).data;
-      let avg = '#' + [r, g, b].map(v => v.toString(16).padStart(2, '0')).join('');
-      const l = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+      // 壁纸底色不改写预设 look.bg，移除壁纸时直接回到原预设底色
       const res = await post('/api/bg', { dataUrl: comp });
       if (!res || !res.ok) {
         throw new Error((res && res.error) || '保存失败');
       }
-      look.darkMode = l < 0.5;
-      if (l > 0.85) avg = shade(avg, 0.9);   // 近白图压暗一点，否则浅色文字全糊
-      look.bg = avg;
-      if (look.autoAccent) look.accent = suggestAccent(avg);
+      if (!bgImage) {
+        _bgPresetBg = look.bg;
+        try { localStorage.setItem('lookPresetBg', _bgPresetBg); } catch (e) { }
+      }
+      if (look.autoAccent) look.accent = suggestAccent(look.bg);
       bgImage = comp;
       const kb = res.bytes ? Math.round(res.bytes / 1024) : Math.round(comp.length * 0.75 / 1024);
       toast('背景图已保存（' + kb + ' KB）');
@@ -408,6 +408,11 @@ function bindLook() {
   if (rm) rm.onclick = async () => {
     bgImage = '';
     await post('/api/bg', { dataUrl: '' }).catch(() => { });
+    var savedTint = '';
+    try { savedTint = localStorage.getItem('lookPresetBg') || ''; } catch (e) { }
+    var restoreBg = (typeof safeHex === 'function') ? safeHex(_bgPresetBg || savedTint, '') : (_bgPresetBg || savedTint);
+    if (restoreBg) look.bg = restoreBg;
+    syncLookControls();
     saveLook(); applyLook(); syncBgUI();
     toast('已移除背景图');
   };
@@ -419,8 +424,12 @@ function bindLook() {
     if (!c) return;
     look.bg = c;
     look.darkMode = lum(c) < 0.5;
+    look.tone = lum(c) < 0.5 ? 'dark' : 'light';
+    _bgPresetBg = c;
+    try { localStorage.setItem('lookPresetBg', _bgPresetBg); } catch (e) { }
     if (look.autoAccent) look.accent = suggestAccent(c);
     bgImage = '';
+    await post('/api/bg', { dataUrl: '' }).catch(() => { });
     syncLookControls();
     saveLook(); applyLook(); syncBgUI();
   };

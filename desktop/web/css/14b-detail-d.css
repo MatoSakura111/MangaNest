@@ -28,7 +28,7 @@
 
 /* 播放停靠态：左卡固定在左侧边缘，纯 GPU translate3d 抽拉（零 fixed/relative 跳变）；
    外层通过 padding-left 给播放器让出完整空间，展开不遮挡播放器、收回播放器自动放大居中。
-   右侧 22px 为专属握把区（.pd-peek-handle）：收起与展开都支持点击切换，也支持半拉/半推实时跟手。 */
+   右侧外探门把手耳（.pd-peek-handle）：从卡片右缘伸出跨在卡片与播放器间隙上，收起与展开都支持点击切换，也支持半拉/半推实时跟手。 */
 .pd-peek-handle{display:none}
 .modal:is(.anidetail.dl-c,.anifinder).pd-split{
   --pd-drawer-w:clamp(340px,30vw,420px);
@@ -51,7 +51,7 @@
 .modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-cardoff):not(.pd-full) .modalbox{
   position:fixed;left:0;top:calc(var(--shell-h,40px) + 12px);bottom:12px;
   height:auto;max-height:none;width:var(--pd-drawer-w);margin:0;
-  z-index:var(--z-float);overflow:hidden;
+  z-index:var(--z-float);overflow:visible;
   border-radius:var(--radius);
   background:rgba(var(--glass-tint),calc(var(--glass-alpha,.34) * .85 + .12));
   backdrop-filter:blur(16px) saturate(1.4);
@@ -76,25 +76,34 @@ body:not(.has-bg) .modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-cardoff
 }
 .modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-cardoff):not(.pd-full) .pd-peek-handle{
   display:flex;align-items:center;justify-content:center;
-  position:absolute;top:0;right:0;bottom:0;width:12px;z-index:6;
+  position:absolute;top:50%;right:-15px;bottom:auto;transform:translateY(-50%);
+  width:24px;height:92px;z-index:8;
   cursor:col-resize;touch-action:none;
+  border-radius:12px;
+  background:rgba(var(--glass-tint,255,255,255),.88);
+  border:1px solid var(--hair,rgba(128,140,155,.22));
+  box-shadow:0 4px 14px rgba(15,23,42,.12);
 }
 .modal:is(.anidetail.dl-c,.anifinder).pd-split.pd-peek:not(.pd-cardoff):not(.pd-full) .pd-peek-handle{
-  width:14px;
+  right:-6px;
 }
 .modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-cardoff):not(.pd-full) .pd-peek-handle::before{
-  content:'';width:4px;height:22px;border-radius:99px;pointer-events:none;
-  background:rgba(15,23,42,.28);
-  transition:background .18s ease,height .18s ease;
+  content:'';width:12px;height:3px;border-radius:99px;pointer-events:none;
+  background:rgba(15,23,42,.42);
+  box-shadow:0 -5px 0 rgba(15,23,42,.42), 0 5px 0 rgba(15,23,42,.42);
+  transition:background .18s ease,box-shadow .18s ease;
 }
 .modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-cardoff):not(.pd-full) .pd-peek-handle:hover::before{
-  height:32px;background:rgba(15,23,42,.72);
+  background:rgba(15,23,42,.75);
+  box-shadow:0 -5px 0 rgba(15,23,42,.75), 0 5px 0 rgba(15,23,42,.75);
 }
 body.dark .modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-cardoff):not(.pd-full) .pd-peek-handle::before{
   background:rgba(255,255,255,.38);
+  box-shadow:0 -5px 0 rgba(255,255,255,.38), 0 5px 0 rgba(255,255,255,.38);
 }
 body.dark .modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-cardoff):not(.pd-full) .pd-peek-handle:hover::before{
   background:rgba(255,255,255,.88);
+  box-shadow:0 -5px 0 rgba(255,255,255,.88), 0 5px 0 rgba(255,255,255,.88);
 }
 .modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-cardoff):not(.pd-full) .modalbox.pd-dragging{
   transition:none;user-select:none;-webkit-user-select:none;will-change:transform;

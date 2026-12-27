@@ -147,7 +147,14 @@ impl TauriHost {
                 Ok(crate::player::command(action, &arg)?)
             }
 
-            "mh_player_state" => Ok(crate::player::state()),
+            "mh_player_state" => {
+                let mut st = crate::player::state();
+                if let Some(obj) = st.as_object_mut() {
+                    let on = self.store.config().get("pdMini").and_then(Value::as_bool).unwrap_or(true);
+                    obj.insert("pdMini".into(), json!(on));
+                }
+                Ok(st)
+            }
 
             // 右键菜单：**菜单本体已经搬到页面里**（自绘、跟皮肤、能加画面比例）。
             // 宿主只负责把坐标转过去，`mh_player_menu` 这条路已删。
@@ -217,7 +224,12 @@ impl TauriHost {
                 crate::video_surface::hide_backdrop();
                 crate::video_surface::set_target(hwnd);
                 crate::mini_window::show()?;
-                Ok(json!({"ok": true, "hwnd": hwnd, "w": aw, "h": ah}))
+                let st = crate::mini_window::resize_state(hwnd);
+                Ok(json!({
+                    "ok": true, "hwnd": hwnd, "w": aw, "h": ah,
+                    "maxW": st.get("maxW").cloned().unwrap_or(json!(320)),
+                    "maxH": st.get("maxH").cloned().unwrap_or(json!(180)),
+                }))
             }
             "mh_player_mini_leave" => {
                 crate::video_surface::set_target(0);
@@ -228,8 +240,8 @@ impl TauriHost {
             }
             "mh_player_mini_resize" => {
                 let (w, h) = mini_size(args.first());
-                crate::mini_window::resize(w, h)?;
-                Ok(json!({"ok": true}))
+                let seq = args.first().and_then(|v| v.get("seq")).and_then(Value::as_u64).unwrap_or(0);
+                crate::mini_window::resize(w, h, seq)
             }
             "mh_player_mini_drag" => {
                 crate::mini_window::drag(&self.app);
@@ -603,9 +615,6 @@ fn rect_of(v: &Value) -> Result<(f64, f64, f64, f64, f64, f64, f64, f64), String
             .ok_or_else(|| format!("视频区矩形缺 {k}"))
     };
     let (x, y, w, h) = (n("x")?, n("y")?, n("w")?, n("h")?);
-    if w <= 0.0 || h <= 0.0 {
-        return Err(format!("视频区尺寸无效：{w}×{h}"));
-    }
     let dpr = v.get("dpr").and_then(Value::as_f64).unwrap_or(1.0);
     /* 页面视口（CSS px）：宿主用「客户区物理宽 ÷ vw」算真实缩放，
        不信任 devicePixelRatio（本机它报 1.8，实测排版比例 1.2）。 */
@@ -614,6 +623,11 @@ fn rect_of(v: &Value) -> Result<(f64, f64, f64, f64, f64, f64, f64, f64), String
     /* 播放器圆角（CSS px）：视频窗是矩形，不裁的话四个直角会从
        WebView2 的圆角外面露出来。全屏时页面传 0。 */
     let rad = v.get("r").and_then(Value::as_f64).unwrap_or(0.0);
+    if !w.is_finite() || !h.is_finite() || w <= 0.0 || h <= 0.0
+        || ![x, y, dpr, vw, vh, rad].iter().all(|v| v.is_finite())
+    {
+        return Err(format!("视频区矩形非有限值或尺寸无效：{w}×{h}"));
+    }
     Ok((x, y, w, h, dpr, vw, vh, rad))
 }
 

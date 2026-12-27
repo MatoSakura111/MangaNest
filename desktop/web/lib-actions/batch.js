@@ -88,13 +88,11 @@ var RECATGUIDE = (function () {
   return { enter: enter, exit: exit, sync: sync, isOn: function () { return on; } };
 })();
 
-/* 队列跑起来了就得**看得见**（「队列居然没见反应，我勒个逗别放后台啊」）。
-   只调 queueStartRun 是不够的：那个函数只发三条请求，既不接轮询也不开抽屉 ——
-   于是球上还是 0、抽屉里还是上一次的空列表。漫画这边三个"开跑"的入口都过这里。 */
+/* 队列跑起来后立刻打开下载整页并刷新一次。 */
 function queueShowRunning() {
   if (!queueTimer) queueTimer = setInterval(pollQueue, 1200);
   pollQueue();
-  if (typeof openDrawer === 'function') openDrawer();
+  if (typeof window.MHDLPAGE !== 'undefined') window.MHDLPAGE.open();
 }
 
 /** 批量入队共用的书单收集：图集取 path、归档取 .zip/.pdf、合集展成各卷、跳过容器目录。 */

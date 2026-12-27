@@ -87,11 +87,11 @@ window.MHEPLIST = (function () {
     var ar = anchor.getBoundingClientRect();
     var padTop = 6;
     if (card) {
-      var closeBtn = card.querySelector('.mhead [data-a="close"]');
-      if (closeBtn && closeBtn.getClientRects().length) {
-        var cb = closeBtn.getBoundingClientRect();
-        if (cb.bottom > br.top && cb.bottom < br.top + 80) {
-          padTop = Math.max(padTop, Math.ceil(cb.bottom - br.top) + 6);
+      var head = card.querySelector('.mhead');
+      if (head && head.getClientRects().length) {
+        var hb = head.getBoundingClientRect();
+        if (hb.bottom > br.top && hb.bottom < br.top + 160) {
+          padTop = Math.max(padTop, Math.ceil(hb.bottom - br.top) + 6);
         }
       }
     }

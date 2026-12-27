@@ -201,13 +201,10 @@ window.MHANIME_DL = function (C) {
     pull(10);
   }
 
-  /** 下载入队成功之后**统一**做这两件事：开抽屉 + 立刻拉一次任务。
-   *
-   *  以前只弹一句 toast，抽屉不动 —— 用户点完「下载选中」看到的界面和点之前
-   *  一模一样，于是又点了几次（叠出多个任务）。落点不再询问：后端只认主目录。 */
+  /** 下载入队成功后立刻打开下载整页并拉一次任务。 */
   function afterDl(r, tail) {
     toast('已交给下载引擎' + (tail || '') + (r && r.autoFolder ? '，放进 ' + r.dir : ''), 4200);
-    try { if (window.openDrawer) window.openDrawer(true); } catch (e) { /* 未加载 */ }
+    try { if (window.MHDLPAGE) window.MHDLPAGE.open(); } catch (e) { /* 未加载 */ }
     try {
       if (window.ANIDL) { window.ANIDL._at = 0; window.ANIDL.poll(); }
     } catch (e) { /* 未加载 */ }
@@ -264,7 +261,7 @@ window.MHANIME_DL = function (C) {
      *  出来，任务回来后自己出现在列表里；失败再弹错误。
      */
     function dlBegin() {
-      try { if (window.openDrawer) window.openDrawer(true); } catch (e) { /* 未加载 */ }
+      try { if (window.MHDLPAGE) window.MHDLPAGE.open(); } catch (e) { /* 未加载 */ }
       function kick() {
         try {
           if (window.ANIDL) { window.ANIDL._at = 0; window.ANIDL.poll(); }

@@ -15,6 +15,7 @@ window.MHPD_MINI = function (C) {
   function syncMiniUi() {
     var sw = $('pdMiniSw');
     if (sw && sw.checked !== !!S.pdMiniCfg) sw.checked = !!S.pdMiniCfg;
+    if (window.MHROUTER && typeof window.MHROUTER.sync === 'function') window.MHROUTER.sync();
   }
   function miniCfgLoad() {
     S.pdMiniCfg = true;
@@ -34,14 +35,14 @@ window.MHPD_MINI = function (C) {
     C.postJSON('/api/config', { pdMini: S.pdMiniCfg }).catch(function (e) {
       if (typeof toast === 'function') toast('保存小窗设置失败：' + ((e && e.message) || e));
     });
-    if (!S.pdMiniCfg && S.mini) restoreMiniToTab();
+    if (!S.pdMiniCfg && S.mini) exitMiniHere();
   }
   function onMiniCfgEvt(ev) {
     var on = !(ev && ev.detail && ev.detail.on === false);
     var changed = (S.pdMiniCfg !== on);
     S.pdMiniCfg = on;
     syncMiniUi();
-    if (changed && !on && S.mini) restoreMiniToTab();
+    if (changed && !on && S.mini) exitMiniHere();
   }
 
   /* ------------------------------------------------------------ 小窗显隐 */
@@ -79,15 +80,33 @@ window.MHPD_MINI = function (C) {
     lastVisible = null;
     host('mh_player_mini_leave');
     C.syncLayer();
+    syncMiniUi();
     C.settle();
     return true;
   }
+  function curTabName() {
+    return (document.body && document.body.dataset && document.body.dataset.tab) || '';
+  }
   function restoreMiniToTab() {
     if (!S.mini) return false;
-    var tab = S.miniTab || (document.body && document.body.dataset && document.body.dataset.tab) || '';
-    var cur = (typeof currentTab === 'function' ? currentTab() : '') || (document.body && document.body.dataset && document.body.dataset.tab) || '';
+    var tab = S.miniTab || curTabName();
+    var cur = curTabName();
     if (cur !== tab && typeof gotoTab === 'function') { gotoTab(tab, { animate: false, keepPlayer: true }); return true; }
     return finishRestoreMini();
+  }
+  /* 关 pdMini 退出小窗只恢复播放显示、移动播放器容器节点，绝不 gotoTab 改当前主标签。 */
+  function exitMiniHere() {
+    if (!S.mini) return false;
+    var needMove = !!(S.miniTab && curTabName() !== S.miniTab);
+    var ok = finishRestoreMini();
+    if (needMove && S.open && typeof C.redock === 'function' && document.body) {
+      var wrap = document.createElement('div');
+      wrap.className = 'modal pdstandalone';
+      document.body.appendChild(wrap);
+      C.redock(wrap, false, false);
+      C.settle();
+    }
+    return ok;
   }
   function onTabLeave(from, to) {
     if (!S.open || !to || from === to) return;
@@ -115,7 +134,7 @@ window.MHPD_MINI = function (C) {
     if (action === 'restore') { restoreMiniToTab(); return; }
     if (action === 'close') { C.close(); return; }
     if (action === 'esc') {
-      if (window.MHROUTER && typeof window.MHROUTER.back === 'function') window.MHROUTER.back();
+      if (window.MHESC && typeof window.MHESC.back === 'function') window.MHESC.back();
     }
   };
 
@@ -128,6 +147,7 @@ window.MHPD_MINI = function (C) {
     shrinkToMini: shrinkToMini,
     finishRestoreMini: finishRestoreMini,
     restoreMiniToTab: restoreMiniToTab,
+    exitMiniHere: exitMiniHere,
     onTabLeave: onTabLeave,
     onTabEnter: onTabEnter,
     miniAction: window.__mhMiniAction

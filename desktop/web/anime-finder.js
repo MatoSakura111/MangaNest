@@ -72,8 +72,6 @@ window.MHANIME_FINDER = function (ctx) {
         + '<span class="macts">'
         + '<button class="ghost small iconbtn pd-peek-tog" type="button" data-a="peektog" title="收起左页" aria-label="收起左页">'
         + PEEK_ICON + '</button>'
-        + '<button class="ghost small iconbtn" type="button" data-a="close" title="关闭搜索（Esc）" aria-label="关闭搜索">'
-        + ICON.svg('close', 16) + '</button>'
         + '</span>'
         + '</div>'
         + '<div class="mbody">'
@@ -297,7 +295,7 @@ window.MHANIME_FINDER = function (ctx) {
         if (leftClosed && wrap.isConnected && cardBox) {
           leftClosed = false;
           wrap.insertBefore(cardBox, wrap.firstChild);
-          escPop = escPush(onBack);
+          escPop = escPush(onBack, { page: true, el: wrap });
           if (window.MHPEEK && window.MHPEEK.syncTog) window.MHPEEK.syncTog(wrap);
           if (window.MHPLAYER && window.MHPLAYER.watchLayout) window.MHPLAYER.watchLayout();
           return;
@@ -316,7 +314,7 @@ window.MHANIME_FINDER = function (ctx) {
          处于栈顶时才轮得到，不会和上层子弹层抢同一次按键。 */
       var unbindPeek = window.MHPEEK ? MHPEEK.attach(wrap) : null;
       if (window.MHPEEK && MHPEEK.syncTog) MHPEEK.syncTog(wrap);
-      var escPop = escPush(onBack);
+      var escPop = escPush(onBack, { page: true, el: wrap });
       function close(fromBtn) {
         if (done) return;
         closedQuery = input.value.trim() || S.SEARCH_Q || '';
@@ -358,8 +356,6 @@ window.MHANIME_FINDER = function (ctx) {
           });
         }
       }
-      var closeBtn = wrap.querySelector('[data-a="close"]');
-      if (closeBtn) closeBtn.onclick = function () { close(true); };
       var peekTog = wrap.querySelector('[data-a="peektog"]');
       if (peekTog) {
         peekTog.onclick = function (ev) {

@@ -1,6 +1,5 @@
 'use strict';
-/* 回归：播放器退出按钮 (#pdClose) 回到顶栏左侧、改用返回箭头图标；样式中性；
- * 详情/标签页关闭按钮 title 明确化。只读源码 + vm 挂载 dom-bind.js 验证 build().innerHTML。 */
+/* 回归：播放器 #pdClose 已删除（退出只走顶栏全局返回/Esc/小窗）；导航子页卡片同样无页内 ×。 */
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -70,13 +69,12 @@ test('3) 12b-player-menu.css 不再保留已删除的 button.pdclose 规则', ()
   assert.equal(blocks.length, 0, 'button.pdclose 规则应随 #pdClose 一并删除');
 });
 
-test('4) 页面卡片统一：无页内返回键，保留自己的关闭键 × + 左页收起/展开键（返回归顶栏全局返回键）', () => {
+test('4) 导航子页卡片：无页内返回/关闭 ×，保留左页收起键，选集留白不依赖已删按钮', () => {
   const card = read('detail/card.js');
   const tagpick = read('detail/tagpick.js');
   const finder = read('anime-finder.js');
   const shellCss = read('css/10-shell.css');
 
-  /* 顶栏全局返回键在 .railbrand 槽位里，页面内不再保留 detback/tagback/backhome */
   const index = read('index.html');
   assert.ok(index.includes('id="railBack"'), 'index.html 应有顶栏全局返回键 #railBack');
   assert.ok(index.includes('返回（Esc）'), '全局返回键 title 应为 返回（Esc）');
@@ -86,16 +84,20 @@ test('4) 页面卡片统一：无页内返回键，保留自己的关闭键 × +
     assert.ok(!src.includes('data-a="detback"'), name + ' 不应再有 detback');
     assert.ok(!src.includes('data-a="tagback"'), name + ' 不应再有 tagback');
     assert.ok(!src.includes('data-a="backhome"'), name + ' 不应再有 backhome');
-    assert.ok(src.includes('data-a="close"'), name + ' 应保留自己的关闭键 data-a="close"');
+    assert.ok(!src.includes('data-a="close"'), name + ' 不应再有页内关闭按钮 data-a="close"');
     assert.ok(src.includes('data-a="peektog"'), name + ' 应有左页收起/展开键 data-a="peektog"');
   }
   const detail = read('anime-detail.js');
   for (const [name, src] of [['anime-detail.js', detail], ['detail/tagpick.js', tagpick], ['anime-finder.js', finder]]) {
-    assert.ok(src.includes('MHUNDO.push'), name + ' 关闭应走 MHUNDO.push 撤回');
+    assert.ok(src.includes('MHUNDO.push'), name + ' 撤回仍走 MHUNDO.push');
+    assert.ok(!src.includes('querySelector(\'[data-a="close"]\')') && !src.includes("querySelector('.mhead [data-a=\"close\"]')"),
+      name + ' 不再绑定已删除的页内 close 按钮');
   }
-  assert.ok(card.includes('关闭详情（Esc）'), 'card.js 关闭键提示应为 关闭详情（Esc）');
-  assert.ok(tagpick.includes('关闭标签页（Esc）'), 'tagpick.js 关闭键提示应为 关闭标签页（Esc）');
-  assert.ok(finder.includes('关闭搜索（Esc）'), 'anime-finder.js 关闭键提示应为 关闭搜索（Esc）');
+  const eplist = read('anime-eplist.js');
+  assert.ok(!eplist.includes('[data-a="close"]'), 'anime-eplist 顶部留白不再查询被删 close 按钮');
+  assert.ok(eplist.includes("card.querySelector('.mhead')"), 'anime-eplist 改为测量 .mhead 实际占位');
+  /* 非导航弹层不受影响：批量下载弹窗仍保留自己的关闭键 */
+  assert.ok(read('lib-actions/batch-download.js').includes('data-a="close"'), '批量下载弹窗 close 键不误删');
   assert.ok(!finder.includes('afheads'), 'anime-finder.js 不应含 afheads');
   assert.ok(!finder.includes('af-exit'), 'anime-finder.js 不应含 af-exit');
 });

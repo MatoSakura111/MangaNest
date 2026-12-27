@@ -186,6 +186,7 @@ window.MHESC = (function () {
       fn: fn,
       modal: !!opts.modal,
       page: !!opts.page,
+      el: opts.el || null,
       tab: opts.tab !== undefined && opts.tab !== null ? String(opts.tab)
         : ((document.body && document.body.dataset && document.body.dataset.tab) || ''),
       hasHistory: false
@@ -239,13 +240,16 @@ window.MHESC = (function () {
   }
 
   function hasSubpage(tab) {
-    try {
-      if (window.PAGES && typeof window.PAGES.hasPage === 'function' && window.PAGES.hasPage(tab)) return true;
-    } catch (e) { }
-    for (var i = stack.length - 1; i >= 0; i--) {
-      if (onActiveTab(stack[i], tab) && stack[i].page) return true;
+    return !!findLast(function (it) { return it.page; }, tab);
+  }
+
+  function pageElements(tab) {
+    var out = [];
+    for (var i = 0; i < stack.length; i++) {
+      var it = stack[i];
+      if (it.page && onActiveTab(it, tab)) out.push(it.el || null);
     }
-    return false;
+    return out;
   }
 
   function popModal(tab) {
@@ -350,6 +354,7 @@ window.MHESC = (function () {
     hasModal: function (tab) { return !!findLast(function (it) { return it.modal; }, tab); },
     hasPage: function (tab) { return !!findLast(function (it) { return it.page; }, tab); },
     hasSubpage: hasSubpage,
+    pageElements: pageElements,
     popModal: popModal,
     popPage: popPage,
     popTop: popTop,

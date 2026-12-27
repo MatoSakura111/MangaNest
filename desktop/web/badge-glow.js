@@ -172,7 +172,7 @@
   }
 
   function updateQueueCard() {
-    var inEl = document.querySelector('#qdrawer .qdrawer-in');
+    var inEl = document.querySelector('#dlpage .dlqueue-panel');
     if (!inEl) return;
     var items = inEl.querySelectorAll('.qitem');
     var card = inEl.querySelector('.qd-total-card');
@@ -235,7 +235,7 @@
   }
 
   var SC_SEL = '.scpanel, .scrow, #selfCheckList, #spdrawer';
-  var Q_SEL = '#qdrawer, .qdrawer-in, .qitem, #queueBox, .qd-head, .qpct, .qstate';
+  var Q_SEL = '#dlpage, .dlqueue-panel, .qitem, #queueBox, .qd-head, .qpct, .qstate';
 
   function nodeTouches(n, sel) {
     if (!n || n.nodeType !== 1) return false;
@@ -253,7 +253,7 @@
       var el = (t && t.nodeType === 1) ? t : (t && t.parentElement);
       if (el && el.closest) {
         if (el.closest('.scpanel')) needSc = true;
-        if (el.closest('#qdrawer')) needQ = true;
+        if (el.closest('#dlpage')) needQ = true;
       }
       if (m.type === 'childList' && m.addedNodes) {
         for (var j = 0; j < m.addedNodes.length; j++) {

@@ -350,6 +350,9 @@
       </div>
       <span class="railsep" aria-hidden="true"></span>
       <nav class="railnav-ico" aria-label="快捷入口">
+        <button class="rail-ico" id="topDlBtn" type="button" aria-expanded="false" title="下载与队列" aria-label="下载与队列">
+          <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg>
+        </button>
         <button class="rail-ico" id="topRecycleBtn" type="button" data-tab="recycle" title="回收站" aria-label="回收站">
           <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v5M14 11v5"/></svg>
           <span id="railRecycleN" hidden>0</span>
@@ -1510,32 +1513,26 @@
     <button class="ghost small" id="onFavClearSel" title="取消选择" aria-label="取消选择">✕</button>
 </div>
 
-<button class="qball" id="qball" type="button" aria-label="批量队列">
-    <svg class="qball-ring" viewBox="0 0 44 44" aria-hidden="true">
-      <circle class="qr-track" cx="22" cy="22" r="19.5"></circle>
-      <circle class="qr-arc" id="qrArc" cx="22" cy="22" r="19.5"></circle>
-    </svg>
-    <span class="qball-in">
-      <b id="qballNum">0</b>
-      <i>队列</i>
-    </span>
-  </button>
+</div>
 
-  <div class="qdrawer" id="qdrawer">
-   <div class="qdrawer-in">
-    <div class="qd-head">
-      <b>批量队列</b>
+<!-- 下载整页：导航子页（PAGES / MHESC 管理），聚合上传队列、漫画下载与动画 BT -->
+<div class="modal page dlqueue" id="dlpage" hidden>
+  <div class="modalbox">
+    <div class="mhead">
+      <b>下载与队列</b>
       <span class="muted" id="qdCount"></span>
       <span class="sp"></span>
-      <button class="ghost small iconbtn" id="qClose" type="button" data-icon="close" title="收起" aria-label="收起"></button>
     </div>
-    <div id="queueBox" hidden></div>
-    <div id="dlBox" class="dlbox" hidden></div>
-    <div class="qd-empty" id="qdEmpty">
-      <span class="qd-empty-ico" data-icon="download" data-icon-size="34"></span>
-      <b>队列是空的</b>
+    <div class="mbody">
+      <div class="dlqueue-panel">
+        <div id="queueBox" hidden></div>
+        <div id="dlBox" class="dlbox" hidden></div>
+        <div class="qd-empty" id="qdEmpty">
+          <span class="qd-empty-ico" data-icon="download" data-icon-size="34"></span>
+          <b>队列是空的</b>
+        </div>
+      </div>
     </div>
-   </div>
   </div>
 </div>
 
@@ -1815,7 +1812,6 @@
 <script src="/player/context-menu.js"></script>
 <script src="/player/dom-bind.js"></script>
 <script src="/player/mini.js"></script>
-<script src="/mini-page.js"></script>
 <script src="/player-dock-onsrc.js"></script>
 <script src="/player-dock.js"></script>
 <!-- 动画 / 详情 / 发现 -->
@@ -1865,6 +1861,7 @@
 <script src="/init.js"></script>
 <script src="/init/drop.js"></script>
 <script src="/init/boot.js"></script>
+<script src="/mini-page.js"></script>
 <script src="/dev-qa-hud.js"></script>
 </body>
 </html>

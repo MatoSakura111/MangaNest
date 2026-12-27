@@ -9,7 +9,7 @@ const path = require('node:path');
 const code = fs.readFileSync(path.join(__dirname, 'ui-queue.js'), 'utf8');
 
 function loadQueue() {
-  const box = { hidden: true, innerHTML: '', querySelectorAll: () => [] };
+  const box = { hidden: true, innerHTML: '', querySelectorAll: () => [], setAttribute() {} };
   const els = { queueBox: box };
   const ctx = {
     console,

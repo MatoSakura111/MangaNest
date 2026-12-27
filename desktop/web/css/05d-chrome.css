@@ -97,7 +97,7 @@ main > section { max-width: none; margin: 0; }
   flex: none;
   position: relative;
   z-index: var(--z-float);
-  height: 36px;
+  height: var(--sb-h);
   padding: 0 14px;
   border-top: 1px solid var(--hair);
   background: transparent;
@@ -230,9 +230,10 @@ button.danger:active:not(:disabled){
 .dock{
   position: fixed; z-index: var(--z-dock);
   left: 24px; right: 24px;
-  bottom: calc(var(--sb-h) + 12px);
-  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
-  padding: 9px 12px 9px 16px;
+  bottom: var(--sb-h);
+  display: flex; align-items: center; gap: 6px; flex-wrap: nowrap;
+  overflow-x: auto; scrollbar-width: none;
+  padding: 4px 10px;
   border-radius: var(--radius);
   border: 1px solid var(--line-strong);
   background: var(--surface-3);
@@ -257,12 +258,14 @@ button.danger:active:not(:disabled){
   .dock, .dock.dock-leaving{animation: none}
 }
 .dock[hidden]{display: none}
+.dock::-webkit-scrollbar{display: none}
+.dock > *{flex: none}
 
-.dock .dockn{font-size: 12.5px; color: var(--ink-2); white-space: nowrap; padding: 0 8px}
+.dock .dockn{font-size: 12px; color: var(--ink-2); white-space: nowrap; padding: 0 4px}
 .dock .dockn b{color: var(--ink); font-weight: 700; font-variant-numeric: tabular-nums}
-.dock .ghost.small{height: 30px; padding: 0 12px; white-space: nowrap; border-radius: var(--radius-xs)}
-.dock .primary.small{height: 30px; padding: 0 14px; white-space: nowrap; border-radius: var(--radius-xs)}
-.dock select{height: 30px; padding: 0 10px; border-radius: var(--radius-xs); font-size: 12.5px}
+.dock .ghost.small{height: 28px; padding: 0 10px; white-space: nowrap; border-radius: var(--radius-xs)}
+.dock .primary.small{height: 28px; padding: 0 12px; white-space: nowrap; border-radius: var(--radius-xs)}
+.dock select{height: 28px; padding: 0 8px; border-radius: var(--radius-xs); font-size: 12px}
 
 .dock-sep{width: 1px; height: 20px; background: var(--line-strong); margin: 0 4px}
 
@@ -272,36 +275,27 @@ button.danger.small{
   box-shadow: none; border-radius: var(--radius-xs); padding: 0 12px; font-weight: 600;
 }
 button.danger.small:hover:not(:disabled){background: var(--danger); border-color: var(--danger); color: #fff}
-.dock button.danger.small{height: 30px; padding: 0 13px}
+.dock button.danger.small{height: 28px; padding: 0 11px}
 
-.qball{position: fixed; right: 20px; bottom: 44px; width: 46px; height: 46px; padding: 0; display: grid; place-items: center; border-radius: 50%; border: 0; background: rgba(26,27,31,.82); color: #f2f3f5; backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); box-shadow: inset 0 1px 0 rgba(255,255,255,.10), 0 10px 26px rgba(0,0,0,.28); z-index: var(--z-fab); cursor: pointer; transition: right var(--t-slow) cubic-bezier(0.16, 1, 0.3, 1), transform var(--t-mid), box-shadow var(--t-mid), border-color var(--t-mid), background var(--t-fast), opacity var(--t-mid)}
+/* 下载整页：导航子页（PAGES/MHESC 管理），内部单滚动区汇总上传、漫画下载与 BT。 */
+.modal.dlqueue{padding:0;align-items:stretch;justify-content:stretch}
+.modal.dlqueue > .modalbox{
+  width:100%;height:100%;max-height:none;border:0;border-radius:0;box-shadow:none;
+  background:transparent;overflow:hidden;
+}
+.dlqueue .mhead{padding:16px 32px 12px;width:100%;max-width:1080px;margin:0 auto}
+.dlqueue .mbody{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;padding:0 32px;overflow:hidden;background:transparent}
+.dlqueue-panel{
+  flex:1 1 auto;min-height:0;width:100%;max-width:1080px;margin:0 auto;
+  overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;
+  display:flex;flex-direction:column;gap:12px;padding:4px 2px 20px;
+}
+.dlqueue .qd-empty{margin:auto}
 
-.qball.is-idle{opacity: .62; transform: scale(.86)}
-.qball.is-idle .qball-in i{display: none}
-.qball.is-idle .qball-in b{font-size: 14px}
-.qball.is-idle:hover{opacity: 1; transform: scale(1)}
-button.qball:hover{transform: scale(1.03); border-color: transparent; box-shadow: inset 0 1px 0 rgba(255,255,255,.16), 0 12px 30px rgba(0,0,0,.34)}
-button.qball:active{transform: translateY(0) scale(0.98)}
-.qball-ring{position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); pointer-events: none}
-.qr-track{fill: none; stroke: rgba(128,140,155,.25); stroke-width: 2.5}
-.qr-arc{fill: none; stroke: var(--accent); stroke-width: 2.5; stroke-linecap: round; transition: stroke-dashoffset var(--t-slow)}
-.qball-in{display: flex; flex-direction: column; align-items: center; gap: 2px; line-height: 1; pointer-events: none}
-.qball-in b{font-size: 12.5px; font-weight: 700; color: #f4f5f7; font-variant-numeric: tabular-nums}
-.qball-in i{font-style: normal; font-size: 9.5px; letter-spacing: .02em; color: rgba(255,255,255,.72); font-weight: 600}
-body:not(.dark) .qball{background:rgba(252,252,253,.92);color:#1e232d;box-shadow:inset 0 0 0 1px rgba(15,23,42,.08),0 8px 22px rgba(15,23,42,.10)}
-body:not(.dark) button.qball:hover{background:rgba(255,255,255,.98);box-shadow:inset 0 0 0 1px rgba(15,23,42,.10),0 10px 26px rgba(15,23,42,.14)}
-body:not(.dark) .qball-in b{color:#1e232d}
-body:not(.dark) .qball-in i{color:rgba(30,35,45,.62)}
-
-.qdrawer{ position: fixed; top: 14px; right: 12px; bottom: auto; width: 0; max-height: calc(100vh - 28px - var(--dock-rise, 0px)); overflow: hidden; z-index: var(--z-qdrawer); border-radius: var(--radius); transition: width 200ms cubic-bezier(0.2, 0, 0, 1)}
-.qdrawer.open{width: var(--qd-w)}
-
-.qdrawer .qdrawer-in{width: var(--qd-w); height: auto; max-height: calc(100vh - 28px - var(--dock-rise, 0px)); margin: 0; display: flex; flex-direction: column; gap: 10px; padding: 16px 18px; border-radius: 22px; corner-shape: round; background: rgba(24,25,29,.88); background-clip: padding-box; overflow: hidden; backdrop-filter: blur(24px) saturate(1.4); -webkit-backdrop-filter: blur(24px) saturate(1.4); border: 0; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .10), 0 20px 52px rgba(0, 0, 0, .42)}
-body:not(.has-bg) .qdrawer .qdrawer-in{background: rgba(24,25,29,.88)}
-body:not(.dark) .qdrawer .qdrawer-in{background:rgba(248,248,250,.88)}
-body:not(.dark):not(.has-bg) .qdrawer .qdrawer-in{background:rgba(248,248,250,.88)}
-
-.qdrawer:not(.open) .qdrawer-in{visibility: hidden; opacity: 0}
+/* 通用右侧抽屉：只服务 PANEL，不再与下载队列共用 qdrawer 类名。 */
+.spdrawer.open{width:var(--qd-w)}
+.spdrawer .spdrawer-in{width:var(--qd-w);height:auto;max-height:calc(100vh - 28px - var(--dock-rise,0px));margin:0;display:flex;flex-direction:column;gap:10px;padding:16px 18px;border-radius:22px;corner-shape:round;background:var(--surface-3);background-clip:padding-box;box-shadow:var(--shadow-float);border:1px solid var(--line-strong);overflow:hidden;backdrop-filter:blur(var(--glass-blur,0px)) saturate(1.4);-webkit-backdrop-filter:blur(var(--glass-blur,0px)) saturate(1.4)}
+.spdrawer:not(.open) .spdrawer-in{visibility:hidden;opacity:0}
 .modalbox{background-color:rgba(24,25,29,.88);border:0;border-radius:24px;corner-shape:squircle;box-shadow:inset 0 1px 0 rgba(255,255,255,.12), 0 24px 64px rgba(0,0,0,.45);-webkit-backdrop-filter:blur(var(--glass-blur,0px)) saturate(1.4);backdrop-filter:blur(var(--glass-blur,0px)) saturate(1.4)}
 .qd-head{display: flex; align-items: center; gap: 8px; font-size: 13px; flex: none; min-width: 0; border-bottom: 1px solid var(--hair); box-shadow: none; padding-bottom: 10px}
 .qd-head b{font-size: 14px; font-weight: 650; color: var(--ink); flex: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis}
@@ -441,18 +435,18 @@ body:not(.dark) .ws-shell .ws-group{background:rgba(15,23,42,.045);box-shadow:in
   .ws-paramgrid{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 
-/* 队列抽屉总进度环卡：克制深石墨风 */
-.qdrawer .qd-total-card{display:flex;align-items:center;gap:12px;flex:none;padding:10px 12px;border-radius:16px;corner-shape:squircle;background:rgba(128,140,155,.08);border:0;box-shadow:none}
-.qdrawer .qd-total-card[hidden]{display:none}
-.qdrawer .qd-ring-wrap{position:relative;flex:none;width:48px;height:48px;display:grid;place-items:center}
-.qdrawer .qd-total-ring{width:48px;height:48px;display:block;transform:rotate(-90deg)}
-.qdrawer .qd-total-ring .t{fill:none;stroke:rgba(128,140,155,.25);stroke-width:3}
-.qdrawer .qd-total-ring .p{fill:none;stroke:var(--accent);stroke-width:3;stroke-linecap:round;filter:none;transition:stroke-dashoffset var(--t-slow)}
-.qdrawer .qd-ring-num{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;color:var(--ink);font-variant-numeric:tabular-nums}
-.qdrawer .qd-total-txt{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:2px}
-.qdrawer .qd-total-txt b{font-size:12.5px;font-weight:600;color:var(--ink)}
-.qdrawer .qd-total-txt i{font-style:normal;font-size:11.5px;color:var(--ink-2)}
-.qdrawer .qd-total-pct{flex:none;font-size:12px;font-weight:700;color:var(--ink-2);font-variant-numeric:tabular-nums}
+/* 队列总进度环卡 */
+.dlqueue-panel .qd-total-card{display:flex;align-items:center;gap:12px;flex:none;padding:10px 12px;border-radius:16px;corner-shape:squircle;background:rgba(128,140,155,.08);border:0;box-shadow:none}
+.dlqueue-panel .qd-total-card[hidden]{display:none}
+.dlqueue-panel .qd-ring-wrap{position:relative;flex:none;width:48px;height:48px;display:grid;place-items:center}
+.dlqueue-panel .qd-total-ring{width:48px;height:48px;display:block;transform:rotate(-90deg)}
+.dlqueue-panel .qd-total-ring .t{fill:none;stroke:rgba(128,140,155,.25);stroke-width:3}
+.dlqueue-panel .qd-total-ring .p{fill:none;stroke:var(--accent);stroke-width:3;stroke-linecap:round;transition:stroke-dashoffset var(--t-slow)}
+.dlqueue-panel .qd-ring-num{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;color:var(--ink);font-variant-numeric:tabular-nums}
+.dlqueue-panel .qd-total-txt{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:2px}
+.dlqueue-panel .qd-total-txt b{font-size:12.5px;font-weight:600;color:var(--ink)}
+.dlqueue-panel .qd-total-txt i{font-style:normal;font-size:11.5px;color:var(--ink-2)}
+.dlqueue-panel .qd-total-pct{flex:none;font-size:12px;font-weight:700;color:var(--ink-2);font-variant-numeric:tabular-nums}
 
 @media (max-width:1180px){
   #tab-set .ws-tab{padding:0 9px;font-size:12px}

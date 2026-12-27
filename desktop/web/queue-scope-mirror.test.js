@@ -1,22 +1,25 @@
 'use strict';
-/* 队列抽屉/悬浮球按页签分域 + 列表/标题/计数一致（已完成项不再产生鬼影标题或消失计数）。 */
+/* 下载整页：聚合漫画下载 + 动画 BT + 上传队列（不再按主标签滤没），走 PAGES/MHESC 子页契约；
+   通用抽屉 PANEL 独立使用 .spdrawer/.spdrawer-in，下载球与旧 #qdrawer 已删除。 */
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
+const WEB = __dirname;
+const read = (rel) => fs.readFileSync(path.join(WEB, rel), 'utf8');
+
+const btLive = (h, name) => ({ hash: h, name, state: 'live', progress: 0.4, speed: 1024, done: false, size: 1000, left: 600, engine: 'librqbit' });
+const btDone = (h, name) => ({ hash: h, name, state: 'live', progress: 1, speed: 0, done: true, size: 1000, left: 0, engine: 'librqbit' });
+
 function loadMirror(tab) {
   const els = {
     dlBox: { hidden: true, innerHTML: '', addEventListener() {} },
-    qballNum: { textContent: '' },
     qdCount: { textContent: '' },
     qdEmpty: { style: { display: '' } },
-    qrArc: { style: {} },
-    barFill: { style: { width: '0%' } },
   };
   const winHandlers = {};
-  const docHandlers = {};
   const sandbox = {
     console, Math, JSON, Number, String, Array, Object, Boolean, isFinite, parseFloat,
     esc: (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])),
@@ -25,75 +28,55 @@ function loadMirror(tab) {
     document: {
       hidden: true,
       body: { dataset: { tab: tab || 'lib' } },
-      addEventListener(ev, fn) { docHandlers[ev] = fn; },
+      addEventListener() {},
     },
   };
   sandbox.window = sandbox;
   sandbox.addEventListener = (ev, fn) => { winHandlers[ev] = fn; };
-  sandbox.window.addEventListener = sandbox.addEventListener;
   vm.createContext(sandbox);
-  const code = fs.readFileSync(path.join(WEB_DIR(), 'queue-ui', 'mirror.js'), 'utf8');
-  vm.runInContext(code, sandbox);
-  const C = {
-    $: (id) => els[id] || null,
-    drawer: { classList: { contains: () => false } },
-    qballNum: els.qballNum, qdCount: els.qdCount, qdEmpty: els.qdEmpty, qrArc: els.qrArc,
-  };
+  vm.runInContext(read('queue-ui/mirror.js'), sandbox);
+  const page = { hidden: false };
+  const C = { $: (id) => els[id] || null, page, qdCount: els.qdCount, qdEmpty: els.qdEmpty };
   const api = sandbox.MHQ_MIRROR(C);
-  return { sandbox, els, api, winHandlers };
+  return { sandbox, els, api, page, winHandlers };
 }
 
-function WEB_DIR() { return __dirname; }
-
-const btLive = (h, name) => ({ hash: h, name, state: 'live', progress: 0.4, speed: 1024, done: false, size: 1000, left: 600, engine: 'librqbit' });
-const btDone = (h, name) => ({ hash: h, name, state: 'live', progress: 1, speed: 0, done: true, size: 1000, left: 0, engine: 'librqbit' });
-
-test('漫画库页签不混入动画 BT 下载（列表、标题、球计数、空态都只算漫画侧）', () => {
-  const m = loadMirror('lib');
-  m.sandbox.queueItems = [];
-  m.sandbox.MHDL = { items: [], running: false };
-  m.sandbox.ANIDL = { items: [btLive('a', '番剧下载中'), btDone('b', '番剧已完成')], poll() {} };
-  m.api.tick();
-  assert.ok(!m.els.dlBox.innerHTML.includes('动画下载'), '漫画页抽屉不应出现「动画下载」段：' + m.els.dlBox.innerHTML);
-  assert.equal(m.els.dlBox.innerHTML.includes('番剧下载中'), false, '漫画页不应出现动画 BT 行');
-  assert.equal(m.els.qballNum.textContent, '0', '漫画页球计数不应把动画任务算进去');
-  assert.notEqual(m.els.qdEmpty.style.display, 'none', '漫画侧无任务时应显示空态');
+test('下载整页 sources/tick 聚合漫画下载 + BT + 上传队列，切任何标签都不滤掉 BT 或上传', () => {
+  for (const tab of ['lib', 'anime']) {
+    const m = loadMirror(tab);
+    m.sandbox.queueItems = [{ path: '/up.zip', name: '上传书', status: 'running' }];
+    m.sandbox.MHDL = { items: [{ title: '漫画下载A', status: 'running', done: 2, pages: 10, format: 'zip' }], running: true };
+    m.sandbox.ANIDL = { items: [btLive('a', '番剧BT下载中'), btDone('b', '已完成番剧')], poll() {} };
+    m.api.tick();
+    const src = m.api.sources();
+    assert.equal(src.scope, 'all-downloads');
+    assert.equal(src.uploads.length, 1, '上传条目在整页数据源');
+    assert.ok(src.bt.some((t) => t.name === '番剧BT下载中'), 'BT 条目在整页数据源');
+    assert.ok(src.downloads.some((d) => d.title === '漫画下载A'), '漫画下载在整页数据源');
+    assert.ok(m.els.dlBox.innerHTML.includes('漫画下载A'), '页面渲染漫画下载行');
+    assert.ok(m.els.dlBox.innerHTML.includes('番剧BT下载中'), '页面渲染 BT 行');
+    assert.ok(m.els.dlBox.innerHTML.includes('动画下载'), '有 BT 时显示动画下载段标题');
+    assert.ok(m.els.qdCount.textContent.includes('BT 1'), '摘要统计 BT 数');
+  }
 });
 
-test('动画页签只显示动画 BT 且只列未完成项，切页时通过 mh:tabchange 立即同步', () => {
-  const m = loadMirror('lib');
-  m.sandbox.queueItems = [{ path: '/a.zip', status: 'pending' }];
-  m.sandbox.MHDL = { items: [], running: false };
-  m.sandbox.ANIDL = { items: [btLive('a', '番剧A'), btLive('b', '番剧B'), btDone('c', '已完成番剧')], poll() {} };
-  m.sandbox.document.body.dataset.tab = 'anime';
-  assert.ok(typeof m.winHandlers['mh:tabchange'] === 'function', 'mirror.js 应监听 mh:tabchange');
-  m.winHandlers['mh:tabchange']({ detail: 'anime' });
-  assert.ok(m.els.dlBox.innerHTML.includes('动画下载'), '动画页应显示「动画下载」段');
-  const rowCount = (m.els.dlBox.innerHTML.match(/class="dlrow dl-bt/g) || []).length;
-  assert.equal(rowCount, 2, '已完成任务不应渲染出可见行（含被 CSS 隐藏的），实际行数=' + rowCount);
-  assert.ok(!m.els.dlBox.innerHTML.includes('已完成番剧'), '已完成任务行不应出现在列表里');
-  assert.ok(m.els.qdCount.textContent.includes('BT 2'), '标题计数应与可见行一致为 BT 2，实际=' + m.els.qdCount.textContent);
-});
-
-test('任务由未完成变为已完成时：行、分段标题、计数、空态同步消失，不留空壳标题', () => {
+test('已完成 BT 转为完成时行与段标题同步消失，不留空壳标题', () => {
   const m = loadMirror('anime');
   const tasks = [btLive('x', '单任务番')];
   m.sandbox.queueItems = [];
   m.sandbox.MHDL = { items: [], running: false };
   m.sandbox.ANIDL = { items: tasks, poll() {} };
   m.api.tick();
-  assert.ok(m.els.dlBox.innerHTML.includes('动画下载'), '下载中应有动画下载标题');
-  tasks[0] = btDone('x', '单任务番');
-  m.sandbox.ANIDL.items = tasks;
-  m.api.renderDl();
+  assert.ok(m.els.dlBox.innerHTML.includes('动画下载'));
+  m.sandbox.ANIDL.items = [btDone('x', '单任务番')];
   m.api.tick();
-  assert.equal(m.els.dlBox.innerHTML.includes('动画下载'), false, '全部完成后仍残留「动画下载」标题：' + m.els.dlBox.innerHTML);
-  assert.equal(m.els.dlBox.hidden, true, '无可见行时 dlBox 应隐藏');
-  assert.ok(!m.els.qdCount.textContent.includes('BT '), '完成后标题不应再写 BT 计数：' + m.els.qdCount.textContent);
+  assert.equal(m.els.dlBox.innerHTML.includes('动画下载'), false);
+  assert.equal(m.els.dlBox.hidden, true);
+  assert.ok(!m.els.qdCount.textContent.includes('BT '));
 });
 
-test('漫画上传队列 queueBox 在动画页签保持隐藏，回到漫画库恢复显示', () => {
-  const box = { hidden: true, innerHTML: '', querySelectorAll: () => [] };
+test('renderQueue 在动画主标签也渲染上传队列（#dlpage 全局汇总）', () => {
+  const box = { hidden: true, innerHTML: '', querySelectorAll: () => [], setAttribute() {} };
   const els = { queueBox: box };
   const ctx = {
     console, Set, encodeURIComponent, decodeURIComponent,
@@ -106,11 +89,101 @@ test('漫画上传队列 queueBox 在动画页签保持隐藏，回到漫画库�
     resultSafeUrl: () => '',
     toast: () => {},
   };
-  vm.runInNewContext(fs.readFileSync(path.join(WEB_DIR(), 'ui-queue.js'), 'utf8'), ctx);
-  const q = { running: true, pending: 1, items: [{ path: '/a', name: '漫画书A', status: 'running', uploaded: 1, count: 5, pages: [] }] };
+  vm.runInNewContext(read('ui-queue.js'), ctx);
+  const q = { running: true, pending: 1, items: [{ path: '/a', name: '上传漫画A', status: 'running', uploaded: 1, count: 5, pages: [] }] };
   ctx.renderQueue(q);
-  assert.equal(box.hidden, true, '动画页签下不应显示漫画上传队列');
-  ctx.document.body.dataset.tab = 'lib';
-  ctx.renderQueue(q);
-  assert.equal(box.hidden, false, '回到漫画库应显示漫画上传队列');
+  assert.equal(box.hidden, false, '动画主标签下上传队列仍在整页显示');
+  assert.ok(box.innerHTML.includes('上传漫画A'));
+});
+
+test('MHDLPAGE：以 MHESC page 条目打开/关闭，Esc 意图函数关页并回同步 PAGES/router', () => {
+  const listeners = [];
+  const classes = new Set();
+  const mkClassList = () => ({
+    add(c) { classes.add(c); }, remove(c) { classes.delete(c); },
+    contains(c) { return classes.has(c); },
+    toggle(c, f) { const on = f === undefined ? !classes.has(c) : f; if (on) classes.add(c); else classes.delete(c); return on; },
+  });
+  const boxNode = { classList: mkClassList() };
+  const page = {
+    id: 'dlpage', hidden: true, attrs: {},
+    classList: mkClassList(),
+    setAttribute(k, v) { this.attrs[k] = String(v); },
+    getAttribute(k) { return this.attrs[k] || null; },
+    querySelector(sel) { return sel === '.modalbox' ? boxNode : null; },
+  };
+  const topBtn = {
+    handlers: {}, attrs: {}, classList: mkClassList(),
+    addEventListener(t, fn) { this.handlers[t] = fn; },
+    setAttribute(k, v) { this.attrs[k] = String(v); },
+  };
+  const stack = [];
+  const body = { dataset: { tab: 'anime' }, classList: mkClassList() };
+  const document = {
+    body,
+    getElementById(id) { return id === 'dlpage' ? page : (id === 'topDlBtn' ? topBtn : null); },
+    addEventListener() {},
+    createElement() { return { className: '', querySelector() { return null; } }; },
+  };
+  let rescan = 0, routerSync = 0, polls = 0;
+  const sandbox = {
+    console, Object, Array, String, Number, JSON, Promise, setTimeout, clearTimeout,
+    document, PANEL: { isOpen: () => false, close() {} },
+    MHESC: {
+      push(fn, opts) { const e = { fn, opts, off: false }; stack.push(e); return () => { if (!e.off) { e.off = true; const i = stack.indexOf(e); if (i >= 0) stack.splice(i, 1); } }; },
+      back() { const e = stack[stack.length - 1]; if (!e) return false; e.fn(); return true; },
+    },
+    PAGES: { rescan() { rescan++; } },
+    MHROUTER: { sync() { routerSync++; } },
+    ANIM: { floatIn() {} },
+    MHQ_MIRROR() { return { ensureTick() {} }; },
+    pollQueue() { polls++; },
+    addEventListener() {},
+  };
+  sandbox.window = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(read('queue-ui.js'), sandbox);
+
+  assert.equal(typeof sandbox.MHDLPAGE.open, 'function');
+  sandbox.MHDLPAGE.open();
+  assert.equal(page.hidden, false);
+  assert.equal(page.getAttribute('data-mh-tab'), 'anime');
+  assert.equal(stack.length, 1);
+  assert.equal(stack[0].opts.page, true);
+  assert.equal(stack[0].opts.el, page);
+  assert.equal(polls, 1);
+  assert.ok(rescan >= 1 && routerSync >= 1);
+  assert.equal(sandbox.MHDLPAGE.isOpen(), true);
+
+  /* 模拟 Esc：只调栈顶 entry.fn（由 MHESC.back 分发） */
+  assert.equal(sandbox.MHESC.back(), true);
+  assert.equal(page.hidden, true);
+  assert.equal(stack.length, 0, '关闭时同步弹出 MHESC 条目');
+  assert.equal(topBtn.attrs['aria-expanded'], 'false');
+
+  topBtn.handlers.click();
+  assert.equal(page.hidden, false, '顶栏 #topDlBtn 打开整页');
+  topBtn.handlers.click();
+  assert.equal(page.hidden, true, '再次点击顶栏按钮关闭整页');
+});
+
+test('下载整页与通用抽屉、批量栏静态契约：无悬浮球/旧抽屉，抽屉类名独立，状态栏高度单一真源', () => {
+  const html = read('index.html');
+  const nav = read('core/nav.js');
+  const panel = read('ui-panel.js');
+  const chrome = read('css/05d-chrome.css');
+  const workspace = read('css/05-workspace.css');
+  const inter = read('css/08-interactions.css');
+
+  assert.ok(!html.includes('id="qball"') && !html.includes('id="qdrawer"'), '悬浮下载球与 #qdrawer 已移除');
+  assert.ok(html.includes('id="dlpage"') && html.includes('id="topDlBtn"'));
+  assert.ok(html.indexOf('id="dlpage"') > html.indexOf('id="onBatchActs"'), '#dlpage 在 .wrap 外作为 body 子节点');
+  const startTabs = /const START_TABS = \[([^\]]*)\]/.exec(nav)[1];
+  assert.ok(!startTabs.includes('dl') && !startTabs.includes('dlpage'), 'START_TABS 未加入下载页');
+  assert.ok(!panel.includes('qdrawer') && panel.includes("wrap.className = 'spdrawer'"), 'ui-panel.js 不再用 qdrawer 类名');
+  const bangImportant = '!' + 'important';
+  assert.ok(!inter.includes('.qdrawer') && !chrome.includes(bangImportant));
+  assert.ok(/--sb-h:36px/.test(workspace) && /height:\s*var\(--sb-h\)/.test(chrome), '--sb-h 与 .statusbar 高度同源 36px');
+  const dockRule = /\.dock\{([^}]*)\}/.exec(chrome)[1];
+  assert.ok(dockRule.includes('bottom: var(--sb-h)') && dockRule.includes('flex-wrap: nowrap'), '批量栏贴合状态栏且单行不换行');
 });

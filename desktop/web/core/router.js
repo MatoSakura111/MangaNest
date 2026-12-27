@@ -3,36 +3,28 @@
 /* ============================================================================
    全局返回路由（window.MHROUTER）
    ----------------------------------------------------------------------------
-   · back(tab)：与 Esc 共用 MHESC 同一套分发（MHESC.back），不另造第二套页面栈；
-     栈顶子页 → pop；栈空且播放器在 → 关播放器；根页 → 无操作。
-   · sync()：把「当前标签有子页 / 播放器（含小窗）在」投影到顶栏 .railbrand 槽位：
-     body.rail-back-on 切换返回键与品牌（visibility 占位，tabs 不横移）。
-   · 调用点：overlay.js rescan、core/base.js MHESC push/pop、core/nav.js gotoTab；
-     player-dock.js 开/关播放器或切小窗后调用 window.MHROUTER.sync()。
+   · curTab()：只读 body.dataset.tab（切页动画期间也不看残留 .active 的旧 section）。
+   · back(tab)：委托 MHESC.back（与 Esc 同一入口）：真弹层 → 非小窗播放器 /
+     小窗无当前标签子页时的播放器 → 当前标签栈顶子页 → 小窗播放器。
+   · shouldShow/sync()：当前标签有子页，或本页非小窗播放器打开时显示 #railBack；
+     仅小窗开着不点亮当前根页面的返回键。
    ============================================================================ */
 window.MHROUTER = (function () {
   function curTab() {
-    try {
-      if (typeof window.currentTab === 'function') {
-        var t = window.currentTab();
-        if (t) return t;
-      }
-    } catch (e) { }
     return (document.body && document.body.dataset && document.body.dataset.tab) || 'lib';
   }
 
   function hasSubpage(tab) {
     tab = tab || curTab();
-    var has = false;
     try {
-      if (window.PAGES && typeof window.PAGES.hasPage === 'function') has = !!window.PAGES.hasPage(tab);
-    } catch (e) { }
-    if (!has) {
-      try {
-        if (window.MHESC && typeof window.MHESC.hasPage === 'function') has = !!window.MHESC.hasPage(tab);
-      } catch (e) { }
-    }
-    return has;
+      return !!(window.MHESC && typeof window.MHESC.hasSubpage === 'function' && window.MHESC.hasSubpage(tab));
+    } catch (e) { return false; }
+  }
+
+  function isMini() {
+    try {
+      return !!(window.MHPLAYER && typeof window.MHPLAYER.isMini === 'function' && window.MHPLAYER.isMini());
+    } catch (e) { return false; }
   }
 
   function hasPlayer() {
@@ -42,12 +34,13 @@ window.MHROUTER = (function () {
   }
 
   function shouldShow(tab) {
-    return hasSubpage(tab) || hasPlayer();
+    tab = tab || curTab();
+    return hasSubpage(tab) || (hasPlayer() && !isMini());
   }
 
   /** 投影返回键显隐；返回当前是否显示。 */
   function sync(tab) {
-    var show = shouldShow(tab);
+    var show = shouldShow(tab || curTab());
     var body = document.body;
     if (body && body.classList) body.classList.toggle('rail-back-on', show);
     var btn = document.getElementById('railBack');
@@ -83,6 +76,7 @@ window.MHROUTER = (function () {
 
   if (window.addEventListener) {
     window.addEventListener('mh:tabchange', function () { sync(); });
+    window.addEventListener('anim:tab', function () { sync(); });
   }
 
   return { back: back, sync: sync, hasSubpage: hasSubpage, shouldShow: shouldShow };

@@ -210,8 +210,7 @@ function renderQueue(q) {
   const allItems = (q && q.items) || [];
   const items = allItems.filter(it => !qPendingRemove.has(it.path));
   queueItems = items;      // 右键菜单要判断"是否已在队列"
-  const onAniTab = !!(typeof document !== 'undefined' && document.body && document.body.dataset && document.body.dataset.tab === 'anime');
-  if (onAniTab || !q || !items.length) { box.hidden = true; if (!onAniTab) { qSel.clear(); _lastQueueSig = ''; } return; }
+  if (!q || !items.length) { box.hidden = true; qSel.clear(); _lastQueueSig = ''; return; }
   // 已不在队列里的路径要从勾选集合里剔掉（否则计数虚高、删除时白跑一趟）
   const live = new Set(queueItems.map(i => i.path));
   [...qSel].forEach(p => { if (!live.has(p)) qSel.delete(p); });
@@ -222,6 +221,7 @@ function renderQueue(q) {
   if (sig === _lastQueueSig) { box.hidden = false; return; }
   _lastQueueSig = sig;
   box.hidden = false;
+  box.setAttribute('data-scope', 'all-downloads');
   const state = {
     pending: ['pending', '排队中'], running: ['running', '进行中'], done: ['done', '✓ 已完成'],
     error: ['error', '失败'], skipped: ['skipped', '跳过'],

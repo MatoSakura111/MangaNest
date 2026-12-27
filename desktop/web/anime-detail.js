@@ -108,7 +108,7 @@ window.MHANIME_DETAIL = function (ctx) {
       var leftClosed = false;
       var liveT = 0;
       var cardBox = wrap.querySelector('.modalbox');
-      var escPop = escPush(function () { close(); }, stacked ? { page: true } : null);
+      var escPop = escPush(function () { close(); }, { page: true, el: wrap });
       /* 播放器自己关掉之后（它派 mh-player-gone）：左页已关闭时把宿主壳整层收掉。 */
       function onPlayerGone() {
         if (!leftClosed) return;
@@ -133,7 +133,7 @@ window.MHANIME_DETAIL = function (ctx) {
           wrap.insertBefore(cardBox, wrap.firstChild);
           S.dir = s.dir || '';
           S.close = close;
-          escPop = escPush(function () { close(); }, stacked ? { page: true } : null);
+          escPop = escPush(function () { close(); }, { page: true, el: wrap });
           if (window.MHPEEK && window.MHPEEK.syncTog) window.MHPEEK.syncTog(wrap);
           if (window.MHPLAYER && MHPLAYER.watchLayout) MHPLAYER.watchLayout();
           return;
@@ -471,8 +471,6 @@ window.MHANIME_DETAIL = function (ctx) {
         if (b.getAttribute('data-osw') === 'online') detOpen();
         else detLeave();
       });
-      var closeBtn = wrap.querySelector('[data-a="close"]');
-      if (closeBtn) closeBtn.onclick = function () { close(true); };
       var peekTog = wrap.querySelector('[data-a="peektog"]');
       if (peekTog) {
         peekTog.onclick = function (ev) {

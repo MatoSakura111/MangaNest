@@ -105,7 +105,7 @@ body:not(.has-bg) :where(.book, .thumbcell).sel{
 }
 
 /* 弹层：无壁纸时保留描边与浮层投影 */
-body:not(.has-bg) :where(.modalbox, .qdrawer-in, #ctxMenu, #aniCtx, .catpanel, .csel-pop){
+body:not(.has-bg) :where(.modalbox, #ctxMenu, #aniCtx, .catpanel, .csel-pop){
   border-color: transparent;
   box-shadow: var(--shadow-float);
 }

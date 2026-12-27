@@ -75,17 +75,6 @@ button.danger.small:disabled{opacity:.45;}
 
 body:not([data-tab="lib"]) .libdock{display:none;}
 
-body[data-ball-side="r"] .dock{right:72px;}
-body[data-ball-side="l"] .dock{left:70px;}
-
-.qball.dragging{cursor:grabbing;transition:none;transform:none;
-  box-shadow:0 14px 32px rgba(15,17,21,.26),inset 0 1px 0 rgba(255,255,255,.55);}
-
-.qdrawer.from-left{right:auto;left:0;}
-.qdrawer.from-left .qdrawer-in{
-  border-left:1px solid var(--hair);border-right:1px solid var(--hair);
-  box-shadow:18px 0 44px rgba(15,17,21,.14);
-}
 
 @keyframes rshimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
 #readerLayer .rpage.rpending {

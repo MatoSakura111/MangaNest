@@ -183,7 +183,7 @@ body.dark .foot{background:transparent}
   border:1.5px dashed currentColor;opacity:.35;flex:none;
 }
 
-:root{--sb-h:44px;--face:rgba(255,255,255,.60);--face-2:rgba(255,255,255,.40);--face-3:rgba(255,255,255,.86);--hair-2:rgba(15,17,21,.15);--thumb:rgba(15,17,21,.20);--thumb-h:rgba(15,17,21,.34);--track:rgba(15,17,21,.13)}
+:root{--sb-h:36px;--face:rgba(255,255,255,.60);--face-2:rgba(255,255,255,.40);--face-3:rgba(255,255,255,.86);--hair-2:rgba(15,17,21,.15);--thumb:rgba(15,17,21,.20);--thumb-h:rgba(15,17,21,.34);--track:rgba(15,17,21,.13)}
 
 main{
   border:0;border-radius:0;box-shadow:none;
@@ -297,14 +297,10 @@ body.dark .statusbar{background:transparent;}
   #stageInfo,#rateInfo{display:none;}
 }
 
-body.dark .qball{background:rgba(26,31,38,.86);}
-
-body.dark .qball:hover{background:rgba(26,31,38,.94);}
-.qr-arc{stroke-dasharray:122.522;stroke-dashoffset:122.522;}
 
 #spBadge{font-size:10.5px;color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 
-#queueBox{flex:0 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;margin:0;padding:0}
+#queueBox{flex:0 0 auto;overflow:visible;margin:0;padding:0}
 #queueBox[hidden]{display:none}
 #queueBox .qhead{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0;padding:0 0 8px}
 #queueBox .qhead .sp{flex:1 1 auto}
@@ -345,9 +341,9 @@ body.dark .qball:hover{background:rgba(26,31,38,.94);}
 #queueBox .qpct{flex:none;min-width:2.4em;text-align:right;font-size:10.5px;color:var(--ink-2);font-variant-numeric:tabular-nums}
 #queueBox .qnote{grid-column:2 / 4;grid-row:4;min-width:0;font-size:11px;line-height:1.45;color:var(--ink-2);overflow-wrap:anywhere}
 
-.dlbox{flex:0 1 auto;max-height:40%;min-height:0;overflow-y:auto;overscroll-behavior:contain;margin:0;padding:0}
+.dlbox{flex:0 0 auto;margin:0;padding:0}
 .dlbox[hidden],.dlbox:empty{display:none}
-#queueBox:not([hidden]) ~ .dlbox{padding-top:8px;border-top:1px solid var(--hair)}
+#queueBox:not([hidden]) ~ .dlbox{padding-top:12px;border-top:1px solid var(--hair)}
 .dlhead{display:flex;align-items:center;gap:6px;font-size:12px;min-width:0;padding:0 4px 6px}
 .dlhead b{font-weight:600;color:var(--ink);white-space:nowrap}
 .dlhead .muted{font-size:10.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}

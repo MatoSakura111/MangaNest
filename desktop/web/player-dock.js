@@ -193,7 +193,7 @@ window.MHPLAYER = (function () {
     S: S, ICON: ICON, $: $, A: A,
     ANIM_MS: ANIM_MS, BARS_MS: BARS_MS, EDGE_TOP: EDGE_TOP, EDGE_BOT: EDGE_BOT,
     EDGE_DWELL: EDGE_DWELL, DOTS: DOTS, VOL_SCALE: VOL_SCALE,
-    ensure: ensure, close: close, floatIn: floatIn
+    ensure: ensure, close: close, floatIn: floatIn, redock: redock
   };
   Object.assign(
     C,
@@ -355,7 +355,9 @@ window.MHPLAYER = (function () {
     /* keepOld：旧页正在退场（标签页 / 从标签打开的详情），别在这一刻把它从
        pd-split 掰回整窗版式 —— 那会在 130ms 淡出里闪一下大页面。 */
     if (old && !keepOld) old.classList.remove('pd-split', 'pd-peek');
-    host.classList.add('pd-split');
+    var isStandaloneHost = host.classList.contains('pdstandalone');
+    if (isStandaloneHost) host.classList.remove('pd-split', 'pd-peek');
+    else host.classList.add('pd-split');
     if (host.classList.contains('anidetail') || host.classList.contains('anifinder')) {
       /* 换页/重新停靠绝不自动收起左页：只有调用方显式 peek:true 才收起，peek:false 强制展开；
          未传时保留该页原有状态（已在停靠的下层页返回保持原样，新停靠页默认展开）。
@@ -366,7 +368,7 @@ host.appendChild(root);
     /* 独立播放器那一层是空的壳，挪走 root 之后必须摘掉，否则它还会挡点击 */
     if (wasStandalone && old && old.parentNode) old.parentNode.removeChild(old);
     S.wrap = host;
-    S.hostKind = host.classList.contains('anifinder') ? 'finder' : 'detail';
+    S.hostKind = isStandaloneHost ? 'standalone' : (host.classList.contains('anifinder') ? 'finder' : 'detail');
     S.cardClosed = false;
     paintUnder(host);
     settle();

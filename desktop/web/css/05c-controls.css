@@ -67,8 +67,7 @@ body:not(.has-bg) .catpanel,
 body:not(.has-bg) .anifpop,
 body:not(.has-bg) .rtfly,
 body:not(.has-bg) .afsug,
-body:not(.has-bg) .dock,
-body:not(.has-bg) .qball{
+body:not(.has-bg) .dock{
   backdrop-filter:none;
   -webkit-backdrop-filter:none;
 }

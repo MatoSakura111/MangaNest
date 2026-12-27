@@ -81,8 +81,6 @@ window.MHANIME_DETAIL_CARD = function (D) {
       + '<span class="macts">'
       + '<button class="ghost small iconbtn pd-peek-tog" type="button" data-a="peektog" title="收起左页" aria-label="收起左页">'
       + PEEK_ICON + '</button>'
-      + '<button class="ghost small iconbtn" type="button" data-a="close" title="关闭详情（Esc）" aria-label="关闭详情">'
-      + (window.ICON ? ICON.svg('close', 16) : '') + '</button>'
       + '</span>'
       + '</div>'
       + '<div class="mbody">'

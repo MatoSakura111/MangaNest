@@ -13,7 +13,7 @@
 //!   · `CloseRequested` 一律拦截，用户只能通过页面按钮/主窗命令关闭播放器；
 //!   · 主窗关闭先 `destroy_if_any`（先同步隐藏再销毁），避免残留白块。
 
-use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU16, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU16, AtomicU64, Ordering};
 
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
@@ -35,6 +35,8 @@ const DEFAULT_W: f64 = 320.0;
 const DEFAULT_H: f64 = 180.0;
 /// 距主窗客户区右下的逻辑边距。
 const MARGIN: f64 = 20.0;
+/// 缩放最小逻辑宽（16:9 锁定）。
+const MIN_W: f64 = 160.0;
 
 /// HTTP 实际端口（`main.rs` 起完服务后回填）。
 static PORT: AtomicU16 = AtomicU16::new(0);
@@ -42,6 +44,9 @@ static PORT: AtomicU16 = AtomicU16::new(0);
 static MINI_HWND: AtomicIsize = AtomicIsize::new(0);
 /// 页面希望小窗可见（主窗最小化/还原时据此恢复）。
 static WANT_VISIBLE: AtomicBool = AtomicBool::new(false);
+/// 最近一次已执行的缩放请求序号（丢弃乱序旧包与超时重发包）。
+static LAST_SEQ: AtomicU64 = AtomicU64::new(0);
+static RESIZE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// 回填 HTTP 端口：小窗页面 URL 是 `http://127.0.0.1:{port}/mini.html`。
 pub fn set_port(port: u16) {
@@ -217,20 +222,6 @@ fn work_area(hwnd: isize) -> Option<RECT> {
     }
 }
 
-/// 夹在工作区内：尺寸先夹到不超过工作区，位置再夹到可见范围。
-fn clamp_rect(x: i32, y: i32, w: i32, h: i32, wa: Option<RECT>) -> (i32, i32, i32, i32) {
-    let Some(rc) = wa else {
-        return (x, y, w, h);
-    };
-    let aw = (rc.right - rc.left).max(1);
-    let ah = (rc.bottom - rc.top).max(1);
-    let w = w.clamp(1, aw);
-    let h = h.clamp(1, ah);
-    let x = x.clamp(rc.left, rc.right - w);
-    let y = y.clamp(rc.top, rc.bottom - h);
-    (x, y, w, h)
-}
-
 /// 首次进入小窗的默认位置：主窗客户区右下角、留 20 逻辑 px 边距。
 fn default_rect(main: isize, w_log: f64, h_log: f64) -> (i32, i32, i32, i32) {
     let scale = if main != 0 { css_scale(main) } else { 1.0 };
@@ -248,7 +239,7 @@ fn default_rect(main: isize, w_log: f64, h_log: f64) -> (i32, i32, i32, i32) {
         /* 没主窗只用于异常路径：留在 (0,0)，由工作区夹取兜底。 */
         (0, 0)
     };
-    clamp_rect(x, y, w, h, work_area(if main != 0 { main } else { 0 }))
+    (x, y, w, h)
 }
 
 /// 进入小窗：按需建/复用窗口，摆到主窗右下，设置扩展样式；**先不显示**
@@ -261,12 +252,23 @@ pub fn open(app: &AppHandle, w: f64, h: f64) -> Result<(isize, f64, f64), String
     apply_style(hwnd);
     let main = crate::video_surface::main_hwnd();
     let (x, y, cw, ch) = default_rect(main, w, h);
-    if !set_client_rect(hwnd, x, y, cw, ch) {
+    let mut rx = x;
+    let mut ry = y;
+    let mut rw = cw;
+    let mut rh = ch;
+    if let Some(rc) = work_area(main) {
+        rw = rw.min((rc.right - rc.left).max(1));
+        rh = rh.min((rc.bottom - rc.top).max(1));
+        rx = rx.clamp(rc.left, (rc.right - rw).max(rc.left));
+        ry = ry.clamp(rc.top, (rc.bottom - rh).max(rc.top));
+    }
+    if !set_client_rect(hwnd, rx, ry, rw, rh) {
         return Err("摆小窗位置失败".into());
     }
     MINI_HWND.store(hwnd, Ordering::SeqCst);
     WANT_VISIBLE.store(true, Ordering::SeqCst);
     let (aw, ah) = client_size(hwnd);
+    LAST_SEQ.store(0, Ordering::SeqCst);
     let scale = css_scale(hwnd);
     Ok((hwnd, aw as f64 / scale, ah as f64 / scale))
 }
@@ -297,29 +299,85 @@ pub fn leave() -> Result<(), String> {
     Ok(())
 }
 
-/// 改小窗内尺寸（逻辑 px）：保持左上角不动并夹在工作区内。
-pub fn resize(w: f64, h: f64) -> Result<(), String> {
+/// 当前工作区允许的 16:9 上限（CSS px）：屏宽/5 与屏高/5 约束，且不小于默认宽 320。
+fn max_size_css(hwnd: isize, scale: f64) -> (f64, f64) {
+    let scale = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
+    let Some(rc) = work_area(hwnd) else {
+        return (DEFAULT_W, DEFAULT_H);
+    };
+    let aw_css = (rc.right - rc.left).max(1) as f64 / scale;
+    let ah_css = (rc.bottom - rc.top).max(1) as f64 / scale;
+    let max_w = (aw_css / 5.0)
+        .min(ah_css / 5.0 * 16.0 / 9.0)
+        .round()
+        .max(DEFAULT_W)
+        .min(aw_css.round().max(DEFAULT_W));
+    (max_w, (max_w * 9.0 / 16.0).round())
+}
+
+/// 小窗缩放状态（全部 CSS px）：w/h 实际客户区尺寸、maxW/maxH 上限、x/y 屏幕坐标。
+pub fn resize_state(hwnd: isize) -> serde_json::Value {
+    let scale = css_scale(hwnd);
+    let (aw, ah) = client_size(hwnd);
+    let (max_w, max_h) = max_size_css(hwnd, scale);
+    let mut wr = RECT::default();
+    let (x, y) = if unsafe { GetWindowRect(HWND(hwnd as *mut _), &mut wr) }.is_ok() {
+        (wr.left as f64 / scale, wr.top as f64 / scale)
+    } else {
+        (0.0, 0.0)
+    };
+    serde_json::json!({
+        "ok": true,
+        "x": (x * 10.0).round() / 10.0,
+        "y": (y * 10.0).round() / 10.0,
+        "w": ((aw as f64 / scale).round()),
+        "h": ((ah as f64 / scale).round()),
+        "maxW": max_w,
+        "maxH": max_h,
+    })
+}
+
+/// 改小窗尺寸：绝对目标宽（CSS px）、16:9 锁高、左上锚点、工作区上限与 seq 去重。
+pub fn resize(w: f64, _h: f64, seq: u64) -> Result<serde_json::Value, String> {
+    let _guard = RESIZE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let hwnd = MINI_HWND.load(Ordering::SeqCst);
     if !is_live(hwnd) {
         return Err("小窗还没建".into());
     }
-    let w = w.clamp(80.0, 8000.0);
-    let h = h.clamp(45.0, 8000.0);
+    if seq != 0 && seq <= LAST_SEQ.fetch_max(seq, Ordering::SeqCst) {
+        return Ok(resize_state(hwnd));
+    }
     let scale = css_scale(hwnd);
-    let cw = (w * scale).round().max(1.0) as i32;
-    let ch = (h * scale).round().max(1.0) as i32;
+    let (max_w, _) = max_size_css(hwnd, scale);
+    let w_css = if w.is_finite() { w } else { DEFAULT_W }.clamp(MIN_W, max_w);
+    let cw = (w_css * scale).round().max(1.0) as i32;
+    let mut ch = (cw as f64 * 9.0 / 16.0).round().max(1.0) as i32;
     let mut wr = RECT::default();
     unsafe {
         if GetWindowRect(HWND(hwnd as *mut _), &mut wr).is_err() {
             return Err("读小窗位置失败".into());
         }
     }
-    let (x, y, cw, ch) = clamp_rect(wr.left, wr.top, cw, ch, work_area(hwnd));
-    if !set_client_rect(hwnd, x, y, cw, ch) {
+    let mut x = wr.left;
+    let mut y = wr.top;
+    if let Some(rc) = work_area(hwnd) {
+        let aw = (rc.right - rc.left).max(1);
+        let ah = (rc.bottom - rc.top).max(1);
+        if ch > ah {
+            ch = ah;
+        }
+        let cw = ((ch as f64 * 16.0 / 9.0).round() as i32).min(aw).min(cw);
+        x = x.clamp(rc.left, (rc.right - cw).max(rc.left));
+        y = y.clamp(rc.top, (rc.bottom - ch).max(rc.top));
+        if !set_client_rect(hwnd, x, y, cw, ch) {
+            return Err("改小窗尺寸失败".into());
+        }
+    } else if !set_client_rect(hwnd, x, y, cw, ch) {
         return Err("改小窗尺寸失败".into());
     }
+    /* SetWindowPos 后立刻唤醒渲染线程重读客户区尺寸，不等下一轮慢轮询。 */
     crate::video_surface::notify_render();
-    Ok(())
+    Ok(resize_state(hwnd))
 }
 
 /// 拖动小窗：投递到主线程后立即返回（系统拖动循环会挂到松手）。

@@ -40,10 +40,11 @@ function makeMiniHarness() {
   const document = {
     body,
     dispatchEvent() { return true; },
-    createElement() { throw new Error('player/mini.js 不应再创建小窗 DOM'); },
+    createElement(tag) { return { tagName: String(tag || '').toUpperCase(), className: '', parentNode: null }; },
     addEventListener() {},
     getElementById() { return null; },
   };
+  body.appendChild = function (n) { n.parentNode = body; };
   class FakeMutationObserver {
     constructor(cb) { this.cb = cb; }
     observe(target) { if (target === body) observerCb = this.cb; }
@@ -59,7 +60,7 @@ function makeMiniHarness() {
     toast() {},
   };
   sandbox.window = sandbox;
-  sandbox.MHROUTER = { back() { counts.esc = (counts.esc || 0) + 1; } };
+  sandbox.MHESC = { back() { counts.esc = (counts.esc || 0) + 1; return true; } };
   sandbox.gotoTab = function (tab, opts) { counts.gotoTab.push([tab, opts]); };
   vm.createContext(sandbox);
   vm.runInContext(read('player/mini.js'), sandbox);
@@ -80,6 +81,7 @@ function makeMiniHarness() {
     clickDrop() { counts.clickDrop++; },
     close() { counts.closed++; },
     postJSON(pathName, data) { counts.post++; counts.lastPost = [pathName, data]; return Promise.resolve({ ok: true }); },
+    redock(hostNode) { counts.redock = (counts.redock || 0) + 1; counts.redockHost = hostNode; S.wrap = hostNode; return true; },
     getJSON: () => Promise.resolve({ config: { pdMini: true, pdPeekDefault: false } }),
     syncLayer() { counts.syncLayer++; },
     settle() { counts.settle++; },
@@ -144,7 +146,20 @@ test('__mhMiniAction：toggle/toggleAuto/restore/close/esc 路由到正确目标
   assert.equal(h.counts.closed, 1, 'close 调播放器 close()');
 
   h.sandbox.__mhMiniAction('esc');
-  assert.equal(h.counts.esc, 1, 'esc 走 MHROUTER.back');
+  assert.equal(h.counts.esc, 1, 'esc 走主窗 MHESC.back');
+});
+
+test('关 pdMini：退出小窗、恢复主窗播放器显示，绝不 gotoTab 改当前主标签', () => {
+  const h = makeMiniHarness();
+  h.mini.shrinkToMini('anime');
+  h.body.dataset.tab = 'lib';
+  h.sandbox.__mhMiniAction('toggleAuto');
+  assert.equal(h.S.pdMiniCfg, false);
+  assert.equal(h.S.mini, false, '关 pdMini 立即退出小窗');
+  assert.equal(h.counts.gotoTab.length, 0, '关 pdMini 不切主窗标签');
+  assert.ok(h.names().includes('mh_player_mini_leave'));
+  assert.equal(h.counts.redock, 1, '跨标签退出小窗把播放器容器移到当前页，不移动路由');
+  assert.equal(h.body.dataset.tab, 'lib', 'body.dataset.tab 保持用户当前标签');
 });
 
 test('syncMiniVisible：shell-full 时传 false，退出 shell-full 传 true，仅 S.mini 生效', () => {
@@ -197,7 +212,9 @@ function makeMiniPageHarness(opts) {
   const rafQ = [];
   let rafSeq = 0;
   let intervalFn = null;
+  const winListeners = {};
   const els = {};
+  const pendingResize = [];
   function mkEl(id) {
     const set = new Set();
     const listeners = {};
@@ -220,6 +237,8 @@ function makeMiniPageHarness(opts) {
       addEventListener(t, fn) { (listeners[t] = listeners[t] || []).push(fn); },
       fire(t, ev) { (listeners[t] || []).forEach((fn) => fn(ev)); },
       setPointerCapture() {},
+      hasPointerCapture() { return true; },
+      releasePointerCapture() { el.released = true; },
     };
     return el;
   }
@@ -233,18 +252,17 @@ function makeMiniPageHarness(opts) {
     getElementById(id) { return els[id] || null; },
     addEventListener() {},
   };
-  function XHR() { this.readyState = 0; }
-  XHR.prototype.open = function () {};
-  XHR.prototype.send = function () {
-    this.readyState = 4;
-    this.responseText = JSON.stringify({ config: { pdMini: opts.pdMini } });
-    if (this.onreadystatechange) this.onreadystatechange();
-  };
+  const stateBox = { pdMini: opts.pdMini !== false };
   const api = {
     mh_player_mini_cmd(action) { calls.push(['cmd', action]); return Promise.resolve({ ok: true }); },
     mh_player_mini_drag() { calls.push(['drag']); return Promise.resolve({ ok: true }); },
-    mh_player_mini_resize(size) { calls.push(['resize', size.w, size.h]); return Promise.resolve({ ok: true }); },
-    mh_player_state() { calls.push(['state']); return Promise.resolve({ phase: opts.phase || 'playing' }); },
+    mh_player_mini_resize(size) {
+      calls.push(['resize', size.w, size.h, size.seq]);
+      return new Promise((resolve) => {
+        pendingResize.push(() => resolve({ ok: true, w: size.w, h: size.h, maxW: opts.maxW || 384, maxH: 216 }));
+      });
+    },
+    mh_player_state() { calls.push(['state']); return Promise.resolve({ phase: opts.phase || 'playing', pdMini: stateBox.pdMini }); },
   };
   const sandbox = {
     console, Promise, Object, Array, String, Number, Math, Date, JSON, isFinite, parseFloat,
@@ -252,9 +270,9 @@ function makeMiniPageHarness(opts) {
     setInterval(fn) { intervalFn = fn; return 1; },
     requestAnimationFrame(fn) { rafQ.push(fn); return ++rafSeq; },
     cancelAnimationFrame(id) { const i = rafQ.findIndex((_, k) => k + 1 === id); if (i >= 0) rafQ.splice(i, 1); },
-    XMLHttpRequest: XHR,
+    addEventListener(t, fn) { (winListeners[t] = winListeners[t] || []).push(fn); },
+    removeEventListener() {},
     document,
-    screen: { availWidth: 1920, availHeight: 1080 },
     innerWidth: 320, innerHeight: 180,
     manganest: { api },
   };
@@ -262,50 +280,94 @@ function makeMiniPageHarness(opts) {
   vm.createContext(sandbox);
   vm.runInContext(read('mini-page.js'), sandbox);
   const ev = (o) => Object.assign({ button: 0, pointerId: 1, preventDefault() {}, stopPropagation() {} }, o);
-  return { sandbox, els, calls, ev, flushRaf: () => { const q = rafQ.splice(0, rafQ.length); q.forEach((fn) => fn(0)); } };
+  return {
+    sandbox, els, calls, ev, winListeners, stateBox, pendingResize,
+    flushRaf() { const q = rafQ.splice(0, rafQ.length); q.forEach((fn) => fn(0)); },
+    runInterval() { if (intervalFn) intervalFn(); },
+  };
 }
 
-test('mini-page.js：按钮/拖动/缩放/键盘转发宿主命令，缩放锁 16:9 与上下限', async () => {
-  const h = makeMiniPageHarness({ pdMini: false, phase: 'playing' });
-  await Promise.resolve();
-  assert.equal(h.els.pdMiniAuto.classList.contains('on'), false, '读 /api/config pdMini=false 时开关为关');
+async function flushMicro() { await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); }
 
+test('mini-page projectResize：16:9 投影精确、向外拖不缩、左上起点单调不回跳', () => {
+  const h = makeMiniPageHarness({ pdMini: true });
+  const fn = h.sandbox.MHMINI_PAGE.projectResize;
+  assert.equal(typeof fn, 'function');
+  const k = 9 / 16;
+  const diag = fn(320, 32, 18, 1000);
+  assert.equal(diag.w, 352, '沿 16:9 对角线拖 (32,18) 精确放大 32 CSS px');
+  assert.ok(Math.abs(diag.w / diag.h - 16 / 9) < 0.01);
+  for (const [dx, dy] of [[100, 0], [0, 100], [10, 5], [32, 18], [2, -1], [-2, 1]]) {
+    const r = fn(320, dx, dy, 1000);
+    assert.ok(Math.abs(r.w / r.h - 16 / 9) < 0.01, '任意位移比例恒为 16:9');
+  }
+  assert.ok(fn(320, 100, 0, 1000).w > 320, '向右拖 100px 变宽');
+  assert.ok(fn(320, -3, 2, 1000).w >= 315, '轻微回拉不出现 275/161 异常回缩跳变');
+  assert.equal(fn(320, -5000, -5000, 1000).w, 160, '最小宽夹到 160');
+  assert.equal(fn(320, 5000, 5000, 480).w, 480, '上限取宿主 maxW');
+  assert.equal(fn(320, 5000, 5000, 480).h, Math.round(480 * k));
+});
+
+test('mini-page：pdMini 只渲染主窗状态、点击只发意图，缩放 latest-wins 串行与键盘收口', async () => {
+  const h = makeMiniPageHarness({ pdMini: false, phase: 'playing' });
+  await flushMicro();
+  assert.equal(h.els.pdMiniAuto.classList.contains('on'), false, '初始按宿主返回 pdMini=false 渲染');
   h.els.pdMiniPlay.onclick({ stopPropagation() {} });
-  assert.deepEqual(h.calls[h.calls.length - 1], ['cmd', 'toggle'], '播放/暂停 → cmd toggle');
+  assert.deepEqual(h.calls[h.calls.length - 1], ['cmd', 'toggle']);
   h.els.pdMiniAuto.onclick({ stopPropagation() {} });
-  assert.equal(h.els.pdMiniAuto.classList.contains('on'), true, 'toggleAuto 本地翻转 on 态');
-  assert.deepEqual(h.calls[h.calls.length - 1], ['cmd', 'toggleAuto']);
+  assert.equal(h.els.pdMiniAuto.classList.contains('on'), false, '点击开关不本地预翻状态');
+  assert.deepEqual(h.calls[h.calls.length - 1], ['cmd', 'toggleAuto'], '只发 toggleAuto 意图给主窗');
+  h.stateBox.pdMini = true;
+  h.runInterval();
+  await flushMicro();
+  assert.equal(h.els.pdMiniAuto.classList.contains('on'), true, '主窗轮询载荷回来才切 on');
   h.els.pdMiniRestore.onclick({ stopPropagation() {} });
   assert.deepEqual(h.calls[h.calls.length - 1], ['cmd', 'restore']);
   h.els.pdMiniClose.onclick({ stopPropagation() {} });
   assert.deepEqual(h.calls[h.calls.length - 1], ['cmd', 'close']);
 
   h.els.pdMiniGrip.fire('pointerdown', h.ev({ clientX: 20, clientY: 20 }));
-  assert.deepEqual(h.calls[h.calls.length - 1], ['drag'], '拖动手柄 → 宿主系统拖动');
+  assert.deepEqual(h.calls[h.calls.length - 1], ['drag']);
 
   const rs = h.els.pdMiniRs;
   rs.fire('pointerdown', h.ev({ pointerId: 2, clientX: 320, clientY: 180 }));
-  rs.fire('pointermove', h.ev({ pointerId: 2, clientX: 5000, clientY: 5000 }));
+  rs.fire('pointermove', h.ev({ pointerId: 2, clientX: 352, clientY: 198 }));
   h.flushRaf();
-  assert.deepEqual(h.calls[h.calls.length - 1], ['resize', 384, 216], '上限锁屏宽/5 且高≤屏高/5（16:9）');
-  rs.fire('pointermove', h.ev({ pointerId: 2, clientX: -5000, clientY: -5000 }));
+  await flushMicro();
+  const resizes1 = h.calls.filter((c) => c[0] === 'resize');
+  assert.equal(resizes1.length, 1, '首个 resize 发出后 inFlight 期间不并发堆积');
+  assert.deepEqual(resizes1[0].slice(1, 3), [352, 198]);
+  rs.fire('pointermove', h.ev({ pointerId: 2, clientX: 390, clientY: 220 }));
+  rs.fire('pointermove', h.ev({ pointerId: 2, clientX: 410, clientY: 230 }));
   h.flushRaf();
-  assert.deepEqual(h.calls[h.calls.length - 1], ['resize', 160, 90], '下限 160×90');
+  assert.equal(h.calls.filter((c) => c[0] === 'resize').length, 1, '未回包前只更新 pendingLatest');
+  h.pendingResize.shift()();
+  await flushMicro();
+  const resizes2 = h.calls.filter((c) => c[0] === 'resize');
+  assert.equal(resizes2.length, 2, '回包后只补发最新一次目标');
+  assert.ok(resizes2[1][1] > resizes2[0][1], '尺寸单调放大不回缩');
+  assert.ok(resizes2[1][3] > resizes1[0][3], 'seq 单调递增');
   rs.fire('pointerup', h.ev({ pointerId: 2 }));
-  assert.deepEqual(h.calls[h.calls.length - 1], ['resize', 160, 90], '松手补发最终尺寸');
+  assert.equal(rs.released, true, '松手释放 pointer capture');
+  h.pendingResize.forEach((fn) => fn());
+  await flushMicro();
 
-  h.sandbox.onkeydown({ key: 'Escape', preventDefault() {} });
-  assert.deepEqual(h.calls[h.calls.length - 1], ['cmd', 'esc'], 'Esc → cmd esc');
-  h.sandbox.onkeydown({ key: ' ', preventDefault() {} });
-  assert.deepEqual(h.calls[h.calls.length - 1], ['cmd', 'toggle'], 'Space → cmd toggle');
+  assert.equal(h.sandbox.onkeydown, undefined, '不使用 window.onkeydown');
+  assert.ok(Array.isArray(h.winListeners.keydown) && h.winListeners.keydown.length > 0);
+  h.winListeners.keydown.forEach((fn) => fn({ key: 'Escape', preventDefault() {} }));
+  assert.deepEqual(h.calls[h.calls.length - 1], ['cmd', 'esc'], 'Esc 只发 esc 意图给主窗');
+  h.winListeners.keydown.forEach((fn) => fn({ key: ' ', code: 'Space', preventDefault() {} }));
+  assert.deepEqual(h.calls[h.calls.length - 1], ['cmd', 'toggle'], '空格发主窗 toggle 播放命令');
+  const src = read('mini-page.js');
+  assert.ok(!src.includes('XMLHttpRequest') && !src.includes('/api/config'), '小窗页不裸读 /api/config');
 });
 
-test('mini-page.js：主页面（无 body.miniwin）加载为 no-op', () => {
+test('mini-page.js：主页面（无 body.miniwin）加载为 no-op 且不挂 keydown', () => {
   const h = makeMiniPageHarness({ miniwin: false });
   assert.ok(!h.els.pdMiniPlay.onclick, '主页面不绑定播放按钮');
   h.els.pdMiniRs.fire('pointerdown', h.ev({ clientX: 1, clientY: 1 }));
   assert.equal(h.calls.length, 0, '主页面加载 mini-page.js 不发任何宿主调用');
-  assert.equal(h.sandbox.onkeydown, undefined, '主页面不挂 keydown');
+  assert.equal(h.winListeners.keydown, undefined, '主页面不挂 keydown');
 });
 
 /* ---------------- player/stage.js 真函数 ---------------- */

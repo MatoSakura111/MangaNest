@@ -188,6 +188,9 @@ unsafe extern "C" fn on_mpv_render_update(_ctx: *mut std::ffi::c_void) {
 
 /// 摆位置。任意线程可调；真正生效在渲染线程的下一拍。
 pub fn layout(g: Geom) {
+    if ![g.x, g.y, g.w, g.h, g.dpr, g.vw, g.vh, g.radius].iter().all(|v| v.is_finite()) {
+        return;
+    }
     *GEOM.lock().unwrap_or_else(|e| e.into_inner()) = g;
     notify_render();
 }
@@ -529,7 +532,7 @@ struct Layer {
     pending_since: Instant,
     /// 窗口 DPI 比例（1.0 / 1.25 / 1.5 …）：DIP ↔ 物理像素的桥。
     scale: f64,
-    offset: (f32, f32),
+    offset: Option<(f32, f32)>,
     clip_key: (u32, u32, f32),
     shown: bool,
 }
@@ -723,7 +726,7 @@ impl Layer {
                 pending_target: None,
                 pending_since: Instant::now(),
                 scale,
-                offset: (f32::NAN, f32::NAN),
+                offset: None,
                 clip_key: (0, 0, 0.0),
                 shown: false,
             })
@@ -790,7 +793,7 @@ impl Layer {
             }
             self._target = target;
             self.bound_hwnd = hwnd;
-            self.offset = (f32::NAN, f32::NAN);
+            self.offset = None;
             self.clip_key = (0, 0, 0.0);
             self.back_size = (0, 0);
             self.scale = dpi_scale(hwnd);
@@ -868,6 +871,9 @@ impl Layer {
     /// 目标的坐标本来就是物理像素，除 1.5 只会把画面裁成 2/3。
     /// 返回是否改过（改过才要 Commit）。
     fn clip_fit(&mut self, w: u32, h: u32, radius_px: f32) -> bool {
+        if !radius_px.is_finite() || radius_px < 0.0 {
+            return false;
+        }
         if self.clip_key == (w, h, radius_px) {
             return false;
         }
@@ -895,6 +901,9 @@ impl Layer {
     /// 视觉层缩放：过渡期把旧表面按新矩形拉一下顶上。
     /// 返回是否改过（改过才要 Commit）。
     fn set_stretch(&mut self, sx: f32, sy: f32) -> bool {
+        if !sx.is_finite() || !sy.is_finite() || sx <= 0.0 || sy <= 0.0 {
+            return false;
+        }
         if (self.stretch.0 - sx).abs() < 0.0005 && (self.stretch.1 - sy).abs() < 0.0005 {
             return false;
         }
@@ -906,16 +915,22 @@ impl Layer {
         true
     }
 
-    /// 把 offset（DIP）写进视觉层；返回是否变了。
+    /// 把 offset（物理 px）写进视觉层；非有限输入直接拒绝。
     fn place(&mut self, ox: f32, oy: f32) -> bool {
-        if (self.offset.0 - ox).abs() < 0.01 && (self.offset.1 - oy).abs() < 0.01 {
+        if !ox.is_finite() || !oy.is_finite() {
+            return false;
+        }
+        if self.offset
+            .map(|(x, y)| (x - ox).abs() < 0.01 && (y - oy).abs() < 0.01)
+            .unwrap_or(false)
+        {
             return false;
         }
         unsafe {
             self.visual.SetOffsetX2(ox).ok();
             self.visual.SetOffsetY2(oy).ok();
         }
-        self.offset = (ox, oy);
+        self.offset = Some((ox, oy));
         true
     }
 
@@ -1125,19 +1140,29 @@ struct Target {
 
 impl Target {
     fn new(main: isize, g: &Geom) -> Option<Self> {
-        // 最小化或过小客户区时跳过表面重建，保留已有有效表面。
+        // 最小化、几何未就绪或含非有限值时跳过表面重建，保留已有有效表面。
         let (client_width, client_height) = client_size(main);
-        if client_width < 24 || client_height < 24 {
+        if client_width < 24 || client_height < 24 || g.w < 24.0 || g.h < 24.0 {
+            return None;
+        }
+        if ![g.x, g.y, g.w, g.h, g.vw, g.dpr, g.radius].iter().all(|v| v.is_finite()) {
             return None;
         }
         let scale = pixels_per_css(client_width, g.vw, g.dpr);
+        if !scale.is_finite() || scale <= 0.0 {
+            return None;
+        }
+        let (x, y, radius) = ((g.x * scale) as f32, (g.y * scale) as f32, (g.radius * scale) as f32);
+        if !x.is_finite() || !y.is_finite() || !radius.is_finite() {
+            return None;
+        }
         Some(Self {
             scale,
             w: ((g.w * scale).round() as i64).clamp(2, 16384) as u32,
             h: ((g.h * scale).round() as i64).clamp(2, 16384) as u32,
-            x: (g.x * scale) as f32,
-            y: (g.y * scale) as f32,
-            radius: (g.radius * scale) as f32,
+            x,
+            y,
+            radius,
         })
     }
 }
@@ -1248,13 +1273,14 @@ fn log_surface_state(
         .map(|old| old.0 != key.0 || old.1 != key.1 || old.7 != key.7)
         .unwrap_or(true);
     *last = Some(key);
+    let off = layer.offset.map(|(x, y)| format!("{x:.0},{y:.0}")).unwrap_or_else(|| "-,-".into());
     log_line(
         &format!(
-            "tgt={} want={want} css={:.0}x{:.0}@{:.0},{:.0} dpr={:.2} vw={:.0} surf={} off=({:.0},{:.0}) shown={} back={}",
+            "tgt={} want={want} css={:.0}x{:.0}@{:.0},{:.0} dpr={:.2} vw={:.0} surf={} off=({off}) shown={} back={}",
             if mini { "mini" } else { "main" },
             g.w, g.h, g.x, g.y, g.dpr, g.vw,
             layer.surf.as_ref().map(|s| format!("{}x{}", s.w, s.h)).unwrap_or_else(|| "-".into()),
-            layer.offset.0, layer.offset.1, layer.shown, layer.back_shown
+            layer.shown, layer.back_shown
         ),
         force,
     );
@@ -1512,7 +1538,14 @@ fn render_loop(mut layer: Layer) {
             unsafe { (api.render_report_swap)(ctx) };
             crate::player::preroll::on_frame_ready();
         }
-        wait_render(Duration::from_millis(100));
+        /* pending 表面还在等 16ms 稳定窗时按剩余时间短睡唤醒，不能睡满 100ms
+           干等下一次鼠标移动/轮询，否则小窗缩放画面明显滞后于窗口。 */
+        let wait = if layer.pending_target.is_some() && layer.pending.is_none() {
+            Duration::from_millis(16)
+        } else {
+            Duration::from_millis(100)
+        };
+        wait_render(wait);
     }
 
     unsafe {

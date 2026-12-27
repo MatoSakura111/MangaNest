@@ -17,11 +17,14 @@
   var rail = document.querySelector('.rail');
   var scrollRaf = 0;
 
+  /* 顶栏吸附态只反映当前可见根页滚动：进入子页（body.page-sub）时一律视为未吸附，不回写滚动位置。 */
   function syncScrolled() {
     scrollRaf = 0;
+    if (!rail) rail = document.querySelector('.rail');
     if (!rail) return;
     var mainEl = document.querySelector('main');
-    var on = !!((mainEl && mainEl.scrollTop > 8) || (window.scrollY || 0) > 8);
+    var sub = !!(document.body && document.body.classList && document.body.classList.contains('page-sub'));
+    var on = !sub && !!((mainEl && mainEl.scrollTop > 8) || (window.scrollY || 0) > 8);
     rail.classList.toggle('scrolled', on);
   }
   function onScroll() {
@@ -122,9 +125,14 @@
     syncViewIcon();
 
     window.addEventListener('mh:tabchange', function () {
+      syncScrolled();
       syncOnlineMode();
       syncViewIcon();
     });
+    if (typeof MutationObserver === 'function') {
+      new MutationObserver(function () { syncScrolled(); })
+        .observe(document.body, { attributes: true, attributeFilter: ['class'] });
+    }
   }
 
   if (document.readyState === 'loading') {

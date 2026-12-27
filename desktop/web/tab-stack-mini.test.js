@@ -191,11 +191,11 @@ test('2) MHESC: Esc 只触发当前标签栈顶，切标签后互不串层', () 
 });
 
 /* ---------------- 3) 左页卡片头静态契约 ---------------- */
-test('3) 卡片头静态契约：无页内返回键、保留关闭键、有收起/展开键与关闭撤回', () => {
+test('3) 卡片头契约：无页内返回/关闭键、保留收起展开键、关闭与撤回走统一栈', () => {
   const card = read('detail/card.js');
   assert.ok(!card.includes('data-a="detback"'), 'card.js 不应再含 data-a="detback"');
   assert.ok(!card.includes('返回（Esc）'), 'card.js 不应再含 返回（Esc）');
-  assert.ok(card.includes('data-a="close"'), 'card.js 应保留关闭键 data-a="close"');
+  assert.ok(!card.includes('data-a="close"'), 'card.js 不再保留页内关闭 ×');
   assert.ok(card.includes('data-a="peektog"'), 'card.js 应有收起/展开键 data-a="peektog"');
   assert.ok(card.includes('stroke-width="1.75"'), 'card.js 收起/展开图标应 1.75 描边');
   assert.ok(!card.includes('pd-cardoff'), 'card.js 不应依赖 pd-cardoff');
@@ -205,7 +205,7 @@ test('3) 卡片头静态契约：无页内返回键、保留关闭键、有收�
   assert.ok(!tagpick.includes('返回（Esc）'), 'tagpick.js 不应再含 返回（Esc）');
   assert.ok(!tagpick.includes('tagclose'), 'tagpick.js 不应含 tagclose');
   assert.ok(!tagpick.includes('shutAll'), 'tagpick.js 不应含 shutAll');
-  assert.ok(tagpick.includes('data-a="close"'), 'tagpick.js 应保留关闭键 data-a="close"');
+  assert.ok(!tagpick.includes('data-a="close"'), 'tagpick.js 不再保留页内关闭 ×');
   assert.ok(tagpick.includes('data-a="peektog"'), 'tagpick.js 应有收起/展开键 data-a="peektog"');
   assert.ok(tagpick.includes('MHUNDO.push'), 'tagpick.js 关闭应调用 MHUNDO.push');
 
@@ -215,10 +215,10 @@ test('3) 卡片头静态契约：无页内返回键、保留关闭键、有收�
   assert.ok(!finder.includes('afmhead'), 'anime-finder.js 不应含 afmhead');
   assert.ok(!finder.includes('afheads'), 'anime-finder.js 不应含 afheads');
   assert.ok(!finder.includes('af-exit'), 'anime-finder.js 不应含 af-exit');
-  assert.ok(finder.includes('data-a="close"'), 'anime-finder.js 应保留关闭键 data-a="close"');
+  assert.ok(!finder.includes('data-a="close"'), 'anime-finder.js 不再保留页内关闭 ×');
   assert.ok(finder.includes('data-a="peektog"'), 'anime-finder.js 应有收起/展开键 data-a="peektog"');
   assert.ok(finder.includes('MHUNDO.push'), 'anime-finder.js 关闭应调用 MHUNDO.push');
-  assert.ok(/escPush\s*\(\s*onBack\s*\)/.test(finder), 'escPush 应与 onBack 共用');
+  assert.ok(/escPush\s*\(\s*onBack\s*,\s*\{\s*page:\s*true/.test(finder), '搜索页 onBack 以 MHESC page 条目入栈');
 
   const detail = read('anime-detail.js');
   assert.ok(detail.includes('MHUNDO.push'), 'anime-detail.js 关闭应调用 MHUNDO.push');
@@ -262,8 +262,9 @@ test('4) 小窗契约：独立小窗页 + player-dock/mini/stage/paint/CSS/index
   for (const call of ['mh_player_mini_cmd', 'mh_player_mini_drag', 'mh_player_mini_resize', 'mh_player_state']) {
     assert.ok(miniPage.includes(call), 'mini-page.js 应调用宿主 ' + call);
   }
-  assert.ok(miniPage.includes('/api/config'), 'mini-page.js 应读 /api/config 的 pdMini');
-  assert.ok(miniPage.includes('Escape') && miniPage.includes("' '"), 'mini-page.js 应有 Esc/Space 键盘兜底');
+  assert.ok(!miniPage.includes('/api/config') && !miniPage.includes('XMLHttpRequest'), 'mini-page.js 不再私读 /api/config');
+  assert.ok(!miniPage.includes('window.onkeydown'), 'mini-page.js 删掉 window.onkeydown');
+  assert.ok(miniPage.includes('Escape') && miniPage.includes('projectResize'), '小窗 Esc 走意图转发、缩放有纯投影函数');
 
   const miniHtml = read('mini.html');
   assert.ok(miniHtml.includes('<body class="miniwin">'), 'mini.html body 应带 miniwin 类');
@@ -313,7 +314,7 @@ test('4) 小窗契约：独立小窗页 + player-dock/mini/stage/paint/CSS/index
   assert.ok(index.includes('id="pdMiniSw"'), 'index.html 应有 id="pdMiniSw" 复选框');
   assert.ok(!index.includes('id="pdMini"'), 'index.html 不得静态出现 id="pdMini"（小窗页独立在 mini.html）');
   assert.ok(index.includes('/player/mini.js'), 'index.html 应登记 /player/mini.js');
-  assert.ok(index.includes('/mini-page.js'), 'index.html 应登记 /mini-page.js（主页面 no-op 守卫）');
+  assert.equal(index.split('src="/mini-page.js"').length - 1, 1, 'index.html 登记 mini-page.js 一次（主页面守卫 no-op）');
 
   const ps = read('player-settings.js');
   assert.ok(ps.includes("getElementById('pdMiniSw')"), 'player-settings.js 应含 getElementById(\'pdMiniSw\')');

@@ -99,14 +99,6 @@ body.shelled #bootVeil{top:0;padding-top:var(--rail-h)}
 #shellHint{max-width:52ch}
 body.shell-degraded #shell{border-bottom-color:rgba(230,150,40,.55)}
 
-body.shelled .qdrawer{
-  top:calc(52px + 8px);
-}
-
-body.shelled .qdrawer .qdrawer-in{height:auto;max-height:calc(100vh - 88px - var(--dock-rise,0px))}
-
-body.shelled .qdrawer-in{margin-top:0}
-
 body.booting #shell,
 body.boot-out #shell{z-index:var(--z-modal-top)}
 
@@ -114,6 +106,7 @@ body.shelled #readerLayer{z-index:var(--z-reader-shelled)}
 body.shelled #readerBoot{z-index:var(--z-reader-boot)}
 
 body.shelled .spdrawer{top:calc(52px + 8px)}
+body.shelled .spdrawer-in{max-height:calc(100vh - 88px - var(--dock-rise,0px))}
 
 body.shelled[data-tab="lib"] #libContent{padding-bottom:24px}
 
@@ -130,16 +123,10 @@ body.shelled[data-tab="lib"] #libContent{padding-bottom:24px}
   user-select:none;-webkit-user-select:none;
 }
 .rail.scrolled{
-  background:rgba(24,25,29,.84);
-  -webkit-backdrop-filter:blur(24px) saturate(1.5);
-  backdrop-filter:blur(24px) saturate(1.5);
-  box-shadow:inset 0 -1px 0 rgba(128,140,155,.14);
-}
-body:not(.dark) .rail.scrolled{
-  background:rgba(252,252,253,.86);
-  -webkit-backdrop-filter:blur(24px) saturate(1.4);
-  backdrop-filter:blur(24px) saturate(1.4);
-  box-shadow:inset 0 -1px 0 rgba(15,23,42,.08);
+  background:var(--chrome-bg);
+  -webkit-backdrop-filter:blur(var(--glass-blur,0px)) saturate(1.4);
+  backdrop-filter:blur(var(--glass-blur,0px)) saturate(1.4);
+  box-shadow:inset 0 -1px 0 var(--hair);
 }
 .rail svg{fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;flex:none}
 
@@ -209,7 +196,8 @@ nav.railtabs{
 .rail .rail-ico.is-open{background:rgba(128,140,155,.18);color:var(--ink)}
 .rail .rail-ico.on{color:var(--accent)}
 
-body.online-mode-on #libCatBtn,body.online-mode-on #topViewBtn,body.online-mode-on #reloadLib,body.online-mode-on #libMoreBtn,body:not([data-tab="lib"]) #libCatBtn,body:not([data-tab="lib"]):not([data-tab="anime"]) #topViewBtn,body:not([data-tab="lib"]):not([data-tab="anime"]) #reloadLib,body:not([data-tab="lib"]):not([data-tab="anime"]) #libMoreBtn{visibility:hidden}
+/* 库工具仅对当前主标签根页可见；body.page-sub 为导航子页投影（不含播放器 pd-split 停靠）。 */
+body.online-mode-on #libCatBtn,body.online-mode-on #topViewBtn,body.online-mode-on #reloadLib,body.online-mode-on #libMoreBtn,body:not([data-tab="lib"]) #libCatBtn,body:not([data-tab="lib"]):not([data-tab="anime"]) #topViewBtn,body:not([data-tab="lib"]):not([data-tab="anime"]) #reloadLib,body:not([data-tab="lib"]):not([data-tab="anime"]) #libMoreBtn,body.page-sub #libCatBtn,body.page-sub #topViewBtn,body.page-sub #reloadLib,body.page-sub #libMoreBtn{visibility:hidden}
 
 .rail-win{display:flex;align-items:center;flex:none;flex-shrink:0;margin:0 0 0 4px}
 body:not(.shelled) .rail-win{display:none}

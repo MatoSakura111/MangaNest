@@ -23,8 +23,6 @@ window.MHANIME_DETAIL_TAGPICK = function (D) {
       + '<span class="macts">'
       + '<button class="ghost small iconbtn pd-peek-tog" type="button" data-a="peektog" title="收起左页" aria-label="收起左页">'
       + PEEK_ICON + '</button>'
-      + '<button class="ghost small iconbtn" type="button" data-a="close" title="关闭标签页（Esc）" aria-label="关闭标签页">'
-      + (window.ICON ? ICON.svg('close', 16) : '') + '</button>'
       + '</span>'
       + '</div><div class="mbody">'
       + '<div class="anosrcp oslistpage"><div class="osrows" data-tagrows></div></div>'
@@ -57,7 +55,7 @@ window.MHANIME_DETAIL_TAGPICK = function (D) {
     var unbindPeek = window.MHPEEK ? window.MHPEEK.attach(m) : null;
     var cardBox = m.querySelector('.modalbox');
 
-    var escPop = escPush(shut, { page: true });
+    var escPop = escPush(shut, { page: true, el: m });
     var going = false;
     var leftClosed = false;
     var tok = 0;
@@ -70,7 +68,7 @@ window.MHANIME_DETAIL_TAGPICK = function (D) {
       if (leftClosed && m.isConnected && cardBox) {
         leftClosed = false;
         m.insertBefore(cardBox, m.firstChild);
-        escPop = escPush(shut, { page: true });
+        escPop = escPush(shut, { page: true, el: m });
         if (window.MHPEEK && window.MHPEEK.syncTog) window.MHPEEK.syncTog(m);
         if (window.MHPLAYER && window.MHPLAYER.watchLayout) window.MHPLAYER.watchLayout();
         return;
@@ -115,7 +113,6 @@ window.MHANIME_DETAIL_TAGPICK = function (D) {
       /* 换页直接摘，不做整页淡出（整页 .modal 淡出会留残影）。 */
       if (m.parentNode) m.parentNode.removeChild(m);
     }
-    m.querySelector('[data-a="close"]').onclick = function () { shut(true); };
     var peekTog = m.querySelector('[data-a="peektog"]');
     if (peekTog) {
       peekTog.onclick = function (ev) {

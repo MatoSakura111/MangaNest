@@ -143,7 +143,7 @@ body:not(.dark) .rail.scrolled{
 }
 .rail svg{fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;flex:none}
 
-.railbrand{display:flex;align-items:center;gap:8px;flex:0 0 auto;margin:0;padding:0}
+.railbrand{position:relative;display:flex;align-items:center;gap:8px;flex:0 0 116px;width:116px;min-width:116px;max-width:116px;margin:0;padding:0}
 .railbrand-mark{
   width:22px;height:22px;border-radius:7px;corner-shape:squircle;overflow:hidden;
   flex:none;display:grid;place-items:center;background:rgba(128,140,155,.12);
@@ -152,6 +152,20 @@ body:not(.dark) .rail.scrolled{
 .railbrand-txt{display:flex;align-items:center}
 .railbrand-txt b{font-size:13.5px;font-weight:700;letter-spacing:-.02em;color:var(--ink);white-space:nowrap}
 .railbrand-txt i{display:none}
+/* 顶栏全局返回键：与品牌共用固定槽位原地切换（visibility 占位，tabs 不横移）。 */
+.railback{
+  position:absolute;left:0;top:50%;transform:translateY(-50%);
+  display:inline-flex;align-items:center;gap:5px;height:30px;padding:0 10px 0 8px;border:0;border-radius:9px;
+  corner-shape:squircle;background:transparent;box-shadow:none;color:var(--ink);opacity:.86;
+  font-size:13px;font-weight:500;letter-spacing:.01em;white-space:nowrap;cursor:pointer;
+  visibility:hidden;pointer-events:none;
+  transition:background-color .15s ease,color .15s ease,opacity .15s ease;
+}
+.railback svg{width:16px;height:16px;fill:none;stroke:currentColor}
+.railback:hover{background:rgba(128,140,155,.16);color:var(--ink);opacity:1}
+body.rail-back-on .railback{visibility:visible;pointer-events:auto}
+body.rail-back-on .railbrand-mark,
+body.rail-back-on .railbrand-txt{visibility:hidden}
 
 nav.railtabs{
   display:flex;flex-direction:row;flex-wrap:nowrap;align-items:stretch;align-self:stretch;
@@ -202,6 +216,7 @@ body:not(.shelled) .rail-win{display:none}
 
 @media (max-width: 1180px){.rail{padding:0 20px}}
 @media (max-width: 960px){
+  .railbrand{flex-basis:96px;width:96px;min-width:96px;max-width:96px}
   .railbrand-txt{display:none}
   .rail{gap:4px;padding:0 20px}
   .railtabs{margin-left:6px}

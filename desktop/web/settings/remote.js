@@ -64,17 +64,32 @@
       wdList.querySelectorAll('[data-dtwd-del]').forEach(function (btn) {
         btn.onclick = function () {
           var id = btn.getAttribute('data-dtwd-del');
-          btn.disabled = true;
-          post('/api/webdav/remove', { id: id }).then(function (res) {
-            if (!res || res.ok === false) throw new Error((res && res.error) || '移除失败');
-            toast('已移除远程库挂载', 2500);
-            paintWebDav();
-            if (typeof loadLibrary === 'function') loadLibrary(true);
-            if (window.MHANIME && typeof window.MHANIME.reload === 'function') window.MHANIME.reload();
-          }).catch(function (e) {
-            btn.disabled = false;
-            toast('移除失败：' + ((e && e.message) || e), 4500);
-          });
+          var row = btn.closest ? btn.closest('.cacherow') : null;
+          var rowName = (row && row.querySelector('b') && row.querySelector('b').textContent) || '远程库';
+          var runRemove = function () {
+            btn.disabled = true;
+            return post('/api/webdav/remove', { id: id }).then(function (res) {
+              if (!res || res.ok === false) throw new Error((res && res.error) || '移除失败');
+              toast('已移除远程库挂载', 2500);
+              paintWebDav();
+              if (typeof loadLibrary === 'function') loadLibrary(true);
+              if (window.MHANIME && typeof window.MHANIME.reload === 'function') window.MHANIME.reload();
+            }).catch(function (e) {
+              btn.disabled = false;
+              toast('移除失败：' + ((e && e.message) || e), 4500);
+              paintWebDav();
+            });
+          };
+          if (window.MHUNDO && typeof window.MHUNDO.defer === 'function') {
+            if (row && row.parentNode) row.parentNode.removeChild(row);
+            window.MHUNDO.defer({
+              msg: '已移除远程库「' + rowName + '」',
+              run: runRemove,
+              cancel: function () { paintWebDav(); }
+            });
+            return;
+          }
+          runRemove();
         };
       });
     }).catch(function () { });

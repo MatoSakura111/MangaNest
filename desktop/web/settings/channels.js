@@ -432,19 +432,40 @@ async function chanDeleteChannel(btn) {
   const label = labEl ? String(labEl.value || '').trim() : '';
   if (!key || key === chanDefaultKey) return;       // main 的按钮本来就 disabled
   const saved = !!(keyEl && keyEl.disabled);        // 已保存的才需要让后端删
+  const snapChannels = chanCollectChannels();
+  const snapRules = chanCollectRules();
+  const applyRemove = function () {
+    chanChannels = chanCollectChannels().filter(function (c) { return c.key !== key; });
+    if (saved && chanPendingDel.indexOf(key) < 0) chanPendingDel.push(key);
+    // 指向被删通道的规则一并去掉：界面上留着会让人以为它还生效
+    chanRules = chanCollectRules().filter(function (r) { return r.key !== key; });
+    chanTouch();
+    chanRender();
+    toast(saved ? '已从列表移除，点「保存频道设置」生效' : '已从列表移除');
+  };
+  if (window.MHUNDO && typeof window.MHUNDO.defer === 'function') {
+    /* 界面先移除，6 秒后到点才真正落到待删除名单；撤回恢复原列表。 */
+    chanChannels = snapChannels.filter(function (c) { return c.key !== key; });
+    chanRules = snapRules.filter(function (r) { return r.key !== key; });
+    chanRender();
+    window.MHUNDO.defer({
+      msg: '已移除频道「' + (label || key) + '」',
+      run: applyRemove,
+      cancel: function () {
+        chanChannels = snapChannels;
+        chanRules = snapRules;
+        chanRender();
+      }
+    });
+    return;
+  }
   const ok = await appConfirm('删除频道 **' + (label || key) + '**（' + key + '）？\n\n'
     + (saved
       ? '保存后它就不再可用；指向它的分类规则会被一起丢弃（那些分类回到 main）。\n'
       : '这条还没保存，直接从列表里去掉。\n')
     + '已经传上去的图、已经建好的阅读页**都不会**被删除。');
   if (!ok) return;
-  chanChannels = chanCollectChannels().filter(function (c) { return c.key !== key; });
-  if (saved && chanPendingDel.indexOf(key) < 0) chanPendingDel.push(key);
-  // 指向被删通道的规则一并去掉：界面上留着会让人以为它还生效
-  chanRules = chanCollectRules().filter(function (r) { return r.key !== key; });
-  chanTouch();
-  chanRender();
-  toast(saved ? '已从列表移除，点「保存频道设置」生效' : '已从列表移除');
+  applyRemove();
 }
 
 function chanAddRule() {

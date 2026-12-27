@@ -105,11 +105,13 @@ window.MHANIME_DETAIL = function (ctx) {
       var missing = built.missing;
       var done = false;
       var closed = false;
+      var leftClosed = false;
       var liveT = 0;
+      var cardBox = wrap.querySelector('.modalbox');
       var escPop = escPush(function () { close(); }, stacked ? { page: true } : null);
-      /* 播放器自己关掉之后（它派 mh-player-gone）：卡片早就被收没了，
-         这时候才整层退掉。 */
+      /* 播放器自己关掉之后（它派 mh-player-gone）：左页已关闭时把宿主壳整层收掉。 */
       function onPlayerGone() {
+        if (!leftClosed) return;
         if (window.MHPLAYER && MHPLAYER.isOpen()) return;   // 还有别的播放器实例：不管
         close();
       }
@@ -120,17 +122,39 @@ window.MHANIME_DETAIL = function (ctx) {
       }
       window.addEventListener('mh:anime-progress', onWatchProg);
       window.addEventListener('mh:anime-finished', onWatchProg);
-      function close() {
+      function pushDetailUndo() {
+        if (!window.MHUNDO) return;
+        var msg = '已关闭「' + (s.name || '详情') + '」';
+        window.MHUNDO.push({ msg: msg, label: msg, undo: restoreDetail, duration: 6000, ttl: 6000 });
+      }
+      function restoreDetail() {
+        if (leftClosed && wrap.isConnected && cardBox) {
+          leftClosed = false;
+          wrap.insertBefore(cardBox, wrap.firstChild);
+          S.dir = s.dir || '';
+          S.close = close;
+          escPop = escPush(function () { close(); }, stacked ? { page: true } : null);
+          if (window.MHPEEK && window.MHPEEK.syncTog) window.MHPEEK.syncTog(wrap);
+          if (window.MHPLAYER && MHPLAYER.watchLayout) MHPLAYER.watchLayout();
+          return;
+        }
+        if (stacked && opts.below && opts.below.isConnected) {
+          openDetail(s, { keepPrev: true, below: opts.below });
+        } else openDetail(s);
+      }
+      function close(fromBtn) {
         if (done) return;
-        /* 「左边页面点关闭还是直接全部退出，我前面明确指出
-           只关闭对应页面，剩余页面占据完整空间即可」。
-           播放器开着时，这颗「关闭」只收**卡片**：加 .pd-cardoff（宽度→0），
-           播放器接满整行继续播；要整层退掉，按播放器自己的 ×。 */
-        if (!stacked && window.MHPLAYER && MHPLAYER.isDockedIn && MHPLAYER.isDockedIn(wrap)
-            && !wrap.classList.contains('pd-cardoff')) {
-          wrap.classList.remove('pd-peek');
-          wrap.classList.add('pd-cardoff');
+        /* 停靠播放器时，关闭键只关左页：摘下左卡片，播放器留在全宽继续播；
+           宿主壳等播放器关闭（mh-player-gone）后再收尾。 */
+        if (!stacked && !leftClosed && window.MHPLAYER && MHPLAYER.isDockedIn
+            && MHPLAYER.isDockedIn(wrap)) {
+          leftClosed = true;
+          if (escPop) { escPop(); escPop = null; }
+          if (S.close === close) S.close = null;
+          if (cardBox && cardBox.parentNode) cardBox.parentNode.removeChild(cardBox);
           if (MHPLAYER.cardClosed) MHPLAYER.cardClosed();
+          if (MHPLAYER.watchLayout) MHPLAYER.watchLayout();
+          if (fromBtn) pushDetailUndo();
           return;
         }
         done = true;
@@ -157,7 +181,8 @@ window.MHANIME_DETAIL = function (ctx) {
           else S.close = null;
         }
         select.releaseEsc();
-        escPop();
+        if (escPop) { escPop(); escPop = null; }
+        if (fromBtn && !leftClosed) pushDetailUndo();
         
         if (stacked) {
           if (OSON) detLeave();
@@ -172,6 +197,7 @@ window.MHANIME_DETAIL = function (ctx) {
       }
       S.close = close;
       var unbindPeek = window.MHPEEK ? MHPEEK.attach(wrap) : null;
+      if (window.MHPEEK && MHPEEK.syncTog) MHPEEK.syncTog(wrap);
       (function wireFactsTog() {
         var factsTog = wrap.querySelector('[data-pd-facts-tog]');
         var dlLeft = wrap.querySelector('.dlleft');
@@ -445,8 +471,18 @@ window.MHANIME_DETAIL = function (ctx) {
         if (b.getAttribute('data-osw') === 'online') detOpen();
         else detLeave();
       });
-      var detBackBtn = wrap.querySelector('[data-a="detback"]');
-      if (detBackBtn) detBackBtn.onclick = close;
+      var closeBtn = wrap.querySelector('[data-a="close"]');
+      if (closeBtn) closeBtn.onclick = function () { close(true); };
+      var peekTog = wrap.querySelector('[data-a="peektog"]');
+      if (peekTog) {
+        peekTog.onclick = function (ev) {
+          if (ev) ev.stopPropagation();
+          if (window.MHPEEK && MHPEEK.toggle) MHPEEK.toggle(wrap);
+        };
+        peekTog.addEventListener('pointerenter', function () {
+          if (window.MHPEEK && MHPEEK.syncTog) MHPEEK.syncTog(wrap);
+        });
+      }
       CARD.wireLinks({
         s: s, wrap: wrap,
         getBgmUrl: function () { return bgmUrl; },

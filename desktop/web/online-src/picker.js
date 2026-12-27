@@ -309,12 +309,12 @@ window.MHONLINE_PICKER = function (O) {
       if (delGo) delGo.onclick = function () {
         var keys = Object.keys(st.del).filter(function (k) { return st.del[k]; });
         if (!keys.length) return;
-        appConfirm('确定删除选中的 ' + keys.length + ' 个源？\n删除后仍可在「源库」随时重新安装。', {
-          title: '删除在线源', okText: '确认删除', danger: true
-        }).then(function (ok) {
-          if (!ok) return;
-          post('/api/online/remove_many', { keys: keys }).then(function (r) {
-            if (!r || r.ok === false) { toast((r && r.error) || '删除失败', 3200); return; }
+        var runRemove = function () {
+          return post('/api/online/remove_many', { keys: keys }).then(function (r) {
+            if (!r || r.ok === false) {
+              toast((r && r.error) || '删除失败', 3200);
+              return O.refresh().then(function () { if (wrap.parentNode) paint(); });
+            }
             changedSources = true; st.del = {};
             O.refresh().then(function () {
               if (O.S.cur && !O.S.sources.some(function (x) { return x.key === O.S.cur; })) {
@@ -322,10 +322,37 @@ window.MHONLINE_PICKER = function (O) {
                 O.S.inst = null; O.S.view = null; O.S.cache = {};
               }
               toast('已删除 ' + (r.removed || 0) + ' 个源', 2600);
-              paint();
+              if (wrap.parentNode) paint();
               if (O.S.cur && !O.S.view) O.loadInst(O.S.cur).then(function () { O.loadExplore(true); });
             });
-          }).catch(function (e) { toast('删除失败：' + e.message, 3200); });
+          }).catch(function (e) {
+            toast('删除失败：' + e.message, 3200);
+            return O.refresh().then(function () { if (wrap.parentNode) paint(); });
+          });
+        };
+        if (window.MHUNDO && typeof window.MHUNDO.defer === 'function') {
+          var snapSources = O.S.sources.slice();
+          var names = keys.map(nameOf).filter(Boolean);
+          O.S.sources = O.S.sources.filter(function (s) { return keys.indexOf(s.key) < 0; });
+          st.del = {};
+          paint();
+          window.MHUNDO.defer({
+            msg: keys.length === 1
+              ? ('已删除在线源「' + (names[0] || keys[0]) + '」')
+              : ('已删除 ' + keys.length + ' 个在线源'),
+            run: runRemove,
+            cancel: function () {
+              O.S.sources = snapSources;
+              if (wrap.parentNode) paint(); else O.renderHome();
+            }
+          });
+          return;
+        }
+        appConfirm('确定删除选中的 ' + keys.length + ' 个源？\n删除后仍可在「源库」随时重新安装。', {
+          title: '删除在线源', okText: '确认删除', danger: true
+        }).then(function (ok) {
+          if (!ok) return;
+          runRemove();
         });
       };
 

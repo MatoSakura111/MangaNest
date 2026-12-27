@@ -318,6 +318,10 @@
   <div class="stage">
     <aside class="rail" aria-label="顶部导航">
       <div class="railbrand">
+        <button id="railBack" class="railback" type="button" title="返回（Esc）" aria-label="返回（Esc）" aria-hidden="true">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.4 12H5"/><path d="M11.2 5.8 5 12l6.2 6.2"/></svg>
+          <span>返回</span>
+        </button>
         <span class="railbrand-mark"><img src="/icon.ico" alt=""></span>
         <span class="railbrand-txt"><b>MangaNest</b><i id="railVer" hidden>本地版</i></span>
       </div>
@@ -643,6 +647,7 @@
         <label class="check"><input type="checkbox" id="pdMiniSw" checked><span>切标签时最小化为小窗</span></label>
         <p class="hint">播放中切换到其它主标签（如漫画 / 外观）时，播放器自动缩成右下角 320×180 悬浮小窗继续播放；
           切回原标签或点小窗的还原键恢复停靠，小窗上的图标可临时开关此行为。</p>
+        <label class="check"><input type="checkbox" id="pdPeekSw" checked><span>停靠时左页默认收起</span></label>
       </div>
 
       </div>
@@ -1672,6 +1677,8 @@
 <script src="/Sortable.min.js"></script>
 <script src="/core.js"></script>
 <script src="/core/base.js"></script>
+<script src="/core/undo.js"></script>
+<script src="/core/router.js"></script>
 <script src="/core/nav.js"></script>
 <script src="/core/dialog.js"></script>
 <script src="/core/layout.js"></script>

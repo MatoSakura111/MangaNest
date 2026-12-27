@@ -48,8 +48,8 @@ body.dark .modal.infobox[data-cover-glow="1"]{
 .modal.ondetail-dlg[data-cover-glow="1"] .modalbox,
 .modal.infobox[data-cover-glow="1"] .modalbox,
 .modal.anidetail.dl-c:not(.pd-split):not(.pd-full)[data-cover-glow="1"] > .modalbox,
-.modal.anidetail.dl-c.pd-split:not(.pd-cardoff):not(.pd-full)[data-cover-glow="1"] .modalbox,
-body:not(.has-bg) .modal.anidetail.dl-c.pd-split:not(.pd-cardoff):not(.pd-full)[data-cover-glow="1"] .modalbox{
+.modal.anidetail.dl-c.pd-split:not(.pd-full)[data-cover-glow="1"] .modalbox,
+body:not(.has-bg) .modal.anidetail.dl-c.pd-split:not(.pd-full)[data-cover-glow="1"] .modalbox{
   background-image:
     radial-gradient(circle at 16% 18%, var(--cover-glow-tint), transparent 58%),
     radial-gradient(circle at 86% 88%, color-mix(in oklch, var(--cover-glow-tint) 65%, transparent), transparent 62%);

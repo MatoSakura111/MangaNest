@@ -115,6 +115,7 @@ function gotoTab(name, opts) {
       && typeof LIB !== 'undefined' && LIB && typeof LIB.isLoaded === 'function' && !LIB.isLoaded()) {
     try { loadLibrary(); } catch (e) { }
   }
+  try { if (window.MHROUTER && typeof window.MHROUTER.sync === 'function') window.MHROUTER.sync(); } catch (e) { }
 }
 
 /** 摘掉「正文先不画」的启动遮罩（body.booting）。幂等，可以反复调。

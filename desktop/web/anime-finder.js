@@ -24,6 +24,12 @@ window.MHANIME_FINDER = function (ctx) {
   var openSite = ctx.openSite, copyText = ctx.copyText;
   var onsrcByName = ctx.onsrcByName, setLast = ctx.setLast;
 
+  /* 左页头部「收起/展开」键图标：带竖分隔线的面板 + 朝左小箭头（16px、1.75 描边）。 */
+  var PEEK_ICON = '<svg class="ico" viewBox="0 0 24 24" width="16" height="16" fill="none"'
+    + ' stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"'
+    + ' aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/>'
+    + '<path d="M9.5 4v16"/><path d="M16 9.5 13 12l3 2.5"/></svg>';
+
   /* 发现页数据服务只在工厂级创建一次：SEASON/SHELF/TOPIC_SUBS/WARMED/SHELF_TRIES
      与启动预取（DOMContentLoaded / mh:tabchange）跨次打开共享，不能放进 openFinder。
      每次打开只调用它的 mount(C)，取一份本次弹层的 API。 */
@@ -35,14 +41,9 @@ window.MHANIME_FINDER = function (ctx) {
       wrap.className = 'modal anifinder page';
       wrap.innerHTML = '<div class="modalbox">'
         /* ★ 页头工具栏（以后加新功能只往槽里放，别再动布局）：
-             左槽 .afmhead —— 左上单个「返回」箭头（始终显示，行为与 Esc 一致）；
-             主槽 .afq     —— 搜索框 + 回车键 + 联想 + 在线看/资源下载；
-             屏幕右上角只属于全局窗口三键，页内不再放退出键。 */
+             主槽 .afq   —— 搜索框 + 回车键 + 联想 + 在线看/资源下载；
+             右槽 .macts —— 左页收起/展开 + 关闭（关闭键语义=关闭本页，返回走顶栏/ Esc）。 */
         + '<div class="mhead">'
-        + '<span class="afmhead">'
-        + '<button class="ghost small af-backhome" type="button" data-a="backhome" title="返回（Esc）" aria-label="返回">'
-        + ICON.svg('back', 14) + '<span>返回</span></button>'
-        + '</span>'
  /* ★ 这页**只干下载这一件事**。
            之前的「在线看」页签被砍了 —— 它是个空页面，还得再点一次搜索才出东西
            （"无法直达，必须点击一次搜索"），而且结果和下载混在一页里。
@@ -59,8 +60,8 @@ window.MHANIME_FINDER = function (ctx) {
         /* 搜索联想：打半个名字就能看到正确标题（源站是按标题里的词匹配的，
            错一个字就是 0 条）。绝对定位挂在输入框下面，不占布局。 */
         + '<div class="afsug" data-afsug hidden></div>'
- /*：资源下载 / 在线看是并列的两页，用软件自己的分段滑块（.seg）切，
-           不再有「‹ 返回」那种层级；在线看仍是搜索框右边这一颗，一键直达。 */
+ /*：资源下载 / 在线看是并列的两页，用软件自己的分段滑块（.seg）切；
+           在线看仍是搜索框右边这一颗，一键直达。 */
         + '<div class="afmodes seg" data-afmodes><span class="seg-thumb" aria-hidden="true"></span>'
  /* ★ （「搜索页默认改为在线看，并且在线看与资源下载的
            位置对调」）：在线看排第一、开页就是它；资源下载退到第二颗。 */
@@ -68,6 +69,12 @@ window.MHANIME_FINDER = function (ctx) {
         + ' title="直接去在线源找这一部：点一集就播，不用等下载结果">在线看</button>'
         + '<button type="button" data-afmode="dl">资源下载</button>'
         + '</div></div>'
+        + '<span class="macts">'
+        + '<button class="ghost small iconbtn pd-peek-tog" type="button" data-a="peektog" title="收起左页" aria-label="收起左页">'
+        + PEEK_ICON + '</button>'
+        + '<button class="ghost small iconbtn" type="button" data-a="close" title="关闭搜索（Esc）" aria-label="关闭搜索">'
+        + ICON.svg('close', 16) + '</button>'
+        + '</span>'
         + '</div>'
         + '<div class="mbody">'
         /* 结果子栏：只有出结果（或报错）时才出现，装着筛选 / 源提示 / 相关作品 */
@@ -107,7 +114,6 @@ window.MHANIME_FINDER = function (ctx) {
       var osBtn = wrap.querySelector('[data-a="osgo"]');
       var modesEl = wrap.querySelector('[data-afmodes]');
       var errBox = wrap.querySelector('[data-aferr]');
-      var backHomeBtn = wrap.querySelector('[data-a="backhome"]');
       var siteBox = wrap.querySelector('[data-afsites]');
       /* 结果子栏（筛选 / 源提示 / 相关作品）：只在结果页出现 */
       var afsubEl = wrap.querySelector('[data-afsub]');
@@ -154,7 +160,7 @@ window.MHANIME_FINDER = function (ctx) {
         wrap: wrap, listEl: listEl, input: input, goBtn: goBtn, sugBox: sugBox,
         filtersEl: filtersEl, cntEl: cntEl, errBox: errBox, afsubEl: afsubEl,
         worksEl: worksEl, pageBar: pageBar, modesEl: modesEl, osBtn: osBtn,
-        siteBox: siteBox, sels: sels, mbodyEl: mbodyEl, backHomeBtn: backHomeBtn,
+        siteBox: siteBox, sels: sels, mbodyEl: mbodyEl, backHomeBtn: null,
         S: S,
         afHeadForResult: afHeadForResult
       };
@@ -168,7 +174,6 @@ window.MHANIME_FINDER = function (ctx) {
       C.search.bindEvents();
       C.suggest.bind();
 
-      if (backHomeBtn) backHomeBtn.onclick = onBack;
       if (siteBox) siteBox.addEventListener('click', function (ev) {
         var b = ev.target.closest && ev.target.closest('[data-afsite]');
         if (!b) return;
@@ -221,9 +226,8 @@ window.MHANIME_FINDER = function (ctx) {
         openTorrentPick(it);
       });
 
-      /** 左上「返回」与 Esc 共用：页面被只关页面收起时整层退，否则先退一层，退无可退才关弹层。 */
+      /** 与 Esc 共用：先退一层内部视图（在线看/结果/模块），退无可退才关闭搜索页。 */
       function onBack() {
-        if (wrap.classList.contains('pd-cardoff')) { close(); return; }
         if (stepBack()) return;
         close();
       }
@@ -243,7 +247,7 @@ window.MHANIME_FINDER = function (ctx) {
         return goBack();
       }
 
-      /** Esc / 「‹ 返回」/ 清空输入 都走这条：先退搜索（若来自模块页则回原模块），再退模块，最后才关弹层。 */
+      /** Esc / 顶栏返回 / 清空输入 都走这条：先退搜索（若来自模块页则回原模块），再退模块，最后才关弹层。 */
       function goBack() {
         /* 在线看这一层由 onsrcEmbed 自己的 escPush 或 stepBack() 接走，不在此覆盖。 */
         if (S.TOPIC === 'result' || input.value.trim() || S.rows.length) {
@@ -258,7 +262,6 @@ window.MHANIME_FINDER = function (ctx) {
             S.VIEW.mod = pt.mod;
             C.search.setMode(null);
             C.afHeadForResult(false);
-            if (backHomeBtn) backHomeBtn.hidden = false;
             if (!C.topic.restoreTopicView(pt)) C.home.repaint();
             return true;
           }
@@ -282,28 +285,48 @@ window.MHANIME_FINDER = function (ctx) {
       }
 
       var done = false;
-      /* ★ 「左边页点击关闭按钮直接连同播放器关掉了，
-         播放器此时应该扩展到整个空间」—— 和详情卡同一条路：
-         播放器停在这一层时，关闭只收页面（pd-cardoff），播放器接满继续播；
-         播放器再关时才整层退掉（mh-player-gone）。 */
+      var leftClosed = false;
+      var closedQuery = '';
+      var cardBox = wrap.querySelector('.modalbox');
+      function pushFinderUndo() {
+        if (!window.MHUNDO) return;
+        var msg = '已关闭「搜索」';
+        window.MHUNDO.push({ msg: msg, label: msg, undo: restoreFinder, duration: 6000, ttl: 6000 });
+      }
+      function restoreFinder() {
+        if (leftClosed && wrap.isConnected && cardBox) {
+          leftClosed = false;
+          wrap.insertBefore(cardBox, wrap.firstChild);
+          escPop = escPush(onBack);
+          if (window.MHPEEK && window.MHPEEK.syncTog) window.MHPEEK.syncTog(wrap);
+          if (window.MHPLAYER && window.MHPLAYER.watchLayout) window.MHPLAYER.watchLayout();
+          return;
+        }
+        openFinder(closedQuery || '');
+      }
+      /* 播放器停靠时关闭键只关左页：摘下左卡片，播放器留全宽继续播；
+         播放器随后关闭派 mh-player-gone，此时再整层收掉宿主壳。 */
       function onPlayerGone() {
+        if (!leftClosed) return;
         if (window.MHPLAYER && MHPLAYER.isOpen()) return;
-        if (!wrap.classList.contains('pd-cardoff')) return;
         close();
       }
       document.addEventListener('mh-player-gone', onPlayerGone);
       /* Esc 分层：搜索结果 → 模块首页 → 关门。它由全局 Esc 栈派发，只在本弹层
-         处于栈顶时才轮得到，不会和上层子弹层抢同一次按键。
-         页面已经被"只关页面"收起时，Esc 直接整层退（播放器一起关）。 */
+         处于栈顶时才轮得到，不会和上层子弹层抢同一次按键。 */
       var unbindPeek = window.MHPEEK ? MHPEEK.attach(wrap) : null;
+      if (window.MHPEEK && MHPEEK.syncTog) MHPEEK.syncTog(wrap);
       var escPop = escPush(onBack);
-      function close() {
+      function close(fromBtn) {
         if (done) return;
-        if (window.MHPLAYER && MHPLAYER.isDockedIn && MHPLAYER.isDockedIn(wrap)
-            && !wrap.classList.contains('pd-cardoff')) {
-          wrap.classList.remove('pd-peek');
-          wrap.classList.add('pd-cardoff');
-          if (MHPLAYER.cardClosed) MHPLAYER.cardClosed();
+        closedQuery = input.value.trim() || S.SEARCH_Q || '';
+        if (!leftClosed && window.MHPLAYER && MHPLAYER.isDockedIn && MHPLAYER.isDockedIn(wrap)) {
+          leftClosed = true;
+          if (escPop) { escPop(); escPop = null; }
+          if (cardBox && cardBox.parentNode) cardBox.parentNode.removeChild(cardBox);
+          if (window.MHPLAYER.cardClosed) window.MHPLAYER.cardClosed();
+          if (window.MHPLAYER.watchLayout) window.MHPLAYER.watchLayout();
+          if (fromBtn) pushFinderUndo();
           return;
         }
         done = true;
@@ -320,8 +343,9 @@ window.MHANIME_FINDER = function (ctx) {
         C.search.osTearDown(true);              /* 骨架阶段没有 S.BACKFROM，这里兜住宿主节点 */
         /* 面板关了这一层就不再需要重画：退订，别让晚到的榜单去画一棵已经摘掉的树 */
         C.home.dispose();
-        escPop();
+        if (escPop) { escPop(); escPop = null; }
         post('/api/anime/torrent/forget', {}).catch(function () {});
+        if (fromBtn && !leftClosed) pushFinderUndo();
         var below = document.querySelectorAll('.modal.anidetail, .modal.tagpick');
         var prev = below.length ? below[below.length - 1] : null;
         if (prev) {
@@ -334,7 +358,19 @@ window.MHANIME_FINDER = function (ctx) {
           });
         }
       }
-      /* 播放停靠态（pd-split）下空白处不接点击关卡片：防止拖动抽屉松手或误点空白把左侧抽屉直接收没（pd-cardoff）。 */
+      var closeBtn = wrap.querySelector('[data-a="close"]');
+      if (closeBtn) closeBtn.onclick = function () { close(true); };
+      var peekTog = wrap.querySelector('[data-a="peektog"]');
+      if (peekTog) {
+        peekTog.onclick = function (ev) {
+          if (ev) ev.stopPropagation();
+          if (window.MHPEEK && MHPEEK.toggle) MHPEEK.toggle(wrap);
+        };
+        peekTog.addEventListener('pointerenter', function () {
+          if (window.MHPEEK && MHPEEK.syncTog) MHPEEK.syncTog(wrap);
+        });
+      }
+      /* 播放停靠态（pd-split）下空白处不接点击关卡片：防止拖动抽屉松手或误点空白把左侧抽屉直接关掉。 */
       wrap.onclick = function (ev) {
         if (ev.target !== wrap || wrap.classList.contains('pd-split')) return;
         close();

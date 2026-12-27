@@ -1,9 +1,6 @@
-/* Stacked undo toast interaction enhancer (Lucian #070/#435).
-   Enhances existing #toast and .undo-stack produced by core.js:
-   - toggles .is-stacked on .undo-stack when it holds >= 2 .undo-item children
-   - toggles .is-hovered on hover so the stack expands into a column
-   - replays a spring entrance class on #toast whenever it becomes .show
-   Does not create any toast DOM of its own. */
+/* #toast 弹簧入场增强：当 #toast 变成 .show 时重播一次 mh-toast-in 弹入。
+   撤回提示条已独立到 core/undo.js + css/05f-undo.css（window.MHUNDO），
+   旧的 .undo-stack 堆叠逻辑随 core.js 内联实现一并删除，本文件不再碰撤销条 DOM。 */
 (function () {
   if (window.__MH_TOAST_STACK__) return;
   window.__MH_TOAST_STACK__ = true;
@@ -11,27 +8,6 @@
   var toastWasShown = false;
   var toastLastText = '';
   var springTimer = 0;
-
-  function stacks() {
-    return document.querySelectorAll('.undo-stack');
-  }
-
-  function syncStack(st) {
-    if (!st) return;
-    var n = st.querySelectorAll('.undo-item').length;
-    var stacked = n >= 2;
-    if (st.classList.contains('is-stacked') !== stacked) {
-      st.classList.toggle('is-stacked', stacked);
-    }
-    if (!stacked && st.classList.contains('is-hovered')) {
-      st.classList.remove('is-hovered');
-    }
-  }
-
-  function syncAll() {
-    var list = stacks();
-    for (var i = 0; i < list.length; i++) syncStack(list[i]);
-  }
 
   function replaySpring(el) {
     el.classList.remove('mh-toast-in');
@@ -56,7 +32,6 @@
   }
 
   function onMutations(records) {
-    var needStack = false;
     var needToast = false;
     var forceSpring = false;
     for (var i = 0; i < records.length; i++) {
@@ -66,42 +41,13 @@
       if (t.id === 'toast' || (t.closest && t.closest('#toast'))) {
         needToast = true;
         if (r.type === 'childList') forceSpring = true;
-        continue;
-      }
-      if (r.type === 'attributes') {
-        if (t.classList && t.classList.contains('undo-stack')) needStack = true;
-        else if (t.classList && t.classList.contains('undo-item')) needStack = true;
-      } else {
-        if (t.classList && (t.classList.contains('undo-stack') || t.classList.contains('undo-item') || t === document.body)) {
-          needStack = true;
-        }
       }
     }
-    if (needStack) syncAll();
     if (needToast) syncToast(forceSpring);
   }
 
-  function onOver(e) {
-    var t = e.target;
-    if (!t || !t.closest) return;
-    var st = t.closest('.undo-stack');
-    if (st) st.classList.add('is-hovered');
-  }
-
-  function onOut(e) {
-    var t = e.target;
-    if (!t || !t.closest) return;
-    var st = t.closest('.undo-stack');
-    if (st && !(e.relatedTarget && st.contains(e.relatedTarget))) {
-      st.classList.remove('is-hovered');
-    }
-  }
-
   function init() {
-    syncAll();
     syncToast(false);
-    document.addEventListener('mouseover', onOver, true);
-    document.addEventListener('mouseout', onOut, true);
     var root = document.body || document.documentElement;
     if (root && window.MutationObserver) {
       var mo = new MutationObserver(onMutations);

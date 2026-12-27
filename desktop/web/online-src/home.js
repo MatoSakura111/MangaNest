@@ -3,6 +3,8 @@ window.MHONLINE_HOME = function (O) {
   'use strict';
   var OU = window.ONLINE_UTILS;
   var esc0 = OU.esc0;
+  var histPendingClear = false;   // 已点清空、尚未到期：先按空列表显示
+  var histPendingDel = {};        // 已点移除、尚未到期的历史 key（src#id）
 
   function safeImgUrl(u) {
     var s = String(u == null ? '' : u).trim();
@@ -75,7 +77,9 @@ window.MHONLINE_HOME = function (O) {
   }
 
   function histHtml() {
-    var list = O.histList(null);
+    var list = histPendingClear ? [] : O.histList(null).filter(function (h) {
+      return !histPendingDel[String(h.s) + '#' + String(h.id)];
+    });
     if (!list.length) {
       return '<div class="on-empty compact"><b>还没有阅读记录</b>'
         + '<p>打开任意在线漫画章节开始阅读，会自动记住看到第几话第几页。</p></div>';
@@ -274,6 +278,17 @@ window.MHONLINE_HOME = function (O) {
     var b = O.bodyEl();
     var hc = document.getElementById('onHistClear');
     if (hc) hc.onclick = function () {
+      if (!O.histList(null).length) return;
+      if (window.MHUNDO && typeof window.MHUNDO.defer === 'function') {
+        histPendingClear = true;
+        renderHome();
+        window.MHUNDO.defer({
+          msg: '已清空在线阅读历史',
+          run: function () { histPendingClear = false; O.histClear(); renderHome(); },
+          cancel: function () { histPendingClear = false; renderHome(); }
+        });
+        return;
+      }
       appConfirm('确定清空所有在线阅读历史？', { title: '清空历史', okText: '清空', danger: true }).then(function (ok) {
         if (!ok) return;
         O.histClear();
@@ -331,6 +346,19 @@ window.MHONLINE_HOME = function (O) {
       row.onclick = function (ev) {
         if (ev.target.closest('[data-hdel]')) {
           ev.stopPropagation();
+          var hk = String(srcKey) + '#' + String(cid);
+          var titleEl = row.querySelector('.onhist-info b');
+          var hname = (titleEl && titleEl.textContent) || '这条记录';
+          if (window.MHUNDO && typeof window.MHUNDO.defer === 'function') {
+            histPendingDel[hk] = 1;
+            renderHome();
+            window.MHUNDO.defer({
+              msg: '已移除阅读记录《' + hname + '》',
+              run: function () { delete histPendingDel[hk]; O.histRemove(srcKey, cid); renderHome(); },
+              cancel: function () { delete histPendingDel[hk]; renderHome(); }
+            });
+            return;
+          }
           O.histRemove(srcKey, cid);
           renderHome();
           return;

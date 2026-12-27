@@ -5,6 +5,7 @@ window.MHQ_MIRROR = function (C) {
 
   var CIRC = 2 * Math.PI * 19.5; // #qrArc 的 r=19.5
   var last = { num: -1, head: '', empty: null, pct: -1, dl: '' };
+  var pendingBtDel = {};         // 已点删除、尚未到期的 BT 任务 hash：先隐藏，撤回即恢复
 
   /** queueItems 是 core.js 里的全局快照，可能还没初始化 —— 一律兜成空数组 */
   function readItems() {
@@ -58,25 +59,51 @@ window.MHQ_MIRROR = function (C) {
     ev.stopPropagation();
     var h = b.getAttribute('data-btdel') || '';
     if (!h) return;
-    appConfirm('删除这个下载任务？\n'
-      + '· 停止并从下载引擎移除任务\n'
-      + '· **已经下到一半的文件也一起删掉**（不进回收站）').then(function (yes) {
-      if (!yes) return;
+    var task = aniAll().filter(function (t) { return t && String(t.hash) === String(h); })[0] || {};
+    var taskName = task.name || h;
+    var runRemove = function () {
       b.disabled = true;
       post('/api/anime/task/remove', { hash: h, files: true }).then(function (r) {
         if (!r || !r.ok) {
           b.disabled = false;
+          delete pendingBtDel[h];
+          last.dl = '';
+          tick();
           toast('任务没删掉：' + ((r && r.error) || '未知原因'), 4800);
           return;
         }
+        delete pendingBtDel[h];
         toast('任务已删除（含已下载文件）', 3600);
         last.dl = '';
         try { if (window.ANIDL && window.ANIDL.poll) window.ANIDL.poll(); } catch (e) { }
         try { if (window.ANI_RELOAD) window.ANI_RELOAD(); } catch (e) { }
       }).catch(function (e) {
         b.disabled = false;
+        delete pendingBtDel[h];
+        last.dl = '';
+        tick();
         toast('任务没删掉：' + ((e && e.message) || e), 4800);
       });
+    };
+    if (window.MHUNDO && typeof window.MHUNDO.defer === 'function') {
+      pendingBtDel[h] = 1;
+      last.dl = '';
+      tick();
+      window.MHUNDO.defer({
+        msg: '已删除下载任务《' + taskName + '》',
+        run: runRemove,
+        cancel: function () { delete pendingBtDel[h]; last.dl = ''; tick(); }
+      });
+      return;
+    }
+    appConfirm('删除这个下载任务？\n'
+      + '· 停止并从下载引擎移除任务\n'
+      + '· **已经下到一半的文件也一起删掉**（不进回收站）').then(function (yes) {
+      if (!yes) return;
+      pendingBtDel[h] = 1;
+      last.dl = '';
+      tick();
+      runRemove();
     });
   });
 
@@ -103,7 +130,9 @@ window.MHQ_MIRROR = function (C) {
     return isAniScope() ? [] : dlAll().filter(function (i) { return i && i.status !== 'done'; });
   }
   function aniScoped() {
-    return isAniScope() ? aniAll().filter(function (t) { return t && !t.done; }) : [];
+    return isAniScope()
+      ? aniAll().filter(function (t) { return t && !t.done && !pendingBtDel[t.hash]; })
+      : [];
   }
   /** 还没结束的（done / error / cancelled 都算结束） */
   function dlLive() {

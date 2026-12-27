@@ -49,7 +49,6 @@ window.MHPLAYER = (function () {
     mute: '<svg viewBox="0 0 16 16"><path d="M3 6h2.2L8 3.5v9L5.2 10H3z"/><path d="m10.3 6.2 3.3 3.6M13.6 6.2l-3.3 3.6"/></svg>',
     full: '<svg viewBox="0 0 16 16"><path d="M2.9 6V2.9H6M10 2.9h3.1V6M13.1 10v3.1H10M6 13.1H2.9V10"/></svg>',
     exit: '<svg viewBox="0 0 16 16"><path d="M6 2.9V6H2.9M13.1 6H10V2.9M10 13.1V10h3.1M2.9 10H6v3.1"/></svg>',
-    back: '<svg viewBox="0 0 16 16"><path d="M9.8 3.2 5 8l4.8 4.8"/></svg>',
     close: '<svg viewBox="0 0 16 16"><path d="m4 4 8 8M12 4l-8 8"/></svg>',
     prev: '<svg viewBox="0 0 16 16"><path d="M4.3 3.2v9.6" stroke-width="1.9"/><path d="M12.4 3.4v9.2L5.6 8Z" fill="currentColor" stroke="none"/></svg>',
     next: '<svg viewBox="0 0 16 16"><path d="M11.7 3.2v9.6" stroke-width="1.9"/><path d="M3.6 3.4v9.2L10.4 8Z" fill="currentColor" stroke="none"/></svg>',
@@ -118,7 +117,7 @@ window.MHPLAYER = (function () {
     /* 上下栏：bars = 现在是否露出；barsT = 收起的定时器 */
     bars: true,
     barsT: 0,
-    /* 详情卡被"只关卡片"收起后，播放器占满；这时再关播放器就整层退掉 */
+    /* 停靠时左页被关闭：播放器留全宽继续播，此时返回/Esc 关播放器回动画库 */
     cardClosed: false,
     /* 'detail' | 'finder' | 'standalone'：关播放器时决定是留下宿主还是整层退掉 */
     hostKind: '',
@@ -166,6 +165,8 @@ window.MHPLAYER = (function () {
     mini: false,
     miniTab: '',
     pdMiniCfg: true,
+    /* 设置项「停靠时左页默认收起」：首次打开播放器时按它决定是否加 pd-peek */
+    pdPeekDefault: true,
     /* 乐观进度位置与锁窗：快进/拖动瞬间同步进度条与时间，不等待后端轮询回写 */
     optPos: -1,
     optUntil: 0,
@@ -275,59 +276,62 @@ window.MHPLAYER = (function () {
     return maybePromptEnhanceOnce().then(function (go) {
       /* 弹层被 × / Esc 关掉：这次就是不想看，别再自作主张开播放器。 */
       if (go === false) return;
-      if (S.open) close(true);         // 壳被上一次的详情一起删了：重建
-      S.open = true;
-      /* 上一轮的状态一个都不能带进来：`S.vidShown` 还是 true 的话，
-         第一拍 paint 就会在"视频窗还没建"的时候开洞 —— 那就是一块桌面。
-         `S.r` 也要重读（换过预设/改过 --pd-r）。 */
-      S.vidShown = false;
-      S.r = null;
-      S.rKey = '';
-      S.sentVid = null;                // 上一轮下发的矩形作废：attach 必须重发一次
-      S.holeKey = '';                  // 洞签名同样作废（否则第一次 syncHole 会跳过）
-      S.vAspect = -1;                  // 换了一集：比例缓存作废，paint 会重算
-      clickCancel();                   // 上一轮排队的单击不许跨集落地
-      S.st = null;
-      resetDmPlaybackGate(false);
-      mount();
-      watchStart();                    // 位置跟随（rAF）：卡片收起等"只挪位置"的变化
-      SRC.paintSrcChip();
-      glassLoad();
-      nextCardCfgLoad();
-      miniCfgLoad();
-      /* 先把宿主那层黑背衬铺起来，再挂视频层。
-         这段时间页面已经 pd-vid（主界面隐藏），没有背衬就是「整窗透明看到桌面」
-         ——失败不影响后面（attach 还会再试一次）。 */
-      host('mh_player_warm').catch(function () { });
-      document.body.classList.add('pd-open');
-      syncLayer();
-      bindKeys();
-      paint(tickNow());
-      /* 刚打开先让上下栏露着（用户要先看见"这是播放器"），停手再收。 */
-      S.bars = true;
-      paintBars();
-      showBars();
-      S.timer = setInterval(tick, 300);
-      /* 窗口缩放：stage 尺寸变化由 ResizeObserver 接住；"尺寸不变、位置变了"
-         由 mount 里那条 window resize 接住；窗口整体移动由宿主的跟随线程接住。 */
-      return new Promise(function (resolve, reject) {
-        function attachWithRect(r) {
-          if (!r) { close(true); reject(new Error('播放器区域还没布局好')); return; }
-          host('mh_player_attach', videoRect(r)).then(function (v) {
-            // 首帧还没出来：先藏起来，别拿一块黑窗盖住三点动画
-            S.vidShown = false;
-            host('mh_player_video', false).catch(function () { });
-            resolve(v);
-          }, function (e) {
-            close(true);
-            reject(e);
+      /* 先读配置再 mount：mount 首次停靠时按 pdPeekDefault 决定左页默认收起/展开。 */
+      return Promise.resolve(miniCfgLoad()).then(function () {
+        if (S.open) close(true);         // 壳被上一次的详情一起删了：重建
+        S.open = true;
+        /* 上一轮的状态一个都不能带进来：`S.vidShown` 还是 true 的话，
+           第一拍 paint 就会在"视频窗还没建"的时候开洞 —— 那就是一块桌面。
+           `S.r` 也要重读（换过预设/改过 --pd-r）。 */
+        S.vidShown = false;
+        S.r = null;
+        S.rKey = '';
+        S.sentVid = null;                // 上一轮下发的矩形作废：attach 必须重发一次
+        S.holeKey = '';                  // 洞签名同样作废（否则第一次 syncHole 会跳过）
+        S.vAspect = -1;                  // 换了一集：比例缓存作废，paint 会重算
+        clickCancel();                   // 上一轮排队的单击不许跨集落地
+        S.st = null;
+        resetDmPlaybackGate(false);
+        mount();
+        watchStart();                    // 位置跟随（rAF）：卡片收起等"只挪位置"的变化
+        SRC.paintSrcChip();
+        glassLoad();
+        nextCardCfgLoad();
+        /* 先把宿主那层黑背衬铺起来，再挂视频层。
+           这段时间页面已经 pd-vid（主界面隐藏），没有背衬就是「整窗透明看到桌面」
+           ——失败不影响后面（attach 还会再试一次）。 */
+        host('mh_player_warm').catch(function () { });
+        document.body.classList.add('pd-open');
+        syncLayer();
+        bindKeys();
+        paint(tickNow());
+        /* 刚打开先让上下栏露着（用户要先看见"这是播放器"），停手再收。 */
+        S.bars = true;
+        paintBars();
+        showBars();
+        S.timer = setInterval(tick, 300);
+        /* 窗口缩放：stage 尺寸变化由 ResizeObserver 接住；"尺寸不变、位置变了"
+           由 mount 里那条 window resize 接住；窗口整体移动由宿主的跟随线程接住。 */
+        return new Promise(function (resolve, reject) {
+          function attachWithRect(r) {
+            if (!r) { close(true); reject(new Error('播放器区域还没布局好')); return; }
+            host('mh_player_attach', videoRect(r)).then(function (v) {
+              // 首帧还没出来：先藏起来，别拿一块黑窗盖住三点动画
+              S.vidShown = false;
+              host('mh_player_video', false).catch(function () { });
+              syncRouter();
+              resolve(v);
+            }, function (e) {
+              close(true);
+              reject(e);
+            });
+          }
+          /* 首帧能拿到有效矩形就直接 attach，少白等一整帧；否则等下一帧落定。 */
+          requestAnimationFrame(function () {
+            var r = stageRect();
+            if (r) { attachWithRect(r); return; }
+            requestAnimationFrame(function () { attachWithRect(stageRect()); });
           });
-        }
-        /* 首帧能拿到有效矩形就直接 attach，少白等一整帧；否则等下一帧落定。 */
-        requestAnimationFrame(function () {
-          var r = stageRect();
-          if (r) { attachWithRect(r); return; }
-          requestAnimationFrame(function () { attachWithRect(stageRect()); });
         });
       });
     });
@@ -350,7 +354,7 @@ window.MHPLAYER = (function () {
     var wasStandalone = S.hostKind === 'standalone';
     /* keepOld：旧页正在退场（标签页 / 从标签打开的详情），别在这一刻把它从
        pd-split 掰回整窗版式 —— 那会在 130ms 淡出里闪一下大页面。 */
-    if (old && !keepOld) old.classList.remove('pd-split', 'pd-cardoff', 'pd-peek');
+    if (old && !keepOld) old.classList.remove('pd-split', 'pd-peek');
     host.classList.add('pd-split');
     if (host.classList.contains('anidetail') || host.classList.contains('anifinder')) {
       /* 换页/重新停靠绝不自动收起左页：只有调用方显式 peek:true 才收起，peek:false 强制展开；
@@ -374,6 +378,11 @@ host.appendChild(root);
   function floatIn(el, ms) {
     if (!el || !window.ANIM || !ANIM.floatIn) return;
     ANIM.floatIn(el, { ms: ms || 460 });
+  }
+
+  /* 顶栏返回键等路由态跟随播放器开关变化（MHROUTER 由导航车道提供，未加载时跳过）。 */
+  function syncRouter() {
+    if (window.MHROUTER && typeof window.MHROUTER.sync === 'function') window.MHROUTER.sync();
   }
 
   /* 画中画小窗（设置/宿主/拖动/切标签缩还）已拆到 player/mini.js，见 C.onTabLeave 等。 */
@@ -480,6 +489,7 @@ host.appendChild(root);
       if (cardClosed && docked) {
         document.dispatchEvent(new CustomEvent('mh-player-gone'));
       }
+      syncRouter();
     }
     var noMotion = false;
     try {
@@ -578,6 +588,7 @@ host.appendChild(root);
   }
 
   if (document && document.addEventListener) document.addEventListener('mh-pd-mini', onMiniCfgEvt);
+  miniCfgLoad();
 
   return {
     ensure: ensure,

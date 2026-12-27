@@ -167,6 +167,67 @@ function libDeleteFlow(books, opts) {
   }
 
   async function run(withFiles) {
+    /* 仅「移出书架」（不动磁盘文件）是可撤销的索引级操作：界面先移除，
+       6 秒倒计时结束才写忽略名单；撤回即恢复书单。 */
+    if (!withFiles && window.MHUNDO && typeof window.MHUNDO.defer === 'function') {
+      PANEL.close();
+      var snapBooks = (typeof LIB !== 'undefined' && LIB && LIB.books) ? LIB.books.slice() : null;
+      var gonePaths = {};
+      books.forEach(function (b) {
+        var m = libMeta(b);
+        var p = m.path || m.folder;
+        if (p) gonePaths[p] = 1;
+      });
+      if (snapBooks && typeof LIB.setBooks === 'function') {
+        LIB.setBooks(snapBooks.filter(function (b) {
+          var m = libMeta(b);
+          return !gonePaths[m.path || m.folder];
+        }));
+        SEL.clear();
+        if (typeof renderLibrary === 'function') renderLibrary();
+      }
+      if (fromUpload) {
+        try { if (typeof selected !== 'undefined' && selected) selected.clear(); } catch (e) { }
+        try { if (typeof renderBookList === 'function') renderBookList(); } catch (e) { }
+      }
+      var names = books.slice(0, 2).map(function (b) {
+        var m = libMeta(b);
+        return m.title || String(m.path || m.folder || '').split(/[\\/]/).filter(Boolean).pop() || '';
+      }).filter(Boolean);
+      var deferMsg = (books.length === 1 && names[0])
+        ? ('已移出《' + names[0] + '》')
+        : ('已移出 ' + books.length + ' 本');
+      window.MHUNDO.defer({
+        msg: deferMsg,
+        run: async function () {
+          _libDelBusy = true;
+          try {
+            var rm = await removeOnly(books);
+            SEL.clear();
+            loadLibrary(true);
+            if (fromUpload) {
+              try { if (typeof selected !== 'undefined' && selected) selected.clear(); } catch (e) { }
+              try { if (typeof renderBookList === 'function') renderBookList(); } catch (e) { }
+            }
+            try { if (typeof RECYCLE !== 'undefined' && RECYCLE.syncBadge) RECYCLE.syncBadge(); } catch (e) { }
+            if (rm.fail) toast('已移出 ' + (books.length - rm.fail) + ' 本 · 失败 ' + rm.fail + ' 本', 6000);
+          } finally {
+            _libDelBusy = false;
+          }
+        },
+        cancel: function () {
+          if (snapBooks && typeof LIB.setBooks === 'function') {
+            LIB.setBooks(snapBooks);
+            if (typeof renderLibrary === 'function') renderLibrary();
+          }
+          if (fromUpload) {
+            try { if (typeof selected !== 'undefined' && selected) selected.clear(); } catch (e) { }
+            try { if (typeof renderBookList === 'function') renderBookList(); } catch (e) { }
+          }
+        }
+      });
+      return;
+    }
     _libDelBusy = true;
     PANEL.close();
     var rm = await removeOnly(books);

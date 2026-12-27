@@ -63,15 +63,6 @@ body.pd-vid.pd-full #glassLayer{visibility:hidden;clip-path:none}
 .modal.pdstandalone,
 .modal.pd-full{top:var(--rail-h,50px)}
 
-.modal.anidetail.pd-split.pd-cardoff{gap:0}
-.modal.anidetail.pd-split.pd-cardoff:not(.pd-full) .pdock{
-  width:min(100%,calc(86vh * 16 / 9));max-width:none;margin-inline:auto;
-}
-.modal.anidetail.pd-split.pd-cardoff .modalbox{
-  width:0;min-width:0;opacity:0;pointer-events:none;overflow:hidden;
-  padding-left:0;padding-right:0;border-width:0;
-}
-
 .modal.anidetail.pd-split > .modalbox{
   background-color:transparent;
   background-image:none;
@@ -540,5 +531,9 @@ body.pd-mini .modal.page{clip-path:var(--pd-clip,none)}
 .pdmini-btn:hover:not(:disabled){background:rgba(255,255,255,.2);color:#fff}
 .pdmini-btn.close:hover:not(:disabled){background:#c42b1c;color:#fff}
 .pdmini-btn.on{background:rgba(255,255,255,.9);color:#16181d}
+.pdmini-rs{position:absolute;right:0;bottom:0;width:18px;height:18px;cursor:nwse-resize;opacity:0;transition:opacity .15s ease;touch-action:none}
+.pdmini-rs::after{content:"";position:absolute;right:4px;bottom:4px;width:8px;height:8px;border-right:2px solid rgba(255,255,255,.85);border-bottom:2px solid rgba(255,255,255,.85);border-bottom-right-radius:3px}
+.pdmini:hover .pdmini-rs{opacity:.5}
+.pdmini-rs:hover{opacity:1}
 body.shell-full .pdmini{display:none}
 

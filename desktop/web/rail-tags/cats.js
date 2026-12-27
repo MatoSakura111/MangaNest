@@ -353,18 +353,21 @@ window.MHRAILTAGS_CATS = function (RC) {
   }
 
   /** 真发请求。needConfirm 是兜底：书单没数到但盘上有东西（比如一堆散图）。 */
-  async function rtDeleteSend(name, body) {
+  async function rtDeleteSendNow(name, body) {
     var r = null;
     try { r = await post('/api/library/category/delete', body); }
-    catch (e) { return toast('删除失败：' + ((e && e.message) || e), 6000); }
+    catch (e) { try { RC.render(); } catch (e2) { } return toast('删除失败：' + ((e && e.message) || e), 6000); }
     if (r && r.needConfirm) {
       var ok2 = await appConfirm('「' + RC.shortName(name) + '」里还有 ' + r.count
         + ' 项（书单里没数到，可能是散图或别的文件）。<br>连它们一起丢进系统回收站？');
-      if (!ok2) return;
+      if (!ok2) { try { RC.render(); } catch (e2) { } return; }
       try { r = await post('/api/library/category/delete', { name: name, withBooks: true }); }
-      catch (e) { return toast('删除失败：' + ((e && e.message) || e), 6000); }
+      catch (e) { try { RC.render(); } catch (e2) { } return toast('删除失败：' + ((e && e.message) || e), 6000); }
     }
-    if (!r || r.ok === false) return toast((r && r.error) || '删不掉', 7000);
+    if (!r || r.ok === false) {
+      try { RC.render(); } catch (e2) { }
+      return toast((r && r.error) || '删不掉', 7000);
+    }
 
     var fixed = rtRemapSets(r.pairs || []);
     var seg = [];
@@ -377,6 +380,28 @@ window.MHRAILTAGS_CATS = function (RC) {
         : ('已删除分类「' + RC.shortName(name) + '」'))
       + (seg.length ? '（' + seg.join('，') + '）' : ''), 6000);
     afterCatChange(name, r.kept ? name : '');
+  }
+
+  function hideCatChip(name) {
+    if (!RC.listEl || !RC.listEl.querySelectorAll) return;
+    Array.prototype.forEach.call(RC.listEl.querySelectorAll('.rtchip[data-cat]'), function (b) {
+      if (decodeURIComponent(b.dataset.cat || '') === name && b.parentNode) b.parentNode.removeChild(b);
+    });
+  }
+
+  /** 删除分类：界面先移除，倒计时结束才真发请求；撤回则恢复标签。 */
+  function rtDeleteSend(name, body) {
+    if (body && !body.keep && !body.withBooks
+        && window.MHUNDO && typeof window.MHUNDO.defer === 'function') {
+      hideCatChip(name);
+      window.MHUNDO.defer({
+        msg: '已删除分类「' + RC.shortName(name) + '」',
+        run: function () { return rtDeleteSendNow(name, body); },
+        cancel: function () { try { RC.render(); } catch (e) { } }
+      });
+      return Promise.resolve();
+    }
+    return rtDeleteSendNow(name, body);
   }
 
   /** 书被搬走之后，合集里存的 key 还指着旧路径 —— 不重绑的话那几卷会从合集里消失。

@@ -8,6 +8,27 @@ window.MHPEEK = (function () {
   /* 与 14b-detail-d.css 的收起态留白/露出宽度/展开间隙同源；改 CSS 时同步改这里。 */
   var PEEK_PAD = 24, PEEK_EXPOSED = 12, PEEK_GAP = 24;
 
+  /** 同步头部「收起/展开」键的 title/aria（收起态显示「展开左页」，反之「收起左页」）。 */
+  function syncTog(wrap) {
+    var btn = wrap && wrap.querySelector && wrap.querySelector('[data-a="peektog"]');
+    if (!btn) return;
+    var peek = wrap.classList.contains('pd-peek');
+    var label = peek ? '展开左页' : '收起左页';
+    btn.title = label;
+    btn.setAttribute('aria-label', label);
+  }
+
+  /** 头部「收起/展开」键：切换宿主 pd-peek 并同步视频窗矩形。 */
+  function toggle(wrap) {
+    if (!wrap || !wrap.classList.contains('pd-split') || wrap.classList.contains('pd-full')) return;
+    var on = !wrap.classList.contains('pd-peek');
+    wrap.classList.toggle('pd-peek', on);
+    var handle = wrap.querySelector('.pd-peek-handle');
+    if (handle) handle.title = on ? '点击或向右拉展开' : '点击或向左划收起';
+    syncTog(wrap);
+    if (window.MHPLAYER && MHPLAYER.watchLayout) MHPLAYER.watchLayout();
+  }
+
   function attach(wrap) {
     var cardBox = wrap && wrap.querySelector && wrap.querySelector('.modalbox');
     if (!cardBox) return null;
@@ -25,12 +46,13 @@ window.MHPEEK = (function () {
     }
 
     function setPeek(on) {
-      if (!wrap.classList.contains('pd-split') || wrap.classList.contains('pd-cardoff')) return;
+      if (!wrap.classList.contains('pd-split')) return;
       var want = !!on;
       var cur = wrap.classList.contains('pd-peek');
       if (want === cur) return;
       wrap.classList.toggle('pd-peek', want);
       handle.title = want ? '点击或向右拉展开' : '点击或向左划收起';
+      syncTog(wrap);
       if (window.MHPLAYER && MHPLAYER.relayout) MHPLAYER.relayout();
       else if (window.MHPLAYER && MHPLAYER.watchLayout) MHPLAYER.watchLayout();
     }
@@ -55,8 +77,7 @@ window.MHPEEK = (function () {
 
     cardBox.addEventListener('pointerdown', function (ev) {
       if (ev.button !== 0) return;
-      if (!wrap.classList.contains('pd-split') || wrap.classList.contains('pd-cardoff')
-          || wrap.classList.contains('pd-full')) return;
+      if (!wrap.classList.contains('pd-split') || wrap.classList.contains('pd-full')) return;
       var isPeek = wrap.classList.contains('pd-peek');
       var onHandle = !!(ev.target && (ev.target === handle || handle.contains(ev.target)));
       if (!isPeek && !onHandle && ev.target && ev.target.closest
@@ -122,8 +143,7 @@ window.MHPEEK = (function () {
       ev.stopPropagation();
       ev.preventDefault();
       if (Date.now() < suppressClickUntil) return;
-      if (!wrap.classList.contains('pd-split') || wrap.classList.contains('pd-cardoff')
-          || wrap.classList.contains('pd-full')) return;
+      if (!wrap.classList.contains('pd-split') || wrap.classList.contains('pd-full')) return;
       setPeek(!wrap.classList.contains('pd-peek'));
     });
 
@@ -141,7 +161,7 @@ window.MHPEEK = (function () {
         return;
       }
       if (wrap.classList.contains('pd-split') && wrap.classList.contains('pd-peek')
-          && !wrap.classList.contains('pd-cardoff') && !wrap.classList.contains('pd-full')) {
+          && !wrap.classList.contains('pd-full')) {
         ev.stopPropagation();
         ev.preventDefault();
         setPeek(false);
@@ -151,7 +171,7 @@ window.MHPEEK = (function () {
     var wheelSum = 0, wheelAt = 0;
     cardBox.addEventListener('wheel', function (ev) {
       if (!wrap.classList.contains('pd-split') || wrap.classList.contains('pd-peek')
-          || wrap.classList.contains('pd-cardoff') || wrap.classList.contains('pd-full')) return;
+          || wrap.classList.contains('pd-full')) return;
       if (Math.abs(ev.deltaX) <= Math.abs(ev.deltaY) * 1.5 || ev.deltaX <= 0) return;
       var now = Date.now();
       if (now - wheelAt > 260) wheelSum = 0;
@@ -172,5 +192,5 @@ window.MHPEEK = (function () {
     };
   }
 
-  return { attach: attach };
+  return { attach: attach, toggle: toggle, syncTog: syncTog };
 })();

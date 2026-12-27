@@ -1,0 +1,65 @@
+/* 底部居中撤回提示条（core/undo.js 的 MHUNDO 唯一归属样式）。
+   深/浅主题全部走 05e-tokens-root.css 变量；不写死颜色。 */
+.mhundo-host{
+  position:fixed;left:50%;bottom:52px;transform:translateX(-50%);
+  z-index:var(--z-toast);pointer-events:none;
+  display:flex;justify-content:center;
+  width:max-content;max-width:min(560px,calc(100vw - 32px));
+}
+.mhundo-item{
+  pointer-events:auto;position:relative;display:flex;flex-direction:column;
+  min-width:240px;max-width:min(560px,calc(100vw - 32px));
+  background:var(--surface-3);color:var(--text);
+  border:1px solid var(--line-strong);border-radius:18px;
+  box-shadow:var(--shadow-float);
+  backdrop-filter:blur(var(--glass-blur));-webkit-backdrop-filter:blur(var(--glass-blur));
+  overflow:hidden;touch-action:none;user-select:none;
+  animation:mhundoIn var(--t-mid) cubic-bezier(.2,0,0,1) both;
+}
+.mhundo-body{
+  display:flex;align-items:center;gap:10px;
+  padding:9px 10px 9px 16px;
+}
+.mhundo-txt{
+  flex:1;min-width:0;display:flex;flex-direction:column;gap:1px;
+  font-size:12.5px;font-weight:500;line-height:1.4;
+  overflow-wrap:anywhere;word-break:break-word;
+}
+.mhundo-msg{color:var(--text)}
+.mhundo-sub{font-size:11px;font-weight:400;color:var(--sub)}
+.mhundo-undo{
+  flex:none;padding:4px 12px;border:0;border-radius:999px;
+  background:var(--accent-soft);color:var(--accent);
+  font-size:12px;font-weight:600;line-height:1.5;cursor:pointer;
+  transition:background var(--t-fast) ease,color var(--t-fast) ease;
+}
+.mhundo-undo:hover{background:color-mix(in srgb,var(--accent) 22%,transparent)}
+.mhundo-undo:focus-visible{outline:none;box-shadow:var(--focus-ring)}
+.mhundo-x{
+  flex:none;width:24px;height:24px;padding:0;
+  display:flex;align-items:center;justify-content:center;
+  border:0;border-radius:50%;background:transparent;
+  color:var(--sub);font-size:16px;line-height:1;cursor:pointer;
+  transition:background var(--t-fast) ease,color var(--t-fast) ease;
+}
+.mhundo-x:hover{background:var(--hover);color:var(--text)}
+.mhundo-x:focus-visible{outline:none;box-shadow:var(--focus-ring)}
+.mhundo-prog{height:2px;width:100%;background:var(--hair);overflow:hidden}
+.mhundo-bar{
+  display:block;height:100%;width:100%;background:var(--accent);
+  transform-origin:left center;
+  animation:mhundoProg linear forwards;
+}
+@keyframes mhundoIn{
+  from{opacity:0}
+  to{opacity:1}
+}
+@keyframes mhundoProg{
+  from{transform:scaleX(1)}
+  to{transform:scaleX(0)}
+}
+@media (prefers-reduced-motion:reduce){
+  .mhundo-item{animation:none}
+  .mhundo-bar{animation:none;transform:scaleX(0)}
+  .mhundo-undo,.mhundo-x{transition:none}
+}

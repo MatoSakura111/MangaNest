@@ -6,6 +6,8 @@
    ============================================================================ */
 
 /* ============================ 批量队列 ============================ */
+const qPendingRemove = new Set();   // 已点移出、尚未到期的路径：先隐藏，撤回即恢复
+let _lastQueueSnap = null;          // 最近一次队列快照（撤回时按它重画）
 /** 所有队列动作都从这里走。**失败必须说出来** ——
  *  「这俩右边的两个按键按下去啥用也没用」。真相是
  *  `/api/queue/remove` 没注册、`/api/queue/start` 不看 paths，而这里的
@@ -40,7 +42,29 @@ async function queueRetryOne(path) {
 /** 单项「移除」：只移出队列，已上传的图 / 账本 / 页面全都不动。 */
 async function queueRemoveOne(path) {
   const item = queueItems.find(it => it.path === path);
+  const name = (item && item.name) || String(path || '').split(/[\\/]/).filter(Boolean).pop() || '';
   const wasRunning = !!(item && item.status === 'running');
+  if (window.MHUNDO && typeof window.MHUNDO.defer === 'function') {
+    qPendingRemove.add(path);
+    qSel.delete(path);
+    if (_lastQueueSnap) renderQueue(_lastQueueSnap);
+    window.MHUNDO.defer({
+      msg: '已移出队列《' + name + '》',
+      run: async function () {
+        const r = await queueAction('remove', { path: path });
+        qPendingRemove.delete(path);
+        if (!r) { if (_lastQueueSnap) renderQueue(_lastQueueSnap); return; }
+        if (!r.removed) { toast('没删掉：这本已经不在队列里了', 3200); return; }
+        toast(wasRunning ? '已移除：正在停止上传并保留已传进度…' : '已移出队列（已上传的图和页面保留）', 3600);
+        try { if (typeof window.loadLibrary === 'function') window.loadLibrary(true); } catch (e) { }
+      },
+      cancel: function () {
+        qPendingRemove.delete(path);
+        if (_lastQueueSnap) renderQueue(_lastQueueSnap);
+      }
+    });
+    return;
+  }
   const r = await queueAction('remove', { path: path });
   if (!r) return;
   if (!r.removed) return toast('没删掉：这本已经不在队列里了', 3200);
@@ -182,15 +206,18 @@ function queueLocalOpenIcon() {
 
 function renderQueue(q) {
   const box = $('queueBox');
-  queueItems = (q && q.items) || [];      // 右键菜单要判断"是否已在队列"
+  _lastQueueSnap = q || null;
+  const allItems = (q && q.items) || [];
+  const items = allItems.filter(it => !qPendingRemove.has(it.path));
+  queueItems = items;      // 右键菜单要判断"是否已在队列"
   const onAniTab = !!(typeof document !== 'undefined' && document.body && document.body.dataset && document.body.dataset.tab === 'anime');
-  if (onAniTab || !q || !q.items || !q.items.length) { box.hidden = true; if (!onAniTab) { qSel.clear(); _lastQueueSig = ''; } return; }
+  if (onAniTab || !q || !items.length) { box.hidden = true; if (!onAniTab) { qSel.clear(); _lastQueueSig = ''; } return; }
   // 已不在队列里的路径要从勾选集合里剔掉（否则计数虚高、删除时白跑一趟）
   const live = new Set(queueItems.map(i => i.path));
   [...qSel].forEach(p => { if (!live.has(p)) qSel.delete(p); });
   const sig = JSON.stringify([
     !!q.running, !!q.paused, q.error || 0, q.done || 0, qSel.size, [...qSel].sort().join(','),
-    q.items.map(it => [it.path, it.status, it.uploaded || 0, it.count || 0, (it.pages || []).length, it.note || '', it.error || '']),
+    items.map(it => [it.path, it.status, it.uploaded || 0, it.count || 0, (it.pages || []).length, it.note || '', it.error || '']),
   ]);
   if (sig === _lastQueueSig) { box.hidden = false; return; }
   _lastQueueSig = sig;
@@ -199,7 +226,7 @@ function renderQueue(q) {
     pending: ['pending', '排队中'], running: ['running', '进行中'], done: ['done', '✓ 已完成'],
     error: ['error', '失败'], skipped: ['skipped', '跳过'],
   };
-  const rows = q.items.map(it => {
+  const rows = items.map(it => {
     const status = it.status || 'pending';
     const st = state[status] || ['?', status];
     const first = queueSafeUrl((it.pages || [])[0] || '');
@@ -237,9 +264,9 @@ function renderQueue(q) {
       ${noteRow}
     </div>`;
   }).join('');
-  const pendingN = q.items.filter(i => i.status === 'pending').length;
+  const pendingN = items.filter(i => i.status === 'pending').length;
   const canResume = !!(q.running || pendingN > 0 || q.paused);
-  const doneN = q.items.filter(i => i.status === 'done').length;
+  const doneN = items.filter(i => i.status === 'done').length;
   box.innerHTML = `
     <div class="qhead">
       ${q.error ? `<button class="ghost small" id="qRetryFail" type="button">重试失败（${q.error}）</button>` : ''}
@@ -291,7 +318,7 @@ function renderQueue(q) {
   });
   if ($('qSelAll')) {
     $('qSelAll').onclick = () => {
-      const pickable = q.items.slice();
+      const pickable = items.slice();
       const allOn = pickable.length > 0 && pickable.every(i => qSel.has(i.path));
       qSel.clear();
       if (!allOn) pickable.forEach(i => qSel.add(i.path));
@@ -302,8 +329,30 @@ function renderQueue(q) {
     $('qDelSel').onclick = async () => {
       if (!qSel.size) return toast('先勾选要移出队列的条目');
       const n = qSel.size;
+      const paths = [...qSel];
+      if (window.MHUNDO && typeof window.MHUNDO.defer === 'function') {
+        paths.forEach(p => qPendingRemove.add(p));
+        qSel.clear();
+        if (_lastQueueSnap) renderQueue(_lastQueueSnap);
+        window.MHUNDO.defer({
+          msg: `已移出队列 ${n} 本`,
+          run: async function () {
+            const res = await queueAction('remove_many', { paths: paths });
+            paths.forEach(p => qPendingRemove.delete(p));
+            if (!res) { if (_lastQueueSnap) renderQueue(_lastQueueSnap); return; }
+            toast(`已移出 ${res.removed} 项（已上传的图和页面保留）`, 3200);
+            try { if (typeof window.loadLibrary === 'function') window.loadLibrary(true); } catch (e) { }
+          },
+          cancel: function () {
+            paths.forEach(p => qPendingRemove.delete(p));
+            paths.forEach(p => qSel.add(p));
+            if (_lastQueueSnap) renderQueue(_lastQueueSnap);
+          }
+        });
+        return;
+      }
       if (!await appConfirm(`确定从队列移出这 ${n} 本吗？\n（只是移出队列，已上传的图和已建页面都保留）`)) return;
-      const res = await queueAction('remove_many', { paths: [...qSel] });
+      const res = await queueAction('remove_many', { paths });
       if (!res) return;
       /* 勾选集合由 renderQueue 顶部按"还在队列里"自动清理（正在跑的那本会留下），
          这里不再 clear() —— 那会把没删掉的也一起清空。 */

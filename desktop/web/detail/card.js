@@ -7,6 +7,12 @@ window.MHANIME_DETAIL_CARD = function (D) {
       removeLocalAnime = D.removeLocalAnime;
   var onsrcSrcLabel = D.onsrcSrcLabel || function () { return '在线'; };
 
+  /* 左页头部「收起/展开」键图标：带竖分隔线的面板 + 朝左小箭头（16px、1.75 描边）。 */
+  var PEEK_ICON = '<svg class="ico" viewBox="0 0 24 24" width="16" height="16" fill="none"'
+    + ' stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"'
+    + ' aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/>'
+    + '<path d="M9.5 4v16"/><path d="M16 9.5 13 12l3 2.5"/></svg>';
+
   function onlineSrcName(s) {
     var n = onsrcSrcLabel((s && s.source) || '');
     return (n && n !== '在线') ? n : '在线源';
@@ -66,14 +72,18 @@ window.MHANIME_DETAIL_CARD = function (D) {
       : '';
     var wrap = document.createElement('div');
     /* 拍板试 C：详情页是「左栏封面 + 事实表 / 右栏页签 + 内容」的双栏。
-       播放器打开时左栏收起，右栏独占卡片（见 css/14-detail-c.css 的 pd-split 段）。
+       播放器打开时卡片停靠成左侧抽屉（见 css/14b-detail-d.css 的 pd-split 段）。
        DOM 一次建好，播放器只切 class，不重排 —— 否则播放中重排会把 eplist 的
        选中态、在线看 host 全部抖掉。 */
     wrap.className = 'modal anidetail dl-c page';
     wrap.innerHTML = '<div class="modalbox">'
       + '<div class="mhead">'
-      + '<button class="ghost small" type="button" data-a="detback" title="返回（Esc）" aria-label="返回">'
-      + (window.ICON ? ICON.svg('back', 14) : '') + '<span>返回</span></button>'
+      + '<span class="macts">'
+      + '<button class="ghost small iconbtn pd-peek-tog" type="button" data-a="peektog" title="收起左页" aria-label="收起左页">'
+      + PEEK_ICON + '</button>'
+      + '<button class="ghost small iconbtn" type="button" data-a="close" title="关闭详情（Esc）" aria-label="关闭详情">'
+      + (window.ICON ? ICON.svg('close', 16) : '') + '</button>'
+      + '</span>'
       + '</div>'
       + '<div class="mbody">'
       + '<div class="dlleft">'

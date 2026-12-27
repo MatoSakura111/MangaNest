@@ -172,6 +172,12 @@ window.MHESC = (function () {
     return !!(backDelegate && typeof backDelegate.ownsHistory === 'function' && backDelegate.ownsHistory());
   }
 
+  function syncRouter() {
+    try {
+      if (window.MHROUTER && typeof window.MHROUTER.sync === 'function') window.MHROUTER.sync();
+    } catch (e) { }
+  }
+
   function push(fn, opts) {
     opts = opts || {};
     var id = nextId++;
@@ -195,6 +201,7 @@ window.MHESC = (function () {
     if (delegated && typeof backDelegate.onPush === 'function') {
       try { backDelegate.onPush(entry); } catch (e) { }
     }
+    syncRouter();
     var removed = false;
     return function pop() {
       if (removed) return;
@@ -213,58 +220,69 @@ window.MHESC = (function () {
       if (delegateOwnsHistory() && typeof backDelegate.onPop === 'function') {
         try { backDelegate.onPop(entry); } catch (e) { }
       }
+      syncRouter();
     };
   }
 
-  function onActiveTab(it) {
-    var t = (document.body && document.body.dataset && document.body.dataset.tab) || '';
+  function onActiveTab(it, tab) {
+    var t = (tab !== undefined && tab !== null && tab !== '')
+      ? String(tab)
+      : ((document.body && document.body.dataset && document.body.dataset.tab) || '');
     return !it.tab || !t || it.tab === t;
   }
 
-  function findLast(pred) {
+  function findLast(pred, tab) {
     for (var i = stack.length - 1; i >= 0; i--) {
-      if (onActiveTab(stack[i]) && pred(stack[i])) return stack[i];
+      if (onActiveTab(stack[i], tab) && pred(stack[i])) return stack[i];
     }
     return null;
   }
 
-  function popModal() {
-    var top = findLast(function (it) { return it.modal; });
+  function hasSubpage(tab) {
+    try {
+      if (window.PAGES && typeof window.PAGES.hasPage === 'function' && window.PAGES.hasPage(tab)) return true;
+    } catch (e) { }
+    for (var i = stack.length - 1; i >= 0; i--) {
+      if (onActiveTab(stack[i], tab) && stack[i].page) return true;
+    }
+    return false;
+  }
+
+  function popModal(tab) {
+    var top = findLast(function (it) { return it.modal; }, tab);
     if (!top) return false;
     top.fn();
     return true;
   }
 
-  function popPage() {
-    var top = findLast(function (it) { return it.page; });
+  function popPage(tab) {
+    var top = findLast(function (it) { return it.page; }, tab);
     if (!top) return false;
     top.fn();
     return true;
   }
 
-  function popTop() {
-    var topModal = findLast(function (it) { return it.modal; });
+  function popTop(tab) {
+    var topModal = findLast(function (it) { return it.modal; }, tab);
     if (topModal) {
       topModal.fn();
       return true;
     }
-    var top = findLast(function () { return true; });
+    var top = findLast(function () { return true; }, tab);
     if (top) { top.fn(); return true; }
     return false;
   }
 
-  function dispatchEsc(ev) {
-    var topModal = findLast(function (it) { return it.modal; });
+  /** 返回动作唯一实现：Esc 与 MHROUTER.back 共用。
+   *  优先级：真弹层 → 导入框 → 移动端层 → 右键菜单 → 播放器（小窗且当前标签有子页时让位给子页）→ 当前标签栈顶。 */
+  function backAction(tab) {
+    var topModal = findLast(function (it) { return it.modal; }, tab);
     if (topModal) {
-      ev.preventDefault();
-      ev.stopImmediatePropagation();
       topModal.fn();
       return true;
     }
     var imp = document.getElementById('importBox');
     if (imp && !imp.hidden) {
-      ev.preventDefault();
-      ev.stopImmediatePropagation();
       MHMOTION.hide(imp);
       if (window.MHFOCUS) window.MHFOCUS.leave(imp);
       return true;
@@ -274,34 +292,37 @@ window.MHESC = (function () {
         && window.MHWEB.mobile.isMobile()
         && typeof window.MHWEB.mobile.popLayer === 'function'
         && window.MHWEB.mobile.popLayer()) {
-      ev.preventDefault();
-      ev.stopImmediatePropagation();
       return true;
     }
     var menu = document.getElementById('ctxMenu');
     if (menu && menu.classList.contains('show')) {
-      ev.preventDefault();
-      ev.stopImmediatePropagation();
       MHMOTION.hideMenu(menu);
       return true;
     }
     var pl = window.MHPLAYER;
-    /* 播放器开着时 Esc 先交给播放器自己收层（全屏/菜单/右键），没有内层则直接关播放器；
-       页面栈（标签页/叠层详情）等播放器关掉之后再按栈顶逐层退。 */
-    if (pl && pl.isOpen && pl.isOpen()) {
-      ev.preventDefault();
-      ev.stopImmediatePropagation();
+    var mini = !!(pl && typeof pl.isMini === 'function' && pl.isMini());
+    /* 小窗态且当前标签有子页：先退子页，回根页后再按才关小窗/还原。 */
+    if (pl && pl.isOpen && pl.isOpen() && !(mini && hasSubpage(tab))) {
       if (pl.escape) pl.escape();
       return true;
     }
-    var top = findLast(function () { return true; });
+    var top = findLast(function () { return true; }, tab);
     if (top) {
-      ev.preventDefault();
-      ev.stopImmediatePropagation();
       top.fn();
       return true;
     }
+    if (pl && pl.isOpen && pl.isOpen()) {
+      if (pl.escape) pl.escape();
+      return true;
+    }
     return false;
+  }
+
+  function dispatchEsc(ev) {
+    if (!backAction()) return false;
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+    return true;
   }
 
   window.addEventListener('keydown', function (ev) {
@@ -326,11 +347,13 @@ window.MHESC = (function () {
   return {
     push: push,
     size: function () { return stack.length; },
-    hasModal: function () { return !!findLast(function (it) { return it.modal; }); },
-    hasPage: function () { return !!findLast(function (it) { return it.page; }); },
+    hasModal: function (tab) { return !!findLast(function (it) { return it.modal; }, tab); },
+    hasPage: function (tab) { return !!findLast(function (it) { return it.page; }, tab); },
+    hasSubpage: hasSubpage,
     popModal: popModal,
     popPage: popPage,
     popTop: popTop,
+    back: function (tab) { return backAction(tab); },
     setBackDelegate: function (d) { backDelegate = d || null; }
   };
 })();

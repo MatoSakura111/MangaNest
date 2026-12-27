@@ -170,6 +170,7 @@ window.MHANIME_CTX = function (C) {
 
   function blockSeries(dir, btn) {
     if (!dir) return;
+    var shortName = dir.split(/[\\/]/).pop() || dir;
     var cell = (btn && btn.closest && btn.closest('[data-dir]'))
       || C.body.querySelector('[data-dir="' + C.cssEsc(dir) + '"]');
     if (cell) cell.remove();
@@ -185,24 +186,25 @@ window.MHANIME_CTX = function (C) {
           + (C.data().bytes ? ' · ' + fmtBytes(C.data().bytes) : ''));
       }
     }
-    post('/api/anime/block', { dir: dir, on: true }).then(function (r) {
-      if (!r || r.ok === false) throw new Error((r && r.error) || '记录失败');
-      var shortName = dir.split(/[\\/]/).pop() || dir;
-      if (window.MHUNDO) {
-        MHUNDO.push({
-          label: '已隐藏《' + shortName + '》',
-          group: 'ani-block',
-          mergeLabel: function (c) { return '已隐藏 ' + c + ' 部动画'; },
-          undo: function () {
-            return post('/api/anime/block', { dir: dir, on: false }).then(function () { C.load(); });
-          }
-        });
-      } else {
-        toast('已从库里移除（文件和下载任务都还在）：' + shortName, 5200);
-      }
-    }).catch(function (e) {
-      toast('删除没记上：' + ((e && e.message) || e), 4500);
-      C.load();
+    function runBlock() {
+      return post('/api/anime/block', { dir: dir, on: true }).then(function (r) {
+        if (!r || r.ok === false) throw new Error((r && r.error) || '记录失败');
+        C.load();
+      }).catch(function (e) {
+        toast('删除没记上：' + ((e && e.message) || e), 4500);
+        C.load();
+      });
+    }
+    if (window.MHUNDO && typeof window.MHUNDO.defer === 'function') {
+      window.MHUNDO.defer({
+        msg: '已移除《' + shortName + '》',
+        run: runBlock,
+        cancel: function () { C.load(); }
+      });
+      return;
+    }
+    runBlock().then(function () {
+      toast('已从库里移除（文件和下载任务都还在）：' + shortName, 5200);
     });
   }
 

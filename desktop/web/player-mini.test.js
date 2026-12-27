@@ -163,3 +163,42 @@ test('小窗拖动：pointermove 合帧到 rAF，每帧同时搬壳 + watchStart
   assert.ok(h.counts.layout > layoutBefore, '松手补一次同步，不等 watchLoop 自己醒');
   assert.equal(h.S.mini, false, '拖动本身不改变 mini 状态');
 });
+
+test('小窗拖边缩放：锁 16:9、160×90 下限、屏宽高 1/5 上限、每帧同步、不写 localStorage', () => {
+  const h = makeMiniHarness();
+  let writes = 0;
+  h.sandbox.localStorage.setItem = () => { writes++; };
+  const box = h.mini.ensureMiniHost();
+  const rs = h.getEl('pdMiniRs');
+  assert.ok(box && rs, '小窗宿主与右下角缩放热区应已创建');
+
+  const rect = { left: 900, top: 500, width: 320, height: 180 };
+  box.getBoundingClientRect = () => ({
+    left: rect.left, top: rect.top,
+    width: parseFloat(box.style.width) || rect.width,
+    height: parseFloat(box.style.height) || rect.height,
+  });
+
+  const ev = (o) => Object.assign({ button: 0, pointerId: 2, preventDefault() {}, stopPropagation() {} }, o);
+  rs.fire('pointerdown', ev({ clientX: 1220, clientY: 680 }));
+  rs.fire('pointermove', ev({ clientX: 1100, clientY: 612 }));
+  assert.equal(h.rafQueue.length, 1, 'pointermove 只排一帧 rAF');
+  h.flushRaf();
+  const w1 = parseFloat(box.style.width), h1 = parseFloat(box.style.height);
+  assert.ok(w1 < 320 && w1 >= 160, '宽度应缩小且不小于 160：' + w1);
+  assert.ok(Math.abs(w1 / h1 - 16 / 9) < 0.03, '缩放锁 16:9');
+  assert.ok(h.counts.layout >= 1, '缩放每帧同帧 layoutOnce');
+
+  rs.fire('pointermove', ev({ clientX: 100, clientY: 100 }));
+  h.flushRaf();
+  assert.equal(parseFloat(box.style.width), 160, '最小宽 160');
+  assert.equal(parseFloat(box.style.height), 90, '最小高 90');
+
+  rs.fire('pointermove', ev({ clientX: 5000, clientY: 5000 }));
+  h.flushRaf();
+  assert.equal(parseFloat(box.style.width), 320, '上限不超过默认/屏宽 1/5');
+  assert.equal(parseFloat(box.style.height), 180, '上限不超过默认/屏高 1/5');
+
+  rs.fire('pointerup', ev({}));
+  assert.equal(writes, 0, '缩放/拖动都不写 localStorage 位置或尺寸');
+});

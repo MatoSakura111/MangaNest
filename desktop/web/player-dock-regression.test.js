@@ -75,7 +75,7 @@ function loadDomBind(sandbox) {
 }
 
 /* 1. releaseDock 真函数 */
-test('releaseDock: 跳过 keep 节点，其余清掉 5 个停靠类并调 PAGES.rescan 一次', () => {
+test('releaseDock: 跳过 keep 节点，其余清掉 4 个停靠类并调 PAGES.rescan 一次', () => {
   const docNodes = [];
   let rescan = 0;
   const sandbox = {
@@ -93,17 +93,16 @@ test('releaseDock: 跳过 keep 节点，其余清掉 5 个停靠类并调 PAGES.
   const dom = loadDomBind(sandbox);
   assert.equal(typeof dom.releaseDock, 'function', 'MHPD_DOM 必须返回 releaseDock');
 
-  const keep = fakeNode('modal anidetail dl-c pd-split pd-peek pd-cardoff');
+  const keep = fakeNode('modal anidetail dl-c pd-split pd-peek');
   const b = fakeNode('modal anidetail dl-c pd-split pd-peek pd-under');
-  const c = fakeNode('modal anifinder pd-split pd-cardoff pd-full pd-under');
+  const c = fakeNode('modal anifinder pd-split pd-full pd-under');
   docNodes.push(keep, b, c);
 
   dom.releaseDock(keep);
 
   assert.equal(keep.classList.contains('pd-split'), true, 'keep 节点保留 pd-split');
-  assert.equal(keep.classList.contains('pd-cardoff'), true, 'keep 节点保留 pd-cardoff');
   assert.equal(keep.classList.contains('pd-peek'), true, 'keep 节点保留 pd-peek');
-  for (const cls of ['pd-split', 'pd-peek', 'pd-under', 'pd-cardoff', 'pd-full']) {
+  for (const cls of ['pd-split', 'pd-peek', 'pd-under', 'pd-full']) {
     assert.equal(b.classList.contains(cls), false, 'b 应清掉 ' + cls);
     assert.equal(c.classList.contains(cls), false, 'c 应清掉 ' + cls);
   }
@@ -278,7 +277,7 @@ test('close(): 堆叠页 D1/T/D2 全部清掉停靠类，D2 仍在文档中，PA
   await Promise.resolve();
 
   for (const [name, n] of [['D1', D1], ['T', T], ['D2', D2]]) {
-    for (const cls of ['pd-split', 'pd-peek', 'pd-under', 'pd-cardoff', 'pd-full']) {
+    for (const cls of ['pd-split', 'pd-peek', 'pd-under', 'pd-full']) {
       assert.equal(n.classList.contains(cls), false, name + ' 关闭后不得带 ' + cls);
     }
   }
@@ -288,21 +287,20 @@ test('close(): 堆叠页 D1/T/D2 全部清掉停靠类，D2 仍在文档中，PA
   const h2 = makePlayerHarness();
   const L1 = fakeNode('modal anidetail dl-c pd-split pd-peek pd-under');
   const LT = fakeNode('modal tagpick page pd-split pd-under');
-  const C2 = fakeNode('modal anidetail dl-c pd-split pd-cardoff');
+  const C2 = fakeNode('modal anidetail dl-c pd-split');
   h2.docNodes.push(L1, LT, C2);
   h2.setMountHost(C2);
   await h2.open();
   assert.equal(C2.classList.contains('pd-split'), true);
-  assert.equal(C2.classList.contains('pd-cardoff'), true);
+  assert.equal(C2.classList.contains('pd-cardoff'), false, '不再使用 pd-cardoff 状态类');
   h2.resetRescan();
   h2.MHPLAYER.cardClosed();
   h2.MHPLAYER.close();
   await Promise.resolve();
 
   assert.equal(C2.classList.contains('pd-split'), true, 'cardClosed 关闭后退场期当前宿主保留 pd-split');
-  assert.equal(C2.classList.contains('pd-cardoff'), true, 'cardClosed 关闭后当前宿主保留 pd-cardoff');
   for (const [name, n] of [['L1', L1], ['LT', LT]]) {
-    for (const cls of ['pd-split', 'pd-peek', 'pd-under', 'pd-cardoff', 'pd-full']) {
+    for (const cls of ['pd-split', 'pd-peek', 'pd-under', 'pd-full']) {
       assert.equal(n.classList.contains(cls), false, name + ' 下层页关闭后不得带 ' + cls);
     }
   }

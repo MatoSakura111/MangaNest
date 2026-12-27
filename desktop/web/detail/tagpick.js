@@ -4,6 +4,12 @@ window.MHANIME_DETAIL_TAGPICK = function (D) {
   var ctx = D.ctx, esc = D.esc, post = D.post, escPush = D.escPush,
       pageIn = D.pageIn, openDetail = D.openDetail;
 
+  /* 左页头部「收起/展开」键图标：带竖分隔线的面板 + 朝左小箭头（16px、1.75 描边）。 */
+  var PEEK_ICON = '<svg class="ico" viewBox="0 0 24 24" width="16" height="16" fill="none"'
+    + ' stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"'
+    + ' aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/>'
+    + '<path d="M9.5 4v16"/><path d="M16 9.5 13 12l3 2.5"/></svg>';
+
   function openTagPick(tag) {
     buildTagPick(tag);
   }
@@ -13,9 +19,13 @@ window.MHANIME_DETAIL_TAGPICK = function (D) {
     m.className = 'modal tagpick page';
     m.innerHTML = '<div class="modalbox">'
       + '<div class="mhead">'
-      + '<button class="ghost small" type="button" data-a="tagback" title="返回（Esc）" aria-label="返回">'
-      + (window.ICON ? ICON.svg('back', 14) : '') + '<span>返回</span></button>'
       + '<b>标签 · ' + esc(tag) + '</b>'
+      + '<span class="macts">'
+      + '<button class="ghost small iconbtn pd-peek-tog" type="button" data-a="peektog" title="收起左页" aria-label="收起左页">'
+      + PEEK_ICON + '</button>'
+      + '<button class="ghost small iconbtn" type="button" data-a="close" title="关闭标签页（Esc）" aria-label="关闭标签页">'
+      + (window.ICON ? ICON.svg('close', 16) : '') + '</button>'
+      + '</span>'
       + '</div><div class="mbody">'
       + '<div class="anosrcp oslistpage"><div class="osrows" data-tagrows></div></div>'
       + '</div></div>';
@@ -44,15 +54,55 @@ window.MHANIME_DETAIL_TAGPICK = function (D) {
        从整窗重收一次 —— 否则播放器会先右后左弹一下。 */
     if (dockP) window.MHPLAYER.dockTo(m, { keepOld: true });
     pageIn(m);
+    var unbindPeek = window.MHPEEK ? window.MHPEEK.attach(m) : null;
+    var cardBox = m.querySelector('.modalbox');
 
     var escPop = escPush(shut, { page: true });
     var going = false;
+    var leftClosed = false;
     var tok = 0;
-    function shut() {
+    function pushTagUndo() {
+      if (!window.MHUNDO) return;
+      var msg = '已关闭「' + (tag || '标签') + '」';
+      window.MHUNDO.push({ msg: msg, label: msg, undo: restoreTag, duration: 6000, ttl: 6000 });
+    }
+    function restoreTag() {
+      if (leftClosed && m.isConnected && cardBox) {
+        leftClosed = false;
+        m.insertBefore(cardBox, m.firstChild);
+        escPop = escPush(shut, { page: true });
+        if (window.MHPEEK && window.MHPEEK.syncTog) window.MHPEEK.syncTog(m);
+        if (window.MHPLAYER && window.MHPLAYER.watchLayout) window.MHPLAYER.watchLayout();
+        return;
+      }
+      openTagPick(tag);
+    }
+    function onPlayerGone() {
+      if (!leftClosed) return;
+      if (window.MHPLAYER && window.MHPLAYER.isOpen()) return;
+      leftClosed = false;
+      shut();
+    }
+    document.addEventListener('mh-player-gone', onPlayerGone);
+    function shut(fromBtn) {
       if (going) return;
+      /* 停靠播放器时关闭键只关左页：摘下左卡片，播放器留全宽继续播；
+         宿主壳等播放器关闭（mh-player-gone）后再收尾。 */
+      if (!leftClosed && window.MHPLAYER && window.MHPLAYER.isDockedIn
+          && window.MHPLAYER.isDockedIn(m)) {
+        leftClosed = true;
+        if (escPop) { escPop(); escPop = null; }
+        if (cardBox && cardBox.parentNode) cardBox.parentNode.removeChild(cardBox);
+        if (window.MHPLAYER.cardClosed) window.MHPLAYER.cardClosed();
+        if (window.MHPLAYER.watchLayout) window.MHPLAYER.watchLayout();
+        if (fromBtn) pushTagUndo();
+        return;
+      }
       going = true;
       tok++;                       /* 作废还没回来的请求 */
       if (escPop) { escPop(); escPop = null; }
+      document.removeEventListener('mh-player-gone', onPlayerGone);
+      if (unbindPeek) { unbindPeek(); unbindPeek = null; }
       var below = document.querySelectorAll('.modal.anidetail, .modal.anifinder');
       var prev = below.length ? below[below.length - 1] : null;
       if (window.MHPLAYER && window.MHPLAYER.isDockedIn && window.MHPLAYER.isDockedIn(m)) {
@@ -61,11 +111,23 @@ window.MHANIME_DETAIL_TAGPICK = function (D) {
       }
       /* 回港页只动卡片；播放器保持原位（旧页的停靠宽度没被拆掉）。 */
       if (prev) pageIn(prev);
+      if (fromBtn && !leftClosed) pushTagUndo();
       /* 换页直接摘，不做整页淡出（整页 .modal 淡出会留残影）。 */
       if (m.parentNode) m.parentNode.removeChild(m);
     }
-    m.querySelector('[data-a="tagback"]').onclick = shut;
-    m.onclick = function (ev) { if (ev.target === m) shut(); };
+    m.querySelector('[data-a="close"]').onclick = function () { shut(true); };
+    var peekTog = m.querySelector('[data-a="peektog"]');
+    if (peekTog) {
+      peekTog.onclick = function (ev) {
+        if (ev) ev.stopPropagation();
+        if (window.MHPEEK && window.MHPEEK.toggle) window.MHPEEK.toggle(m);
+      };
+      peekTog.addEventListener('pointerenter', function () {
+        if (window.MHPEEK && window.MHPEEK.syncTog) window.MHPEEK.syncTog(m);
+      });
+      if (window.MHPEEK && window.MHPEEK.syncTog) window.MHPEEK.syncTog(m);
+    }
+    m.onclick = function (ev) { if (ev.target === m && !m.classList.contains('pd-split')) shut(); };
 
     /* 已上屏的条目：`data-tagi` 就是它在这一摞里的下标（跨页累积）。 */
     var shown = [];

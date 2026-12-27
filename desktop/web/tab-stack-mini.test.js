@@ -190,33 +190,44 @@ test('2) MHESC: Esc 只触发当前标签栈顶，切标签后互不串层', () 
   assert.equal(MHESC.size(), 0, 'fnAnime pop 后栈空');
 });
 
-/* ---------------- 3) 返回键静态契约 ---------------- */
-test('3) 返回键静态契约：detail/tagpick 统一返回、anime-finder backhome 常显、无旧关闭键', () => {
+/* ---------------- 3) 左页卡片头静态契约 ---------------- */
+test('3) 卡片头静态契约：无页内返回键、保留关闭键、有收起/展开键与关闭撤回', () => {
   const card = read('detail/card.js');
-  assert.ok(card.includes('data-a="detback"'), 'card.js 应含 data-a="detback"');
-  assert.ok(card.includes('返回（Esc）'), 'card.js 应含 返回（Esc）');
-  assert.ok(card.includes('aria-label="返回"'), 'card.js 返回键应有 aria-label="返回"');
-  assert.ok(card.includes("ICON.svg('back', 14)"), 'card.js 返回键应使用 ICON.svg(\'back\', 14)');
-  assert.ok(!card.includes("ICON.btn('close'"), 'card.js 不应再含 ICON.btn(\'close\'');
-  assert.ok(!card.includes('data-a="close"'), 'card.js 不应再含 data-a="close"');
+  assert.ok(!card.includes('data-a="detback"'), 'card.js 不应再含 data-a="detback"');
+  assert.ok(!card.includes('返回（Esc）'), 'card.js 不应再含 返回（Esc）');
+  assert.ok(card.includes('data-a="close"'), 'card.js 应保留关闭键 data-a="close"');
+  assert.ok(card.includes('data-a="peektog"'), 'card.js 应有收起/展开键 data-a="peektog"');
+  assert.ok(card.includes('stroke-width="1.75"'), 'card.js 收起/展开图标应 1.75 描边');
+  assert.ok(!card.includes('pd-cardoff'), 'card.js 不应依赖 pd-cardoff');
 
   const tagpick = read('detail/tagpick.js');
-  assert.ok(tagpick.includes('data-a="tagback"'), 'tagpick.js 应含 data-a="tagback"');
-  assert.ok(tagpick.includes('返回（Esc）'), 'tagpick.js 应含 返回（Esc）');
+  assert.ok(!tagpick.includes('data-a="tagback"'), 'tagpick.js 不应再含 data-a="tagback"');
+  assert.ok(!tagpick.includes('返回（Esc）'), 'tagpick.js 不应再含 返回（Esc）');
   assert.ok(!tagpick.includes('tagclose'), 'tagpick.js 不应含 tagclose');
   assert.ok(!tagpick.includes('shutAll'), 'tagpick.js 不应含 shutAll');
-  assert.ok(!tagpick.includes("ICON.btn('close'"), 'tagpick.js 不应再含 ICON.btn(\'close\'');
+  assert.ok(tagpick.includes('data-a="close"'), 'tagpick.js 应保留关闭键 data-a="close"');
+  assert.ok(tagpick.includes('data-a="peektog"'), 'tagpick.js 应有收起/展开键 data-a="peektog"');
+  assert.ok(tagpick.includes('MHUNDO.push'), 'tagpick.js 关闭应调用 MHUNDO.push');
 
   const finder = read('anime-finder.js');
-  const backBtn = finder.match(/<button[^>]*data-a="backhome"[^>]*>[\s\S]*?<\/button>/);
-  assert.ok(backBtn, 'anime-finder.js 应渲染 data-a="backhome" 按钮');
-  assert.ok(!/\bhidden\b/.test(backBtn[0]), 'backhome 按钮不应带 hidden');
-  assert.ok(backBtn[0].includes('title="返回（Esc）"'), 'backhome title 应为 返回（Esc）');
-  assert.ok(backBtn[0].includes('<span>返回</span>'), 'backhome 文案应为 返回');
+  assert.ok(!finder.includes('data-a="backhome"'), 'anime-finder.js 不应再含 data-a="backhome"');
+  assert.ok(!finder.includes('af-backhome'), 'anime-finder.js 不应含 af-backhome');
+  assert.ok(!finder.includes('afmhead'), 'anime-finder.js 不应含 afmhead');
   assert.ok(!finder.includes('afheads'), 'anime-finder.js 不应含 afheads');
   assert.ok(!finder.includes('af-exit'), 'anime-finder.js 不应含 af-exit');
-  assert.ok(!finder.includes('data-a="close"'), 'anime-finder.js 不应含 data-a="close"');
+  assert.ok(finder.includes('data-a="close"'), 'anime-finder.js 应保留关闭键 data-a="close"');
+  assert.ok(finder.includes('data-a="peektog"'), 'anime-finder.js 应有收起/展开键 data-a="peektog"');
+  assert.ok(finder.includes('MHUNDO.push'), 'anime-finder.js 关闭应调用 MHUNDO.push');
   assert.ok(/escPush\s*\(\s*onBack\s*\)/.test(finder), 'escPush 应与 onBack 共用');
+
+  const detail = read('anime-detail.js');
+  assert.ok(detail.includes('MHUNDO.push'), 'anime-detail.js 关闭应调用 MHUNDO.push');
+  assert.ok(!detail.includes('pd-cardoff'), 'anime-detail.js 不应依赖 pd-cardoff');
+  assert.ok(!detail.includes('detback'), 'anime-detail.js 不应再绑定 detback');
+
+  const peek = read('anime-peek.js');
+  assert.ok(!peek.includes('pd-cardoff'), 'anime-peek.js 不应依赖 pd-cardoff');
+  assert.ok(peek.includes('watchLayout'), 'anime-peek.js 切换收起应同步 watchLayout');
 });
 
 /* ---------------- 4) 小窗契约静态/真函数 ---------------- */

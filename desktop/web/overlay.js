@@ -88,6 +88,9 @@ var PAGES = (function () {
       el.classList.toggle('page-under', !(layered || topVisible));
     }
     document.body.classList.toggle('has-page', !!top || layeredCount > 0);
+    try {
+      if (window.MHROUTER && typeof window.MHROUTER.sync === 'function') window.MHROUTER.sync();
+    } catch (e) { }
   }
 
   function schedule() {
@@ -123,5 +126,12 @@ var PAGES = (function () {
     document.addEventListener('DOMContentLoaded', watch);
   else watch();
 
-  return { rescan: scan };
+  return {
+    rescan: scan,
+    /** 当前主标签是否有大页面（含停靠播放器的 layered 页）；与 body.has-page 同源。 */
+    hasPage: function (tab) {
+      if (tab && String(tab) !== activeTab()) return false;
+      return !!(document.body && document.body.classList && document.body.classList.contains('has-page'));
+    }
+  };
 })();

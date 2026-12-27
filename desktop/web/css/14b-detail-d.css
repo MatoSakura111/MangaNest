@@ -32,25 +32,25 @@
    （上底宽、下底窄），内嵌一条竖拖动杠（::after）；底片为 ::before 梯形，热区保持完整矩形。
    收起与展开都支持点击切换，也支持半拉/半推实时跟手。 */
 .pd-peek-handle{display:none}
-.modal:is(.anidetail.dl-c,.anifinder).pd-split{
+.modal:is(.anidetail.dl-c,.tagpick,.anifinder).pd-split{
   --pd-drawer-w:clamp(312px,27vw,384px);
   gap:0;
   transition:padding-left .32s cubic-bezier(.22,1,.36,1);
 }
-.modal:is(.anidetail.dl-c,.anifinder).pd-split.pd-snap{transition:none}
-.modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-peek):not(.pd-cardoff):not(.pd-full){
+.modal:is(.anidetail.dl-c,.tagpick,.anifinder).pd-split.pd-snap{transition:none}
+.modal:is(.anidetail.dl-c,.tagpick,.anifinder).pd-split:not(.pd-peek):not(.pd-full){
   padding-left:calc(var(--pd-drawer-w) + 24px);
   padding-right:16px;
 }
-.modal:is(.anidetail.dl-c,.anifinder).pd-split.pd-peek:not(.pd-full){
+.modal:is(.anidetail.dl-c,.tagpick,.anifinder).pd-split.pd-peek:not(.pd-full){
   padding-left:24px;
   padding-right:16px;
 }
-.modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-full) .pdock{
+.modal:is(.anidetail.dl-c,.tagpick,.anifinder).pd-split:not(.pd-full) .pdock{
   width:min(100%, calc((100vh - var(--rail-h,50px) - 24px) * 16 / 9));
   max-width:none;margin-inline:auto;
 }
-.modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-cardoff):not(.pd-full) .modalbox{
+.modal:is(.anidetail.dl-c,.tagpick,.anifinder).pd-split:not(.pd-full) .modalbox{
   position:fixed;left:0;top:calc(var(--rail-h,50px) + 12px);bottom:12px;
   height:auto;max-height:none;width:var(--pd-drawer-w);margin:0;
   z-index:var(--z-float);overflow:visible;
@@ -63,20 +63,20 @@
   transform:translate3d(10px,0,0);
   transition:transform .32s cubic-bezier(.22,1,.36,1),border-radius .24s ease;
 }
-body:not(.has-bg) .modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-cardoff):not(.pd-full) .modalbox{
+body:not(.has-bg) .modal:is(.anidetail.dl-c,.tagpick,.anifinder).pd-split:not(.pd-full) .modalbox{
   background:var(--surface-3);backdrop-filter:none;-webkit-backdrop-filter:none;
 }
-.modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-cardoff):not(.pd-full) .modalbox > .mhead,
-.modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-cardoff):not(.pd-full) .modalbox > .mfoot{
+.modal:is(.anidetail.dl-c,.tagpick,.anifinder).pd-split:not(.pd-full) .modalbox > .mhead,
+.modal:is(.anidetail.dl-c,.tagpick,.anifinder).pd-split:not(.pd-full) .modalbox > .mfoot{
   padding-right:22px;
   transition:opacity .16s ease;
 }
-.modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-cardoff):not(.pd-full) .modalbox > .mbody{
+.modal:is(.anidetail.dl-c,.tagpick,.anifinder).pd-split:not(.pd-full) .modalbox > .mbody{
   margin-right:0;
   padding-right:6px;
   transition:opacity .16s ease;
 }
-.modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-cardoff):not(.pd-full) .pd-peek-handle{
+.modal:is(.anidetail.dl-c,.tagpick,.anifinder).pd-split:not(.pd-full) .pd-peek-handle{
   display:block;
   position:absolute;top:50%;left:calc(100% - 1px);right:auto;bottom:auto;transform:translateY(-50%);
   width:22px;height:120px;z-index:8;
@@ -85,62 +85,60 @@ body:not(.has-bg) .modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-cardoff
   border:0;
   box-shadow:none;
 }
-.modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-cardoff):not(.pd-full) .pd-peek-handle::before{
+.modal:is(.anidetail.dl-c,.tagpick,.anifinder).pd-split:not(.pd-full) .pd-peek-handle::before{
   content:'';position:absolute;inset:0;
   clip-path:polygon(0 0, 100% 24%, 100% 76%, 0 100%);
   pointer-events:none;
   background:rgba(var(--glass-tint),calc(var(--glass-alpha,.34) * .85 + .12));
 }
-.modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-cardoff):not(.pd-full) .pd-peek-handle::after{
+.modal:is(.anidetail.dl-c,.tagpick,.anifinder).pd-split:not(.pd-full) .pd-peek-handle::after{
   content:'';position:absolute;left:6px;top:50%;transform:translateY(-50%);
   width:3px;height:38px;border-radius:99px;pointer-events:none;
   background:rgba(15,23,42,.36);
   transition:background .18s ease;
 }
-body:not(.has-bg) .modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-cardoff):not(.pd-full) .pd-peek-handle::before{
+body:not(.has-bg) .modal:is(.anidetail.dl-c,.tagpick,.anifinder).pd-split:not(.pd-full) .pd-peek-handle::before{
   background:var(--surface-3);
 }
-.modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-cardoff):not(.pd-full) .pd-peek-handle:hover::after{
+.modal:is(.anidetail.dl-c,.tagpick,.anifinder).pd-split:not(.pd-full) .pd-peek-handle:hover::after{
   background:rgba(15,23,42,.72);
 }
-body.dark .modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-cardoff):not(.pd-full) .pd-peek-handle::after{
+body.dark .modal:is(.anidetail.dl-c,.tagpick,.anifinder).pd-split:not(.pd-full) .pd-peek-handle::after{
   background:rgba(255,255,255,.42);
 }
-body.dark .modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-cardoff):not(.pd-full) .pd-peek-handle:hover::after{
+body.dark .modal:is(.anidetail.dl-c,.tagpick,.anifinder).pd-split:not(.pd-full) .pd-peek-handle:hover::after{
   background:rgba(255,255,255,.85);
 }
-.modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-cardoff):not(.pd-full) .modalbox.pd-dragging{
+.modal:is(.anidetail.dl-c,.tagpick,.anifinder).pd-split:not(.pd-full) .modalbox.pd-dragging{
   transition:none;user-select:none;-webkit-user-select:none;will-change:transform;
   cursor:grabbing;
 }
-.modal:is(.anidetail.dl-c,.anifinder).pd-split .modalbox.pd-dragging > .mhead,
-.modal:is(.anidetail.dl-c,.anifinder).pd-split .modalbox.pd-dragging > .mbody,
-.modal:is(.anidetail.dl-c,.anifinder).pd-split .modalbox.pd-dragging > .mfoot{
+.modal:is(.anidetail.dl-c,.tagpick,.anifinder).pd-split .modalbox.pd-dragging > .mhead,
+.modal:is(.anidetail.dl-c,.tagpick,.anifinder).pd-split .modalbox.pd-dragging > .mbody,
+.modal:is(.anidetail.dl-c,.tagpick,.anifinder).pd-split .modalbox.pd-dragging > .mfoot{
   transition:none;
 }
-.modal:is(.anidetail.dl-c,.anifinder).pd-split.pd-peek:not(.pd-cardoff):not(.pd-full) .modalbox{
+.modal:is(.anidetail.dl-c,.tagpick,.anifinder).pd-split.pd-peek:not(.pd-full) .modalbox{
   transform:translate3d(calc(-100% + 12px),0,0);
   border-radius:0 var(--radius) var(--radius) 0;
   border-left:0;
 }
-.modal:is(.anidetail.dl-c,.anifinder).pd-split.pd-peek:not(.pd-cardoff):not(.pd-full) .modalbox:not(.pd-dragging):hover{
+.modal:is(.anidetail.dl-c,.tagpick,.anifinder).pd-split.pd-peek:not(.pd-full) .modalbox:not(.pd-dragging):hover{
   transform:translate3d(calc(-100% + 20px),0,0);will-change:transform;
 }
-.modal:is(.anidetail.dl-c,.anifinder).pd-split.pd-peek:not(.pd-cardoff):not(.pd-full) .modalbox:not(.pd-dragging) > :not(.pd-peek-handle){
+.modal:is(.anidetail.dl-c,.tagpick,.anifinder).pd-split.pd-peek:not(.pd-full) .modalbox:not(.pd-dragging) > :not(.pd-peek-handle){
   opacity:0;pointer-events:none;
 }
-.modal:is(.anidetail.dl-c,.anifinder).pd-split.pd-full .modalbox{display:none}
+.modal:is(.anidetail.dl-c,.tagpick,.anifinder).pd-split.pd-full .modalbox{display:none}
 
-.modal:is(.anidetail.dl-c,.anifinder).pd-split.pd-cardoff .modalbox{
-  width:0;min-width:0;opacity:0;pointer-events:none;overflow:hidden;
-  padding-left:0;padding-right:0;border-width:0;
+/* 停靠时左页关闭：左卡片已从宿主摘下，播放器独占整宽继续播。 */
+.modal:is(.anidetail.dl-c,.tagpick,.anifinder).pd-split:not(:has(> .modalbox)):not(.pd-full){
+  padding-left:16px;
+  padding-right:16px;
 }
-
-.modal:is(.anidetail.dl-c,.anifinder).pd-split.pd-cardoff{gap:0}
-
-.modal:is(.anidetail.dl-c,.anifinder).pd-split.pd-cardoff:not(.pd-full) .pdock{
+.modal:is(.anidetail.dl-c,.tagpick,.anifinder).pd-split:not(:has(> .modalbox)):not(.pd-full) .pdock{
   width:min(100%, calc((100vh - var(--rail-h,50px) - 24px) * 16 / 9));
-  max-width:none;
+  max-width:none;margin-inline:auto;
 }
 
 /* 窄窗（≤1024px）没有并排空间：左侧卡片整张收掉，播放器独占整窗并居中。
@@ -149,19 +147,17 @@ body.dark .modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-cardoff):not(.p
    播放器会被挤到右侧、宽度只剩一半（实测 1000px 窗口下只剩 621px）。
    pd-peek 的 24px 留白也要一起覆盖（它的选择器多一个类，优先级更高）。 */
 @media (max-width:1024px){
-  .modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-full),
-  .modal:is(.anidetail.dl-c,.anifinder).pd-split.pd-peek:not(.pd-full),
-  .modal:is(.anidetail.dl-c,.anifinder).pd-split.pd-cardoff:not(.pd-full){
+  .modal:is(.anidetail.dl-c,.tagpick,.anifinder).pd-split:not(.pd-full),
+  .modal:is(.anidetail.dl-c,.tagpick,.anifinder).pd-split.pd-peek:not(.pd-full){
     padding-left:16px;
     padding-right:16px;
   }
-  .modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-full) .pdock,
-  .modal:is(.anidetail.dl-c,.anifinder).pd-split.pd-cardoff:not(.pd-full) .pdock{
+  .modal:is(.anidetail.dl-c,.tagpick,.anifinder).pd-split:not(.pd-full) .pdock{
     width:min(100%, calc((100vh - var(--rail-h,50px) - 24px) * 16 / 9));
     margin-inline:auto;
   }
   /* 卡片已无空间可放：整张隐藏（含握把），避免握把悬在一条 0 宽的边上 */
-  .modal:is(.anidetail.dl-c,.anifinder).pd-split .modalbox{display:none}
+  .modal:is(.anidetail.dl-c,.tagpick,.anifinder).pd-split .modalbox{display:none}
 }
 
 .anosrcp .ossrc{
@@ -235,13 +231,6 @@ body.dark .modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-cardoff):not(.p
   display:flex;flex-direction:column;
 }
 
-.modal.tagpick.pd-split{gap:var(--pd-gap)}
-.modal.tagpick.pd-split .modalbox{
-  width:clamp(380px,36vw,560px);height:86vh;max-height:86vh;
-}
-@media (max-width:1180px){
-  .modal.tagpick.pd-split .modalbox{width:clamp(320px,36vw,470px)}
-}
 .modal.tagpick .mhead{
   justify-content:flex-start;gap:10px;
   padding:14px 20px 12px;border-bottom:0;

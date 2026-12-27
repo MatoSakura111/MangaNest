@@ -141,51 +141,86 @@ window.MHANIME_DETAIL_SELECT = function (D) {
     delBtn.onclick = function () {
       var paths = selPaths();
       if (!paths.length) return;
+      var gone = {};
+      paths.forEach(function (p) {
+        gone[String(p || '').replace(/\//g, '\\').toLowerCase()] = 1;
+      });
+      var snapEps = (s.eps || []).slice();
+      var snapSel = Object.assign({}, selMap);
+      var snapSelMode = selMode;
+      function paintEps() {
+        s.count = s.eps.length;
+        s.bytes = s.eps.reduce(function (acc, ep) { return acc + (Number(ep && ep.size) || 0); }, 0);
+        var cntEl = wrap.querySelector('[data-dlrn-count]');
+        if (cntEl) {
+          cntEl.setAttribute('data-local', '共 ' + s.count + ' 集');
+          if (!osOn()) cntEl.textContent = '共 ' + s.count + ' 集';
+        }
+        var bytesEl = wrap.querySelector('[data-bytes-fact]');
+        if (bytesEl && !s.online) bytesEl.textContent = fmtBytes(s.bytes);
+        if (!selPaths().length) setSelMode(false);
+        paintLocalEps(false);
+        K.paintAirBadge();
+      }
+      function dropPaths(goneMap) {
+        s.eps = (s.eps || []).filter(function (ep) {
+          var k = String((ep && ep.path) || '').replace(/\//g, '\\').toLowerCase();
+          return !goneMap[k];
+        });
+        Object.keys(selMap).forEach(function (p) {
+          if (goneMap[String(p || '').replace(/\//g, '\\').toLowerCase()]) delete selMap[p];
+        });
+      }
+      function sendDelete() {
+        post('/api/anime/delete', { paths: paths }).then(function (r) {
+          if (!r || !r.ok) {
+            toast('没删成：' + ((r && r.failed && r.failed[0] && r.failed[0].why)
+              || (r && r.error) || '未知原因'), 4800);
+            load();
+            return;
+          }
+          var removedList = (Array.isArray(r.removedPaths) && r.removedPaths.length)
+            ? r.removedPaths : paths;
+          var gone2 = {};
+          removedList.forEach(function (p) {
+            gone2[String(p || '').replace(/\//g, '\\').toLowerCase()] = 1;
+          });
+          dropPaths(gone2);
+          paintEps();
+          var parts = [];
+          if (r.deleted > 0) parts.push('已删 ' + r.deleted + ' 集本地文件（回收站可还原）');
+          if (r.pruned > 0) parts.push('清理 ' + r.pruned + ' 条本地已删的失效记录');
+          if (r.failed && r.failed.length) {
+            parts.push('失败 ' + r.failed.length + ' 集（' + (r.failed[0].why || '未知原因') + '）');
+          }
+          if (parts.length) toast(parts.join(' · '), 5200);
+          load();
+        }).catch(function (e) { toast('没删成：' + ((e && e.message) || e), 4500); load(); });
+      }
+      if (window.MHUNDO && typeof window.MHUNDO.defer === 'function') {
+        /* 界面先移除；6 秒内点撤回即恢复，不到期不发删除请求。 */
+        dropPaths(gone);
+        paintEps();
+        window.MHUNDO.defer({
+          msg: '已删除 ' + paths.length + ' 集',
+          run: sendDelete,
+          cancel: function () {
+            s.eps = snapEps;
+            selMap = snapSel;
+            if (snapSelMode) setSelMode(true, false);
+            paintEps();
+          }
+        });
+        return;
+      }
  /*：列表里只剩本地剧集（「未下载」行已随旧在线播放删掉），所以只剩一条路：
          本地文件丢进 Windows 回收站，可还原。 */
       appConfirm('选中的 ' + paths.length + ' 集有本地文件 → 丢进 **Windows 回收站**（可还原）')
         .then(function (yes) {
           if (!yes) return;
-          post('/api/anime/delete', { paths: paths }).then(function (r) {
-            if (!r || !r.ok) {
-              toast('没删成：' + ((r && r.failed && r.failed[0] && r.failed[0].why)
-                || (r && r.error) || '未知原因'), 4800);
-              return;
-            }
-            var removedList = (Array.isArray(r.removedPaths) && r.removedPaths.length)
-              ? r.removedPaths : paths;
-            var gone = {};
-            removedList.forEach(function (p) {
-              gone[String(p || '').replace(/\//g, '\\').toLowerCase()] = 1;
-            });
-            s.eps = (s.eps || []).filter(function (ep) {
-              var k = String((ep && ep.path) || '').replace(/\//g, '\\').toLowerCase();
-              return !gone[k];
-            });
-            Object.keys(selMap).forEach(function (p) {
-              if (gone[String(p || '').replace(/\//g, '\\').toLowerCase()]) delete selMap[p];
-            });
-            s.count = s.eps.length;
-            s.bytes = s.eps.reduce(function (acc, ep) { return acc + (Number(ep && ep.size) || 0); }, 0);
-            var cntEl = wrap.querySelector('[data-dlrn-count]');
-            if (cntEl) {
-              cntEl.setAttribute('data-local', '共 ' + s.count + ' 集');
-              if (!osOn()) cntEl.textContent = '共 ' + s.count + ' 集';
-            }
-            var bytesEl = wrap.querySelector('[data-bytes-fact]');
-            if (bytesEl && !s.online) bytesEl.textContent = fmtBytes(s.bytes);
-            if (!selPaths().length) setSelMode(false);
-            paintLocalEps(false);
-            K.paintAirBadge();
-            var parts = [];
-            if (r.deleted > 0) parts.push('已删 ' + r.deleted + ' 集本地文件（回收站可还原）');
-            if (r.pruned > 0) parts.push('清理 ' + r.pruned + ' 条本地已删的失效记录');
-            if (r.failed && r.failed.length) {
-              parts.push('失败 ' + r.failed.length + ' 集（' + (r.failed[0].why || '未知原因') + '）');
-            }
-            toast(parts.length ? parts.join(' · ') : ('已处理 ' + removedList.length + ' 集'), 5200);
-            load();
-          }).catch(function (e) { toast('没删成：' + ((e && e.message) || e), 4500); });
+          dropPaths(gone);
+          paintEps();
+          sendDelete();
         });
     };
  /* ★ 单击 / 双击照漫画库（也是本文件动画卡片 定稿）那套 185ms 分发，

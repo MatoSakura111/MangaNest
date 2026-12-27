@@ -8,6 +8,7 @@
    2. 那份「动画画质」的两个总开关在本文件里接（`advFrame` / `advSuper`）。
    3. 外观 → 播放器：片尾连播卡开关（`pdNextCard`，默认开）。
    4. 外观 → 播放器：切标签小窗开关（`pdMini`，默认开）。
+   5. 外观 → 播放器：停靠时左页默认收起开关（`pdPeekDefault`，默认开）。
 
    播放器那边是同一份控件（「增强」侧边栏底部，2026-11-25 起和个人化浮层
    合并成一条侧边栏），靠 `mh-pd-glass` 事件同步 —— 谁改谁写盘，
@@ -146,6 +147,30 @@
       })
       .catch(function (e) {
         if (window.console && console.warn) console.warn('[player-settings] load pdMini failed:', e);
+        sw.checked = true;
+      });
+  })();
+
+  /* ------------------------------------------------------ 五、停靠时左页默认收起
+     默认开（收起）；播放器首次打开停靠时按它决定是否加 pd-peek。
+     只读写 config，下次打开播放器生效。 */
+  (function peekDefault() {
+    var sw = document.getElementById('pdPeekSw');
+    if (!sw) return;
+    function push(save) {
+      if (!save) return;
+      post('/api/config', { pdPeekDefault: !!sw.checked }).catch(function (e) {
+        if (window.toast) toast('保存左页默认态设置失败：' + ((e && e.message) || e));
+      });
+    }
+    sw.addEventListener('change', function () { push(true); });
+    (window.MHCFG ? MHCFG.get() : api('/api/config', { cache: 'no-store' }))
+      .then(function (r) {
+        var c = (r && r.config) || {};
+        sw.checked = c.pdPeekDefault !== false;
+      })
+      .catch(function (e) {
+        if (window.console && console.warn) console.warn('[player-settings] load pdPeekDefault failed:', e);
         sw.checked = true;
       });
   })();

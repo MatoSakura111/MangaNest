@@ -40,78 +40,62 @@ function buildDockHtml() {
   return root.innerHTML;
 }
 
-test('1) #pdClose 位于 .pdtop-lead 最前、pddot 之前，且不再在 .pdtop-actions 内', () => {
+test('1) 播放器顶栏无自带关闭键（#pdClose 已删除，退出只走全局返回/Esc/小窗）', () => {
   const html = buildDockHtml();
-  const closeIdx = html.indexOf('id="pdClose"');
-  assert.ok(closeIdx >= 0, '应存在 id="pdClose"');
+  assert.equal(html.indexOf('id="pdClose"'), -1, '不应再存在 id="pdClose"');
+  assert.equal(html.indexOf('pdclose'), -1, '不应再存在 pdclose 按钮');
 
   const leadIdx = html.indexOf('pdtop-lead');
   const actionsIdx = html.indexOf('pdtop-actions');
   const dotIdx = html.indexOf('pddot');
   assert.ok(leadIdx >= 0 && actionsIdx > leadIdx, '应存在 pdtop-lead 与 pdtop-actions');
-  assert.ok(dotIdx >= 0, '应存在 pddot');
-  assert.ok(closeIdx > leadIdx, '#pdClose 应在 pdtop-lead 段内');
-  assert.ok(closeIdx < dotIdx, '#pdClose 应在 pddot 之前');
-  assert.ok(closeIdx < actionsIdx, '#pdClose 不应在 pdtop-actions 内');
-
-  const actionsSeg = html.slice(actionsIdx, html.indexOf('pdbody', actionsIdx));
-  assert.equal(actionsSeg.indexOf('pdClose'), -1, '.pdtop-actions 段内不应再包含 pdClose');
-
-  const btn = html.match(/<button[^>]*\bid="pdClose"[^>]*>[\s\S]*?<\/button>/);
-  assert.ok(btn, '应能匹配到 #pdClose 按钮标签');
-  const tag = btn[0];
-  assert.ok(/class="pdbtn pdclose"/.test(tag), 'class 应为 "pdbtn pdclose"');
-  assert.ok(tag.includes('title="退出播放（Esc）"'), 'title 应为 退出播放（Esc）');
-  assert.ok(tag.includes('aria-label="退出播放"'), 'aria-label 应为 退出播放');
-  assert.ok(tag.includes('data-ic="back"'), '按钮图标应使用 ICON.back 的 svg 标记');
-  assert.ok(!tag.includes('data-ic="close"'), '按钮不应再使用 ICON.close');
+  assert.ok(dotIdx > leadIdx, 'pdtop-lead 应保留并直接以 pddot 开头');
+  const leadSeg = html.slice(leadIdx, actionsIdx);
+  assert.equal(leadSeg.indexOf('<button'), -1, '.pdtop-lead 内不应再有任何关闭按钮');
 });
 
-test('2) player-dock.js 有 back 图标定义与 #pdClose 绑定（dom-bind 模块等义绑定）且仍调用 C.close()', () => {
+test('2) 播放器无 #pdClose 绑定，退出入口仍导出 close/escape', () => {
   const dock = read('player-dock.js');
   const dom = read('player/dom-bind.js');
-  assert.ok(/back\s*:\s*['"]<svg[\s\S]*?<\/svg>['"]/.test(dock), 'player-dock.js 的 ICON 应有 back 图标定义');
-
-  const iconRe = /icon\(\s*\$\('pdClose'\)\s*,\s*ICON\.back\s*\)/;
-  assert.ok(iconRe.test(dock) || iconRe.test(dom), '应有 icon($(\'pdClose\'), ICON.back) 等义绑定');
-  assert.ok(!/icon\(\s*\$\('pdClose'\)\s*,\s*ICON\.close\s*\)/.test(dock + '\n' + dom),
-    '#pdClose 不应再绑定 ICON.close');
-
-  const clickRe = /\$\('pdClose'\)\.onclick\s*=\s*(?:function\s*\(\s*\)\s*\{|\(\s*\)\s*=>\s*\{?)\s*C\.close\(\)/;
-  assert.ok(clickRe.test(dock) || clickRe.test(dom), '$(\'pdClose\').onclick 应仍调用 C.close()');
+  assert.equal(dock.indexOf('pdClose'), -1, 'player-dock.js 不应再引用 pdClose');
+  assert.equal(dom.indexOf('pdClose'), -1, 'player/dom-bind.js 不应再引用 pdClose');
+  assert.ok(!/icon\(\s*\$\('pdClose'\)/.test(dock + '\n' + dom), '不应再有 pdClose 图标绑定');
+  assert.ok(/\bclose\s*:\s*close\b/.test(dock), 'MHPLAYER 应仍导出 close');
+  assert.ok(/\bescape\s*:\s*esc\b/.test(dock), 'MHPLAYER 应仍导出 escape');
 });
 
-test('3) 12b-player-menu.css 的 button.pdclose 改为中性 30px hover，无红色、无 !important', () => {
+test('3) 12b-player-menu.css 不再保留已删除的 button.pdclose 规则', () => {
   const css = read('css/12b-player-menu.css');
   const blocks = css.match(/button\.pdclose[^{}]*\{[^}]*\}/g) || [];
-  assert.ok(blocks.length >= 2, '应能匹配到 button.pdclose 规则块');
-  const joined = blocks.join('\n');
-  const hover = blocks.filter((b) => /:hover/.test(b)).join('\n');
-  assert.ok(hover.length > 0, '应存在 button.pdclose:hover 规则');
-  assert.ok(!joined.includes('rgba(210,48,42'), 'button.pdclose 规则不应再含红色 rgba(210,48,42');
-  assert.ok(/width\s*:\s*30px/.test(joined), 'button.pdclose 应含 width:30px');
-  assert.ok(hover.includes('rgba(255,255,255,.12)'), 'button.pdclose:hover 应含 rgba(255,255,255,.12)');
-  assert.ok(!joined.includes('!important'), 'button.pdclose 规则不应含 !important');
+  assert.equal(blocks.length, 0, 'button.pdclose 规则应随 #pdClose 一并删除');
 });
 
-test('4) 详情/标签页/搜索页统一为左上「返回」按钮（data-a="detback"/"tagback"/"backhome"）', () => {
+test('4) 页面卡片统一：无页内返回键，保留自己的关闭键 × + 左页收起/展开键（返回归顶栏全局返回键）', () => {
   const card = read('detail/card.js');
   const tagpick = read('detail/tagpick.js');
   const finder = read('anime-finder.js');
+  const shellCss = read('css/10-shell.css');
 
-  assert.ok(card.includes('data-a="detback"'), 'detail/card.js 应含 data-a="detback"');
-  assert.ok(card.includes('返回（Esc）'), 'detail/card.js 应含 返回（Esc）');
-  assert.ok(!card.includes('ICON.btn(\'close\''), 'detail/card.js 不应再含 ICON.btn(\'close\'');
+  /* 顶栏全局返回键在 .railbrand 槽位里，页面内不再保留 detback/tagback/backhome */
+  const index = read('index.html');
+  assert.ok(index.includes('id="railBack"'), 'index.html 应有顶栏全局返回键 #railBack');
+  assert.ok(index.includes('返回（Esc）'), '全局返回键 title 应为 返回（Esc）');
+  assert.ok(/\.railbrand\{[^}]*width\s*:\s*116px/.test(shellCss), '品牌/返回槽位固定宽 116px，tabs 不挪位');
 
-  assert.ok(tagpick.includes('返回（Esc）'), 'detail/tagpick.js 应含 返回（Esc）');
-  assert.ok(tagpick.includes('data-a="tagback"'), 'detail/tagpick.js 应含 data-a="tagback"');
-  assert.ok(!tagpick.includes('tagclose'), 'detail/tagpick.js 不应再含 tagclose');
-  assert.ok(!tagpick.includes('shutAll'), 'detail/tagpick.js 不应再含 shutAll');
-
-  const backBtn = finder.match(/<button[^>]*data-a="backhome"[^>]*>[\s\S]*?<\/button>/);
-  assert.ok(backBtn, 'anime-finder.js 应渲染 data-a="backhome" 按钮');
-  assert.ok(!/\bhidden\b/.test(backBtn[0]), 'anime-finder.js 的 backhome 按钮不应带 hidden');
+  for (const [name, src] of [['detail/card.js', card], ['detail/tagpick.js', tagpick], ['anime-finder.js', finder]]) {
+    assert.ok(!src.includes('data-a="detback"'), name + ' 不应再有 detback');
+    assert.ok(!src.includes('data-a="tagback"'), name + ' 不应再有 tagback');
+    assert.ok(!src.includes('data-a="backhome"'), name + ' 不应再有 backhome');
+    assert.ok(src.includes('data-a="close"'), name + ' 应保留自己的关闭键 data-a="close"');
+    assert.ok(src.includes('data-a="peektog"'), name + ' 应有左页收起/展开键 data-a="peektog"');
+  }
+  const detail = read('anime-detail.js');
+  for (const [name, src] of [['anime-detail.js', detail], ['detail/tagpick.js', tagpick], ['anime-finder.js', finder]]) {
+    assert.ok(src.includes('MHUNDO.push'), name + ' 关闭应走 MHUNDO.push 撤回');
+  }
+  assert.ok(card.includes('关闭详情（Esc）'), 'card.js 关闭键提示应为 关闭详情（Esc）');
+  assert.ok(tagpick.includes('关闭标签页（Esc）'), 'tagpick.js 关闭键提示应为 关闭标签页（Esc）');
+  assert.ok(finder.includes('关闭搜索（Esc）'), 'anime-finder.js 关闭键提示应为 关闭搜索（Esc）');
   assert.ok(!finder.includes('afheads'), 'anime-finder.js 不应含 afheads');
   assert.ok(!finder.includes('af-exit'), 'anime-finder.js 不应含 af-exit');
-  assert.ok(!finder.includes('data-a="close"'), 'anime-finder.js 不应含 data-a="close"');
 });

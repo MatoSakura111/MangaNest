@@ -25,7 +25,7 @@ var PREF = (function () {
   var _only = { set: false, offline: false };
   var _onlyReset = false;      // 本次启动是否已经复位过（见 load）
   var _thumb = null;          // 旧档位字段（仅兼容 config 读取）
-  var _thumbCols = 0;         // 0 = 自动（按宽度滞回 3..10 列）；3..8 = 手动固定列数
+  var _thumbCols = 0;         // 0 = 自动（按宽度滞回 5..10 列）；5..8 = 手动固定列数
   var _lastFolder = '';
   var _pins = [];             // 分类条上"换上去"的分类（完整分类名，按显示顺序；空 = 自动排）
 
@@ -62,8 +62,19 @@ var PREF = (function () {
       _view = (cfg.libView === 'card' || cfg.libView === 'thumb') ? cfg.libView : _view;
       _thumb = (cfg.thumbSize === undefined || cfg.thumbSize === null)
         ? null : Number(cfg.thumbSize);
-      _thumbCols = (cfg.thumbCols === 0 || (cfg.thumbCols >= 3 && cfg.thumbCols <= 8 && cfg.thumbCols !== 5))
+      _thumbCols = (cfg.thumbCols === 0 || (cfg.thumbCols >= 5 && cfg.thumbCols <= 8))
         ? Math.round(cfg.thumbCols) : 0;
+      // 一次性迁移（本机只做一次）：把老版本菜单存下的 4 列/5 列固定锁定清回「自动」，
+      // 之后用户在「每行列数」菜单里主动选的 5..8 仍正常记住。
+      var _colsMigrated = true;
+      try { _colsMigrated = localStorage.getItem('mh_cols_min5_auto') === '1'; } catch (e) { }
+      if (!_colsMigrated) {
+        _thumbCols = 0;
+        try { localStorage.setItem('mh_cols_min5_auto', '1'); } catch (e) { }
+        if (Number(cfg.thumbCols) !== 0) {
+          try { post('/api/config', { thumbCols: 0 }); } catch (e) { }
+        }
+      }
       _lastFolder = cfg.lastFolder || '';
       _sort = (['time', 'timeAsc', 'name', 'pages', 'size'].indexOf(cfg.libSort) >= 0)
         ? cfg.libSort : _sort;
@@ -129,7 +140,7 @@ var PREF = (function () {
     get thumbCols() { return _thumbCols; },
     setThumbCols: function (v) {
       var n = Number(v);
-      if (!isFinite(n) || (n !== 0 && (n < 3 || n > 8))) return;
+      if (!isFinite(n) || (n !== 0 && (n < 5 || n > 8))) return;
       n = (n === 0) ? 0 : Math.round(n);
       _thumbCols = n;
       try { post('/api/config', { thumbCols: n }); } catch (e) { }

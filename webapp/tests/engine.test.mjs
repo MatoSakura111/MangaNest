@@ -1348,11 +1348,15 @@ test('GLASS_PRESETS v9 8 presets (4 dark / 4 light, no purple) and preserves --g
   );
   assert.deepEqual(
     Array.from(presets, (p) => p.look.cardAlpha),
-    [0.24, 0.22, 0.24, 0.24, 0.62, 0.64, 0.68, 0.62],
+    [0.38, 0.36, 0.38, 0.38, 0.7, 0.72, 0.74, 0.7],
   );
   assert.deepEqual(
     Array.from(presets, (p) => p.look.scrimBlur),
-    [26, 28, 26, 26, 28, 26, 24, 26],
+    [8, 10, 8, 8, 12, 12, 10, 12],
+  );
+  assert.deepEqual(
+    Array.from(presets, (p) => p.look.maskRatio),
+    [0.32, 0.36, 0.30, 0.34, 0.10, 0.10, 0.08, 0.10],
   );
   assert.deepEqual(
     Array.from(presets, (p) => p.look.accent),
@@ -1361,14 +1365,14 @@ test('GLASS_PRESETS v9 8 presets (4 dark / 4 light, no purple) and preserves --g
   // preset 0 = 深空石墨（也是出厂 FACTORY_LOOK 来源）
   assert.equal(presets[0].look.bg, '#111113');
   assert.equal(presets[0].look.glassTint, '#1c1d21');
-  assert.equal(presets[0].look.cardAlpha, 0.24);
-  assert.equal(presets[0].look.maskRatio, 0.52);
+  assert.equal(presets[0].look.cardAlpha, 0.38);
+  assert.equal(presets[0].look.maskRatio, 0.32);
   assert.equal(presets[0].look.radius, 18);
-  assert.equal(presets[0].look.scrimBlur, 26);
+  assert.equal(presets[0].look.scrimBlur, 8);
   // preset 4 = 冷雾冰（row 2 首项浅色）
   assert.equal(presets[4].look.bg, '#e5eef9');
-  assert.equal(presets[4].look.cardAlpha, 0.62);
-  assert.equal(presets[4].look.scrimBlur, 28);
+  assert.equal(presets[4].look.cardAlpha, 0.7);
+  assert.equal(presets[4].look.scrimBlur, 12);
   assert.equal(presets[4].look.accent, '#0284c7');
   const hexRgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
   for (let i = 0; i < 4; i += 1) {

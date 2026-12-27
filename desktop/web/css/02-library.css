@@ -157,7 +157,7 @@ body.dark .cloudtag.off{background:rgba(255,255,255,.10)}
 .rowact.more{padding:0 6px}
 
 .thumbgrid{
-  display:grid;grid-template-columns:repeat(var(--thumb-cols, 8),minmax(0, 1fr));gap:18px 16px;
+  display:grid;grid-template-columns:repeat(var(--thumb-cols, 5),minmax(0, 1fr));gap:18px 16px;
   touch-action:pan-y;  }
 
 .thumbcell{
@@ -168,8 +168,8 @@ body.dark .cloudtag.off{background:rgba(255,255,255,.10)}
 .tcslide>img{position:absolute;inset:0;width:100%;height:100%;aspect-ratio:auto;
   object-fit:cover;object-position:top center;
   opacity:0;z-index:0;transition:opacity .52s cubic-bezier(.22,.61,.36,1)}
-.tcslide>img.prev{opacity:1;z-index:var(--z-toast)}
-.tcslide>img.on{opacity:1;z-index:var(--z-toast)}
+.tcslide>img.prev{opacity:1;z-index:1}
+.tcslide>img.on{opacity:1;z-index:1}
 
 .thumbcell .tcslide{width:100%;aspect-ratio:3/4}
 .thumbgrid .thumbcell > img{width:100%;height:100%;object-fit:cover;display:block;aspect-ratio:3/4;transition:transform .3s cubic-bezier(.2,.8,.2,1),opacity .25s ease;}

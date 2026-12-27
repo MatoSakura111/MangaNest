@@ -335,7 +335,7 @@ body [hidden]{display:none;}#presetGrid[hidden]{display:none;}
   -webkit-backdrop-filter:blur(10px);
 }
 .modal:not(.page) .modalbox{
-  background:color-mix(in srgb,var(--surface) 44%,transparent);
+  background:var(--surface-3);
   backdrop-filter:blur(16px) saturate(1.4);
   -webkit-backdrop-filter:blur(16px) saturate(1.4);
   border:1px solid var(--glass-sheet-edge);

@@ -7,7 +7,7 @@
   var box = libBox;
   if (!libBox && !aniBox) return;
 
-  var MAX = 6;                  // 一排 5~6 张竖版海报
+  var MAX = 20;                 // 横向滚动最多展示 20 张竖版海报
   var seqM = 0;                 // 漫画请求序号（防乱序）
   var seqA = 0;                 // 动画请求序号（防乱序）
   var ANI_ITEMS = [];           // 最近一次渲染的继续观看列表（供在线续播与右键操作回查）
@@ -82,12 +82,75 @@
       + '</span></button>';
   }
 
+  /* ---------------- 横向海报条：可滑态与右滑按钮 ---------------- */
+  var railBound = (typeof WeakSet === 'function') ? new WeakSet() : null;
+
+  function railScrollOf(target) {
+    return (target && typeof target.querySelector === 'function')
+      ? target.querySelector('.rrscroll') : null;
+  }
+
+  function refreshCanMore(target) {
+    var scroll = railScrollOf(target);
+    if (!scroll || !scroll.classList) return;
+    var more = (Number(scroll.scrollLeft) || 0) + (Number(scroll.clientWidth) || 0)
+      < (Number(scroll.scrollWidth) || 0) - 8;
+    scroll.classList.toggle('can-more', more);
+    var wrap = scroll.parentNode;
+    if (wrap && wrap.classList && wrap.classList.contains('rrwrap')) {
+      wrap.classList.toggle('can-more', more);
+    }
+  }
+
+  function scheduleCanMore(target) {
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(function () { refreshCanMore(target); });
+    } else {
+      refreshCanMore(target);
+    }
+  }
+
+  function onRailScroll(ev) {
+    var sc = ev && ev.target;
+    if (!sc || !sc.classList || !sc.classList.contains('rrscroll')) return;
+    var host = sc.closest ? sc.closest('.railresume') : null;
+    if (host) refreshCanMore(host);
+  }
+
+  function onRailNext(ev) {
+    var btn = ev && ev.target && ev.target.closest ? ev.target.closest('.rrnext') : null;
+    if (!btn) return;
+    var wrap = btn.parentNode;
+    var scroll = (wrap && typeof wrap.querySelector === 'function') ? wrap.querySelector('.rrscroll') : null;
+    if (!scroll) return;
+    var step = Math.max(135, Math.round((Number(scroll.clientWidth) || 0) * 0.8));
+    if (typeof scroll.scrollTo === 'function') {
+      scroll.scrollTo({ left: (Number(scroll.scrollLeft) || 0) + step, behavior: 'smooth' });
+    } else {
+      scroll.scrollLeft = (Number(scroll.scrollLeft) || 0) + step;
+    }
+    var host = scroll.closest ? scroll.closest('.railresume') : null;
+    if (host) scheduleCanMore(host);
+  }
+
+  function bindRailBox(target) {
+    if (!target) return;
+    if (railBound) {
+      if (railBound.has(target)) return;
+      railBound.add(target);
+    }
+    target.addEventListener('scroll', onRailScroll, { capture: true, passive: true });
+    target.addEventListener('click', onRailNext);
+  }
+
   function paint(target, title, cards) {
     if (!target) return;
     if (!cards.length) { target.hidden = true; target.innerHTML = ''; return; }
     target.innerHTML = '<div class="rrtitle">' + esc(title) + '</div>'
-      + '<div class="rrscroll">' + cards.join('') + '</div>';
+      + '<div class="rrwrap"><div class="rrscroll">' + cards.join('') + '</div>'
+      + '<button class="rrnext" type="button" aria-label="查看更多">\u203A</button></div>';
     target.hidden = false;
+    scheduleCanMore(target);
   }
 
   function playResumeItem(item, startOverride) {
@@ -466,10 +529,12 @@
   if (libBox) {
     libBox.addEventListener('contextmenu', onCtx);
     libBox.addEventListener('click', onClick);
+    bindRailBox(libBox);
   }
   if (aniBox) {
     aniBox.addEventListener('contextmenu', onCtx);
     aniBox.addEventListener('click', onClick);
+    bindRailBox(aniBox);
   }
 
   function loadManga() {

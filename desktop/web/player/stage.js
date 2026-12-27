@@ -104,8 +104,7 @@ window.MHPD_STAGE = function (C) {
   function round1(v) { return Math.round(v * 10) / 10; }
 
   /** 背景层挖洞的 path：外框顺时针 + 内洞逆时针（nonzero 下即挖洞）。
-   *  洞 = 舞台的圆角矩形（视口 CSS 坐标）。舞台内接片源多出来的黑边
-   *  也留在洞里，由宿主黑背衬兜住。 */
+   *  洞 = 内接画面 vid 的圆角矩形（视口 CSS 坐标），与原生画面同源。 */
   function holeClip(r, rad) {
     var W = window.innerWidth, H = window.innerHeight;
     var x = r.x, y = r.y, w = r.w, h = r.h;
@@ -152,8 +151,7 @@ window.MHPD_STAGE = function (C) {
 
   /** 把当前视频矩形发给宿主（一次）。ResizeObserver 每帧调它，所以必须便宜：
       量一次 getBoundingClientRect + 一次宿主调用，别在这里做别的。
-      **洞用 stage、画面用 stage 内接的片源矩形**：两者不要求相等，差出来的
-      黑边由宿主的整窗背衬兜着（那也是黑的，和舞台同色）。 */
+      **洞与原生画面共用同一个内接矩形 vid**：不多挖一圈漏底色/圆角差。 */
 function layoutOnce() {
     if (!S.open) return false;
     var stage = stageRect();
@@ -176,10 +174,10 @@ function layoutOnce() {
       }
       return false;
     }
-    /* 洞按 stage 挖；视频窗按片源内接，差出来的黑边留在洞里，由宿主黑背衬兜住。 */
+    /* 洞与原生画面共用同一个内接矩形 vid，不多挖一圈漏底色/圆角差。 */
     var vid = videoRect(stage);
     /* 洞每拍都写（幂等：显隐、圆角都要跟上）；宿主那条只在矩形真变了时发。 */
-    syncHole(stage);
+    syncHole(vid);
     var p = S.sentVid;
     if (p && Math.abs(p.x - vid.x) < 0.5 && Math.abs(p.y - vid.y) < 0.5 &&
         Math.abs(p.w - vid.w) < 0.5 && Math.abs(p.h - vid.h) < 0.5 &&
@@ -215,7 +213,19 @@ function layoutOnce() {
       watchRaf = requestAnimationFrame(watchLoop);
     }
   }
+  var transBound = false;
   function watchStart() {
+    if (!transBound) {
+      transBound = true;
+      if (typeof window.addEventListener === 'function') {
+        window.addEventListener('transitionend', function (ev) {
+          var t = ev && ev.target;
+          if (!t) return;
+          if (t.id !== 'pdStage' && !(t.classList && t.classList.contains('pdock'))) return;
+          watchStart();
+        }, true);
+      }
+    }
     watchMovedAt = Date.now();
     if (!watchRaf && S.open) watchRaf = requestAnimationFrame(watchLoop);
   }
@@ -229,6 +239,7 @@ function layoutOnce() {
     layoutOnce();
     setTimeout(watchStart, 120);
     setTimeout(layoutOnce, 420);
+    setTimeout(watchStart, 680);
   }
 
 

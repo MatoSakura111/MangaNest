@@ -70,25 +70,25 @@ body:not(.has-bg) .modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-cardoff
   transition:opacity .16s ease;
 }
 .modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-cardoff):not(.pd-full) .modalbox > .mbody{
-  margin-right:16px;
-  padding-right:10px;
+  margin-right:0;
+  padding-right:6px;
   transition:opacity .16s ease;
 }
 .modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-cardoff):not(.pd-full) .pd-peek-handle{
   display:flex;align-items:center;justify-content:center;
-  position:absolute;top:0;right:0;bottom:0;width:16px;z-index:6;
-  cursor:pointer;touch-action:none;
+  position:absolute;top:0;right:0;bottom:0;width:12px;z-index:6;
+  cursor:col-resize;touch-action:none;
 }
 .modal:is(.anidetail.dl-c,.anifinder).pd-split.pd-peek:not(.pd-cardoff):not(.pd-full) .pd-peek-handle{
-  width:22px;
+  width:14px;
 }
 .modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-cardoff):not(.pd-full) .pd-peek-handle::before{
-  content:'';width:3px;height:44px;border-radius:99px;pointer-events:none;
-  background:rgba(15,23,42,.38);
+  content:'';width:4px;height:22px;border-radius:99px;pointer-events:none;
+  background:rgba(15,23,42,.28);
   transition:background .18s ease,height .18s ease;
 }
 .modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-cardoff):not(.pd-full) .pd-peek-handle:hover::before{
-  height:58px;background:rgba(15,23,42,.82);
+  height:32px;background:rgba(15,23,42,.72);
 }
 body.dark .modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-cardoff):not(.pd-full) .pd-peek-handle::before{
   background:rgba(255,255,255,.38);

@@ -469,44 +469,50 @@ async function rememberFolder(path) {
    放进 DOM 就没法在 node 沙盒里断言（test_lib_interact.js 为此而写）。
    var 才能被 vm 沙盒读到（见 ui-library.js 里 LIB_TAP_MS 的说明）。 */
 /* 书架网格列数契约：列数 N 写入根变量 --thumb-cols，CSS 用 repeat(N, minmax(0,1fr)) 铺满整行。 */
-var THUMB_COL_IDEAL_W = 208;
+var THUMB_COL_IDEAL_W = 198;
 var _autoCols = 0;
 
-/** Wallpaper Engine 式列数：手动指定 3..8 固定不变；自动模式带 0.5*step ± 24px 滞回死区，
- *  小幅拖窗口列数 N 不变（卡片只随 1fr 轨道平滑微调），只有跨过真实档位边界才换 N。 */
+/** Wallpaper Engine 式列数：手动指定 5..8 固定不变（<5 落回自动）；自动模式带 0.5*step ± 24px 滞回死区，
+ *  最小 5 列最多 10 列，小幅拖窗口列数 N 不变（卡片只随 1fr 轨道平滑微调），只有跨过真实档位边界才换 N。 */
 function _thumbColsFor(width, manual, prev) {
   const m = Number(manual);
-  if (manual !== null && manual !== '' && isFinite(m) && m >= 3 && m <= 8) return Math.round(m);
+  if (manual !== null && manual !== '' && isFinite(m) && m >= 5 && m <= 8) return Math.round(m);
   const w = Number(width) || 0;
   if (w <= 0) return 6;
   const step = THUMB_COL_IDEAL_W;
   const p = Number(prev);
-  if (isFinite(p) && p >= 3 && p <= 10) {
+  if (isFinite(p) && p >= 5 && p <= 10) {
     const lo = (p - 0.5) * step - 24;
     const hi = (p + 0.5) * step + 24;
     if (w >= lo && w <= hi) return Math.round(p);
   }
-  return Math.max(3, Math.min(10, Math.round(w / step)));
+  return Math.max(5, Math.min(10, Math.round(w / step)));
 }
 
-/** 写入唯一根变量 --thumb-cols；1fr 网格轨道负责铺满整行，不再设卡片 max-width 或像素列宽。 */
+/** 按每个网格自己的宽度写入行内变量 --thumb-cols，并把第一个有效网格的结果写到根变量兜底；
+ *  1fr 网格轨道负责铺满整行，不再设卡片 max-width 或像素列宽。 */
 function applyThumbSize() {
   try {
     const manual = (typeof PREF !== 'undefined' && PREF && PREF.thumbCols !== undefined && PREF.thumbCols !== null) ? Number(PREF.thumbCols) : 0;
     const d = document.documentElement;
     d.style.removeProperty('--thumb-min');
     d.style.removeProperty('--thumb-max');
-    let refW = 0;
+    let refW = 0, refCols = 0;
     const grids = document.querySelectorAll('.thumbgrid');
     for (let i = 0; i < grids.length; i++) {
-      if (grids[i].clientWidth > 0) { refW = grids[i].clientWidth; break; }
+      const g = grids[i];
+      if (!(g.clientWidth > 0)) continue;
+      const cols = _thumbColsFor(g.clientWidth, manual, g._mhPrevCols);
+      g.style.setProperty('--thumb-cols', String(cols));
+      g._mhPrevCols = cols;
+      if (!refW) { refW = g.clientWidth; refCols = cols; }
     }
     if (!refW) {
       const mainEl = document.querySelector('main');
       if (mainEl) refW = mainEl.clientWidth || 0;
     }
     if (!refW) refW = (window.innerWidth || 1163) - 56;
-    const cols = _thumbColsFor(refW, manual, _autoCols);
+    const cols = refCols || _thumbColsFor(refW, manual, _autoCols);
     if (!manual) _autoCols = cols;
     d.style.setProperty('--thumb-cols', String(cols));
     /* 书卡封面的请求宽度：一列实际 CSS 宽（扣 16px 间距）× dpr，夹 160..420。

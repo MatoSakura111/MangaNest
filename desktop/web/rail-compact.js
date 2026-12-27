@@ -91,13 +91,8 @@
       var body = document.body;
       if (body && body.classList.contains('online-mode-on')) return;
       var tab = (body && body.dataset && body.dataset.tab) || '';
-      if (tab === 'lib') { toggleFly(); return; }
-      if (typeof gotoTab === 'function') {
-        gotoTab('lib');
-        setTimeout(function () { openFly(); }, 120);
-      } else {
-        openFly();
-      }
+      if (tab !== 'lib') return;
+      toggleFly();
     });
   }
 

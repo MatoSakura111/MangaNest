@@ -550,6 +550,7 @@ input.dirty{border-color:var(--warn);box-shadow:0 0 0 3px var(--warn-soft)}
   background:rgba(10,12,18,.58);
   -webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);
   border-radius:inherit;
+  corner-shape:inherit;
   display:flex;flex-direction:column;
   align-items:center;justify-content:center;
   padding:10px;

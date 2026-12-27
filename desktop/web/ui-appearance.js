@@ -374,7 +374,9 @@ function applyLook() {
   // 玻璃底色给的是 "255,255,255" 这种裸三元组：CSS 侧要自己拼成
   // rgba(var(--glass-tint), var(--card-alpha))，所以这里**不能**带 rgba() 包装，
   // 否则 CSS 里再套一层就非法了。
-  r.setProperty('--glass-tint', hexToRgb(look.glassTint).join(','));
+  // --glass-tint 裸三元组 = glassTint 按 glassDim 调暗后的结果，浓度仍由 --glass-alpha 单独管。
+  var gd = clamp(numOr(look.glassDim, LOOK_DEF.glassDim || 0), 0, 0.65);
+  r.setProperty('--glass-tint', hexToRgb(look.glassTint).map(function(v){ return Math.round(v * (1 - gd)); }).join(','));
   // —— 玻璃三件套（style.css 第 4 节读这几个）——
   // 浓度与遮罩是**两件事**：浓度=玻璃自己多不透明，遮罩=把背后的画面压一档。
   // 只有两者分开，「很透的玻璃 + 很清楚的字」才能同时成立（要的就是这个）。

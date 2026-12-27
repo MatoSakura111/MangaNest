@@ -413,13 +413,12 @@ function libDlMenu(anchorEl, onPick) {
    低频 + 危险的两个动作（认领上传记录 / 删除记录）从这里进右侧抽屉，
    用的是与队列 / 合集 / 自检同一套 PANEL —— 
    「确定更多的那个选项能用到统一的侧边栏」。 */
-/** 书库/动画库「⋯」抽屉共用：每行列数选择（自动滞回 或 固定 4~7 列）。 */
+/** 书库/动画库「⋯」抽屉共用：每行列数选择（自动滞回 或 固定 5~8 列）。 */
 function libPickThumbCols() {
   if (typeof appChoose !== 'function') return;
   var cur = (typeof PREF !== 'undefined' && PREF.thumbCols) ? Number(PREF.thumbCols) : 0;
   var opts = [
     { label: '自动', value: '0' },
-    { label: '每行 4 个', value: '4' },
     { label: '每行 5 个', value: '5' },
     { label: '每行 6 个', value: '6' },
     { label: '每行 7 个', value: '7' },

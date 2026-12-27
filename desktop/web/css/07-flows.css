@@ -326,16 +326,42 @@ body.online-mode-on .railresume#railResume{display:none;}
   margin:0 0 10px;letter-spacing:.02em;
 }
 
+.railresume .rrwrap{
+  position:relative;min-width:0;
+}
+
 .railresume .rrscroll{
-  display:grid;grid-template-columns:repeat(6,minmax(0,180px));
-  gap:14px;overflow:visible;margin:0;padding:0;
+  display:flex;flex-direction:row;flex-wrap:nowrap;
+  gap:14px;overflow-x:auto;overflow-y:hidden;margin:0;padding:0;
+  scroll-snap-type:x proximity;overscroll-behavior-x:contain;
+  scrollbar-width:none;
+}
+.railresume .rrscroll.can-more{
+  mask-image:linear-gradient(90deg,#000 calc(100% - 48px),rgba(0,0,0,.45) 100%);
+  -webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 48px),rgba(0,0,0,.45) 100%);
+}
+
+.railresume .rrnext{
+  position:absolute;top:50%;right:6px;transform:translateY(-50%);
+  width:26px;height:26px;padding:0;display:flex;align-items:center;justify-content:center;
+  border:1px solid var(--line-strong);border-radius:var(--radius-pill);
+  background:var(--surface-3);color:var(--ink);
+  font:inherit;font-size:16px;line-height:1;box-shadow:var(--shadow-sm);cursor:pointer;
+  opacity:0;pointer-events:none;transition:opacity var(--t-fast) ease;
+}
+.railresume:hover .rrwrap.can-more .rrnext{
+  opacity:1;pointer-events:auto;
+}
+@media (prefers-reduced-motion: reduce){
+  .railresume .rrnext{transition:none;}
 }
 
 .railresume .rrcard{
   display:flex;flex-direction:column;align-items:stretch;gap:7px;
-  width:100%;height:auto;min-height:0;padding:0;margin:0;
+  flex:0 0 135px;width:135px;height:auto;min-height:0;padding:0;margin:0;
   border:0;border-radius:0;background:transparent;box-shadow:none;
   text-align:left;color:var(--ink);cursor:pointer;
+  scroll-snap-align:start;
 }
 .railresume .rrcard:hover{
   background:transparent;transform:none;box-shadow:none;
@@ -351,11 +377,11 @@ body.online-mode-on .railresume#railResume{display:none;}
   border-radius:0;opacity:1;filter:none;
 }
 .railresume .rrbar{
-  position:absolute;left:10px;right:10px;bottom:10px;height:3px;
-  border-radius:999px;background:rgba(0,0,0,.42);overflow:hidden;
+  position:absolute;left:0;right:0;bottom:0;height:2px;
+  border-radius:0;background:rgba(0,0,0,.16);overflow:hidden;
 }
 .railresume .rrbar > span{
-  display:block;height:100%;background:#38bdf8;border-radius:999px;
+  display:block;height:100%;background:var(--accent);border-radius:0;
 }
 .railresume .rrbody{
   display:flex;flex-direction:column;gap:2px;min-width:0;padding:0;

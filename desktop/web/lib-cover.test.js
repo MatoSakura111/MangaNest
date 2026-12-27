@@ -115,11 +115,17 @@ test('applyThumbSize records MH_THUMB_W from column width x dpr', () => {
   const src = read('core/layout.js');
   const start = src.indexOf('var THUMB_COL_IDEAL_W');
   const end = src.indexOf('(function initThumbCols()');
+  let gridW = 1000;
+  const vars = {};
+  const grid = {
+    get clientWidth() { return gridW; },
+    style: { setProperty() {}, removeProperty() {} },
+  };
   const ctx = vm.createContext({
     PREF: { thumbCols: 5 },
     document: {
-      documentElement: { style: { setProperty() {}, removeProperty() {} } },
-      querySelectorAll: () => [{ clientWidth: 1000 }],
+      documentElement: { style: { setProperty: (k, v) => { vars[k] = v; }, removeProperty: (k) => { delete vars[k]; } } },
+      querySelectorAll: () => [grid],
       querySelector: () => null,
     },
     window: { innerWidth: 1263, devicePixelRatio: 1.5 },
@@ -127,11 +133,18 @@ test('applyThumbSize records MH_THUMB_W from column width x dpr', () => {
   vm.runInContext(src.slice(start, end), ctx);
   ctx.applyThumbSize();
   assert.equal(ctx.window.MH_THUMB_W, 281);
-  /* 3 列宽卡在大屏上也不会超服务端上限 420 */
-  ctx.PREF.thumbCols = 3;
+  /* 手动 5 列在超宽网格大屏上也不会超服务端上限 420 */
+  gridW = 1800;
   ctx.window.devicePixelRatio = 2;
   ctx.applyThumbSize();
   assert.equal(ctx.window.MH_THUMB_W, 420);
+  /* 旧非法 3 列不再接受：落回自动模式（>=5 列），按 5 列算列宽 */
+  gridW = 1000;
+  ctx.PREF.thumbCols = 3;
+  ctx.window.devicePixelRatio = 1;
+  ctx.applyThumbSize();
+  assert.equal(vars['--thumb-cols'], '5');
+  assert.equal(ctx.window.MH_THUMB_W, 187);
 });
 
 test('card grid CSS keeps offscreen cards skipped with an intrinsic height estimate', () => {

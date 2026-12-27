@@ -76,6 +76,26 @@ fn client_size(main: isize) -> (i32, i32) {
     }
 }
 
+/// 页面 CSS px → 物理像素 的真实比例：主窗客户区物理宽 / 页面视口 CSS 宽。
+/// WebView 的实际排版比例可能和 `GetDpiForWindow` 不同（本机 DPI 150% 而排版 180%），
+/// 小窗按这个比例算尺寸才能和主页面里 320×180 CSS 的旧小窗一样大；拿不到页面
+/// 视口时回退主窗 DPI。
+pub fn css_px_scale() -> f64 {
+    let main = MAIN.load(Ordering::SeqCst);
+    if main == 0 {
+        return 1.0;
+    }
+    let (cw, _) = client_size(main);
+    let vw = GEOM.lock().unwrap_or_else(|e| e.into_inner()).vw;
+    if vw > 10.0 {
+        let s = cw as f64 / vw;
+        if (0.5..=4.0).contains(&s) {
+            return s;
+        }
+    }
+    dpi_scale(main)
+}
+
 static MAIN: AtomicIsize = AtomicIsize::new(0);
 /// 当前合成目标 HWND：0 = 主窗，非 0 = 小窗（见 `mini_window`）。
 /// 只存目标值；真正的 target 重建在渲染线程下一拍做（`Layer::bind_target`）。
@@ -1129,7 +1149,10 @@ fn mini_geom(hwnd: isize) -> Option<(Geom, (i32, i32))> {
     if cw < 24 || ch < 24 {
         return None;
     }
-    let scale = dpi_scale(hwnd);
+    let mut scale = css_px_scale();
+    if !(0.5..=4.0).contains(&scale) {
+        scale = dpi_scale(hwnd);
+    }
     let w = cw as f64 / scale;
     let h = ch as f64 / scale;
     Some((

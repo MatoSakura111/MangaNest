@@ -155,6 +155,13 @@ fn mini_scale(hwnd: isize) -> f64 {
     }
 }
 
+/// 小窗尺寸用的 CSS px → 物理像素比例：优先主窗实测的排版比例（WebView 缩放），
+/// 拿不到再回退 DPI。这样 320×180 是 320×180 CSS，与旧小窗/页面控件同尺度。
+fn css_scale(hwnd: isize) -> f64 {
+    let s = crate::video_surface::css_px_scale();
+    if (0.5..=4.0).contains(&s) { s } else { mini_scale(hwnd) }
+}
+
 /// 给 mini 加 `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW`（不抢焦点、不进任务栏/Alt-Tab）。
 fn apply_style(hwnd: isize) {
     unsafe {
@@ -226,7 +233,7 @@ fn clamp_rect(x: i32, y: i32, w: i32, h: i32, wa: Option<RECT>) -> (i32, i32, i3
 
 /// 首次进入小窗的默认位置：主窗客户区右下角、留 20 逻辑 px 边距。
 fn default_rect(main: isize, w_log: f64, h_log: f64) -> (i32, i32, i32, i32) {
-    let scale = if main != 0 { dpi_scale(main) } else { 1.0 };
+    let scale = if main != 0 { css_scale(main) } else { 1.0 };
     let w = (w_log * scale).round().max(1.0) as i32;
     let h = (h_log * scale).round().max(1.0) as i32;
     let margin = (MARGIN * scale).round() as i32;
@@ -260,7 +267,7 @@ pub fn open(app: &AppHandle, w: f64, h: f64) -> Result<(isize, f64, f64), String
     MINI_HWND.store(hwnd, Ordering::SeqCst);
     WANT_VISIBLE.store(true, Ordering::SeqCst);
     let (aw, ah) = client_size(hwnd);
-    let scale = mini_scale(hwnd);
+    let scale = css_scale(hwnd);
     Ok((hwnd, aw as f64 / scale, ah as f64 / scale))
 }
 
@@ -298,7 +305,7 @@ pub fn resize(w: f64, h: f64) -> Result<(), String> {
     }
     let w = w.clamp(80.0, 8000.0);
     let h = h.clamp(45.0, 8000.0);
-    let scale = mini_scale(hwnd);
+    let scale = css_scale(hwnd);
     let cw = (w * scale).round().max(1.0) as i32;
     let ch = (h * scale).round().max(1.0) as i32;
     let mut wr = RECT::default();

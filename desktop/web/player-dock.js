@@ -206,7 +206,8 @@ window.MHPLAYER = (function () {
     window.MHPD_DANMAKU_UI(C),
     window.MHPD_LOOK(C),
     window.MHPD_KEYS(C),
-    window.MHPD_CTX(C)
+    window.MHPD_CTX(C),
+    window.MHPD_MINI(C)
   );
   var SRC = window.MHPD_ONSRC({
     S: S, $: $, sec: C.sec, card: C.card, checkSvg: ICON.check, smoothText: C.smoothText,
@@ -216,6 +217,8 @@ window.MHPLAYER = (function () {
 
   var host = C.host, mount = C.mount, paintUnder = C.paintUnder, clearUnder = C.clearUnder,
       releaseDock = C.releaseDock, setQueue = C.setQueue;
+  var miniCfgLoad = C.miniCfgLoad, onMiniCfgEvt = C.onMiniCfgEvt,
+      onTabLeave = C.onTabLeave, onTabEnter = C.onTabEnter, restoreMiniToTab = C.restoreMiniToTab;
   var getJSON = C.getJSON, postJSON = C.postJSON;
 
   var stageRect = C.stageRect, videoRect = C.videoRect, layoutOnce = C.layoutOnce,
@@ -373,173 +376,7 @@ host.appendChild(root);
     ANIM.floatIn(el, { ms: ms || 460 });
   }
 
-  /* ------------------------------------------------------- 画中画小窗 */
-  function syncMiniUi() {
-    var b = $('pdMiniAuto');
-    if (b) {
-      b.classList.toggle('on', !!S.pdMiniCfg);
-      b.title = S.pdMiniCfg ? '切标签使用小窗：开' : '切标签使用小窗：关';
-      b.setAttribute('aria-label', b.title);
-    }
-    var sw = $('pdMiniSw');
-    if (sw && sw.checked !== !!S.pdMiniCfg) sw.checked = !!S.pdMiniCfg;
-  }
-  function miniCfgLoad() {
-    S.pdMiniCfg = true;
-    (window.MHCFG ? MHCFG.get() : getJSON('/api/config')).then(function (r) {
-      var c = (r && r.config) || {};
-      S.pdMiniCfg = c.pdMini !== false;
-      syncMiniUi();
-    }).catch(function () { syncMiniUi(); });
-  }
-  function setMiniCfg(on) {
-    S.pdMiniCfg = !!on;
-    syncMiniUi();
-    if (document && document.dispatchEvent && typeof CustomEvent === 'function') {
-      document.dispatchEvent(new CustomEvent('mh-pd-mini', { detail: { on: S.pdMiniCfg } }));
-    }
-    postJSON('/api/config', { pdMini: S.pdMiniCfg }).catch(function (e) {
-      if (typeof toast === 'function') toast('保存小窗设置失败：' + ((e && e.message) || e));
-    });
-    if (!S.pdMiniCfg && S.mini) restoreMiniToTab();
-  }
-  function onMiniCfgEvt(ev) {
-    var on = !(ev && ev.detail && ev.detail.on === false);
-    var changed = (S.pdMiniCfg !== on);
-    S.pdMiniCfg = on;
-    syncMiniUi();
-    if (changed && !on && S.mini) restoreMiniToTab();
-  }
-  var MINI_W = 320, MINI_H = 180;
-  function clampMini(left, top) {
-    var vw = window.innerWidth || 0, vh = window.innerHeight || 0;
-    var maxL = Math.max(8, vw - MINI_W - 8), maxT = Math.max(8, vh - MINI_H - 8);
-    return { left: Math.max(8, Math.min(maxL, Math.round(left))), top: Math.max(8, Math.min(maxT, Math.round(top))) };
-  }
-  function miniSavedPos() {
-    try {
-      var raw = localStorage.getItem('mh_pdmini_pos');
-      if (raw) { var p = JSON.parse(raw); if (p && isFinite(p.left) && isFinite(p.top)) return p; }
-    } catch (e) { }
-    return { left: (window.innerWidth || 1280) - MINI_W - 20, top: (window.innerHeight || 720) - MINI_H - 20 };
-  }
-  function placeMini(host, left, top, persist) {
-    var p = clampMini(left, top);
-    host.style.left = p.left + 'px';
-    host.style.top = p.top + 'px';
-    host.style.right = 'auto';
-    host.style.bottom = 'auto';
-    if (persist) { try { localStorage.setItem('mh_pdmini_pos', JSON.stringify(p)); } catch (e) { } }
-  }
-  function ensureMiniHost() {
-    var box = $('pdMini');
-    if (box) return box;
-    box = document.createElement('div');
-    box.id = 'pdMini';
-    box.className = 'pdmini';
-    box.hidden = true;
-    box.innerHTML =
-      '<div class="pdmini-grip" id="pdMiniGrip" aria-hidden="true"></div>'
-      + '<div class="pdmini-stage" id="pdMiniStage"></div>'
-      + '<div class="pdmini-ctl">'
-      + '<button class="pdmini-btn" id="pdMiniPlay" type="button" title="播放 / 暂停" aria-label="播放/暂停">' + ICON.play + '</button>'
-      + '<button class="pdmini-btn" id="pdMiniAuto" type="button" title="切标签使用小窗" aria-label="切标签使用小窗">' + ICON.pip + '</button>'
-      + '<button class="pdmini-btn" id="pdMiniRestore" type="button" title="还原到原页面（Esc）" aria-label="还原到原页面">' + ICON.restore + '</button>'
-      + '<button class="pdmini-btn close" id="pdMiniClose" type="button" title="关闭播放器" aria-label="关闭播放器">' + ICON.close + '</button>'
-      + '</div>';
-    document.body.appendChild(box);
-    $('pdMiniPlay').onclick = function (ev) {
-      if (ev) ev.stopPropagation();
-      C.clickDrop();
-      host('mh_player_cmd', 'toggle').catch(function () { });
-    };
-    $('pdMiniAuto').onclick = function (ev) { if (ev) ev.stopPropagation(); setMiniCfg(!S.pdMiniCfg); };
-    $('pdMiniRestore').onclick = function (ev) { if (ev) ev.stopPropagation(); restoreMiniToTab(); };
-    $('pdMiniClose').onclick = function (ev) { if (ev) ev.stopPropagation(); close(); };
-    var grip = $('pdMiniGrip'), drag = null;
-    grip.addEventListener('pointerdown', function (ev) {
-      if (ev.button !== 0) return;
-      ev.preventDefault();
-      ev.stopPropagation();
-      var r = box.getBoundingClientRect();
-      drag = { id: ev.pointerId, dx: ev.clientX - r.left, dy: ev.clientY - r.top };
-      try { grip.setPointerCapture(ev.pointerId); } catch (e) { }
-    });
-    grip.addEventListener('pointermove', function (ev) {
-      if (!drag || ev.pointerId !== drag.id) return;
-      placeMini(box, ev.clientX - drag.dx, ev.clientY - drag.dy, false);
-    });
-    function endDrag(ev) {
-      if (!drag || ev.pointerId !== drag.id) return;
-      drag = null;
-      var r = box.getBoundingClientRect();
-      placeMini(box, r.left, r.top, true);
-    }
-    grip.addEventListener('pointerup', endDrag);
-    grip.addEventListener('pointercancel', endDrag);
-    if (!window.__mhPdMiniResize) {
-      window.__mhPdMiniResize = true;
-      window.addEventListener('resize', function () {
-        if (!S.mini) return;
-        var h = $('pdMini');
-        if (!h) return;
-        var r = h.getBoundingClientRect();
-        placeMini(h, r.left, r.top, false);
-      });
-    }
-    return box;
-  }
-  function shrinkToMini(tab) {
-    if (!S.open || !S.root || S.mini) return false;
-    var host = ensureMiniHost();
-    var stage = $('pdMiniStage');
-    if (!stage) return false;
-    S.mini = true;
-    S.miniTab = tab || (document.body && document.body.dataset && document.body.dataset.tab) || '';
-    var dp = miniSavedPos();
-    placeMini(host, dp.left, dp.top, false);
-    host.hidden = false;
-    stage.appendChild(S.root);
-    syncLayer();
-    syncMiniUi();
-    watchStart();
-    settle();
-    if (window.requestAnimationFrame) requestAnimationFrame(function () { settle(); });
-    return true;
-  }
-  function finishRestoreMini() {
-    if (!S.mini) return false;
-    var host = $('pdMini');
-    var wrap = S.wrap;
-    S.mini = false;
-    if (host) { host.hidden = true; host.classList.remove('on'); }
-    if (wrap && S.root) wrap.appendChild(S.root);
-    syncLayer();
-    watchStart();
-    settle();
-    if (window.requestAnimationFrame) requestAnimationFrame(function () { settle(); });
-    return true;
-  }
-  function restoreMiniToTab() {
-    if (!S.mini) return false;
-    var tab = S.miniTab || (document.body && document.body.dataset && document.body.dataset.tab) || '';
-    var cur = (typeof currentTab === 'function' ? currentTab() : '') || (document.body && document.body.dataset && document.body.dataset.tab) || '';
-    if (cur !== tab && typeof gotoTab === 'function') { gotoTab(tab, { animate: false, keepPlayer: true }); return true; }
-    return finishRestoreMini();
-  }
-  function onTabLeave(from, to) {
-    if (!S.open || !to || from === to) return;
-    if (S.mini) return;
-    if (S.full) { close(); return; }
-    if ((S.hostKind === 'detail' || S.hostKind === 'finder') && S.pdMiniCfg && !S.cardClosed) {
-      if (shrinkToMini(from)) return;
-    }
-    close();
-  }
-  function onTabEnter(name) {
-    if (S.mini && name === S.miniTab) finishRestoreMini();
-    syncMiniUi();
-  }
+  /* 画中画小窗（设置/宿主/拖动/切标签缩还）已拆到 player/mini.js，见 C.onTabLeave 等。 */
 
   function close(silent) {
     if (!S.open || S.closing) return;
@@ -654,16 +491,13 @@ host.appendChild(root);
       && window.ANIM && ANIM.tween && ANIM.easeOutCubic);
     /* 详情页/一级菜单的浮入起手式。壳收缩与它同一帧开始（两段重叠，总 360ms），
        不再等壳收完才浮。 */
+    /* 骨架顶栏常驻：关闭动画一律不隐藏 .wrap（它包着 .rail，隐藏 360ms 就是
+       「返回详情页顶栏连同窗口三键一起闪没」的根因）；主内容显隐走 body.has-page 口径。 */
     function floatPage() {
       var mainWrap = document.querySelector('.wrap');
       releaseDock(cardClosed ? wrap : null);
       if (keepMini) return;
-      var holdMain = !!(fadePage && mainWrap);
-      if (holdMain) mainWrap.style.visibility = 'hidden';
       floatIn(fadePage || mainWrap, 360);
-      if (holdMain) setTimeout(function () {
-        mainWrap.style.visibility = '';
-      }, 360);
     }
     if (!shrink) {
       floatPage();

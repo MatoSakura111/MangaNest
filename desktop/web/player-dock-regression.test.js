@@ -184,7 +184,7 @@ function makePlayerHarness() {
   };
   const noopFactory = () => Object.assign({}, makeNoops());
   ['MHPD_STAGE', 'MHPD_MENU_UI', 'MHPD_PAINT', 'MHPD_ENH_PROMPT', 'MHPD_ENH', 'MHPD_CHAPTERS',
-    'MHPD_DANMAKU_UI', 'MHPD_LOOK', 'MHPD_KEYS', 'MHPD_CTX'].forEach((k) => {
+    'MHPD_DANMAKU_UI', 'MHPD_LOOK', 'MHPD_KEYS', 'MHPD_CTX', 'MHPD_MINI'].forEach((k) => {
     sandbox.window[k] = noopFactory;
   });
   sandbox.window.MHPD_ONSRC = () => ({
@@ -307,6 +307,26 @@ test('close(): 堆叠页 D1/T/D2 全部清掉停靠类，D2 仍在文档中，PA
     }
   }
   assert.equal(h2.rescanCount, 1, 'cardClosed 情形 PAGES.rescan 也应被调用一次');
+});
+
+/* 3b. 关闭播放器回详情页：不得隐藏 .wrap（包着 .rail 顶栏骨架），否则顶栏闪没 360ms */
+test('close(): 返回详情页时 .wrap/.rail 全程不被隐藏（无 360ms 顶栏闪失）', async () => {
+  const h = makePlayerHarness();
+  const wrap = fakeNode('wrap');
+  const rail = fakeNode('rail');
+  wrap.appendChild(rail);
+  h.docNodes.push(wrap);
+  const host = fakeNode('modal anidetail dl-c');
+  h.docNodes.push(host);
+  h.setMountHost(host);
+  await h.open();
+  assert.equal(h.MHPLAYER.isOpen(), true, 'ensure() 应已打开播放器');
+
+  h.MHPLAYER.close();
+  await Promise.resolve();
+  assert.notEqual(wrap.style.visibility, 'hidden', '关闭动画不得把 .wrap 设为 visibility:hidden');
+  assert.notEqual(rail.style.visibility, 'hidden', '.rail 不得被隐藏');
+  assert.equal(host.classList.contains('pd-split'), false, '停靠类应已清掉');
 });
 
 /* 4. Esc 优先关播放器（截取真实 MHESC IIFE） */

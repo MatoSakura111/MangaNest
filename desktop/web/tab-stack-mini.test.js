@@ -220,17 +220,22 @@ test('3) 返回键静态契约：detail/tagpick 统一返回、anime-finder back
 });
 
 /* ---------------- 4) 小窗契约静态/真函数 ---------------- */
-test('4) 小窗契约：player-dock/stage/paint/CSS/index/player-settings/tokens 对齐', () => {
+test('4) 小窗契约：player-dock/mini/stage/paint/CSS/index/player-settings/tokens 对齐', () => {
   const dock = read('player-dock.js');
-  for (const sym of ['onTabLeave', 'onTabEnter', 'restoreMini', 'shrinkToMini', 'ensureMiniHost', 'onMiniCfgEvt']) {
+  for (const sym of ['onTabLeave', 'onTabEnter', 'restoreMini', 'MHPD_MINI']) {
     assert.ok(dock.includes(sym), 'player-dock.js 应含 ' + sym);
   }
-  assert.ok(dock.includes("$('pdMiniSw')"), 'player-dock.js 应读写 $(\'pdMiniSw\')');
-  assert.ok(dock.includes('mh-pd-mini'), 'player-dock.js 应处理/派发 mh-pd-mini 事件');
   assert.ok(/'pd-open',\s*'pd-full',\s*'pd-bars-off',\s*'pd-vid',\s*'pd-mini'/.test(dock),
     'close() 应清理 body 的 pd-mini 等类');
-  assert.ok(dock.includes('ICON.pip'), 'player-dock.js 应使用 ICON.pip');
-  assert.ok(dock.includes('ICON.restore'), 'player-dock.js 应使用 ICON.restore');
+
+  const mini = read('player/mini.js');
+  for (const sym of ['shrinkToMini', 'ensureMiniHost', 'onMiniCfgEvt', 'finishRestoreMini', 'restoreMiniToTab']) {
+    assert.ok(mini.includes(sym), 'player/mini.js 应含 ' + sym);
+  }
+  assert.ok(mini.includes("$('pdMiniSw')"), 'player/mini.js 应读写 $(\'pdMiniSw\')');
+  assert.ok(mini.includes('mh-pd-mini'), 'player/mini.js 应处理/派发 mh-pd-mini 事件');
+  assert.ok(mini.includes('ICON.pip'), 'player/mini.js 应使用 ICON.pip');
+  assert.ok(mini.includes('ICON.restore'), 'player/mini.js 应使用 ICON.restore');
 
   const stage = read('player/stage.js');
   assert.ok(/classList\.toggle\('pd-vid'/.test(stage), 'stage.js syncLayer 应切 pd-vid');
@@ -258,7 +263,8 @@ test('4) 小窗契约：player-dock/stage/paint/CSS/index/player-settings/tokens
 
   const index = read('index.html');
   assert.ok(index.includes('id="pdMiniSw"'), 'index.html 应有 id="pdMiniSw" 复选框');
-  assert.ok(!index.includes('id="pdMini"'), 'index.html 不得静态出现 id="pdMini"（由 player-dock.js 动态创建）');
+  assert.ok(!index.includes('id="pdMini"'), 'index.html 不得静态出现 id="pdMini"（由 player/mini.js 动态创建）');
+  assert.ok(index.includes('/player/mini.js'), 'index.html 应登记 /player/mini.js');
 
   const ps = read('player-settings.js');
   assert.ok(ps.includes("getElementById('pdMiniSw')"), 'player-settings.js 应含 getElementById(\'pdMiniSw\')');
@@ -442,6 +448,8 @@ test('5) player-dock.js 真函数：onTabLeave 缩成小窗(isMini)，onTabEnter
   sandbox.window.MHPD_ONSRC = () => ({
     setOnsrc() {}, setSrcPending() {}, watchFail() {}, clearFail() {}, paintSrcChip() {},
   });
+  /* 小窗实现已拆到 player/mini.js：加载真实模块（MHPD_MINI），不再用空桩 */
+  vm.runInContext(read('player/mini.js'), sandbox);
 
   vm.runInContext(src, sandbox);
   const MHPLAYER = sandbox.window.MHPLAYER;

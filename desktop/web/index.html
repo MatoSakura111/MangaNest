@@ -82,6 +82,7 @@
   } catch (e2) { /* 静默: classList / style 不可用就交给 applyLook 收尾 */ }
 })();
 </script>
+<!-- 桌面窗口壳：自定义标题栏与窗控 -->
 <div id="shell" hidden>
   <img class="sh-ico" src="/icon.ico" alt="">
   <b class="sh-name">MangaNest</b>
@@ -107,6 +108,7 @@
 <div id="bgTint"></div>
 <div id="glassLayer"></div>
 
+<!-- 首次使用向导 -->
 <div id="wizard" class="wizard" hidden>
   <div class="wz-wrap">
     <div class="wz-top">
@@ -314,6 +316,7 @@
   </div>
 </div>
 
+<!-- 主界面：顶栏导航 + 各页签 -->
 <div class="wrap">
   <div class="stage">
     <aside class="rail" aria-label="顶部导航">
@@ -403,6 +406,7 @@
     </div>
 
   <main>
+    <!-- Tab: 漫画 -->
     <section id="tab-lib">
       <div class="railresume" id="railResume" hidden></div>
       <div class="libhead">
@@ -452,6 +456,7 @@
       </div>
     </section>
 
+<!-- Tab: 动画 -->
 <section id="tab-anime">
       <div class="railresume aniresume" id="aniResume" hidden></div>
       <div class="anihead">
@@ -492,6 +497,7 @@
       <div class="anibody" id="aniBody"></div>
       </section>
 
+<!-- Tab: 回收站 -->
 <section id="tab-recycle">
       <div class="rchead">
         <span class="rctitle">回收站</span>
@@ -507,7 +513,8 @@
       <p class="hint" id="rcEmpty" hidden>回收站是空的 —— 漫画「只移出」、动画「从库里移除」的条目会出现在这里。</p>
     </section>
 
-    <section id="tab-look">
+    <!-- Tab: 外观 -->
+<section id="tab-look">
       <div class="presettray">
         <div class="pt-h">
           <b>玻璃预设</b>
@@ -1532,6 +1539,7 @@
   </div>
 </div>
 
+<!-- 全局浮层：模板 / 弹窗 / 提示 -->
 <template id="tplMore">
   <div class="spgroup">
     <div class="spgt">添加到队列</div>
@@ -1675,6 +1683,7 @@
   </div>
 </div>
 <script src="/Sortable.min.js"></script>
+<!-- 脚本清单按模块分组；顺序即依赖与执行顺序，新增脚本在对应分组内登记一次 -->
 <script src="/core.js"></script>
 <script src="/core/base.js"></script>
 <script src="/core/undo.js"></script>
@@ -1698,6 +1707,7 @@
 <script src="/toast-stack.js"></script>
 <script src="/badge-glow.js"></script>
 <script src="/anim/tabfade.js"></script>
+<!-- 阅读器 -->
 <script src="/reader.js"></script>
 <script src="/reader/enhance.js"></script>
 <script src="/reader/source.js"></script>
@@ -1709,6 +1719,7 @@
 <script src="/reader/input.js"></script>
 <script src="/reader/chrome.js"></script>
 <script src="/reader/volumes.js"></script>
+<!-- 漫画库 -->
 <script src="/lib-cover.js"></script>
 <script src="/lib-actions.js"></script>
 <script src="/lib-actions/menu.js"></script>
@@ -1724,12 +1735,16 @@
 <script src="/lib-controller/library.js"></script>
 <script src="/lib-controller/bind.js"></script>
 <script src="/lib-download.js"></script>
+<!-- 云恢复 / 外观 / 设置 -->
 <script src="/cloud-restore.js"></script>
 <script src="/look-core.js"></script>
 <script src="/ui-appearance.js"></script>
 <script src="/appearance/look-ui.js"></script>
 <script src="/ui-settings.js"></script>
-<script src="/settings/channels.js"></script>
+<script src="/settings/channels-state.js"></script>
+<script src="/settings/channels-list.js"></script>
+<script src="/settings/channels-edit.js"></script>
+<script src="/settings/channels-tidy.js"></script>
 <script src="/settings/cache-data.js"></script>
 <script src="/settings/bt-cache.js"></script>
 <script src="/settings/anime-settings.js"></script>
@@ -1740,6 +1755,7 @@
 <script src="/setview/drawer.js"></script>
 <script src="/lib-set-view.js"></script>
 <script src="/run-store.js"></script>
+<!-- 在线源 -->
 <script src="/online-engine-crypto.js"></script>
 <script src="/online-engine.js"></script>
 <script src="/online-utils.js"></script>
@@ -1755,8 +1771,16 @@
 <script src="/online-src/detail.js"></script>
 <script src="/online-src/sandbox.js"></script>
 <script src="/online-src/runtime.js"></script>
+<script src="/online-src/download-queue.js"></script>
+<script src="/online-src/download-ui.js"></script>
+<script src="/online-src/download-sets.js"></script>
+<script src="/online-src/download-panel.js"></script>
+<script src="/online-src/download-resume.js"></script>
+<script src="/online-src/download-ledger.js"></script>
+<script src="/online-src/download-auto.js"></script>
 <script src="/online-src/download.js"></script>
 <script src="/online-src.js"></script>
+<!-- 生成 / 队列 / 分类 / 继续观看 -->
 <script src="/ui-generate.js"></script>
 <script src="/ui-generate/books.js"></script>
 <script src="/ui-generate/list.js"></script>
@@ -1767,6 +1791,7 @@
 <script src="/rail-tags/cats.js"></script>
 <script src="/rail-tags.js"></script>
 <script src="/rail-resume.js"></script>
+<!-- 播放器 -->
 <script src="/player-settings.js"></script>
 <script src="/player/input.js"></script>
 <script src="/player/extras.js"></script>
@@ -1775,6 +1800,11 @@
 <script src="/player/danmaku.js"></script>
 <script src="/player/stage.js"></script>
 <script src="/player/menu-ui.js"></script>
+<script src="/player/paint-tip.js"></script>
+<script src="/player/paint-progress.js"></script>
+<script src="/player/paint-err.js"></script>
+<script src="/player/paint-osd.js"></script>
+<script src="/player/paint-vol.js"></script>
 <script src="/player/paint.js"></script>
 <script src="/player/enhance-prompt.js"></script>
 <script src="/player/menu-enh.js"></script>
@@ -1787,6 +1817,7 @@
 <script src="/player/mini.js"></script>
 <script src="/player-dock-onsrc.js"></script>
 <script src="/player-dock.js"></script>
+<!-- 动画 / 详情 / 发现 -->
 <script src="/anime-onsrc-switch.js"></script>
 <script src="/anime-peek.js"></script>
 <script src="/anime-eplist.js"></script>
@@ -1815,6 +1846,7 @@
 <script src="/anime/events.js"></script>
 <script src="/anime.js"></script>
 <script src="/rail-compact.js"></script>
+<!-- 选择 / 向导 / 外壳 / 初始化 -->
 <script src="/ui-select.js"></script>
 <script src="/wizard/steps.js"></script>
 <script src="/wizard/cloud.js"></script>

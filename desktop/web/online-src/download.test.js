@@ -6,10 +6,24 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
 
-const code = fs.readFileSync(path.join(__dirname, 'download.js'), 'utf8');
+const DOWNLOAD_FILES = [
+  'download-queue.js',
+  'download-ui.js',
+  'download-sets.js',
+  'download-panel.js',
+  'download-resume.js',
+  'download-ledger.js',
+  'download-auto.js',
+  'download.js',
+];
+function loadDownloadInto(ctx) {
+  for (const f of DOWNLOAD_FILES) {
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, f), 'utf8'), ctx);
+  }
+}
 const sb = { window: {}, Blob, Uint8Array, Promise, setTimeout, clearTimeout, console };
 sb.window = sb;
-vm.runInNewContext(code, sb);
+loadDownloadInto(sb);
 const DL = sb.MHONLINE_DOWNLOAD(null);
 
 function pngBlob() {
@@ -211,7 +225,6 @@ test('filterNewChapters dedupes by id or no+normalized title after source insert
 });
 
 test('runAutoFollow downloads only new chapters, records ledger, and queues only the new zip', async () => {
-  const code = fs.readFileSync(path.join(__dirname, 'download.js'), 'utf8');
   const queued = [];
   const subsDoc = {
     version: 1,
@@ -254,7 +267,7 @@ test('runAutoFollow downloads only new chapters, records ledger, and queues only
     },
   };
   ctx.window = ctx;
-  vm.runInNewContext(code, ctx);
+  loadDownloadInto(ctx);
   const O = {
     instantiate: async () => ({
       __initJob: Promise.resolve(),
@@ -453,7 +466,6 @@ test('paused resume keeps all remaining selected chapters (not degraded to defau
 });
 
 test('cloudQueued=false backfills next round after failure; historical records without marker are not backfilled', async () => {
-  const code = fs.readFileSync(path.join(__dirname, 'download.js'), 'utf8');
   function runEnv(initialChapters) {
     const subsDoc = {
       version: 1,
@@ -487,7 +499,7 @@ test('cloudQueued=false backfills next round after failure; historical records w
     };
     const ctx = { Blob, Uint8Array, Promise, setTimeout, clearTimeout, console, Date, Math, JSON, Error, Object, Array, String, Number, encodeURIComponent, localStorage: { getItem: () => null, setItem: () => {} }, api, post };
     ctx.window = ctx;
-    vm.runInNewContext(code, ctx);
+    loadDownloadInto(ctx);
     const O = {
       instantiate: async () => ({
         __initJob: Promise.resolve(),
@@ -532,7 +544,6 @@ test('cloudQueued=false backfills next round after failure; historical records w
 });
 
 test('runAutoFollow stops immediately on download conflict instead of spinning through all chapters', async () => {
-  const code = fs.readFileSync(path.join(__dirname, 'download.js'), 'utf8');
   const subsDoc = {
     version: 1,
     subs: [{ id: 'src:1', sourceId: 'src', comicId: '1', title: '书', destDir: '', autoDl: true, autoCloud: false, chapters: {} }],
@@ -554,7 +565,7 @@ test('runAutoFollow stops immediately on download conflict instead of spinning t
     },
   };
   ctx.window = ctx;
-  vm.runInNewContext(code, ctx);
+  loadDownloadInto(ctx);
   const O = {
     instantiate: async () => ({
       __initJob: Promise.resolve(),
@@ -582,7 +593,6 @@ test('runAutoFollow stops immediately on download conflict instead of spinning t
 });
 
 test('manualAutoCheck is blocked by backend cooldown without starting any download loop', async () => {
-  const code = fs.readFileSync(path.join(__dirname, 'download.js'), 'utf8');
   const posts = [], apis = [], toasts = [];
   const ctx = {
     Blob, Uint8Array, Promise, setTimeout, clearTimeout, console, Date, Math, JSON, Error, Object, Array, String, Number, encodeURIComponent,
@@ -592,7 +602,7 @@ test('manualAutoCheck is blocked by backend cooldown without starting any downlo
     toast: (m) => toasts.push(String(m)),
   };
   ctx.window = ctx;
-  vm.runInNewContext(code, ctx);
+  loadDownloadInto(ctx);
   const api2 = ctx.MHONLINE_DOWNLOAD({ flatChapters: (x) => x });
   await api2.manualAutoCheck({
     deps: { loadPages: async () => { throw new Error('must not download'); } },
@@ -654,7 +664,6 @@ test('syncDownloadedSets creates one book-named set at >=2 keys, updates on new 
 });
 
 test('daily auto reset stale dayTries on a new date and caps attempts at 3 per day', async () => {
-  const code = fs.readFileSync(path.join(__dirname, 'download.js'), 'utf8');
   const store = {};
   let apiCalls = 0;
   const ctx = {
@@ -671,7 +680,7 @@ test('daily auto reset stale dayTries on a new date and caps attempts at 3 per d
     toast: () => {},
   };
   ctx.window = ctx;
-  vm.runInNewContext(code, ctx);
+  loadDownloadInto(ctx);
   const api2 = ctx.MHONLINE_DOWNLOAD({ flatChapters: (x) => x });
   const today = api2.todayKey();
   store['mhOnlineDlDayTries'] = JSON.stringify({ date: today, tries: 3 });

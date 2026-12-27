@@ -1352,11 +1352,11 @@ test('GLASS_PRESETS v9 8 presets (4 dark / 4 light, no purple) and preserves --g
   );
   assert.deepEqual(
     Array.from(presets, (p) => p.look.scrimBlur),
-    [8, 10, 8, 8, 12, 12, 10, 12],
+    [2, 2, 2, 2, 2, 2, 2, 2],
   );
   assert.deepEqual(
     Array.from(presets, (p) => p.look.maskRatio),
-    [0.28, 0.32, 0.26, 0.30, 0.19, 0.19, 0.19, 0.19],
+    [0.30, 0.32, 0.28, 0.30, 0.19, 0.19, 0.19, 0.19],
   );
   assert.deepEqual(
     Array.from(presets, (p) => p.look.accent),
@@ -1366,13 +1366,13 @@ test('GLASS_PRESETS v9 8 presets (4 dark / 4 light, no purple) and preserves --g
   assert.equal(presets[0].look.bg, '#111113');
   assert.equal(presets[0].look.glassTint, '#1c1d21');
   assert.equal(presets[0].look.cardAlpha, 0.38);
-  assert.equal(presets[0].look.maskRatio, 0.28);
+  assert.equal(presets[0].look.maskRatio, 0.30);
   assert.equal(presets[0].look.radius, 18);
-  assert.equal(presets[0].look.scrimBlur, 8);
+  assert.equal(presets[0].look.scrimBlur, 2);
   // preset 4 = 冷雾冰（row 2 首项浅色）
   assert.equal(presets[4].look.bg, '#e5eef9');
   assert.equal(presets[4].look.cardAlpha, 0.7);
-  assert.equal(presets[4].look.scrimBlur, 12);
+  assert.equal(presets[4].look.scrimBlur, 2);
   assert.equal(presets[4].look.accent, '#0284c7');
   const hexRgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
   for (let i = 0; i < 4; i += 1) {

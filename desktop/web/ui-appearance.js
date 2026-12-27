@@ -387,12 +387,12 @@ function applyLook() {
   r.setProperty('--glass-alpha', String(glassA));
   // 全屏玻璃层 #glassLayer 只取低浓度衬托（--bg-glass-alpha），避免满强度叠加压死壁纸；
   // 卡片面板仍由 --glass-alpha 控制。
-  r.setProperty('--bg-glass-alpha', String(glassA * 0.28));
+  r.setProperty('--bg-glass-alpha', String(glassA * (look.darkMode ? 1.05 : 0.54)));
 
-  // 模糊只有一个量：scrimBlur 同时驱动壁纸层（style.css 的 #bgLayer）与所有面板的毛玻璃，
-  // 默认 0 就是"壁纸原样 + 面板不磨砂"。--card-blur / --img-blur 已彻底作废。
+  // `--scrim-blur` 专管壁纸柔焦（预设 2px 保细节），`--glass-blur` 专管面板磨砂并保底 14px，两者解耦。
+  // --card-blur / --img-blur 已彻底作废。
   const blurY = numOr(look.scrimBlur, LOOK_DEF.scrimBlur);
-  r.setProperty('--glass-blur', blurY + 'px');
+  r.setProperty('--glass-blur', Math.max(blurY, 14) + 'px');
   // 遮罩：一条双极轴，0.2 = 原图，左白右黑（见 scrimSpec）。
   // 两个色号变量都写成同一个值 —— 亮/暗两条 CSS 规则各读各的，不会再出现
   // "浅色主题永远是白雾"那种左右不对称。

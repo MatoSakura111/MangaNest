@@ -107,7 +107,8 @@ var SHELL = (function () {
   }
 
   function syncFull() {
-    document.body.classList.toggle('shell-full', !!S.full);
+    var pdOn = document.body.classList.contains('pd-open') || document.body.classList.contains('pd-vid');
+    document.body.classList.toggle('shell-full', !!(S.full && !pdOn));
   }
 
   /** 把**本软件外观**的深/浅告诉宿主（DWM 深色标题/边框那一档）。
@@ -507,6 +508,19 @@ var SHELL = (function () {
       var a = bridge();
       if (a) { clearInterval(tick); apply(a); }
     });
+
+    /* 播放器开着（pd-open / pd-vid）时 syncFull 不挂 shell-full；播放器关闭全屏或
+       关闭播放器时 body class 变化，这里只在 pd 状态翻转时重算一次，防死循环。 */
+    if (typeof MutationObserver === 'function' && document.body) {
+      var lastPdFlag = document.body.classList.contains('pd-open') || document.body.classList.contains('pd-vid');
+      var moPd = new MutationObserver(function () {
+        var pdFlag = document.body.classList.contains('pd-open') || document.body.classList.contains('pd-vid');
+        if (pdFlag === lastPdFlag) return;
+        lastPdFlag = pdFlag;
+        syncFull();
+      });
+      moPd.observe(document.body, { attributes: true, attributeFilter: ['class'] });
+    }
 
     bindSettings();
     return p;

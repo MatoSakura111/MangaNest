@@ -329,16 +329,16 @@ body.online-mode-on .railresume#railResume{display:none;}
 
 .railresume .rrscroll{
   display:flex;flex-direction:row;flex-wrap:nowrap;
-  gap:14px;overflow-x:auto;overflow-y:hidden;margin:0;padding:0 0 4px;
+  gap:14px;overflow-x:auto;overflow-y:hidden;margin:0;padding:0 0 5px;
   overscroll-behavior-x:contain;
   scrollbar-width:none;-webkit-overflow-scrolling:touch;
-  background-image:linear-gradient(var(--accent),var(--accent)),linear-gradient(rgba(128,140,155,.14),rgba(128,140,155,.14));
+  background-image:linear-gradient(var(--thumb, rgba(15,17,21,.20)),var(--thumb, rgba(15,17,21,.20))),linear-gradient(var(--track, rgba(128,140,155,.16)),var(--track, rgba(128,140,155,.16)));
   background-repeat:no-repeat;
   background-position:var(--rr-pos,0%) 100%,0 100%;
-  background-size:var(--rr-w,30%) 2px,0 2px;
+  background-size:var(--rr-w,0%) 3px,var(--rr-track,100%) 3px;
   transition:background-size .2s ease;
 }
-.railresume .rrscroll.is-scrolling-x{background-size:var(--rr-w,30%) 2px,100% 2px;}
+.railresume .rrscroll.is-scrolling-x{background-image:linear-gradient(var(--thumb-h, rgba(15,17,21,.34)),var(--thumb-h, rgba(15,17,21,.34))),linear-gradient(var(--track, rgba(128,140,155,.16)),var(--track, rgba(128,140,155,.16)));background-size:var(--rr-w,0%) 3px,var(--rr-track,100%) 3px;}
 .railresume .rrscroll::after{
   content:'';flex:0 0 44px;pointer-events:none;
 }

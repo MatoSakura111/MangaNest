@@ -389,15 +389,16 @@ function applyLook() {
   // 卡片面板仍由 --glass-alpha 控制。
   r.setProperty('--bg-glass-alpha', String(glassA * (look.darkMode ? 1.05 : 0.54)));
 
-  // `--scrim-blur` 专管壁纸柔焦（预设 2px 保细节），`--glass-blur` 专管面板磨砂并保底 14px，两者解耦。
+  // 有背景图时遮罩/面板模糊强制为 0px（用户实测最佳），纯色底时仍由 scrimBlur 驱动。
   // --card-blur / --img-blur 已彻底作废。
   const blurY = numOr(look.scrimBlur, LOOK_DEF.scrimBlur);
-  r.setProperty('--glass-blur', Math.max(blurY, 14) + 'px');
+  const wallBlurCss = bgImage ? '0px' : blurY + 'px';
+  r.setProperty('--glass-blur', wallBlurCss);
   // 遮罩：一条双极轴，0.2 = 原图，左白右黑（见 scrimSpec）。
   // 两个色号变量都写成同一个值 —— 亮/暗两条 CSS 规则各读各的，不会再出现
   // "浅色主题永远是白雾"那种左右不对称。
   r.setProperty('--scrim', String(scrim.alpha));
-  r.setProperty('--scrim-blur', blurY + 'px');
+  r.setProperty('--scrim-blur', wallBlurCss);
   // 壁纸色调（v8）：CSS 侧 #bgTint 把它铺成一层渐变，压在遮罩**下面**。
   r.setProperty('--wash-rgb', hexToRgb(safeHex(look.wash, LOOK_DEF.wash)).join(','));
   r.setProperty('--wash-alpha', String(clamp(numOr(look.washA, LOOK_DEF.washA), 0, 1)));
@@ -476,7 +477,8 @@ function applyLook() {
     const posX = clamp(numOr(look.bgPosX, 50), 0, 100);
     const posY = clamp(numOr(look.bgPosY, 50), 0, 100);
     const zoomScale = _z > 100 ? Math.min(2, _z / 100) : 1;
-    const blurBleed = blurY > 0 ? (1 + Math.min(0.14, blurY * 0.004)) : 1;
+    const effWallBlur = bgImage ? 0 : blurY;
+    const blurBleed = effWallBlur > 0 ? (1 + Math.min(0.14, effWallBlur * 0.004)) : 1;
     const totalScale = zoomScale * blurBleed;
     if (bgImage) {
       /* 用户壁纸：cover + 取景焦点 + 缩放（保持原逻辑不变）。 */

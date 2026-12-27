@@ -125,13 +125,20 @@
         var sw = Number(sc.scrollWidth) || 0;
         var cw = Number(sc.clientWidth) || 0;
         var max = sw - cw;
-        if (max > 4 && sw > 0 && sc.style && typeof sc.style.setProperty === 'function') {
-          var pct = Math.max(15, Math.round(cw / sw * 100));
+        if (!sc.style || typeof sc.style.setProperty !== 'function') return;
+        if (max > 4 && sw > 0) {
+          var pct = Math.max(18, Math.min(100, Math.round(cw / sw * 100)));
           var ratio = Math.max(0, Math.min(1, (Number(sc.scrollLeft) || 0) / max));
-          var pos = ratio * (100 - pct);
+          var pos = ratio * 100;
           sc.style.setProperty('--rr-pct', pct + '%');
           sc.style.setProperty('--rr-w', pct + '%');
+          sc.style.setProperty('--rr-track', '100%');
           sc.style.setProperty('--rr-pos', pos.toFixed(2) + '%');
+        } else {
+          sc.style.setProperty('--rr-pct', '0%');
+          sc.style.setProperty('--rr-w', '0%');
+          sc.style.setProperty('--rr-track', '0%');
+          sc.style.setProperty('--rr-pos', '0%');
         }
       } catch (err) { }
     }
@@ -263,6 +270,9 @@
       flashX(380);
     }, { passive: true });
     reportXProgress();
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('resize', function () { reportXProgress(); }, { passive: true });
+    }
   }
 
   function onGuardClick(ev) {

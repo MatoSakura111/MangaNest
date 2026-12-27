@@ -1352,7 +1352,7 @@ test('GLASS_PRESETS v9 8 presets (4 dark / 4 light, no purple) and preserves --g
   );
   assert.deepEqual(
     Array.from(presets, (p) => p.look.scrimBlur),
-    [2, 2, 2, 2, 2, 2, 2, 2],
+    [0, 0, 0, 0, 0, 0, 0, 0],
   );
   assert.deepEqual(
     Array.from(presets, (p) => p.look.maskRatio),
@@ -1368,11 +1368,11 @@ test('GLASS_PRESETS v9 8 presets (4 dark / 4 light, no purple) and preserves --g
   assert.equal(presets[0].look.cardAlpha, 0.38);
   assert.equal(presets[0].look.maskRatio, 0.30);
   assert.equal(presets[0].look.radius, 18);
-  assert.equal(presets[0].look.scrimBlur, 2);
+  assert.equal(presets[0].look.scrimBlur, 0);
   // preset 4 = 冷雾冰（row 2 首项浅色）
   assert.equal(presets[4].look.bg, '#e5eef9');
   assert.equal(presets[4].look.cardAlpha, 0.7);
-  assert.equal(presets[4].look.scrimBlur, 2);
+  assert.equal(presets[4].look.scrimBlur, 0);
   assert.equal(presets[4].look.accent, '#0284c7');
   const hexRgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
   for (let i = 0; i < 4; i += 1) {
@@ -1382,7 +1382,7 @@ test('GLASS_PRESETS v9 8 presets (4 dark / 4 light, no purple) and preserves --g
     assert.equal(presets[i].look.tone, 'light', `row 2 preset ${presets[i].name} must be light`);
   }
   for (const p of presets) {
-    assert.ok(p.look.scrimBlur > 0, `${p.name} scrimBlur must be > 0`);
+    assert.equal(p.look.scrimBlur, 0, `${p.name} default scrimBlur must be 0 so wallpaper stays crisp`);
     assert.ok(p.look.cardAlpha > 0, `${p.name} cardAlpha must be > 0`);
     const [r, g, b] = hexRgb(p.look.accent);
     assert.ok(g > r && b > r, `${p.name} accent ${p.look.accent} must be blue/cyan/teal, not violet`);

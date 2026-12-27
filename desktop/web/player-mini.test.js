@@ -1,7 +1,8 @@
 'use strict';
-/* 小窗拖动回归（player/mini.js 真函数）：pointermove 用 rAF 合帧，每帧必须同时
-   搬 DOM 壳 + watchStart/layoutOnce 同步洞与宿主视频窗（旧实现只改 left/top，
-   watchLoop 450ms 后已停 → 灰壳走了黑视频留在原地）。 */
+/* 小窗（独立顶层 owned 小窗）前端回归：
+   - player/mini.js 真函数：缩/还原只发宿主命令、不搬 .pdock、不建 #pdMini DOM；
+     __mhMiniAction 路由；syncMiniVisible 随 shell-full 切显隐。
+   - player/stage.js 真函数：S.mini 时不再挖洞/发 layout，也不再给 body 加 pd-mini。 */
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -10,195 +11,344 @@ const vm = require('node:vm');
 
 const read = (rel) => fs.readFileSync(path.join(__dirname, rel), 'utf8');
 
-function fakeNode(classes, tag) {
-  const set = new Set(String(classes || '').split(/\s+/).filter(Boolean));
-  const listeners = {};
-  const node = {
-    tagName: tag || 'DIV',
-    id: '',
-    hidden: false,
-    style: {},
-    children: [],
-    parentNode: null,
-    _html: '',
-    get innerHTML() { return this._html; },
-    set innerHTML(v) { this._html = String(v); },
-    classList: {
-      add(...cs) { cs.forEach((c) => set.add(c)); },
-      remove(...cs) { cs.forEach((c) => set.delete(c)); },
-      contains(c) { return set.has(c); },
-      toggle(c, force) {
-        if (force === undefined) { if (set.has(c)) { set.delete(c); return false; } set.add(c); return true; }
-        if (force) set.add(c); else set.delete(c);
-        return !!force;
-      },
+function fakeClassList(initial) {
+  const set = new Set(String(initial || '').split(/\s+/).filter(Boolean));
+  return {
+    add(...cs) { cs.forEach((c) => set.add(c)); },
+    remove(...cs) { cs.forEach((c) => set.delete(c)); },
+    contains(c) { return set.has(c); },
+    toggle(c, force) {
+      if (force === undefined) {
+        if (set.has(c)) { set.delete(c); return false; }
+        set.add(c);
+        return true;
+      }
+      if (force) set.add(c); else set.delete(c);
+      return !!force;
     },
-    appendChild(child) {
-      if (child && child.parentNode && child.parentNode !== node) child.parentNode.removeChild(child);
-      node.children.push(child);
-      if (child) child.parentNode = node;
-      return child;
-    },
-    removeChild(child) {
-      const i = node.children.indexOf(child);
-      if (i >= 0) node.children.splice(i, 1);
-      if (child && child.parentNode === node) child.parentNode = null;
-      return child;
-    },
-    contains(other) { return other === node || node.children.indexOf(other) >= 0; },
-    setAttribute(k, v) { node['attr_' + k] = v; },
-    addEventListener(type, fn) { (listeners[type] = listeners[type] || []).push(fn); },
-    fire(type, ev) { (listeners[type] || []).forEach((fn) => fn(ev)); },
-    getBoundingClientRect() { return { left: 0, top: 0, width: 0, height: 0 }; },
   };
-  return node;
 }
 
 function makeMiniHarness() {
-  const byId = new Map();
-  const created = [];
-  const rafQueue = [];
-  let rafSeq = 0;
-  const body = fakeNode('', 'BODY');
+  const hostCalls = [];
+  const counts = { syncLayer: 0, settle: 0, closed: 0, clickDrop: 0, post: 0, gotoTab: [] };
+  let observerCb = null;
+  const body = {
+    dataset: { tab: 'anime' },
+    classList: fakeClassList(''),
+  };
   const document = {
     body,
-    getElementById(id) { return byId.get(id) || created.find((n) => n.id === id) || null; },
-    createElement(tag) {
-      const el = fakeNode('', String(tag || 'DIV').toUpperCase());
-      created.push(el);
-      const desc = Object.getOwnPropertyDescriptor(el, 'innerHTML');
-      Object.defineProperty(el, 'innerHTML', {
-        get() { return desc.get.call(el); },
-        set(v) {
-          desc.set.call(el, v);
-          const re = /id="([^"]+)"/g;
-          let m;
-          while ((m = re.exec(String(v)))) {
-            if (!byId.has(m[1])) byId.set(m[1], fakeNode(''));
-          }
-        },
-      });
-      return el;
-    },
+    dispatchEvent() { return true; },
+    createElement() { throw new Error('player/mini.js 不应再创建小窗 DOM'); },
     addEventListener() {},
+    getElementById() { return null; },
   };
+  class FakeMutationObserver {
+    constructor(cb) { this.cb = cb; }
+    observe(target) { if (target === body) observerCb = this.cb; }
+    disconnect() {}
+  }
   const sandbox = {
     console, Promise, Object, Array, String, Number, Math, Date, JSON, isFinite, parseFloat,
     setTimeout() { return 0; }, clearTimeout() {},
-    requestAnimationFrame(fn) { rafQueue.push(fn); return ++rafSeq; },
-    cancelAnimationFrame(id) {
-      const i = rafQueue.findIndex((_, k) => k + 1 === id);
-      if (i >= 0) rafQueue.splice(i, 1);
-    },
     CustomEvent: function CustomEvent(name, init) { this.type = name; this.detail = init && init.detail; },
+    MutationObserver: FakeMutationObserver,
     document,
-    localStorage: { getItem() { return null; }, setItem() {} },
     innerWidth: 1280, innerHeight: 720,
+    toast() {},
   };
   sandbox.window = sandbox;
-  sandbox.addEventListener = () => {};
+  sandbox.MHROUTER = { back() { counts.esc = (counts.esc || 0) + 1; } };
+  sandbox.gotoTab = function (tab, opts) { counts.gotoTab.push([tab, opts]); };
   vm.createContext(sandbox);
   vm.runInContext(read('player/mini.js'), sandbox);
   const factory = sandbox.window.MHPD_MINI;
   assert.equal(typeof factory, 'function', 'player/mini.js 必须导出 window.MHPD_MINI');
 
-  const counts = { watch: 0, layout: 0, closed: 0 };
+  const root = { id: 'pdock', parentNode: null };
+  const wrap = { id: 'wrap', parentNode: null };
   const S = {
-    open: true, root: fakeNode('pdock'), wrap: fakeNode('modal anidetail pd-split'),
-    mini: false, miniTab: '', pdMiniCfg: true, hostKind: 'detail', cardClosed: false, full: false,
+    open: true, root, wrap,
+    mini: false, miniTab: '', pdMiniCfg: true, pdPeekDefault: true,
+    hostKind: 'detail', cardClosed: false, full: false,
   };
   const C = {
     S,
-    ICON: { play: '', pip: '', restore: '', close: '' },
-    $: (id) => document.getElementById(id),
-    host: () => Promise.resolve({ ok: true }),
-    clickDrop() {},
+    $: () => null,
+    host(name, arg) { hostCalls.push(arg === undefined ? [name] : [name, arg]); return Promise.resolve({ ok: true }); },
+    clickDrop() { counts.clickDrop++; },
     close() { counts.closed++; },
-    postJSON: () => Promise.resolve({ ok: true }),
-    getJSON: () => Promise.resolve({ config: {} }),
-    syncLayer() {},
-    watchStart() { counts.watch++; },
-    layoutOnce() { counts.layout++; },
-    settle() {},
+    postJSON(pathName, data) { counts.post++; counts.lastPost = [pathName, data]; return Promise.resolve({ ok: true }); },
+    getJSON: () => Promise.resolve({ config: { pdMini: true, pdPeekDefault: false } }),
+    syncLayer() { counts.syncLayer++; },
+    settle() { counts.settle++; },
   };
   const mini = factory(C);
-  const flushRaf = () => { const q = rafQueue.splice(0, rafQueue.length); q.forEach((fn) => fn(0)); };
-  return { sandbox, document, S, C, mini, counts, rafQueue, flushRaf, getEl: (id) => document.getElementById(id) };
+  return {
+    sandbox, document, body, S, C, mini, counts, hostCalls,
+    fireBodyClass() { if (observerCb) observerCb([]); },
+    names: () => hostCalls.map((c) => c[0]),
+  };
 }
 
-test('小窗拖动：pointermove 合帧到 rAF，每帧同时搬壳 + watchStart/layoutOnce；松手提交 left/top 并再同步', () => {
+test('shrinkToMini：调 mh_player_mini_enter(320×180)，不搬 S.root、不建 #pdMini DOM', () => {
   const h = makeMiniHarness();
-  const box = h.mini.ensureMiniHost();
-  const grip = h.getEl('pdMiniGrip');
-  assert.ok(box && grip, '小窗宿主与拖动手柄应已创建');
-
-  let rect = { left: 100, top: 100, width: 320, height: 180 };
-  box.getBoundingClientRect = () => rect;
-
-  const ev = (o) => Object.assign({ button: 0, pointerId: 1, preventDefault() {}, stopPropagation() {} }, o);
-  grip.fire('pointerdown', ev({ clientX: 150, clientY: 120 }));   // 抓在 (50,20)
-  assert.equal(h.counts.layout, 0, 'pointerdown 不改位置');
-
-  grip.fire('pointermove', ev({ clientX: 190, clientY: 150 }));   // → (140,130)
-  assert.equal(h.rafQueue.length, 1, 'pointermove 只排一帧 rAF');
-  grip.fire('pointermove', ev({ clientX: 200, clientY: 160 }));   // 同帧再动 → 合并
-  assert.equal(h.rafQueue.length, 1, '同帧多次 pointermove 必须合并成一帧');
-  assert.equal(h.counts.layout, 0, 'rAF 之前不写洞/不通知宿主');
-
-  h.flushRaf();
-  assert.equal(box.style.transform, 'translate3d(50px,40px,0)', '壳用 transform 搬到 (150,140) 的偏移');
-  assert.ok(h.counts.layout >= 1, '每帧必须 layoutOnce 同步洞与宿主视频窗（旧实现为 0）');
-  assert.ok(h.counts.watch >= 1, '每帧必须 watchStart 保活 450ms 跟随');
-
-  const layoutBefore = h.counts.layout;
-  grip.fire('pointermove', ev({ clientX: 5000, clientY: 5000 }));
-  h.flushRaf();
-  assert.equal(box.style.transform, 'translate3d(852px,432px,0)', '拖出窗口要夹回边界（1280-320-8 / 720-180-8）');
-  assert.ok(h.counts.layout > layoutBefore, '夹边后同样同帧同步');
-
-  grip.fire('pointerup', ev({}));
-  assert.equal(box.style.transform, '', '松手清掉拖动 transform');
-  assert.equal(box.style.left, '952px', '松手把 left 落到夹边后的位置');
-  assert.equal(box.style.top, '532px', '松手把 top 落到夹边后的位置');
-  assert.ok(h.counts.layout > layoutBefore, '松手补一次同步，不等 watchLoop 自己醒');
-  assert.equal(h.S.mini, false, '拖动本身不改变 mini 状态');
+  assert.equal(h.mini.shrinkToMini('anime'), true);
+  assert.equal(h.S.mini, true);
+  assert.equal(h.S.miniTab, 'anime');
+  assert.equal(h.hostCalls[0][0], 'mh_player_mini_enter', '进入小窗应调宿主 enter');
+  assert.equal(h.hostCalls[0][1].w, 320, '小窗宽 320');
+  assert.equal(h.hostCalls[0][1].h, 180, '小窗高 180');
+  assert.equal(h.S.root.parentNode, null, 'S.root 不得被搬进小窗 DOM');
+  assert.ok(!h.hostCalls.some((c) => c[0] === 'mh_player_layout'), '小窗态不向主窗发 layout');
+  assert.equal(h.counts.syncLayer, 1, '进入小窗后刷新主窗层状态');
+  assert.ok(h.names().includes('mh_player_mini_visible'), '进入后同步小窗可见性');
+  assert.equal(h.hostCalls.find((c) => c[0] === 'mh_player_mini_visible')[1], true);
+  assert.equal(h.S.pdMiniCfg, true, '小窗开关配置保持');
 });
 
-test('小窗拖边缩放：锁 16:9、160×90 下限、屏宽高 1/5 上限、每帧同步、不写 localStorage', () => {
+test('finishRestoreMini：调 mh_player_mini_leave 并恢复主窗层', () => {
   const h = makeMiniHarness();
-  let writes = 0;
-  h.sandbox.localStorage.setItem = () => { writes++; };
-  const box = h.mini.ensureMiniHost();
-  const rs = h.getEl('pdMiniRs');
-  assert.ok(box && rs, '小窗宿主与右下角缩放热区应已创建');
+  h.mini.shrinkToMini('anime');
+  h.hostCalls.length = 0;
+  const syncBefore = h.counts.syncLayer;
+  assert.equal(h.mini.finishRestoreMini(), true);
+  assert.equal(h.S.mini, false);
+  assert.deepEqual(h.hostCalls, [['mh_player_mini_leave']], '还原应调宿主 leave');
+  assert.equal(h.counts.syncLayer, syncBefore + 1, '还原后刷新主窗层');
+  assert.ok(h.counts.settle >= 1, '还原后 settle 重算几何');
+  assert.equal(h.mini.finishRestoreMini(), false, '非小窗态重复还原应 no-op');
+});
 
-  const rect = { left: 900, top: 500, width: 320, height: 180 };
-  box.getBoundingClientRect = () => ({
-    left: rect.left, top: rect.top,
-    width: parseFloat(box.style.width) || rect.width,
-    height: parseFloat(box.style.height) || rect.height,
-  });
+test('__mhMiniAction：toggle/toggleAuto/restore/close/esc 路由到正确目标', () => {
+  const h = makeMiniHarness();
+  h.sandbox.__mhMiniAction('toggle');
+  assert.equal(h.counts.clickDrop, 1, 'toggle 先 clickDrop');
+  assert.deepEqual(h.hostCalls[h.hostCalls.length - 1], ['mh_player_cmd', 'toggle']);
 
-  const ev = (o) => Object.assign({ button: 0, pointerId: 2, preventDefault() {}, stopPropagation() {} }, o);
-  rs.fire('pointerdown', ev({ clientX: 1220, clientY: 680 }));
-  rs.fire('pointermove', ev({ clientX: 1100, clientY: 612 }));
-  assert.equal(h.rafQueue.length, 1, 'pointermove 只排一帧 rAF');
+  h.S.mini = false;
+  h.sandbox.__mhMiniAction('toggleAuto');
+  assert.equal(h.S.pdMiniCfg, false, 'toggleAuto 翻转 pdMini 配置');
+  assert.equal(h.counts.post, 1, 'toggleAuto 写回 /api/config');
+  assert.equal(h.counts.lastPost[0], '/api/config');
+  assert.equal(h.counts.lastPost[1].pdMini, false, '写回 pdMini:false');
+
+  h.S.mini = true; h.S.miniTab = 'anime';
+  h.body.dataset.tab = 'lib';
+  h.sandbox.__mhMiniAction('restore');
+  assert.equal(h.counts.gotoTab.length, 1, 'restore 在其它标签时应切回原标签');
+  assert.equal(h.counts.gotoTab[0][0], 'anime');
+
+  h.sandbox.__mhMiniAction('close');
+  assert.equal(h.counts.closed, 1, 'close 调播放器 close()');
+
+  h.sandbox.__mhMiniAction('esc');
+  assert.equal(h.counts.esc, 1, 'esc 走 MHROUTER.back');
+});
+
+test('syncMiniVisible：shell-full 时传 false，退出 shell-full 传 true，仅 S.mini 生效', () => {
+  const h = makeMiniHarness();
+  h.mini.shrinkToMini('anime');
+  const vis = () => h.hostCalls.filter((c) => c[0] === 'mh_player_mini_visible');
+  assert.equal(vis()[vis().length - 1][1], true);
+
+  h.body.classList.add('shell-full');
+  h.fireBodyClass();
+  assert.equal(vis()[vis().length - 1][1], false, 'shell-full 应隐藏小窗');
+
+  h.body.classList.remove('shell-full');
+  h.fireBodyClass();
+  assert.equal(vis()[vis().length - 1][1], true, '退出 shell-full 应恢复显示');
+
+  h.mini.finishRestoreMini();
+  const n = h.hostCalls.length;
+  h.body.classList.add('shell-full');
+  h.fireBodyClass();
+  assert.equal(h.hostCalls.length, n, '非小窗态 body class 变化不发可见性命令');
+});
+
+test('onTabLeave/onTabEnter：播放中切标签缩成小窗，回原标签还原', () => {
+  const h = makeMiniHarness();
+  h.mini.onTabLeave('anime', 'lib');
+  assert.equal(h.S.mini, true);
+  assert.equal(h.S.miniTab, 'anime');
+  assert.ok(h.names().includes('mh_player_mini_enter'));
+
+  h.mini.onTabEnter('lib');
+  assert.equal(h.S.mini, true, '进入其它标签不还原');
+  h.mini.onTabEnter('anime');
+  assert.equal(h.S.mini, false, '回到原标签还原');
+  assert.ok(h.names().includes('mh_player_mini_leave'));
+});
+
+test('miniCfgLoad：读 config 同步 pdMini/pdPeekDefault，pdMini=false 时缩态自动还原', async () => {
+  const h = makeMiniHarness();
+  h.C.getJSON = () => Promise.resolve({ config: { pdMini: false, pdPeekDefault: false } });
+  await h.mini.miniCfgLoad();
+  assert.equal(h.S.pdMiniCfg, false);
+  assert.equal(h.S.pdPeekDefault, false);
+});
+
+/* ---------------- mini-page.js 真函数 ---------------- */
+function makeMiniPageHarness(opts) {
+  opts = opts || {};
+  const calls = [];
+  const rafQ = [];
+  let rafSeq = 0;
+  let intervalFn = null;
+  const els = {};
+  function mkEl(id) {
+    const set = new Set();
+    const listeners = {};
+    const el = {
+      id, innerHTML: '', title: '', onclick: null,
+      classList: {
+        add(...cs) { cs.forEach((c) => set.add(c)); },
+        remove(...cs) { cs.forEach((c) => set.delete(c)); },
+        contains(c) { return set.has(c); },
+        toggle(c, force) {
+          if (force === undefined) {
+            if (set.has(c)) { set.delete(c); return false; }
+            set.add(c); return true;
+          }
+          if (force) set.add(c); else set.delete(c);
+          return !!force;
+        },
+      },
+      setAttribute(k, v) { el['attr_' + k] = v; },
+      addEventListener(t, fn) { (listeners[t] = listeners[t] || []).push(fn); },
+      fire(t, ev) { (listeners[t] || []).forEach((fn) => fn(ev)); },
+      setPointerCapture() {},
+    };
+    return el;
+  }
+  ['pdMini', 'pdMiniGrip', 'pdMiniStage', 'pdMiniPlay', 'pdMiniAuto', 'pdMiniRestore', 'pdMiniClose', 'pdMiniRs']
+    .forEach((id) => { els[id] = mkEl(id); });
+  const body = {
+    classList: fakeClassList(opts.miniwin === false ? '' : 'miniwin'),
+  };
+  const document = {
+    body, hidden: false,
+    getElementById(id) { return els[id] || null; },
+    addEventListener() {},
+  };
+  function XHR() { this.readyState = 0; }
+  XHR.prototype.open = function () {};
+  XHR.prototype.send = function () {
+    this.readyState = 4;
+    this.responseText = JSON.stringify({ config: { pdMini: opts.pdMini } });
+    if (this.onreadystatechange) this.onreadystatechange();
+  };
+  const api = {
+    mh_player_mini_cmd(action) { calls.push(['cmd', action]); return Promise.resolve({ ok: true }); },
+    mh_player_mini_drag() { calls.push(['drag']); return Promise.resolve({ ok: true }); },
+    mh_player_mini_resize(size) { calls.push(['resize', size.w, size.h]); return Promise.resolve({ ok: true }); },
+    mh_player_state() { calls.push(['state']); return Promise.resolve({ phase: opts.phase || 'playing' }); },
+  };
+  const sandbox = {
+    console, Promise, Object, Array, String, Number, Math, Date, JSON, isFinite, parseFloat,
+    setTimeout() { return 0; }, clearTimeout() {},
+    setInterval(fn) { intervalFn = fn; return 1; },
+    requestAnimationFrame(fn) { rafQ.push(fn); return ++rafSeq; },
+    cancelAnimationFrame(id) { const i = rafQ.findIndex((_, k) => k + 1 === id); if (i >= 0) rafQ.splice(i, 1); },
+    XMLHttpRequest: XHR,
+    document,
+    screen: { availWidth: 1920, availHeight: 1080 },
+    innerWidth: 320, innerHeight: 180,
+    manganest: { api },
+  };
+  sandbox.window = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(read('mini-page.js'), sandbox);
+  const ev = (o) => Object.assign({ button: 0, pointerId: 1, preventDefault() {}, stopPropagation() {} }, o);
+  return { sandbox, els, calls, ev, flushRaf: () => { const q = rafQ.splice(0, rafQ.length); q.forEach((fn) => fn(0)); } };
+}
+
+test('mini-page.js：按钮/拖动/缩放/键盘转发宿主命令，缩放锁 16:9 与上下限', async () => {
+  const h = makeMiniPageHarness({ pdMini: false, phase: 'playing' });
+  await Promise.resolve();
+  assert.equal(h.els.pdMiniAuto.classList.contains('on'), false, '读 /api/config pdMini=false 时开关为关');
+
+  h.els.pdMiniPlay.onclick({ stopPropagation() {} });
+  assert.deepEqual(h.calls[h.calls.length - 1], ['cmd', 'toggle'], '播放/暂停 → cmd toggle');
+  h.els.pdMiniAuto.onclick({ stopPropagation() {} });
+  assert.equal(h.els.pdMiniAuto.classList.contains('on'), true, 'toggleAuto 本地翻转 on 态');
+  assert.deepEqual(h.calls[h.calls.length - 1], ['cmd', 'toggleAuto']);
+  h.els.pdMiniRestore.onclick({ stopPropagation() {} });
+  assert.deepEqual(h.calls[h.calls.length - 1], ['cmd', 'restore']);
+  h.els.pdMiniClose.onclick({ stopPropagation() {} });
+  assert.deepEqual(h.calls[h.calls.length - 1], ['cmd', 'close']);
+
+  h.els.pdMiniGrip.fire('pointerdown', h.ev({ clientX: 20, clientY: 20 }));
+  assert.deepEqual(h.calls[h.calls.length - 1], ['drag'], '拖动手柄 → 宿主系统拖动');
+
+  const rs = h.els.pdMiniRs;
+  rs.fire('pointerdown', h.ev({ pointerId: 2, clientX: 320, clientY: 180 }));
+  rs.fire('pointermove', h.ev({ pointerId: 2, clientX: 5000, clientY: 5000 }));
   h.flushRaf();
-  const w1 = parseFloat(box.style.width), h1 = parseFloat(box.style.height);
-  assert.ok(w1 < 320 && w1 >= 160, '宽度应缩小且不小于 160：' + w1);
-  assert.ok(Math.abs(w1 / h1 - 16 / 9) < 0.03, '缩放锁 16:9');
-  assert.ok(h.counts.layout >= 1, '缩放每帧同帧 layoutOnce');
-
-  rs.fire('pointermove', ev({ clientX: 100, clientY: 100 }));
+  assert.deepEqual(h.calls[h.calls.length - 1], ['resize', 384, 216], '上限锁屏宽/5 且高≤屏高/5（16:9）');
+  rs.fire('pointermove', h.ev({ pointerId: 2, clientX: -5000, clientY: -5000 }));
   h.flushRaf();
-  assert.equal(parseFloat(box.style.width), 160, '最小宽 160');
-  assert.equal(parseFloat(box.style.height), 90, '最小高 90');
+  assert.deepEqual(h.calls[h.calls.length - 1], ['resize', 160, 90], '下限 160×90');
+  rs.fire('pointerup', h.ev({ pointerId: 2 }));
+  assert.deepEqual(h.calls[h.calls.length - 1], ['resize', 160, 90], '松手补发最终尺寸');
 
-  rs.fire('pointermove', ev({ clientX: 5000, clientY: 5000 }));
-  h.flushRaf();
-  assert.equal(parseFloat(box.style.width), 320, '上限不超过默认/屏宽 1/5');
-  assert.equal(parseFloat(box.style.height), 180, '上限不超过默认/屏高 1/5');
+  h.sandbox.onkeydown({ key: 'Escape', preventDefault() {} });
+  assert.deepEqual(h.calls[h.calls.length - 1], ['cmd', 'esc'], 'Esc → cmd esc');
+  h.sandbox.onkeydown({ key: ' ', preventDefault() {} });
+  assert.deepEqual(h.calls[h.calls.length - 1], ['cmd', 'toggle'], 'Space → cmd toggle');
+});
 
-  rs.fire('pointerup', ev({}));
-  assert.equal(writes, 0, '缩放/拖动都不写 localStorage 位置或尺寸');
+test('mini-page.js：主页面（无 body.miniwin）加载为 no-op', () => {
+  const h = makeMiniPageHarness({ miniwin: false });
+  assert.ok(!h.els.pdMiniPlay.onclick, '主页面不绑定播放按钮');
+  h.els.pdMiniRs.fire('pointerdown', h.ev({ clientX: 1, clientY: 1 }));
+  assert.equal(h.calls.length, 0, '主页面加载 mini-page.js 不发任何宿主调用');
+  assert.equal(h.sandbox.onkeydown, undefined, '主页面不挂 keydown');
+});
+
+/* ---------------- player/stage.js 真函数 ---------------- */
+test('stage.js：S.mini 时 layoutOnce 返回 false 且不发 mh_player_layout；syncLayer 不切 pd-mini', () => {
+  const hostCalls = [];
+  const bodyClass = fakeClassList('');
+  const sandbox = {
+    console, Object, Array, String, Number, Math, Date, JSON, isFinite, parseFloat,
+    document: {
+      body: { classList: bodyClass },
+      documentElement: { style: { setProperty() {}, removeProperty() {} } },
+      getElementById() { return null; },
+    },
+    innerWidth: 1280, innerHeight: 720, devicePixelRatio: 1,
+    getComputedStyle() { return { getPropertyValue() { return ''; } }; },
+    requestAnimationFrame() { return 0; }, cancelAnimationFrame() {},
+    setTimeout() { return 0; }, clearTimeout() {},
+  };
+  sandbox.window = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(read('player/stage.js'), sandbox);
+  const factory = sandbox.window.MHPD_STAGE;
+  assert.equal(typeof factory, 'function', 'player/stage.js 必须导出 window.MHPD_STAGE');
+  const S = {
+    open: true, mini: true, full: false, vidShown: true, root: null, wrap: null,
+    st: null, holeKey: '', sentVid: null,
+  };
+  const C = {
+    S, ICON: {}, $: () => null,
+    BARS_MS: 1700, EDGE_TOP: 38, EDGE_BOT: 56, EDGE_DWELL: 120,
+    host(name, arg) { hostCalls.push([name, arg]); return Promise.resolve({ ok: true }); },
+  };
+  const stage = factory(C);
+
+  assert.equal(stage.layoutOnce(), false, '小窗态主窗不计算几何');
+  assert.equal(hostCalls.filter((c) => c[0] === 'mh_player_layout').length, 0, '小窗态不发 mh_player_layout');
+
+  stage.syncLayer();
+  assert.equal(bodyClass.contains('pd-mini'), false, 'syncLayer 不再切 body.pd-mini');
+  assert.equal(bodyClass.contains('pd-vid'), false, '小窗态 body.pd-vid 为 false');
+
+  S.mini = false;
+  stage.syncLayer();
+  assert.equal(bodyClass.contains('pd-vid'), true, '非小窗态恢复 body.pd-vid');
+  assert.equal(bodyClass.contains('pd-mini'), false, '始终不产生 body.pd-mini');
 });

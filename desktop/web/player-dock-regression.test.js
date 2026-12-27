@@ -158,6 +158,11 @@ function makePlayerHarness() {
 
   const root = fakeNode('pdock');
   const state = { S: null, mountHost: null };
+  const hostCalls = [];
+  const hostStub = (name, arg) => {
+    hostCalls.push(arg === undefined ? [name] : [name, arg]);
+    return Promise.resolve({ ok: true });
+  };
 
   function mountStub() {
     const S = state.S;
@@ -174,7 +179,7 @@ function makePlayerHarness() {
   sandbox.window.MHPD_DOM = (C) => {
     state.S = C.S;
     return Object.assign({}, makeNoops(), {
-      host: () => Promise.resolve({ ok: true }),
+      host: hostStub,
       mount: mountStub,
       releaseDock: realDom.releaseDock,
       paintUnder: realDom.paintUnder,
@@ -196,10 +201,11 @@ function makePlayerHarness() {
 
   return {
     sandbox, document, docNodes, MHPLAYER,
-    realDom, root,
+    realDom, root, hostCalls,
     get rescanCount() { return rescan; },
     resetRescan() { rescan = 0; },
     setMountHost(h) { state.mountHost = h; },
+    setMini(on) { if (state.S) state.S.mini = !!on; },
     async open() {
       const p = MHPLAYER.ensure();
       if (p && typeof p.catch === 'function') p.catch(() => {});
@@ -283,6 +289,8 @@ test('close(): 堆叠页 D1/T/D2 全部清掉停靠类，D2 仍在文档中，PA
   }
   assert.equal(h.docNodes.indexOf(D2) >= 0, true, 'D2 仍在文档中（停靠页不删弹层）');
   assert.equal(h.rescanCount, 1, 'PAGES.rescan 应被调用一次');
+  assert.ok(!h.hostCalls.some((c) => c[0] === 'mh_player_mini_leave'), '非小窗关闭不应调 mini_leave');
+  assert.ok(h.hostCalls.some((c) => c[0] === 'mh_player_detach'), '关闭应调 mh_player_detach');
 
   const h2 = makePlayerHarness();
   const L1 = fakeNode('modal anidetail dl-c pd-split pd-peek pd-under');
@@ -305,6 +313,28 @@ test('close(): 堆叠页 D1/T/D2 全部清掉停靠类，D2 仍在文档中，PA
     }
   }
   assert.equal(h2.rescanCount, 1, 'cardClosed 情形 PAGES.rescan 也应被调用一次');
+});
+
+/* 3c. 小窗态关闭：先 host mini_leave 再 detach（避免视频表面停在已隐藏的小窗目标） */
+test('close(): 小窗态先调 mh_player_mini_leave 再调 mh_player_detach', async () => {
+  const h = makePlayerHarness();
+  const host = fakeNode('modal anidetail dl-c');
+  h.docNodes.push(host);
+  h.setMountHost(host);
+  await h.open();
+  assert.equal(h.MHPLAYER.isOpen(), true, 'ensure() 应已打开播放器');
+  h.setMini(true);
+  h.hostCalls.length = 0;
+
+  h.MHPLAYER.close();
+  for (let i = 0; i < 6; i++) await Promise.resolve();
+  const names = h.hostCalls.map((c) => c[0]);
+  const leaveAt = names.indexOf('mh_player_mini_leave');
+  const detachAt = names.indexOf('mh_player_detach');
+  assert.ok(leaveAt >= 0, '小窗态关闭必须调 mh_player_mini_leave');
+  assert.ok(detachAt >= 0, '关闭必须调 mh_player_detach');
+  assert.ok(leaveAt < detachAt, '顺序必须是 mini_leave → detach');
+  assert.equal(h.document.body.classList.contains('pd-vid'), false, '关闭后摘掉 pd-vid');
 });
 
 /* 3b. 关闭播放器回详情页：不得隐藏 .wrap（包着 .rail 顶栏骨架），否则顶栏闪没 360ms */

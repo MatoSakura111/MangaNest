@@ -15,6 +15,7 @@
 
 mod host_impl;
 mod libmpv;
+mod mini_window;
 mod pick_folder;
 mod update_host;
 mod player;
@@ -255,6 +256,8 @@ fn on_close_requested(
         if !restored {
             crate::player::save_volume(ev_store);
         }
+        /* 小窗先收尾再停视频层：否则主窗关闭后小窗还留着白块/残影。 */
+        crate::mini_window::destroy_if_any(ev_win.app_handle());
         crate::video_surface::stop();
         crate::player::close();
         if !restored {
@@ -331,8 +334,19 @@ fn make_window(
                 on_close_requested(&ev_win, &ev_store, &ev_state);
             }
             /* 拖边框 / 最大化 / 还原都走这里，700ms 节流（见 win_state）。 */
-            tauri::WindowEvent::Resized(_) | tauri::WindowEvent::Moved(_) => {
+            tauri::WindowEvent::Resized(_) => {
                 crate::win_state::save(&ev_win, &ev_store, false);
+                /* 主窗最小化/还原联动小窗（owned 窗口系统不保证隐藏/恢复）。 */
+                crate::mini_window::on_main_minimized(
+                    ev_win.is_minimized().unwrap_or(false),
+                );
+            }
+            tauri::WindowEvent::Moved(_) => {
+                crate::win_state::save(&ev_win, &ev_store, false);
+            }
+            /* 主窗被销毁（非 CloseRequested 路径）时同样收掉小窗。 */
+            tauri::WindowEvent::Destroyed => {
+                crate::mini_window::destroy_if_any(ev_win.app_handle());
             }
             tauri::WindowEvent::DragDrop(drag) => match drag {
                 tauri::DragDropEvent::Enter { .. } => {
@@ -437,6 +451,8 @@ fn main() {
             let host = Arc::new(host_impl::TauriHost::new(handle, store.clone()));
             let (port, app_state) = spawn_server(w2.clone(), d2.clone(), host, store.clone(), port2)
                 .ok_or_else(|| "HTTP 层启动失败".to_string())?;
+            /* 小窗页面加载同源 `/mini.html`，建窗时要用实际端口。 */
+            crate::mini_window::set_port(port);
             make_window(app, port, win_w, win_h, win_max, store, app_state)?;
             /* 起播状态迁移要立刻到页面，不能等 300ms 的进度轮询。
                libmpv 不在开机预载：它静态依赖整套 FFmpeg/Vulkan/GL（38 个 DLL），

@@ -66,10 +66,6 @@ window.MHPD_PAINT = function (C) {
       C.icon($('pdPlay'), paused ? ICON.play : ICON.pause);
       $('pdPlay').setAttribute('aria-label', paused ? '播放' : '暂停');
     }
-    if ($('pdMiniPlay')) {
-      C.icon($('pdMiniPlay'), paused ? ICON.play : ICON.pause);
-      $('pdMiniPlay').setAttribute('aria-label', paused ? '播放' : '暂停');
-    }
 
     var dur = Number(s.duration) || 0;
     var rawPos = Number(s.pos) || 0;

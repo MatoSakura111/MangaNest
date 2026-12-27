@@ -98,9 +98,8 @@ window.MHPD_STAGE = function (C) {
    *  **播放器一开就切**（不等首帧）：加载期间 `.modalbox` 是半透明的，
    *  底下没有背板就等于把主界面糊在卡片里。 */
   function syncLayer() {
-    var mini = !!(S.open && S.mini);
-    document.body.classList.toggle('pd-vid', !!(S.open && !mini));
-    document.body.classList.toggle('pd-mini', mini);
+    /* 小窗是独立宿主窗口，主窗不再挖洞/切 pd-mini：只有停靠/全屏才给 body.pd-vid。 */
+    document.body.classList.toggle('pd-vid', !!(S.open && !S.mini));
   }
 
   function round1(v) { return Math.round(v * 10) / 10; }
@@ -134,7 +133,7 @@ window.MHPD_STAGE = function (C) {
   function syncHole(stage) {
     var st = document.documentElement.style;
     var r = null;
-    if (S.open && !S.full && S.vidShown === true) r = stage || stageRect();
+    if (S.open && !S.full && !S.mini && S.vidShown === true) r = stage || stageRect();
     if (!r) {
       if (S.holeKey !== '') {
         S.holeKey = '';
@@ -156,6 +155,8 @@ window.MHPD_STAGE = function (C) {
       **洞与原生画面共用同一个内接矩形 vid**：不多挖一圈漏底色/圆角差。 */
 function layoutOnce() {
     if (!S.open) return false;
+    /* 小窗态视频在独立窗口里，主窗不再算洞/发 layout。 */
+    if (S.mini) return false;
     var stage = stageRect();
     if (!stage) {
       syncHole(null);

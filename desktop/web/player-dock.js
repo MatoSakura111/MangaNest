@@ -452,16 +452,22 @@ host.appendChild(root);
       finished = true;
       S.open = false;
       S.closing = false;
-      document.body.classList.remove('pd-open', 'pd-full', 'pd-bars-off', 'pd-vid', 'pd-mini');
+      document.body.classList.remove('pd-open', 'pd-full', 'pd-bars-off', 'pd-vid');
       /* 洞和背板一起收：body 上的 pd-vid 摘掉之后背板就没了，五个变量留着也不会
          被谁读到，但**必须清**——否则下次开播放器、还没开洞的那几帧，
          洞会按上一轮的旧矩形先挖出来（R-S11 的残留态）。 */
       syncHole(null);
       if (wasFull) host('mh_set_fullscreen', false).catch(function () { });
-      host('mh_player_detach').catch(function () { });
+      /* 小窗态先让宿主把视频目标切回主窗并隐藏小窗，再 detach：
+         否则视频表面会停在已隐藏的小窗目标上。 */
+      if (keepMini) {
+        Promise.resolve(host('mh_player_mini_leave')).catch(function () { }).then(function () {
+          host('mh_player_detach').catch(function () { });
+        });
+      } else {
+        host('mh_player_detach').catch(function () { });
+      }
       if (root && root.parentNode) root.parentNode.removeChild(root);
-      var mh = $('pdMini');
-      if (mh) { mh.hidden = true; mh.classList.remove('on'); }
       /* 停靠（详情卡 / 搜索页）只拆播放器，宿主弹层留着；
          独立播放器才连自己那层 .pdstandalone 一起退。 */
       if (!docked && wrap && wrap.parentNode) wrap.parentNode.removeChild(wrap);

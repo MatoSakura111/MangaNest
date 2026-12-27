@@ -509,31 +509,3 @@ button.pdopt.on:hover:not(:disabled){
 }
 button.pdopt.on small{color:var(--pd-dim)}
 
-/* 切主标签画中画小窗：320×180 悬浮，原生视频窗按 #pdStage 矩形挖洞透出 */
-body.pd-mini{background:transparent}
-body.pd-mini #bgLayer,
-body.pd-mini #bgTint,
-body.pd-mini #glassLayer,
-body.pd-mini .wrap,
-body.pd-mini .modal.page{clip-path:var(--pd-clip,none)}
-.pdmini{position:fixed;left:0;top:0;width:320px;height:180px;z-index:var(--z-player-mini);border-radius:var(--pd-r,14px);overflow:hidden;background:transparent;box-shadow:0 12px 32px rgba(0,0,0,.42),inset 0 0 0 1px rgba(255,255,255,.24);touch-action:none}
-.pdmini[hidden]{display:none}
-.pdmini-stage{position:absolute;inset:0;background:transparent}
-.pdmini .pdock{width:100%;height:100%;aspect-ratio:auto;max-width:none;border-radius:0;overflow:visible;background:transparent}
-.pdmini .pdtop,.pdmini .pdbottom{display:none}
-.pdmini-grip{position:absolute;left:8px;top:8px;width:44px;height:22px;z-index:2;border-radius:8px;background:rgba(12,14,18,.52);cursor:move;opacity:.55;transition:opacity .15s ease;touch-action:none}
-.pdmini-grip::after{content:"";position:absolute;left:50%;top:50%;width:14px;height:6px;transform:translate(-50%,-50%);border-top:2px dotted rgba(255,255,255,.8);border-bottom:2px dotted rgba(255,255,255,.8)}
-.pdmini:hover .pdmini-grip{opacity:1}
-.pdmini-ctl{position:absolute;top:8px;right:8px;z-index:3;display:flex;align-items:center;gap:4px;opacity:0;transition:opacity .15s ease}
-.pdmini:hover .pdmini-ctl,.pdmini:focus-within .pdmini-ctl{opacity:1}
-.pdmini-btn{width:26px;height:26px;min-width:26px;padding:0;border:0;border-radius:8px;background:rgba(12,14,18,.62);color:#fff;display:grid;place-items:center;box-shadow:none;cursor:pointer}
-.pdmini-btn svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round;display:block}
-.pdmini-btn:hover:not(:disabled){background:rgba(255,255,255,.2);color:#fff}
-.pdmini-btn.close:hover:not(:disabled){background:#c42b1c;color:#fff}
-.pdmini-btn.on{background:rgba(255,255,255,.9);color:#16181d}
-.pdmini-rs{position:absolute;right:0;bottom:0;width:18px;height:18px;cursor:nwse-resize;opacity:0;transition:opacity .15s ease;touch-action:none}
-.pdmini-rs::after{content:"";position:absolute;right:4px;bottom:4px;width:8px;height:8px;border-right:2px solid rgba(255,255,255,.85);border-bottom:2px solid rgba(255,255,255,.85);border-bottom-right-radius:3px}
-.pdmini:hover .pdmini-rs{opacity:.5}
-.pdmini-rs:hover{opacity:1}
-body.shell-full .pdmini{display:none}
-

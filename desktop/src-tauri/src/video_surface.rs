@@ -77,6 +77,9 @@ fn client_size(main: isize) -> (i32, i32) {
 }
 
 static MAIN: AtomicIsize = AtomicIsize::new(0);
+/// 当前合成目标 HWND：0 = 主窗，非 0 = 小窗（见 `mini_window`）。
+/// 只存目标值；真正的 target 重建在渲染线程下一拍做（`Layer::bind_target`）。
+static TARGET_HWND: AtomicIsize = AtomicIsize::new(0);
 static GEOM: Lazy<Mutex<Geom>> = Lazy::new(|| Mutex::new(Geom::default()));
 /// 页面想不想看见画面（载入中会临时 false，让三点动画露出来）。
 static WANT: AtomicBool = AtomicBool::new(true);
@@ -117,6 +120,24 @@ pub fn set_main(hwnd: isize) {
 /// 主窗句柄（抢焦点、算尺寸时要用）。
 pub fn main_hwnd() -> isize {
     MAIN.load(Ordering::SeqCst)
+}
+
+/// 切合成目标：`hwnd = 0` 回主窗，非 0 指向小窗。只存值 + 唤醒渲染线程，
+/// 重建 target / 重绑根视觉层在渲染线程里做（COM 对象归渲染线程独占）。
+pub fn set_target(hwnd: isize) {
+    TARGET_HWND.store(hwnd, Ordering::SeqCst);
+    notify_render();
+}
+
+/// 当前目标 HWND（0 = 主窗）。
+pub fn target_hwnd() -> isize {
+    TARGET_HWND.load(Ordering::SeqCst)
+}
+
+/// 窗口 DPI 比例（1.0 / 1.25 / 1.5 …）。0 或拿不到时按 1.0。
+fn dpi_scale(hwnd: isize) -> f64 {
+    let dpi = unsafe { GetDpiForWindow(HWND(hwnd as *mut _)) };
+    if dpi > 0 { dpi as f64 / 96.0 } else { 1.0 }
 }
 
 static WAKE_SIGNAL: (Mutex<bool>, std::sync::Condvar) =
@@ -233,9 +254,20 @@ fn log_line(s: &str, force: bool) {
 
 /// 把当前几何打一行日志（1 秒一次）。排查「视频只占播放区一部分」这类问题时，
 /// 光看截图永远说不清是表面小了、裁剪小了还是位置偏了 —— 三个数一起打。
-fn log_geom(tag: &str, g: &Geom, px_per_css: f64, w: u32, h: u32, ox: f32, oy: f32, scale: f64) {
+fn log_geom(
+    tag: &str,
+    g: &Geom,
+    px_per_css: f64,
+    w: u32,
+    h: u32,
+    ox: f32,
+    oy: f32,
+    scale: f64,
+    mini: bool,
+) {
     tracing::info!(
         tag,
+        tgt = if mini { "mini" } else { "main" },
         css = format!("{:.0}x{:.0}@{:.0},{:.0}", g.w, g.h, g.x, g.y),
         vw = g.vw,
         vh = g.vh,
@@ -406,6 +438,12 @@ pub fn show_backdrop() {
     notify_render();
 }
 
+/// 小窗态关闭主窗背衬：小窗是独立顶层透明窗，主窗那块整窗深色底不能留。
+pub fn hide_backdrop() {
+    BACKDROP.store(false, Ordering::SeqCst);
+    notify_render();
+}
+
 /// 停：先让线程收尾（它会 free render ctx、销毁视觉层），再回收句柄。
 pub fn stop() {
     /* 与 warm() 共用一把锁：快速「关→开」时，warm 可能刚把 RUNNING 置 true、
@@ -437,6 +475,10 @@ struct Layer {
     ctx: ID3D11DeviceContext,
     dcomp: IDCompositionDevice,
     _target: IDCompositionTarget,
+    /// 根视觉层：切目标时整棵视觉树（背衬 + 视频）从旧 target 挪到新 target。
+    root: IDCompositionVisual,
+    /// 当前合成目标 HWND（用于检测目标切换）。
+    bound_hwnd: isize,
     visual: IDCompositionVisual,
     /// **整窗背衬**（见 `Layer::make_back`）：页面挖洞之后，没有它，
     /// 视频表面还没跟上尺寸的那几帧就直通桌面。
@@ -645,6 +687,8 @@ impl Layer {
                 ctx,
                 dcomp,
                 _target: target,
+                root,
+                bound_hwnd: main,
                 visual,
                 back,
                 back_surf,
@@ -696,6 +740,43 @@ impl Layer {
             }
         }
         self.back_shown = on;
+        true
+    }
+
+    /// 切换合成目标 HWND（主窗 ↔ 小窗）。表面/visual/背衬全部复用，只重建
+    /// target 并把同一棵根视觉层挂上去。失败只记日志并保留旧目标（不黑屏）。
+    fn bind_target(&mut self, hwnd: isize) -> bool {
+        if hwnd == 0 || self.bound_hwnd == hwnd {
+            return false;
+        }
+        unsafe {
+            let target = match self
+                .dcomp
+                .CreateTargetForHwnd(HWND(hwnd as *mut _), false)
+            {
+                Ok(t) => t,
+                Err(e) => {
+                    tracing::warn!(error = %e, hwnd, "视频层切目标失败，保留旧目标");
+                    return false;
+                }
+            };
+            /* 根视觉层只能挂在一棵树上：先把旧 target 的根摘掉再挂新的，
+               挂新失败就把旧根恢复回去。 */
+            let _ = self._target.SetRoot(None::<&IDCompositionVisual>);
+            if let Err(e) = target.SetRoot(&self.root) {
+                tracing::warn!(error = %e, hwnd, "视频层切目标挂根失败，保留旧目标");
+                let _ = self._target.SetRoot(&self.root);
+                return false;
+            }
+            self._target = target;
+            self.bound_hwnd = hwnd;
+            self.offset = (f32::NAN, f32::NAN);
+            self.clip_key = (0, 0, 0.0);
+            self.back_size = (0, 0);
+            self.scale = dpi_scale(hwnd);
+            let _ = self.dcomp.Commit();
+        }
+        tracing::info!(hwnd, "视频层合成目标已切换");
         true
     }
 
@@ -1010,7 +1091,7 @@ fn draw(layer: &mut Layer, api: Api, ctx: *mut std::ffi::c_void, fresh: bool, r_
 
 // ------ 目标坐标与渲染节流 ------
 
-type SurfaceKey = (bool, i32, i32, i32, i32, Option<(u32, u32)>, bool);
+type SurfaceKey = (bool, bool, i32, i32, i32, i32, Option<(u32, u32)>, bool);
 
 #[derive(Clone, Copy)]
 struct Target {
@@ -1039,6 +1120,31 @@ impl Target {
             radius: (g.radius * scale) as f32,
         })
     }
+}
+
+/// 小窗态几何：小窗客户区铺满（0,0 起），圆角 14 逻辑 px。
+/// 返回 (Geom, 客户区物理宽高)；客户区过小（最小化/未建好）返回 None。
+fn mini_geom(hwnd: isize) -> Option<(Geom, (i32, i32))> {
+    let (cw, ch) = client_size(hwnd);
+    if cw < 24 || ch < 24 {
+        return None;
+    }
+    let scale = dpi_scale(hwnd);
+    let w = cw as f64 / scale;
+    let h = ch as f64 / scale;
+    Some((
+        Geom {
+            x: 0.0,
+            y: 0.0,
+            w,
+            h,
+            dpr: scale,
+            vw: w,
+            vh: h,
+            radius: 14.0,
+        },
+        (cw, ch),
+    ))
 }
 
 /// 优先使用客户区物理宽度与页面视口宽度之比；缺少视口时才采用有效 DPR。
@@ -1094,8 +1200,15 @@ impl RenderPace {
     }
 }
 
-fn log_surface_state(layer: &Layer, g: &Geom, want: bool, last: &mut Option<SurfaceKey>) {
+fn log_surface_state(
+    layer: &Layer,
+    g: &Geom,
+    want: bool,
+    mini: bool,
+    last: &mut Option<SurfaceKey>,
+) {
     let key = (
+        mini,
         want,
         g.x.round() as i32,
         g.y.round() as i32,
@@ -1107,14 +1220,15 @@ fn log_surface_state(layer: &Layer, g: &Geom, want: bool, last: &mut Option<Surf
     if *last == Some(key) {
         return;
     }
-    // 可见性迁移强制落盘；连续几何变化由 log_line 节流。
+    // 可见性迁移 / 切目标强制落盘；连续几何变化由 log_line 节流。
     let force = last
-        .map(|old| old.0 != key.0 || old.6 != key.6)
+        .map(|old| old.0 != key.0 || old.1 != key.1 || old.7 != key.7)
         .unwrap_or(true);
     *last = Some(key);
     log_line(
         &format!(
-            "want={want} css={:.0}x{:.0}@{:.0},{:.0} dpr={:.2} vw={:.0} surf={} off=({:.0},{:.0}) shown={} back={}",
+            "tgt={} want={want} css={:.0}x{:.0}@{:.0},{:.0} dpr={:.2} vw={:.0} surf={} off=({:.0},{:.0}) shown={} back={}",
+            if mini { "mini" } else { "main" },
             g.w, g.h, g.x, g.y, g.dpr, g.vw,
             layer.surf.as_ref().map(|s| format!("{}x{}", s.w, s.h)).unwrap_or_else(|| "-".into()),
             layer.offset.0, layer.offset.1, layer.shown, layer.back_shown
@@ -1143,13 +1257,13 @@ fn predraw_first_frame(
     layer: &mut Layer,
     api: Api,
     ctx: *mut std::ffi::c_void,
-    main: isize,
+    active: isize,
     g: &Geom,
 ) {
     if g.w < 24.0 || g.h < 24.0 || !crate::player::preroll::needs_first_frame() {
         return;
     }
-    let Some(target) = Target::new(main, g) else {
+    let Some(target) = Target::new(active, g) else {
         return;
     };
     ensure_surface(layer, target.w, target.h);
@@ -1250,6 +1364,32 @@ fn recover_device_lost(
     false
 }
 
+/// 当前要绑定到的目标 HWND：页面请求的小窗优先，0 回落主窗。
+fn requested_target(main: isize) -> isize {
+    let t = TARGET_HWND.load(Ordering::SeqCst);
+    if t != 0 { t } else { main }
+}
+
+/// 当前这一拍实际绑定的目标几何：小窗读客户区铺满，主窗读页面报的 GEOM。
+fn active_geom(active: isize, main: isize) -> Geom {
+    if active != main {
+        mini_geom(active)
+            .map(|(g, _)| g)
+            .unwrap_or(Geom { radius: 14.0, ..Default::default() })
+    } else {
+        *GEOM.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// 背衬只属于主窗：小窗态强制隐藏（圆角外不能露方形深色底）。
+fn backdrop_for(layer: &mut Layer, main: isize, is_mini: bool) -> bool {
+    if is_mini {
+        layer.back_show(false)
+    } else {
+        backdrop(layer, main)
+    }
+}
+
 fn render_loop(mut layer: Layer) {
     let main = MAIN.load(Ordering::SeqCst);
     let mut pace = RenderPace::new();
@@ -1276,21 +1416,30 @@ fn render_loop(mut layer: Layer) {
             );
             continue;
         }
+        /* 目标切换：只重建 target 并把根视觉层挂过去；失败时 bound_hwnd 不变，
+           下面按实际绑定的目标取几何，保证画面与目标一致。 */
+        let requested = requested_target(main);
+        if requested != 0 && layer.bound_hwnd != requested {
+            layer.bind_target(requested);
+        }
+        let active = layer.bound_hwnd;
+        let is_mini = active != main;
+
         let link = *LINK.lock().unwrap_or_else(|e| e.into_inner());
         let Some(handle) = link else {
-            if backdrop(&mut layer, main) {
+            if backdrop_for(&mut layer, main, is_mini) {
                 unsafe { layer.dcomp.Commit().ok() };
             }
             wait_render(Duration::from_millis(100));
             continue;
         };
         let (api, ctx) = (handle.api, handle.ctx);
-        let g = *GEOM.lock().unwrap_or_else(|e| e.into_inner());
+        let g = active_geom(active, main);
         // 与页面 MIN_STAGE 共用 24 CSS px 门槛，避免半开状态留下空洞。
         let want = WANT.load(Ordering::SeqCst) && g.w >= 24.0 && g.h >= 24.0;
-        log_surface_state(&layer, &g, want, &mut last_key);
+        log_surface_state(&layer, &g, want, is_mini, &mut last_key);
 
-        let mut dirty = backdrop(&mut layer, main);
+        let mut dirty = backdrop_for(&mut layer, main, is_mini);
         if !want {
             dirty |= layer.show(false);
             // 隐藏时同时移出客户区，防止任何漏发 hide 的路径留下残块。
@@ -1298,13 +1447,13 @@ fn render_loop(mut layer: Layer) {
             if dirty {
                 unsafe { layer.dcomp.Commit().ok() };
             }
-            predraw_first_frame(&mut layer, api, ctx, main, &g);
+            predraw_first_frame(&mut layer, api, ctx, active, &g);
             let idle = !BACKDROP.load(Ordering::SeqCst) && !layer.shown;
             wait_render(Duration::from_millis(if idle { 100 } else { 32 }));
             continue;
         }
 
-        let Some(target) = Target::new(main, &g) else {
+        let Some(target) = Target::new(active, &g) else {
             if dirty {
                 unsafe { layer.dcomp.Commit().ok() };
             }
@@ -1323,6 +1472,7 @@ fn render_loop(mut layer: Layer) {
                 target.x,
                 target.y,
                 layer.scale,
+                is_mini,
             );
         }
         dirty |= layer.place(target.x, target.y);

@@ -200,7 +200,52 @@ impl TauriHost {
                 Ok(json!({"ok": true, "path": p.to_string_lossy()}))
             }
 
+            other if other.starts_with("mh_player_mini") => self.mini_call(other, args),
             other => Err(format!("宿主不支持播放器方法 {other}")),
+        }
+    }
+
+    /// 小窗（独立 owned 子窗）：进出、尺寸、拖动、显隐、按钮命令转发。
+    ///
+    /// 进出只切视频合成目标 + 显隐窗口；小窗本身的生命周期/几何换算在
+    /// `mini_window.rs`，这里不做 DComp/坐标细节。
+    fn mini_call(&self, method: &str, args: &[Value]) -> HostResult {
+        match method {
+            "mh_player_mini_enter" => {
+                let (w, h) = mini_size(args.first());
+                let (hwnd, aw, ah) = crate::mini_window::open(&self.app, w, h)?;
+                crate::video_surface::hide_backdrop();
+                crate::video_surface::set_target(hwnd);
+                crate::mini_window::show()?;
+                Ok(json!({"ok": true, "hwnd": hwnd, "w": aw, "h": ah}))
+            }
+            "mh_player_mini_leave" => {
+                crate::video_surface::set_target(0);
+                crate::mini_window::leave()?;
+                /* 回主窗后恢复整窗背衬：切回停靠/全屏的过渡期页面洞下面要有底。 */
+                crate::video_surface::show_backdrop();
+                Ok(json!({"ok": true}))
+            }
+            "mh_player_mini_resize" => {
+                let (w, h) = mini_size(args.first());
+                crate::mini_window::resize(w, h)?;
+                Ok(json!({"ok": true}))
+            }
+            "mh_player_mini_drag" => {
+                crate::mini_window::drag(&self.app);
+                Ok(json!({"ok": true}))
+            }
+            "mh_player_mini_visible" => {
+                let on = arg_bool(args, 0).unwrap_or(false);
+                crate::mini_window::set_visible(on)?;
+                Ok(json!({"ok": true}))
+            }
+            "mh_player_mini_cmd" => {
+                let action = arg_str(args, 0).unwrap_or("");
+                crate::mini_window::cmd(&self.app, action)?;
+                Ok(json!({"ok": true}))
+            }
+            other => Err(format!("宿主不支持小窗方法 {other}")),
         }
     }
 
@@ -536,6 +581,17 @@ impl HostOps for TauriHost {
             }
         }
     }
+}
+
+/// 小窗尺寸参数（逻辑 px）：缺省 320×180，非正数按缺省。
+fn mini_size(v: Option<&Value>) -> (f64, f64) {
+    let n = |k: &str, d: f64| {
+        v.and_then(|x| x.get(k))
+            .and_then(Value::as_f64)
+            .filter(|x| x.is_finite() && *x > 0.0)
+            .unwrap_or(d)
+    };
+    (n("w", 320.0), n("h", 180.0))
 }
 
 /// 页面发来的视频区矩形（CSS px）。缺字段/非正数直接报错 —— 别拿 0 去建窗。

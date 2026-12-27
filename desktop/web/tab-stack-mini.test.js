@@ -231,42 +231,79 @@ test('3) 卡片头静态契约：无页内返回键、保留关闭键、有收�
 });
 
 /* ---------------- 4) 小窗契约静态/真函数 ---------------- */
-test('4) 小窗契约：player-dock/mini/stage/paint/CSS/index/player-settings/tokens 对齐', () => {
+test('4) 小窗契约：独立小窗页 + player-dock/mini/stage/paint/CSS/index/player-settings/tokens 对齐', () => {
   const dock = read('player-dock.js');
   for (const sym of ['onTabLeave', 'onTabEnter', 'restoreMini', 'MHPD_MINI']) {
     assert.ok(dock.includes(sym), 'player-dock.js 应含 ' + sym);
   }
-  assert.ok(/'pd-open',\s*'pd-full',\s*'pd-bars-off',\s*'pd-vid',\s*'pd-mini'/.test(dock),
-    'close() 应清理 body 的 pd-mini 等类');
+  assert.ok(/'pd-open',\s*'pd-full',\s*'pd-bars-off',\s*'pd-vid'/.test(dock),
+    'close() 应清理 body 的 pd-open/pd-full/pd-bars-off/pd-vid');
+  assert.ok(!dock.includes("'pd-mini'"), 'player-dock.js 不再引用 body.pd-mini');
+  assert.ok(!dock.includes("$('pdMini')"), 'close() 不再操作 #pdMini DOM');
+  assert.ok(dock.includes('mh_player_mini_leave'), 'close() 小窗态应先调宿主 mini_leave');
 
   const mini = read('player/mini.js');
-  for (const sym of ['shrinkToMini', 'ensureMiniHost', 'onMiniCfgEvt', 'finishRestoreMini', 'restoreMiniToTab']) {
+  for (const sym of ['shrinkToMini', 'finishRestoreMini', 'restoreMiniToTab', 'onMiniCfgEvt',
+    'syncMiniVisible', '__mhMiniAction', 'mh_player_mini_enter', 'mh_player_mini_leave',
+    'mh_player_mini_visible']) {
     assert.ok(mini.includes(sym), 'player/mini.js 应含 ' + sym);
   }
   assert.ok(mini.includes("$('pdMiniSw')"), 'player/mini.js 应读写 $(\'pdMiniSw\')');
   assert.ok(mini.includes('mh-pd-mini'), 'player/mini.js 应处理/派发 mh-pd-mini 事件');
-  assert.ok(mini.includes('ICON.pip'), 'player/mini.js 应使用 ICON.pip');
-  assert.ok(mini.includes('ICON.restore'), 'player/mini.js 应使用 ICON.restore');
+  for (const old of ['ensureMiniHost', 'placeMini', 'clampMini', 'miniSavedPos', 'pdMiniPlay', 'pdMiniGrip', 'pdMiniRs']) {
+    assert.ok(!mini.includes(old), 'player/mini.js 不应再含旧 DOM 小窗实现：' + old);
+  }
+
+  const miniPage = read('mini-page.js');
+  for (const id of ['pdMiniGrip', 'pdMiniPlay', 'pdMiniAuto', 'pdMiniRestore', 'pdMiniClose', 'pdMiniRs']) {
+    assert.ok(miniPage.includes(id), 'mini-page.js 应绑定 #' + id);
+  }
+  assert.ok(miniPage.includes("classList.contains('miniwin')"), 'mini-page.js 开头守卫 body.miniwin');
+  for (const call of ['mh_player_mini_cmd', 'mh_player_mini_drag', 'mh_player_mini_resize', 'mh_player_state']) {
+    assert.ok(miniPage.includes(call), 'mini-page.js 应调用宿主 ' + call);
+  }
+  assert.ok(miniPage.includes('/api/config'), 'mini-page.js 应读 /api/config 的 pdMini');
+  assert.ok(miniPage.includes('Escape') && miniPage.includes("' '"), 'mini-page.js 应有 Esc/Space 键盘兜底');
+
+  const miniHtml = read('mini.html');
+  assert.ok(miniHtml.includes('<body class="miniwin">'), 'mini.html body 应带 miniwin 类');
+  assert.ok(miniHtml.includes('href="/css/05g-mini.css"'), 'mini.html 应引 05g-mini.css');
+  assert.ok(miniHtml.includes('src="/__mh_shim.js"'), 'mini.html 应引 /__mh_shim.js');
+  assert.ok(miniHtml.includes('src="/mini-page.js"'), 'mini.html 应引 /mini-page.js');
+  for (const id of ['pdMini', 'pdMiniGrip', 'pdMiniStage', 'pdMiniPlay', 'pdMiniAuto', 'pdMiniRestore', 'pdMiniClose', 'pdMiniRs']) {
+    assert.ok(miniHtml.includes('id="' + id + '"'), 'mini.html 应有 id="' + id + '"');
+  }
 
   const stage = read('player/stage.js');
   assert.ok(/classList\.toggle\('pd-vid'/.test(stage), 'stage.js syncLayer 应切 pd-vid');
-  assert.ok(/classList\.toggle\('pd-mini'/.test(stage), 'stage.js syncLayer 应切 pd-mini');
+  assert.ok(!/classList\.toggle\('pd-mini'/.test(stage), 'stage.js syncLayer 不再切 pd-mini');
+  assert.ok(/if \(S\.mini\) return false;/.test(stage), 'stage.js layoutOnce 在 mini 态直接返回 false');
+  assert.ok(/S\.open && !S\.full && !S\.mini/.test(stage), 'stage.js syncHole 条件应排除 S.mini');
   const full = stage.slice(stage.indexOf('function setFull('));
   assert.ok(full.includes('if (S.mini)'), 'stage.js setFull 应处理 S.mini');
   assert.ok(full.includes('restoreMini'), 'stage.js setFull 在 mini 态应调 restoreMini');
 
   const paint = read('player/paint.js');
-  assert.ok(paint.includes("$('pdMiniPlay')"), 'paint.js 应同步 pdMiniPlay');
-  assert.ok(paint.includes('ICON.play') && paint.includes('ICON.pause'), 'paint.js 应切播放/暂停图标');
+  assert.ok(!paint.includes("$('pdMiniPlay')"), 'paint.js 不再同步主页面 pdMiniPlay（小窗页自己轮询）');
+  assert.ok(paint.includes('ICON.play') && paint.includes('ICON.pause'), 'paint.js 仍切主播放器播放/暂停图标');
 
   const css12 = read('css/12-player-dock.css');
-  assert.ok(/\.pdmini\{[^}]*width:320px;height:180px/.test(css12), '12-player-dock.css .pdmini 应为 320x180');
-  assert.ok(/body\.pd-mini #bgLayer/.test(css12), '应含 body.pd-mini #bgLayer');
-  assert.ok(/body\.pd-mini \.modal\.page\{clip-path:var\(--pd-clip,none\)\}/.test(css12),
-    '应含 body.pd-mini .modal.page{clip-path:var(--pd-clip,none)}');
-  assert.ok(/\.pdmini \.pdtop,\.pdmini \.pdbottom\{display:none\}/.test(css12),
-    '应含 .pdmini .pdtop,.pdmini .pdbottom{display:none}');
-  assert.ok(/body\.shell-full \.pdmini\{display:none\}/.test(css12), '应含 body.shell-full .pdmini{display:none}');
+  assert.ok(!css12.includes('body.pd-mini'), '12-player-dock.css 应删除 body.pd-mini 规则');
+  assert.ok(!css12.includes('.pdmini'), '12-player-dock.css 应删除 .pdmini 规则（迁入 05g-mini.css）');
+
+  const css05g = read('css/05g-mini.css');
+  assert.ok(/body\.miniwin \.pdmini\{[^}]*width:100vw;height:100vh/.test(css05g), '05g-mini.css .pdmini 应铺满视口');
+  assert.ok(/body\.miniwin \.pdmini\{[^}]*box-shadow:inset 0 0 0 1px rgba\(255,255,255,\.24\)/.test(css05g),
+    '05g-mini.css .pdmini 只保留 inset 描边，无外阴影');
+  assert.ok(/body\.miniwin \.pdmini-grip\{[^}]*cursor:move/.test(css05g), '05g-mini.css 应含拖动手柄样式');
+  assert.ok(/body\.miniwin \.pdmini-btn\.on\{/.test(css05g), '05g-mini.css 应含小窗开关 on 态');
+  assert.ok(/body\.miniwin \.pdmini-rs\{[^}]*cursor:nwse-resize/.test(css05g), '05g-mini.css 应含右下缩放热区');
+  assert.ok(!/(^|\n)\s*\.pdmini/.test(css05g), '05g-mini.css 所有 .pdmini 规则必须带 body.miniwin 作用域');
+  assert.ok(!/body\.pd-mini/.test(css05g), '05g-mini.css 不应再含 body.pd-mini');
+
+  const styleEntry = read('style.css');
+  assert.equal((styleEntry.match(/@import "css\/05g-mini\.css";/g) || []).length, 1,
+    'style.css 应导入 05g-mini.css 一次');
 
   const css12b = read('css/12b-player-menu.css');
   assert.ok(css12b.includes('.pd-vid [data-pagebar]{display:none}'), '12b 应含 .pd-vid [data-pagebar]{display:none}');
@@ -274,8 +311,9 @@ test('4) 小窗契约：player-dock/mini/stage/paint/CSS/index/player-settings/t
 
   const index = read('index.html');
   assert.ok(index.includes('id="pdMiniSw"'), 'index.html 应有 id="pdMiniSw" 复选框');
-  assert.ok(!index.includes('id="pdMini"'), 'index.html 不得静态出现 id="pdMini"（由 player/mini.js 动态创建）');
+  assert.ok(!index.includes('id="pdMini"'), 'index.html 不得静态出现 id="pdMini"（小窗页独立在 mini.html）');
   assert.ok(index.includes('/player/mini.js'), 'index.html 应登记 /player/mini.js');
+  assert.ok(index.includes('/mini-page.js'), 'index.html 应登记 /mini-page.js（主页面 no-op 守卫）');
 
   const ps = read('player-settings.js');
   assert.ok(ps.includes("getElementById('pdMiniSw')"), 'player-settings.js 应含 getElementById(\'pdMiniSw\')');
@@ -422,13 +460,17 @@ test('5) player-dock.js 真函数：onTabLeave 缩成小窗(isMini)，onTabEnter
     o.syncLayer = function () {
       const mini = !!(C.S.open && C.S.mini);
       document.body.classList.toggle('pd-vid', !!(C.S.open && !mini));
-      document.body.classList.toggle('pd-mini', mini);
     };
     return o;
   };
   const C = {};
   const root = fakeNode('pdock');
   const state = { mountHost: null };
+  const hostCalls = [];
+  const hostStub = (name, arg) => {
+    hostCalls.push(arg === undefined ? [name] : [name, arg]);
+    return Promise.resolve({ ok: true });
+  };
   function mountStub() {
     const S = C.S;
     S.root = root;
@@ -444,7 +486,7 @@ test('5) player-dock.js 真函数：onTabLeave 缩成小窗(isMini)，onTabEnter
     C.ICON = ctx.ICON;
     C.$ = ctx.$;
     return Object.assign({}, makeNoops(), {
-      host: () => Promise.resolve({ ok: true }),
+      host: hostStub,
       mount: mountStub,
       releaseDock: realDom.releaseDock,
       paintUnder: realDom.paintUnder,
@@ -478,20 +520,25 @@ test('5) player-dock.js 真函数：onTabLeave 缩成小窗(isMini)，onTabEnter
   assert.equal(MHPLAYER.isOpen(), true, 'ensure() 应已打开播放器');
   assert.equal(MHPLAYER.isMini(), false, '默认不是小窗');
 
+  hostCalls.length = 0;
   MHPLAYER.onTabLeave('anime', 'lib');
   assert.equal(MHPLAYER.isMini(), true, '切标签离开 anime 应缩成小窗');
   assert.equal(C.S.mini, true, 'S.mini 应为 true');
   assert.equal(C.S.miniTab, 'anime', 'S.miniTab 应记录离开的标签');
-  assert.equal(body.classList.contains('pd-mini'), true, 'syncLayer 应给 body 加 pd-mini');
+  assert.ok(hostCalls.some((c) => c[0] === 'mh_player_mini_enter' && c[1] && c[1].w === 320 && c[1].h === 180),
+    '缩成小窗应调宿主 mh_player_mini_enter(320×180)');
+  assert.equal(body.classList.contains('pd-mini'), false, '主窗不再切 body.pd-mini');
   assert.equal(body.classList.contains('pd-vid'), false, '小窗态不应有 body.pd-vid');
-  assert.equal(document.getElementById('pdMini').hidden, false, '小窗宿主应显示');
+  assert.equal(document.getElementById('pdMini'), null, '主页面不再创建 #pdMini DOM');
+  assert.equal(root.parentNode, firstHost, 'S.root 留在宿主弹层里，不搬进小窗');
 
   MHPLAYER.onTabEnter('lib');
   assert.equal(MHPLAYER.isMini(), true, '进入其它标签不应还原小窗');
+  hostCalls.length = 0;
   MHPLAYER.onTabEnter('anime');
   assert.equal(MHPLAYER.isMini(), false, '回到原标签 anime 应还原');
   assert.equal(C.S.mini, false, 'S.mini 应为 false');
-  assert.equal(document.getElementById('pdMini').hidden, true, '还原后小窗宿主应隐藏');
-  assert.equal(body.classList.contains('pd-mini'), false, '还原后 body 不应再有 pd-mini');
+  assert.ok(hostCalls.some((c) => c[0] === 'mh_player_mini_leave'), '还原应调宿主 mh_player_mini_leave');
+  assert.equal(body.classList.contains('pd-mini'), false, '还原后 body 不应有 pd-mini');
   assert.equal(body.classList.contains('pd-vid'), true, '还原后应恢复 body.pd-vid');
 });

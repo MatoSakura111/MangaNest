@@ -86,9 +86,9 @@ function gotoTab(name, opts) {
     _tabScroll[prev] = main.scrollTop;
   }
   if (prev && prev !== name && !(opts && opts.keepPlayer)
-      && window.MHPLAYER && MHPLAYER.isOpen && MHPLAYER.isOpen()
-      && typeof MHPLAYER.close === 'function') {
-    try { MHPLAYER.close(); } catch (e) { }
+      && window.MHPLAYER && MHPLAYER.isOpen && MHPLAYER.isOpen()) {
+    if (typeof MHPLAYER.onTabLeave === 'function') { try { MHPLAYER.onTabLeave(prev, name); } catch (e) { } }
+    else if (typeof MHPLAYER.close === 'function') { try { MHPLAYER.close(); } catch (e) { } }
   }
   if (prev && prev !== name) {
     try { window.dispatchEvent(new CustomEvent('mh:tableave', { detail: { from: prev, to: name } })); } catch (e) { }
@@ -107,9 +107,12 @@ function gotoTab(name, opts) {
   }
 
   setTabAttr(name);
+  try { if (window.PAGES && typeof PAGES.rescan === 'function') PAGES.rescan(); } catch (e) { }
+  try { if (window.MHPLAYER && typeof MHPLAYER.onTabEnter === 'function') MHPLAYER.onTabEnter(name, prev); } catch (e) { }
   try { if (typeof window.syncDrawerLock === 'function') window.syncDrawerLock(); } catch (e) { }
   if (name === 'recycle') { try { if (typeof RECYCLE !== 'undefined') RECYCLE.render(); } catch (e) { } }
-  if (name === 'lib' && typeof loadLibrary === 'function') {
+  if (name === 'lib' && typeof loadLibrary === 'function'
+      && typeof LIB !== 'undefined' && LIB && typeof LIB.isLoaded === 'function' && !LIB.isLoaded()) {
     try { loadLibrary(); } catch (e) { }
   }
 }

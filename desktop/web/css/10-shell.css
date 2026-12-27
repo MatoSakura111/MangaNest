@@ -94,7 +94,7 @@ body.shelled .wrap{
 
 body.shelled .stage{height:100vh}
 
-body.shelled #bootVeil{top:0;padding-top:var(--shell-h,40px)}
+body.shelled #bootVeil{top:0;padding-top:var(--rail-h)}
 
 #shellHint{max-width:52ch}
 body.shell-degraded #shell{border-bottom-color:rgba(230,150,40,.55)}
@@ -118,9 +118,10 @@ body.shelled .spdrawer{top:calc(52px + 8px)}
 body.shelled[data-tab="lib"] #libContent{padding-bottom:24px}
 
 /* ===================== unified top rail (.rail) ===================== */
+:root{--rail-h:50px}
 .rail{
   grid-column:1;grid-row:1;position:relative;top:auto;left:auto;z-index:var(--z-rail);
-  height:50px;min-height:50px;max-height:50px;width:100%;box-sizing:border-box;
+  height:var(--rail-h);min-height:var(--rail-h);max-height:var(--rail-h);width:100%;box-sizing:border-box;
   display:flex;flex-direction:row;flex-wrap:nowrap;align-items:center;gap:6px;
   padding:0 24px;margin:0;overflow:visible;
   background:transparent;border:0;border-radius:0;box-shadow:none;

@@ -98,7 +98,9 @@ window.MHPD_STAGE = function (C) {
    *  **播放器一开就切**（不等首帧）：加载期间 `.modalbox` 是半透明的，
    *  底下没有背板就等于把主界面糊在卡片里。 */
   function syncLayer() {
-    document.body.classList.toggle('pd-vid', !!S.open);
+    var mini = !!(S.open && S.mini);
+    document.body.classList.toggle('pd-vid', !!(S.open && !mini));
+    document.body.classList.toggle('pd-mini', mini);
   }
 
   function round1(v) { return Math.round(v * 10) / 10; }
@@ -261,6 +263,7 @@ function layoutOnce() {
   function setFull(on, fromKey) {
     if (!S.open) return;
     var want = !!on;
+    if (S.mini) { if (want && window.MHPLAYER && window.MHPLAYER.restoreMini) window.MHPLAYER.restoreMini(); return; }
     var now = Date.now();
     if (now - S.fullAt < 320) return;
     S.fullAt = now;

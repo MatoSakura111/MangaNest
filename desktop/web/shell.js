@@ -70,10 +70,7 @@ var SHELL = (function () {
       .wrap 是 height:100vh 的两栏骨架，加 padding 会把内容顶出视口。 */
   function layout(on) {
     document.body.classList.toggle('shelled', !!on);
-    var r = document.documentElement;
-    /* 新顶栏自带布局，--shell-h 偏移归零（全站 var(--shell-h,40px) 不再垫高） */
-    if (on) r.style.setProperty('--shell-h', '0px');
-    else r.style.removeProperty('--shell-h');
+    /* 顶栏 .rail 自己占骨架第一行（--rail-h），这里只切 body.shelled。 */
   }
 
   /** 把 #shActs 收进新顶栏的 .rail-win，并隐藏旧的 #shell 条（幂等）。 */

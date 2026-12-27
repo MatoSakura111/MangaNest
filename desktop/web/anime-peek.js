@@ -5,6 +5,9 @@
  *  - 纯 GPU translate3d + rAF 合并实时跟手，未达阈值自然回弹并同步播放器矩形；
  *  - 支持水平触控板/滚轮左滑收起。 */
 window.MHPEEK = (function () {
+  /* 与 14b-detail-d.css 的收起态留白/露出宽度/展开间隙同源；改 CSS 时同步改这里。 */
+  var PEEK_PAD = 24, PEEK_EXPOSED = 12, PEEK_GAP = 24;
+
   function attach(wrap) {
     var cardBox = wrap && wrap.querySelector && wrap.querySelector('.modalbox');
     if (!cardBox) return null;
@@ -45,7 +48,7 @@ window.MHPEEK = (function () {
       drag.p = (x - drag.minX) / span;
       cardBox.style.transform = 'translate3d(' + x.toFixed(1) + 'px,0,0)';
       setInnerOpacity(String(Math.min(1, Math.max(0, drag.p * 1.25))));
-      var padL = 34 + drag.p * (drag.cardW + 24 - 34);
+      var padL = PEEK_PAD + drag.p * (drag.cardW + PEEK_GAP - PEEK_PAD);
       wrap.style.paddingLeft = padL.toFixed(1) + 'px';
       if (window.MHPLAYER && MHPLAYER.watchLayout) MHPLAYER.watchLayout();
     }
@@ -60,7 +63,7 @@ window.MHPEEK = (function () {
           && ev.target.closest('input,textarea,select,a')) return;
       if (isPeek || onHandle) ev.preventDefault();
       var cardW = cardBox.offsetWidth || 380;
-      var minX = -cardW + 22;
+      var minX = -cardW + PEEK_EXPOSED;
       var maxX = 10;
       drag = {
         id: ev.pointerId, x0: ev.clientX, y0: ev.clientY, t0: Date.now(),

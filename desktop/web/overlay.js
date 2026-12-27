@@ -19,6 +19,16 @@ var PAGES = (function () {
 
   function shown(el) { return !el.hidden && el.isConnected; }
 
+  function activeTab() {
+    return (document.body && document.body.dataset && document.body.dataset.tab) || 'lib';
+  }
+  function stamp(el) {
+    if (el && el.nodeType === 1 && el.classList && el.classList.contains('page')
+        && !el.hasAttribute('data-mh-tab')) {
+      el.setAttribute('data-mh-tab', activeTab());
+    }
+  }
+
   function isModal(n) {
     return !!(n && n.nodeType === 1 && n.classList && n.classList.contains('modal'));
   }
@@ -46,25 +56,38 @@ var PAGES = (function () {
 
   function scan() {
     timer = 0;
+    var tab = activeTab();
     var list = document.querySelectorAll('.modal.page');
     var i, el;
-    /* 关闭或进入播放器模式的移出栈；新打开的压栈 —— 栈顺序 = 打开顺序 */
+    /* 静态隐藏页第一次显示时归属当前主标签 */
+    for (i = 0; i < list.length; i++) {
+      if (!list[i].hidden) stamp(list[i]);
+    }
+    /* 关闭、进入播放器模式或属于其它主标签的移出当前栈；新打开的压栈 —— 栈顺序 = 打开顺序 */
     for (i = stack.length - 1; i >= 0; i--) {
-      if (!shown(stack[i]) || !stackable(stack[i])) stack.splice(i, 1);
+      if (!shown(stack[i]) || !stackable(stack[i])
+          || stack[i].getAttribute('data-mh-tab') !== tab) stack.splice(i, 1);
     }
     for (i = 0; i < list.length; i++) {
       el = list[i];
       attach(el);
-      if (stackable(el) && shown(el) && stack.indexOf(el) === -1) stack.push(el);
+      if (stackable(el) && shown(el) && el.getAttribute('data-mh-tab') === tab
+          && stack.indexOf(el) === -1) stack.push(el);
     }
     var top = stack.length ? stack[stack.length - 1] : null;
+    var layeredCount = 0;
     for (i = 0; i < list.length; i++) {
       el = list[i];
+      var mine = el.getAttribute('data-mh-tab') === tab;
+      var layered = mine && shown(el)
+        && (el.classList.contains('pd-split') || el.classList.contains('pd-full'));
+      if (layered) layeredCount++;
       var idx = stack.indexOf(el);
-      el.classList.toggle('page-top', idx !== -1 && el === top);
-      el.classList.toggle('page-under', idx !== -1 && el !== top);
+      var topVisible = idx !== -1 && el === top;
+      el.classList.toggle('page-top', topVisible);
+      el.classList.toggle('page-under', !(layered || topVisible));
     }
-    document.body.classList.toggle('has-page', !!top);
+    document.body.classList.toggle('has-page', !!top || layeredCount > 0);
   }
 
   function schedule() {
@@ -86,7 +109,10 @@ var PAGES = (function () {
           var added = recs[i].addedNodes, removed = recs[i].removedNodes, j;
           /* 移除 = 页已关：立即收栈；新加 = 页刚开：合并 30ms。 */
           for (j = 0; j < removed.length; j++) if (isModal(removed[j])) { soon(); return; }
-          for (j = 0; j < added.length; j++) if (isModal(added[j])) { schedule(); return; }
+          for (j = 0; j < added.length; j++) if (isModal(added[j])) {
+            if (added[j].classList.contains('page')) stamp(added[j]);
+            schedule(); return;
+          }
         }
       }).observe(document.body, { childList: true });
     }

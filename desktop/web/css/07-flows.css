@@ -449,7 +449,6 @@ body:not([data-tab="anime"]) #aniNotice{display:none}
   align-items:stretch;justify-content:stretch;
 }
 
-body.shelled .modal.anifinder:not(.pd-split):not(.pd-full){top:var(--shell-h,40px)}
 .modal.anifinder:not(.pd-split):not(.pd-full) > .modalbox{
   width:100%;height:100%;max-height:none;min-height:0;
   border:0;border-radius:0;box-shadow:none;background:transparent;
@@ -477,8 +476,6 @@ body.shelled .modal.anifinder:not(.pd-split):not(.pd-full){top:var(--shell-h,40p
 .anifinder .afq{display:flex;align-items:center;gap:12px;margin:0;position:relative;}
 
 .anifinder .mhead .afq{flex:1 1 auto;min-width:0}
-
-.anifinder .afheads{display:flex;align-items:center;gap:6px;flex:none}
 
 .afsug{
   position:absolute;left:0;top:calc(100% + 8px);z-index:var(--z-suggest);

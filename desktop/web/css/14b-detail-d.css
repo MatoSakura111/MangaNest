@@ -43,15 +43,15 @@
   padding-right:16px;
 }
 .modal:is(.anidetail.dl-c,.anifinder).pd-split.pd-peek:not(.pd-full){
-  padding-left:34px;
+  padding-left:24px;
   padding-right:16px;
 }
 .modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-full) .pdock{
-  width:min(100%, calc((100vh - var(--shell-h,40px) - 24px) * 16 / 9));
+  width:min(100%, calc((100vh - var(--rail-h,50px) - 24px) * 16 / 9));
   max-width:none;margin-inline:auto;
 }
 .modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-cardoff):not(.pd-full) .modalbox{
-  position:fixed;left:0;top:calc(var(--shell-h,40px) + 12px);bottom:12px;
+  position:fixed;left:0;top:calc(var(--rail-h,50px) + 12px);bottom:12px;
   height:auto;max-height:none;width:var(--pd-drawer-w);margin:0;
   z-index:var(--z-float);overflow:visible;
   border-radius:var(--radius);
@@ -119,12 +119,12 @@ body.dark .modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-cardoff):not(.p
   transition:none;
 }
 .modal:is(.anidetail.dl-c,.anifinder).pd-split.pd-peek:not(.pd-cardoff):not(.pd-full) .modalbox{
-  transform:translate3d(calc(-100% + 22px),0,0);
+  transform:translate3d(calc(-100% + 12px),0,0);
   border-radius:0 var(--radius) var(--radius) 0;
   border-left:0;
 }
 .modal:is(.anidetail.dl-c,.anifinder).pd-split.pd-peek:not(.pd-cardoff):not(.pd-full) .modalbox:not(.pd-dragging):hover{
-  transform:translate3d(calc(-100% + 30px),0,0);will-change:transform;
+  transform:translate3d(calc(-100% + 20px),0,0);will-change:transform;
 }
 .modal:is(.anidetail.dl-c,.anifinder).pd-split.pd-peek:not(.pd-cardoff):not(.pd-full) .modalbox:not(.pd-dragging) > :not(.pd-peek-handle){
   opacity:0;pointer-events:none;
@@ -139,7 +139,7 @@ body.dark .modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-cardoff):not(.p
 .modal:is(.anidetail.dl-c,.anifinder).pd-split.pd-cardoff{gap:0}
 
 .modal:is(.anidetail.dl-c,.anifinder).pd-split.pd-cardoff:not(.pd-full) .pdock{
-  width:min(100%, calc((100vh - var(--shell-h,40px) - 24px) * 16 / 9));
+  width:min(100%, calc((100vh - var(--rail-h,50px) - 24px) * 16 / 9));
   max-width:none;
 }
 
@@ -147,7 +147,7 @@ body.dark .modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-cardoff):not(.p
    ⚠ 必须**同时**把 .pd-split 的 padding-left 归零 ——
    抽屉宽是固定 312~384px，卡片 display:none 之后那段留白还在，
    播放器会被挤到右侧、宽度只剩一半（实测 1000px 窗口下只剩 621px）。
-   pd-peek 的 34px 留白也要一起覆盖（它的选择器多一个类，优先级更高）。 */
+   pd-peek 的 24px 留白也要一起覆盖（它的选择器多一个类，优先级更高）。 */
 @media (max-width:1024px){
   .modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-full),
   .modal:is(.anidetail.dl-c,.anifinder).pd-split.pd-peek:not(.pd-full),
@@ -157,7 +157,7 @@ body.dark .modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-cardoff):not(.p
   }
   .modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-full) .pdock,
   .modal:is(.anidetail.dl-c,.anifinder).pd-split.pd-cardoff:not(.pd-full) .pdock{
-    width:min(100%, calc((100vh - var(--shell-h,40px) - 24px) * 16 / 9));
+    width:min(100%, calc((100vh - var(--rail-h,50px) - 24px) * 16 / 9));
     margin-inline:auto;
   }
   /* 卡片已无空间可放：整张隐藏（含握把），避免握把悬在一条 0 宽的边上 */
@@ -243,6 +243,7 @@ body.dark .modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-cardoff):not(.p
   .modal.tagpick.pd-split .modalbox{width:clamp(320px,36vw,470px)}
 }
 .modal.tagpick .mhead{
+  justify-content:flex-start;gap:10px;
   padding:14px 20px 12px;border-bottom:0;
   box-shadow:inset 0 -1px 0 var(--hair);
 }

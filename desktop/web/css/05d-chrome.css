@@ -323,7 +323,7 @@ main.anim-host > section.anim-out{position: absolute; z-index: 2; will-change: o
 .tabveil{position: fixed; z-index: 4; pointer-events: none; overflow: hidden; will-change: opacity}
 .tabveil > i{position: absolute; inset: 0; display: block}
 
-.modal.page{background:transparent;z-index:var(--z-modal-page);}
+.modal.page{background:transparent;z-index:var(--z-modal-page);top:var(--rail-h,50px);}
 .modal.page .modalbox{
   -webkit-backdrop-filter:none;
   backdrop-filter:none;

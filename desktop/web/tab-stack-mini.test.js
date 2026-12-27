@@ -1,0 +1,478 @@
+'use strict';
+/* 标签页栈隔离（PAGES/MHESC 按当前标签归属）与切标签小窗（tab-stack mini）回归。
+   1/2 用 vm 加载真实 overlay.js / core/base.js，3/4 静态契约，5 用 vm 驱动真实 player-dock.js。 */
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const WEB = __dirname;
+const read = (rel) => fs.readFileSync(path.join(WEB, rel), 'utf8');
+
+/* ---------------- 1) PAGES 标签归属与跨标签隐藏 ---------------- */
+function makePage(classes) {
+  const set = new Set(String(classes || '').split(/\s+/).filter(Boolean));
+  const attrs = Object.create(null);
+  return {
+    nodeType: 1,
+    hidden: false,
+    isConnected: true,
+    __pgObs: null,
+    classList: {
+      add(...cs) { cs.forEach((c) => set.add(c)); },
+      remove(...cs) { cs.forEach((c) => set.delete(c)); },
+      contains(c) { return set.has(c); },
+      toggle(c, force) {
+        if (force === undefined) {
+          if (set.has(c)) { set.delete(c); return false; }
+          set.add(c);
+          return true;
+        }
+        if (force) set.add(c); else set.delete(c);
+        return !!force;
+      },
+      toString() { return Array.from(set).join(' '); },
+    },
+    hasAttribute(n) { return Object.prototype.hasOwnProperty.call(attrs, n); },
+    setAttribute(n, v) { attrs[n] = String(v); },
+    getAttribute(n) { return Object.prototype.hasOwnProperty.call(attrs, n) ? attrs[n] : null; },
+  };
+}
+
+test('1) PAGES: page 按 data-mh-tab 归属当前标签，跨标签页 page-under，pd-split 页 layered 不隐藏', () => {
+  const pages = [];
+  let bodyObserverCb = null;
+  let bodyClassName = new Set();
+  const body = {
+    dataset: { tab: 'anime' },
+    classList: {
+      toggle(c, force) {
+        if (force === undefined) {
+          if (bodyClassName.has(c)) { bodyClassName.delete(c); return false; }
+          bodyClassName.add(c);
+          return true;
+        }
+        if (force) bodyClassName.add(c); else bodyClassName.delete(c);
+        return !!force;
+      },
+      contains(c) { return bodyClassName.has(c); },
+    },
+  };
+  class FakeMutationObserver {
+    constructor(cb) { this.cb = cb; }
+    observe(target) {
+      if (target === body) bodyObserverCb = this.cb;
+    }
+    disconnect() {}
+  }
+  const sandbox = {
+    console, Object, Array, String, Number, Math, Date, JSON, Set, Promise,
+    MutationObserver: FakeMutationObserver,
+    setTimeout() { return 0; },
+    clearTimeout() {},
+    document: {
+      readyState: 'complete',
+      body,
+      addEventListener() {},
+      querySelectorAll(sel) {
+        if (sel !== '.modal.page') return [];
+        return pages.filter((p) => p.classList.contains('modal') && p.classList.contains('page'));
+      },
+    },
+  };
+  sandbox.window = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(read('overlay.js'), sandbox);
+  const PAGES = sandbox.PAGES;
+  assert.equal(typeof PAGES.rescan, 'function', 'overlay.js 应导出 PAGES.rescan');
+  assert.equal(typeof bodyObserverCb, 'function', 'watch() 应在 body 上挂 MutationObserver');
+
+  function appendPage(node) {
+    pages.push(node);
+    bodyObserverCb([{ addedNodes: [node], removedNodes: [] }]);
+  }
+
+  /* anime 标签下打开 pageA */
+  const pageA = makePage('modal page');
+  appendPage(pageA);
+  PAGES.rescan();
+  assert.equal(pageA.getAttribute('data-mh-tab'), 'anime', 'pageA 应归属 anime');
+  assert.equal(pageA.classList.contains('page-top'), true, 'pageA 应为 page-top');
+  assert.equal(pageA.classList.contains('page-under'), false, 'pageA 不应 page-under');
+  assert.equal(body.classList.contains('has-page'), true, 'body.has-page 应为 true');
+
+  /* 切到 lib，打开 pageB */
+  body.dataset.tab = 'lib';
+  const pageB = makePage('modal page');
+  appendPage(pageB);
+  PAGES.rescan();
+  assert.equal(pageB.getAttribute('data-mh-tab'), 'lib', 'pageB 应归属 lib');
+  assert.equal(pageA.classList.contains('page-under'), true, '跨标签的 pageA 应被隐藏 (page-under)');
+  assert.equal(pageA.classList.contains('page-top'), false, 'pageA 不应 page-top');
+  assert.equal(pageB.classList.contains('page-top'), true, 'pageB 应为 page-top');
+  assert.equal(pageB.classList.contains('page-under'), false, 'pageB 不应 page-under');
+  assert.equal(body.classList.contains('has-page'), true, 'body.has-page 应为 true');
+
+  /* 切回 anime */
+  body.dataset.tab = 'anime';
+  PAGES.rescan();
+  assert.equal(pageA.classList.contains('page-top'), true, '回到 anime 后 pageA 应 page-top');
+  assert.equal(pageA.classList.contains('page-under'), false, '回到 anime 后 pageA 不应 page-under');
+  assert.equal(pageB.classList.contains('page-under'), true, 'pageB 应被隐藏 (page-under)');
+
+  /* 当前标签有 pd-split 页面：layered 不计 page-under 且 has-page true */
+  body.dataset.tab = 'lib';
+  pageA.hidden = true;
+  pageB.hidden = true;
+  const pageC = makePage('modal page pd-split');
+  appendPage(pageC);
+  PAGES.rescan();
+  assert.equal(pageC.getAttribute('data-mh-tab'), 'lib', 'pageC 应归属 lib');
+  assert.equal(pageC.classList.contains('pd-split'), true, 'pageC 应有 pd-split');
+  assert.equal(pageC.classList.contains('page-under'), false, 'pd-split layered 页不应 page-under');
+  assert.equal(pageC.classList.contains('page-top'), false, 'pd-split 页不参与栈顶');
+  assert.equal(body.classList.contains('has-page'), true, '仅 layered 页时 body.has-page 仍应为 true');
+});
+
+/* ---------------- 2) MHESC 按当前标签隔离 ---------------- */
+function loadMhEsc() {
+  const base = read('core/base.js');
+  const start = base.indexOf('window.MHESC = (function () {');
+  assert.ok(start >= 0, 'core/base.js 应包含 window.MHESC IIFE');
+  const end = base.indexOf('var _shortcutEscPop', start);
+  assert.ok(end > start, '应能定位 MHESC IIFE 末尾');
+  const code = base.slice(start, end);
+  assert.ok(/\}\)\(\);\s*$/.test(code), '截取必须完整结束在 })();');
+
+  const listeners = [];
+  const body = { dataset: { tab: 'anime' } };
+  const sandbox = {
+    console, Promise, Object, Array, String, Number, Math, Date, JSON,
+    document: { body, getElementById() { return null; }, addEventListener() {} },
+    MHMOTION: { hide() {}, hideMenu() {} },
+    addEventListener(type, fn, capture) { listeners.push({ type, fn, capture }); },
+  };
+  sandbox.window = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(code, sandbox);
+  return { sandbox, listeners, body, MHESC: sandbox.window.MHESC };
+}
+
+function fireEscape(listeners) {
+  const ev = {
+    key: 'Escape',
+    defaultPrevented: false,
+    stopped: false,
+    preventDefault() { this.defaultPrevented = true; },
+    stopImmediatePropagation() { this.stopped = true; },
+  };
+  for (const l of listeners) if (l.type === 'keydown') l.fn(ev);
+  return ev;
+}
+
+test('2) MHESC: Esc 只触发当前标签栈顶，切标签后互不串层', () => {
+  const { listeners, body, MHESC } = loadMhEsc();
+  const log = [];
+  let popAnime, popLib;
+  popAnime = MHESC.push(() => { log.push('anime'); popAnime(); }, { page: true });
+  body.dataset.tab = 'lib';
+  popLib = MHESC.push(() => { log.push('lib'); popLib(); }, { page: true });
+  assert.equal(MHESC.size(), 2, '两个标签各压一层');
+
+  fireEscape(listeners);
+  assert.deepEqual(log, ['lib'], 'lib 标签下 Esc 只调 fnLib，不调 fnAnime');
+  assert.equal(MHESC.size(), 1, 'fnLib pop 后栈剩 1 层');
+
+  body.dataset.tab = 'anime';
+  fireEscape(listeners);
+  assert.deepEqual(log, ['lib', 'anime'], '切回 anime 后 Esc 调 fnAnime');
+  assert.equal(MHESC.size(), 0, 'fnAnime pop 后栈空');
+});
+
+/* ---------------- 3) 返回键静态契约 ---------------- */
+test('3) 返回键静态契约：detail/tagpick 统一返回、anime-finder backhome 常显、无旧关闭键', () => {
+  const card = read('detail/card.js');
+  assert.ok(card.includes('data-a="detback"'), 'card.js 应含 data-a="detback"');
+  assert.ok(card.includes('返回（Esc）'), 'card.js 应含 返回（Esc）');
+  assert.ok(card.includes('aria-label="返回"'), 'card.js 返回键应有 aria-label="返回"');
+  assert.ok(card.includes("ICON.svg('back', 14)"), 'card.js 返回键应使用 ICON.svg(\'back\', 14)');
+  assert.ok(!card.includes("ICON.btn('close'"), 'card.js 不应再含 ICON.btn(\'close\'');
+  assert.ok(!card.includes('data-a="close"'), 'card.js 不应再含 data-a="close"');
+
+  const tagpick = read('detail/tagpick.js');
+  assert.ok(tagpick.includes('data-a="tagback"'), 'tagpick.js 应含 data-a="tagback"');
+  assert.ok(tagpick.includes('返回（Esc）'), 'tagpick.js 应含 返回（Esc）');
+  assert.ok(!tagpick.includes('tagclose'), 'tagpick.js 不应含 tagclose');
+  assert.ok(!tagpick.includes('shutAll'), 'tagpick.js 不应含 shutAll');
+  assert.ok(!tagpick.includes("ICON.btn('close'"), 'tagpick.js 不应再含 ICON.btn(\'close\'');
+
+  const finder = read('anime-finder.js');
+  const backBtn = finder.match(/<button[^>]*data-a="backhome"[^>]*>[\s\S]*?<\/button>/);
+  assert.ok(backBtn, 'anime-finder.js 应渲染 data-a="backhome" 按钮');
+  assert.ok(!/\bhidden\b/.test(backBtn[0]), 'backhome 按钮不应带 hidden');
+  assert.ok(backBtn[0].includes('title="返回（Esc）"'), 'backhome title 应为 返回（Esc）');
+  assert.ok(backBtn[0].includes('<span>返回</span>'), 'backhome 文案应为 返回');
+  assert.ok(!finder.includes('afheads'), 'anime-finder.js 不应含 afheads');
+  assert.ok(!finder.includes('af-exit'), 'anime-finder.js 不应含 af-exit');
+  assert.ok(!finder.includes('data-a="close"'), 'anime-finder.js 不应含 data-a="close"');
+  assert.ok(/escPush\s*\(\s*onBack\s*\)/.test(finder), 'escPush 应与 onBack 共用');
+});
+
+/* ---------------- 4) 小窗契约静态/真函数 ---------------- */
+test('4) 小窗契约：player-dock/stage/paint/CSS/index/player-settings/tokens 对齐', () => {
+  const dock = read('player-dock.js');
+  for (const sym of ['onTabLeave', 'onTabEnter', 'restoreMini', 'shrinkToMini', 'ensureMiniHost', 'onMiniCfgEvt']) {
+    assert.ok(dock.includes(sym), 'player-dock.js 应含 ' + sym);
+  }
+  assert.ok(dock.includes("$('pdMiniSw')"), 'player-dock.js 应读写 $(\'pdMiniSw\')');
+  assert.ok(dock.includes('mh-pd-mini'), 'player-dock.js 应处理/派发 mh-pd-mini 事件');
+  assert.ok(/'pd-open',\s*'pd-full',\s*'pd-bars-off',\s*'pd-vid',\s*'pd-mini'/.test(dock),
+    'close() 应清理 body 的 pd-mini 等类');
+  assert.ok(dock.includes('ICON.pip'), 'player-dock.js 应使用 ICON.pip');
+  assert.ok(dock.includes('ICON.restore'), 'player-dock.js 应使用 ICON.restore');
+
+  const stage = read('player/stage.js');
+  assert.ok(/classList\.toggle\('pd-vid'/.test(stage), 'stage.js syncLayer 应切 pd-vid');
+  assert.ok(/classList\.toggle\('pd-mini'/.test(stage), 'stage.js syncLayer 应切 pd-mini');
+  const full = stage.slice(stage.indexOf('function setFull('));
+  assert.ok(full.includes('if (S.mini)'), 'stage.js setFull 应处理 S.mini');
+  assert.ok(full.includes('restoreMini'), 'stage.js setFull 在 mini 态应调 restoreMini');
+
+  const paint = read('player/paint.js');
+  assert.ok(paint.includes("$('pdMiniPlay')"), 'paint.js 应同步 pdMiniPlay');
+  assert.ok(paint.includes('ICON.play') && paint.includes('ICON.pause'), 'paint.js 应切播放/暂停图标');
+
+  const css12 = read('css/12-player-dock.css');
+  assert.ok(/\.pdmini\{[^}]*width:320px;height:180px/.test(css12), '12-player-dock.css .pdmini 应为 320x180');
+  assert.ok(/body\.pd-mini #bgLayer/.test(css12), '应含 body.pd-mini #bgLayer');
+  assert.ok(/body\.pd-mini \.modal\.page\{clip-path:var\(--pd-clip,none\)\}/.test(css12),
+    '应含 body.pd-mini .modal.page{clip-path:var(--pd-clip,none)}');
+  assert.ok(/\.pdmini \.pdtop,\.pdmini \.pdbottom\{display:none\}/.test(css12),
+    '应含 .pdmini .pdtop,.pdmini .pdbottom{display:none}');
+  assert.ok(/body\.shell-full \.pdmini\{display:none\}/.test(css12), '应含 body.shell-full .pdmini{display:none}');
+
+  const css12b = read('css/12b-player-menu.css');
+  assert.ok(css12b.includes('.pd-vid [data-pagebar]{display:none}'), '12b 应含 .pd-vid [data-pagebar]{display:none}');
+  assert.ok(!/\.pd-open\s+\[data-pagebar\]/.test(css12b), '12b 不应再有 .pd-open [data-pagebar]');
+
+  const index = read('index.html');
+  assert.ok(index.includes('id="pdMiniSw"'), 'index.html 应有 id="pdMiniSw" 复选框');
+  assert.ok(!index.includes('id="pdMini"'), 'index.html 不得静态出现 id="pdMini"（由 player-dock.js 动态创建）');
+
+  const ps = read('player-settings.js');
+  assert.ok(ps.includes("getElementById('pdMiniSw')"), 'player-settings.js 应含 getElementById(\'pdMiniSw\')');
+  assert.ok(ps.includes('pdMini'), 'player-settings.js 应含 pdMini 配置键');
+  assert.ok(ps.includes('mh-pd-mini'), 'player-settings.js 应含 mh-pd-mini 事件');
+
+  const tokens = read('css/05e-tokens-root.css');
+  assert.ok(/--z-player-mini\s*:\s*10065\s*;/.test(tokens), '05e-tokens-root.css 应有 --z-player-mini: 10065;');
+});
+
+/* ---------------- 5) player-dock.js 真函数：onTabLeave/onTabEnter 切小窗 ---------------- */
+function fakeNode(classes, tag) {
+  const set = new Set(String(classes || '').split(/\s+/).filter(Boolean));
+  const node = {
+    tagName: tag || 'DIV',
+    id: '',
+    nodeType: 1,
+    hidden: false,
+    style: {},
+    children: [],
+    parentNode: null,
+    _html: '',
+    get innerHTML() { return this._html; },
+    set innerHTML(v) { this._html = String(v); },
+    classList: {
+      add(...cs) { cs.forEach((c) => set.add(c)); },
+      remove(...cs) { cs.forEach((c) => set.delete(c)); },
+      contains(c) { return set.has(c); },
+      toggle(c, force) {
+        if (force === undefined) {
+          if (set.has(c)) { set.delete(c); return false; }
+          set.add(c);
+          return true;
+        }
+        if (force) set.add(c); else set.delete(c);
+        return !!force;
+      },
+    },
+    appendChild(child) {
+      if (child && child.parentNode && child.parentNode !== node) child.parentNode.removeChild(child);
+      node.children.push(child);
+      if (child) child.parentNode = node;
+      return child;
+    },
+    removeChild(child) {
+      const i = node.children.indexOf(child);
+      if (i >= 0) node.children.splice(i, 1);
+      if (child && child.parentNode === node) child.parentNode = null;
+      return child;
+    },
+    contains(other) { return other === node || node.children.indexOf(other) >= 0; },
+    setAttribute(k, v) { node['attr_' + k] = v; },
+    getAttribute(k) { return node['attr_' + k] === undefined ? null : node['attr_' + k]; },
+    addEventListener() {},
+    getBoundingClientRect() { return { left: 0, top: 0, width: 0, height: 0 }; },
+  };
+  return node;
+}
+
+function matchSelector(sel, nodes) {
+  const parts = String(sel).split(',').map((s) => s.trim()).filter(Boolean);
+  const out = [];
+  for (const n of nodes) {
+    for (const p of parts) {
+      const cls = p.split('.').filter(Boolean);
+      if (cls.length && cls.every((c) => n.classList.contains(c))) { out.push(n); break; }
+    }
+  }
+  return out;
+}
+
+test('5) player-dock.js 真函数：onTabLeave 缩成小窗(isMini)，onTabEnter 回原标签还原', async () => {
+  const docNodes = [];
+  const byId = new Map();
+  const created = [];
+  const body = fakeNode('', 'BODY');
+  const document = {
+    body,
+    getElementById(id) { return byId.get(id) || created.find((n) => n.id === id) || null; },
+    querySelector(sel) { const m = matchSelector(sel, docNodes); return m.length ? m[0] : null; },
+    querySelectorAll(sel) { return matchSelector(sel, docNodes).slice(); },
+    contains(el) { return el === body || docNodes.indexOf(el) >= 0; },
+    addEventListener() {}, removeEventListener() {}, dispatchEvent() { return true; },
+    createElement(tag) {
+      const el = fakeNode('', String(tag || 'DIV').toUpperCase());
+      created.push(el);
+      const origDesc = Object.getOwnPropertyDescriptor(el, 'innerHTML');
+      Object.defineProperty(el, 'innerHTML', {
+        get() { return origDesc.get.call(el); },
+        set(v) {
+          origDesc.set.call(el, v);
+          const re = /id="([^"]+)"/g;
+          let m;
+          while ((m = re.exec(String(v)))) {
+            if (!byId.has(m[1])) byId.set(m[1], fakeNode(''));
+          }
+        },
+      });
+      return el;
+    },
+  };
+  const sandbox = {
+    console, Promise, Object, Array, String, Number, Math, Date, JSON,
+    setTimeout() { return 0; }, clearTimeout() {},
+    setInterval() { return 0; }, clearInterval() {},
+    requestAnimationFrame() { return 0; }, cancelAnimationFrame() {},
+    CustomEvent: function CustomEvent(name, init) { this.type = name; this.detail = init && init.detail; },
+    document,
+    localStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
+    innerWidth: 1280, innerHeight: 720,
+    manganest: { api: {} },
+    PAGES: { rescan() {} },
+  };
+  sandbox.window = sandbox;
+  sandbox.matchMedia = () => ({ matches: false });
+  sandbox.addEventListener = () => {};
+  sandbox.removeEventListener = () => {};
+  sandbox.MHCFG = { get: () => Promise.resolve({ config: { pdMini: true } }) };
+  vm.createContext(sandbox);
+
+  /* 真实 releaseDock/dom-bind 接口 */
+  vm.runInContext(read('player/dom-bind.js'), sandbox);
+  const realDom = vm.runInContext(
+    'window.MHPD_DOM({ S: {}, ICON: {}, $: function () { return null; }, A: null, ANIM_MS: 0, VOL_SCALE: 2, DOTS: "" })',
+    sandbox
+  );
+
+  const src = read('player-dock.js');
+  const noopNames = new Set();
+  const re = /C\.([A-Za-z_$][\w$]*)/g;
+  let mm;
+  while ((mm = re.exec(src))) noopNames.add(mm[1]);
+  const keepOwn = new Set(['S', 'ICON', '$', 'A', 'ANIM_MS', 'BARS_MS', 'EDGE_TOP', 'EDGE_BOT',
+    'EDGE_DWELL', 'DOTS', 'VOL_SCALE', 'ensure', 'close', 'floatIn', 'SRC',
+    'host', 'mount', 'paintUnder', 'clearUnder', 'releaseDock', 'setQueue',
+    'getJSON', 'postJSON', 'syncLayer']);
+  noopNames.forEach((n) => { if (keepOwn.has(n)) noopNames.delete(n); });
+  const makeNoops = () => {
+    const o = {};
+    noopNames.forEach((n) => { o[n] = function () {}; });
+    o.maybePromptEnhanceOnce = () => Promise.resolve(true);
+    o.getJSON = () => Promise.resolve({ config: { pdMini: true } });
+    o.postJSON = () => Promise.resolve({ ok: true });
+    o.syncLayer = function () {
+      const mini = !!(C.S.open && C.S.mini);
+      document.body.classList.toggle('pd-vid', !!(C.S.open && !mini));
+      document.body.classList.toggle('pd-mini', mini);
+    };
+    return o;
+  };
+  const C = {};
+  const root = fakeNode('pdock');
+  const state = { mountHost: null };
+  function mountStub() {
+    const S = C.S;
+    S.root = root;
+    S.wrap = state.mountHost;
+    S.hostKind = 'detail';
+    if (state.mountHost) {
+      state.mountHost.classList.add('pd-split');
+      state.mountHost.appendChild(root);
+    }
+  }
+  sandbox.window.MHPD_DOM = (ctx) => {
+    C.S = ctx.S;
+    C.ICON = ctx.ICON;
+    C.$ = ctx.$;
+    return Object.assign({}, makeNoops(), {
+      host: () => Promise.resolve({ ok: true }),
+      mount: mountStub,
+      releaseDock: realDom.releaseDock,
+      paintUnder: realDom.paintUnder,
+      clearUnder: realDom.clearUnder,
+    });
+  };
+  const noopFactory = () => Object.assign({}, makeNoops());
+  ['MHPD_STAGE', 'MHPD_MENU_UI', 'MHPD_PAINT', 'MHPD_ENH_PROMPT', 'MHPD_ENH', 'MHPD_CHAPTERS',
+    'MHPD_DANMAKU_UI', 'MHPD_LOOK', 'MHPD_KEYS', 'MHPD_CTX'].forEach((k) => {
+    sandbox.window[k] = noopFactory;
+  });
+  sandbox.window.MHPD_ONSRC = () => ({
+    setOnsrc() {}, setSrcPending() {}, watchFail() {}, clearFail() {}, paintSrcChip() {},
+  });
+
+  vm.runInContext(src, sandbox);
+  const MHPLAYER = sandbox.window.MHPLAYER;
+  assert.ok(MHPLAYER, 'player-dock.js 必须导出 window.MHPLAYER');
+  assert.equal(typeof MHPLAYER.onTabLeave, 'function');
+  assert.equal(typeof MHPLAYER.onTabEnter, 'function');
+
+  const firstHost = fakeNode('modal anidetail dl-c');
+  docNodes.push(firstHost);
+  state.mountHost = firstHost;
+  const p = MHPLAYER.ensure();
+  if (p && typeof p.catch === 'function') p.catch(() => {});
+  for (let i = 0; i < 8; i++) await Promise.resolve();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(MHPLAYER.isOpen(), true, 'ensure() 应已打开播放器');
+  assert.equal(MHPLAYER.isMini(), false, '默认不是小窗');
+
+  MHPLAYER.onTabLeave('anime', 'lib');
+  assert.equal(MHPLAYER.isMini(), true, '切标签离开 anime 应缩成小窗');
+  assert.equal(C.S.mini, true, 'S.mini 应为 true');
+  assert.equal(C.S.miniTab, 'anime', 'S.miniTab 应记录离开的标签');
+  assert.equal(body.classList.contains('pd-mini'), true, 'syncLayer 应给 body 加 pd-mini');
+  assert.equal(body.classList.contains('pd-vid'), false, '小窗态不应有 body.pd-vid');
+  assert.equal(document.getElementById('pdMini').hidden, false, '小窗宿主应显示');
+
+  MHPLAYER.onTabEnter('lib');
+  assert.equal(MHPLAYER.isMini(), true, '进入其它标签不应还原小窗');
+  MHPLAYER.onTabEnter('anime');
+  assert.equal(MHPLAYER.isMini(), false, '回到原标签 anime 应还原');
+  assert.equal(C.S.mini, false, 'S.mini 应为 false');
+  assert.equal(document.getElementById('pdMini').hidden, true, '还原后小窗宿主应隐藏');
+  assert.equal(body.classList.contains('pd-mini'), false, '还原后 body 不应再有 pd-mini');
+  assert.equal(body.classList.contains('pd-vid'), true, '还原后应恢复 body.pd-vid');
+});

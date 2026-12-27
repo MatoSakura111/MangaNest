@@ -72,9 +72,8 @@ window.MHANIME_DETAIL_CARD = function (D) {
     wrap.className = 'modal anidetail dl-c page';
     wrap.innerHTML = '<div class="modalbox">'
       + '<div class="mhead">'
-      + (stacked ? ('<button class="ghost small" type="button" data-a="detback">'
-        + (window.ICON ? ICON.svg('back', 14) : '') + '<span>返回</span></button>') : '')
-      + ICON.btn('close', '关闭（Esc）', 'data-a="close"')
+      + '<button class="ghost small" type="button" data-a="detback" title="返回（Esc）" aria-label="返回">'
+      + (window.ICON ? ICON.svg('back', 14) : '') + '<span>返回</span></button>'
       + '</div>'
       + '<div class="mbody">'
       + '<div class="dlleft">'

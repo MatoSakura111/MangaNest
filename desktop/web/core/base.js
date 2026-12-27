@@ -180,6 +180,8 @@ window.MHESC = (function () {
       fn: fn,
       modal: !!opts.modal,
       page: !!opts.page,
+      tab: opts.tab !== undefined && opts.tab !== null ? String(opts.tab)
+        : ((document.body && document.body.dataset && document.body.dataset.tab) || ''),
       hasHistory: false
     };
     var delegated = delegateOwnsHistory();
@@ -214,9 +216,14 @@ window.MHESC = (function () {
     };
   }
 
+  function onActiveTab(it) {
+    var t = (document.body && document.body.dataset && document.body.dataset.tab) || '';
+    return !it.tab || !t || it.tab === t;
+  }
+
   function findLast(pred) {
     for (var i = stack.length - 1; i >= 0; i--) {
-      if (pred(stack[i])) return stack[i];
+      if (onActiveTab(stack[i]) && pred(stack[i])) return stack[i];
     }
     return null;
   }
@@ -241,15 +248,9 @@ window.MHESC = (function () {
       topModal.fn();
       return true;
     }
-    if (!stack.length) return false;
-    stack[stack.length - 1].fn();
-    return true;
-  }
-
-  function pageEscFirst() {
-    if (!stack.some(function (it) { return it.page; })) return false;
-    var pl = window.MHPLAYER;
-    return !(pl && pl.hasLayer && pl.hasLayer());
+    var top = findLast(function () { return true; });
+    if (top) { top.fn(); return true; }
+    return false;
   }
 
   function dispatchEsc(ev) {
@@ -285,17 +286,19 @@ window.MHESC = (function () {
       return true;
     }
     var pl = window.MHPLAYER;
-    var pageFirst = pageEscFirst();
-    if (pl && pl.isOpen && pl.isOpen() && !pageFirst) {
+    /* 播放器开着时 Esc 先交给播放器自己收层（全屏/菜单/右键），没有内层则直接关播放器；
+       页面栈（标签页/叠层详情）等播放器关掉之后再按栈顶逐层退。 */
+    if (pl && pl.isOpen && pl.isOpen()) {
       ev.preventDefault();
       ev.stopImmediatePropagation();
       if (pl.escape) pl.escape();
       return true;
     }
-    if (stack.length) {
+    var top = findLast(function () { return true; });
+    if (top) {
       ev.preventDefault();
       ev.stopImmediatePropagation();
-      stack[stack.length - 1].fn();
+      top.fn();
       return true;
     }
     return false;

@@ -37,8 +37,11 @@ body.pd-vid #shell{
 }
 
 body.pd-vid{background:transparent}
-body.pd-vid .wrap,
+body.pd-vid .wrap{pointer-events:none}
 body.pd-vid #rtFly{visibility:hidden;pointer-events:none}
+body.pd-vid .stage > main,
+body.pd-vid .stage > .statusbar{visibility:hidden;pointer-events:none}
+body.pd-vid .rail{pointer-events:auto}
 body.pd-vid #bgLayer,
 body.pd-vid #bgTint,
 body.pd-vid #glassLayer{clip-path:var(--pd-clip,none)}
@@ -54,13 +57,11 @@ body.pd-vid.pd-full #glassLayer{visibility:hidden;clip-path:none}
   height:86vh;max-height:86vh;
 }
 
-body.shelled .modal.anidetail.pd-split,
-body.shelled .modal.anifinder.pd-split,
-body.shelled .modal.tagpick.pd-split,
-body.shelled .modal.pdstandalone,
-body.shelled .modal.pd-full{top:var(--shell-h,40px)}
-
-body.pd-full{--shell-h:0px}
+.modal.anidetail.pd-split,
+.modal.anifinder.pd-split,
+.modal.tagpick.pd-split,
+.modal.pdstandalone,
+.modal.pd-full{top:var(--rail-h,50px)}
 
 .modal.anidetail.pd-split.pd-cardoff{gap:0}
 .modal.anidetail.pd-split.pd-cardoff:not(.pd-full) .pdock{
@@ -516,4 +517,28 @@ button.pdopt.on:hover:not(:disabled){
   box-shadow:none;
 }
 button.pdopt.on small{color:var(--pd-dim)}
+
+/* 切主标签画中画小窗：320×180 悬浮，原生视频窗按 #pdStage 矩形挖洞透出 */
+body.pd-mini{background:transparent}
+body.pd-mini #bgLayer,
+body.pd-mini #bgTint,
+body.pd-mini #glassLayer,
+body.pd-mini .wrap,
+body.pd-mini .modal.page{clip-path:var(--pd-clip,none)}
+.pdmini{position:fixed;left:0;top:0;width:320px;height:180px;z-index:var(--z-player-mini);border-radius:var(--pd-r,14px);overflow:hidden;background:transparent;box-shadow:0 12px 32px rgba(0,0,0,.42),inset 0 0 0 1px rgba(255,255,255,.24);touch-action:none}
+.pdmini[hidden]{display:none}
+.pdmini-stage{position:absolute;inset:0;background:transparent}
+.pdmini .pdock{width:100%;height:100%;aspect-ratio:auto;max-width:none;border-radius:0;overflow:visible;background:transparent}
+.pdmini .pdtop,.pdmini .pdbottom{display:none}
+.pdmini-grip{position:absolute;left:8px;top:8px;width:44px;height:22px;z-index:2;border-radius:8px;background:rgba(12,14,18,.52);cursor:move;opacity:.55;transition:opacity .15s ease;touch-action:none}
+.pdmini-grip::after{content:"";position:absolute;left:50%;top:50%;width:14px;height:6px;transform:translate(-50%,-50%);border-top:2px dotted rgba(255,255,255,.8);border-bottom:2px dotted rgba(255,255,255,.8)}
+.pdmini:hover .pdmini-grip{opacity:1}
+.pdmini-ctl{position:absolute;top:8px;right:8px;z-index:3;display:flex;align-items:center;gap:4px;opacity:0;transition:opacity .15s ease}
+.pdmini:hover .pdmini-ctl,.pdmini:focus-within .pdmini-ctl{opacity:1}
+.pdmini-btn{width:26px;height:26px;min-width:26px;padding:0;border:0;border-radius:8px;background:rgba(12,14,18,.62);color:#fff;display:grid;place-items:center;box-shadow:none;cursor:pointer}
+.pdmini-btn svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round;display:block}
+.pdmini-btn:hover:not(:disabled){background:rgba(255,255,255,.2);color:#fff}
+.pdmini-btn.close:hover:not(:disabled){background:#c42b1c;color:#fff}
+.pdmini-btn.on{background:rgba(255,255,255,.9);color:#16181d}
+body.shell-full .pdmini{display:none}
 

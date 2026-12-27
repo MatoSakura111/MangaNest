@@ -87,7 +87,7 @@ window.MHEPLIST = (function () {
     var ar = anchor.getBoundingClientRect();
     var padTop = 6;
     if (card) {
-      var closeBtn = card.querySelector('.mhead [data-a="close"]');
+      var closeBtn = card.querySelector('.mhead [data-a="detback"]');
       if (closeBtn && closeBtn.getClientRects().length) {
         var cb = closeBtn.getBoundingClientRect();
         if (cb.bottom > br.top && cb.bottom < br.top + 80) {

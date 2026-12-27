@@ -14,7 +14,7 @@
 
    结构：
      .pdock
-       ├─ .pdtop      34px：圆点 / 番名 · 第几话 / 增强 / 关闭
+       ├─ .pdtop      34px：返回 / 圆点 / 番名 · 第几话 / 增强
        ├─ .pdbody
        │    ├─ .pdstage   原生视频子窗挂在这里（宿主按矩形摆）
        │    └─ .pdmenu    右侧抽屉：增强 / 字幕 / 音轨（视频不被盖住）
@@ -49,6 +49,7 @@ window.MHPLAYER = (function () {
     mute: '<svg viewBox="0 0 16 16"><path d="M3 6h2.2L8 3.5v9L5.2 10H3z"/><path d="m10.3 6.2 3.3 3.6M13.6 6.2l-3.3 3.6"/></svg>',
     full: '<svg viewBox="0 0 16 16"><path d="M2.9 6V2.9H6M10 2.9h3.1V6M13.1 10v3.1H10M6 13.1H2.9V10"/></svg>',
     exit: '<svg viewBox="0 0 16 16"><path d="M6 2.9V6H2.9M13.1 6H10V2.9M10 13.1V10h3.1M2.9 10H6v3.1"/></svg>',
+    back: '<svg viewBox="0 0 16 16"><path d="M9.8 3.2 5 8l4.8 4.8"/></svg>',
     close: '<svg viewBox="0 0 16 16"><path d="m4 4 8 8M12 4l-8 8"/></svg>',
     prev: '<svg viewBox="0 0 16 16"><path d="M4.3 3.2v9.6" stroke-width="1.9"/><path d="M12.4 3.4v9.2L5.6 8Z" fill="currentColor" stroke="none"/></svg>',
     next: '<svg viewBox="0 0 16 16"><path d="M11.7 3.2v9.6" stroke-width="1.9"/><path d="M3.6 3.4v9.2L10.4 8Z" fill="currentColor" stroke="none"/></svg>',
@@ -68,7 +69,9 @@ window.MHPLAYER = (function () {
     chev: '<svg viewBox="0 0 16 16"><path d="m6.2 4.2 3.8 3.8-3.8 3.8"/></svg>',
     /* OSD 用的两个「快进 / 快退」：两道折角，和底栏的上一集/下一集区分开 */
     ff: '<svg viewBox="0 0 24 24"><path d="M4 6l7 6-7 6Z" fill="currentColor" stroke="none"/><path d="M13 6l7 6-7 6Z" fill="currentColor" stroke="none"/></svg>',
-    rew: '<svg viewBox="0 0 24 24"><path d="M20 6l-7 6 7 6Z" fill="currentColor" stroke="none"/><path d="M11 6l-7 6 7 6Z" fill="currentColor" stroke="none"/></svg>'
+    rew: '<svg viewBox="0 0 24 24"><path d="M20 6l-7 6 7 6Z" fill="currentColor" stroke="none"/><path d="M11 6l-7 6 7 6Z" fill="currentColor" stroke="none"/></svg>',
+    pip: '<svg viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="2"/><rect x="8" y="8" width="4.8" height="3.4" rx="1" fill="currentColor" stroke="none"/></svg>',
+    restore: '<svg viewBox="0 0 16 16"><path d="M6 3H3v3M10 13h3v-3M3 6l4-4M13 10l-4 4"/></svg>'
   };
 
   var ANIM_MS = 220;    /* 抽屉开合时长，和 CSS transition 同一个数 */
@@ -159,6 +162,10 @@ window.MHPLAYER = (function () {
     stayOnEp: false,
     /* 设置项「片尾连播卡」，默认开；读不到 config 也按默认 */
     nextCardCfg: true,
+    /* 画中画小窗：mini = 当前已缩成右下角小窗；miniTab = 缩小时所在标签 */
+    mini: false,
+    miniTab: '',
+    pdMiniCfg: true,
     /* 乐观进度位置与锁窗：快进/拖动瞬间同步进度条与时间，不等待后端轮询回写 */
     optPos: -1,
     optUntil: 0,
@@ -208,7 +215,8 @@ window.MHPLAYER = (function () {
   C.SRC = SRC;
 
   var host = C.host, mount = C.mount, paintUnder = C.paintUnder, clearUnder = C.clearUnder,
-      setQueue = C.setQueue;
+      releaseDock = C.releaseDock, setQueue = C.setQueue;
+  var getJSON = C.getJSON, postJSON = C.postJSON;
 
   var stageRect = C.stageRect, videoRect = C.videoRect, layoutOnce = C.layoutOnce,
       syncLayer = C.syncLayer, syncHole = C.syncHole,
@@ -283,6 +291,7 @@ window.MHPLAYER = (function () {
       SRC.paintSrcChip();
       glassLoad();
       nextCardCfgLoad();
+      miniCfgLoad();
       /* 先把宿主那层黑背衬铺起来，再挂视频层。
          这段时间页面已经 pd-vid（主界面隐藏），没有背衬就是「整窗透明看到桌面」
          ——失败不影响后面（attach 还会再试一次）。 */
@@ -330,7 +339,7 @@ window.MHPLAYER = (function () {
    *  非全屏是"画面里透出详情页"，全屏就是整块视频被页面顶掉。
    *  `visibility:hidden` 不移除节点，滚动位置和卡片状态都保留。 */
 
-  function redock(host, keepOld) {
+  function redock(host, keepOld, peek) {
     if (!S.open || !host || S.wrap === host) return;
     var root = S.root;
     if (!root) return;
@@ -341,7 +350,10 @@ window.MHPLAYER = (function () {
     if (old && !keepOld) old.classList.remove('pd-split', 'pd-cardoff', 'pd-peek');
     host.classList.add('pd-split');
     if (host.classList.contains('anidetail') || host.classList.contains('anifinder')) {
-      host.classList.add('pd-peek');
+      /* 换页/重新停靠绝不自动收起左页：只有调用方显式 peek:true 才收起，peek:false 强制展开；
+         未传时保留该页原有状态（已在停靠的下层页返回保持原样，新停靠页默认展开）。
+         播放器首次打开时的初始收起只由 dom-bind.js 的 mount() 负责。 */
+      if (peek !== undefined) host.classList.toggle('pd-peek', !!peek);
     }
 host.appendChild(root);
     /* 独立播放器那一层是空的壳，挪走 root 之后必须摘掉，否则它还会挡点击 */
@@ -359,6 +371,174 @@ host.appendChild(root);
   function floatIn(el, ms) {
     if (!el || !window.ANIM || !ANIM.floatIn) return;
     ANIM.floatIn(el, { ms: ms || 460 });
+  }
+
+  /* ------------------------------------------------------- 画中画小窗 */
+  function syncMiniUi() {
+    var b = $('pdMiniAuto');
+    if (b) {
+      b.classList.toggle('on', !!S.pdMiniCfg);
+      b.title = S.pdMiniCfg ? '切标签使用小窗：开' : '切标签使用小窗：关';
+      b.setAttribute('aria-label', b.title);
+    }
+    var sw = $('pdMiniSw');
+    if (sw && sw.checked !== !!S.pdMiniCfg) sw.checked = !!S.pdMiniCfg;
+  }
+  function miniCfgLoad() {
+    S.pdMiniCfg = true;
+    (window.MHCFG ? MHCFG.get() : getJSON('/api/config')).then(function (r) {
+      var c = (r && r.config) || {};
+      S.pdMiniCfg = c.pdMini !== false;
+      syncMiniUi();
+    }).catch(function () { syncMiniUi(); });
+  }
+  function setMiniCfg(on) {
+    S.pdMiniCfg = !!on;
+    syncMiniUi();
+    if (document && document.dispatchEvent && typeof CustomEvent === 'function') {
+      document.dispatchEvent(new CustomEvent('mh-pd-mini', { detail: { on: S.pdMiniCfg } }));
+    }
+    postJSON('/api/config', { pdMini: S.pdMiniCfg }).catch(function (e) {
+      if (typeof toast === 'function') toast('保存小窗设置失败：' + ((e && e.message) || e));
+    });
+    if (!S.pdMiniCfg && S.mini) restoreMiniToTab();
+  }
+  function onMiniCfgEvt(ev) {
+    var on = !(ev && ev.detail && ev.detail.on === false);
+    var changed = (S.pdMiniCfg !== on);
+    S.pdMiniCfg = on;
+    syncMiniUi();
+    if (changed && !on && S.mini) restoreMiniToTab();
+  }
+  var MINI_W = 320, MINI_H = 180;
+  function clampMini(left, top) {
+    var vw = window.innerWidth || 0, vh = window.innerHeight || 0;
+    var maxL = Math.max(8, vw - MINI_W - 8), maxT = Math.max(8, vh - MINI_H - 8);
+    return { left: Math.max(8, Math.min(maxL, Math.round(left))), top: Math.max(8, Math.min(maxT, Math.round(top))) };
+  }
+  function miniSavedPos() {
+    try {
+      var raw = localStorage.getItem('mh_pdmini_pos');
+      if (raw) { var p = JSON.parse(raw); if (p && isFinite(p.left) && isFinite(p.top)) return p; }
+    } catch (e) { }
+    return { left: (window.innerWidth || 1280) - MINI_W - 20, top: (window.innerHeight || 720) - MINI_H - 20 };
+  }
+  function placeMini(host, left, top, persist) {
+    var p = clampMini(left, top);
+    host.style.left = p.left + 'px';
+    host.style.top = p.top + 'px';
+    host.style.right = 'auto';
+    host.style.bottom = 'auto';
+    if (persist) { try { localStorage.setItem('mh_pdmini_pos', JSON.stringify(p)); } catch (e) { } }
+  }
+  function ensureMiniHost() {
+    var box = $('pdMini');
+    if (box) return box;
+    box = document.createElement('div');
+    box.id = 'pdMini';
+    box.className = 'pdmini';
+    box.hidden = true;
+    box.innerHTML =
+      '<div class="pdmini-grip" id="pdMiniGrip" aria-hidden="true"></div>'
+      + '<div class="pdmini-stage" id="pdMiniStage"></div>'
+      + '<div class="pdmini-ctl">'
+      + '<button class="pdmini-btn" id="pdMiniPlay" type="button" title="播放 / 暂停" aria-label="播放/暂停">' + ICON.play + '</button>'
+      + '<button class="pdmini-btn" id="pdMiniAuto" type="button" title="切标签使用小窗" aria-label="切标签使用小窗">' + ICON.pip + '</button>'
+      + '<button class="pdmini-btn" id="pdMiniRestore" type="button" title="还原到原页面（Esc）" aria-label="还原到原页面">' + ICON.restore + '</button>'
+      + '<button class="pdmini-btn close" id="pdMiniClose" type="button" title="关闭播放器" aria-label="关闭播放器">' + ICON.close + '</button>'
+      + '</div>';
+    document.body.appendChild(box);
+    $('pdMiniPlay').onclick = function (ev) {
+      if (ev) ev.stopPropagation();
+      C.clickDrop();
+      host('mh_player_cmd', 'toggle').catch(function () { });
+    };
+    $('pdMiniAuto').onclick = function (ev) { if (ev) ev.stopPropagation(); setMiniCfg(!S.pdMiniCfg); };
+    $('pdMiniRestore').onclick = function (ev) { if (ev) ev.stopPropagation(); restoreMiniToTab(); };
+    $('pdMiniClose').onclick = function (ev) { if (ev) ev.stopPropagation(); close(); };
+    var grip = $('pdMiniGrip'), drag = null;
+    grip.addEventListener('pointerdown', function (ev) {
+      if (ev.button !== 0) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      var r = box.getBoundingClientRect();
+      drag = { id: ev.pointerId, dx: ev.clientX - r.left, dy: ev.clientY - r.top };
+      try { grip.setPointerCapture(ev.pointerId); } catch (e) { }
+    });
+    grip.addEventListener('pointermove', function (ev) {
+      if (!drag || ev.pointerId !== drag.id) return;
+      placeMini(box, ev.clientX - drag.dx, ev.clientY - drag.dy, false);
+    });
+    function endDrag(ev) {
+      if (!drag || ev.pointerId !== drag.id) return;
+      drag = null;
+      var r = box.getBoundingClientRect();
+      placeMini(box, r.left, r.top, true);
+    }
+    grip.addEventListener('pointerup', endDrag);
+    grip.addEventListener('pointercancel', endDrag);
+    if (!window.__mhPdMiniResize) {
+      window.__mhPdMiniResize = true;
+      window.addEventListener('resize', function () {
+        if (!S.mini) return;
+        var h = $('pdMini');
+        if (!h) return;
+        var r = h.getBoundingClientRect();
+        placeMini(h, r.left, r.top, false);
+      });
+    }
+    return box;
+  }
+  function shrinkToMini(tab) {
+    if (!S.open || !S.root || S.mini) return false;
+    var host = ensureMiniHost();
+    var stage = $('pdMiniStage');
+    if (!stage) return false;
+    S.mini = true;
+    S.miniTab = tab || (document.body && document.body.dataset && document.body.dataset.tab) || '';
+    var dp = miniSavedPos();
+    placeMini(host, dp.left, dp.top, false);
+    host.hidden = false;
+    stage.appendChild(S.root);
+    syncLayer();
+    syncMiniUi();
+    watchStart();
+    settle();
+    if (window.requestAnimationFrame) requestAnimationFrame(function () { settle(); });
+    return true;
+  }
+  function finishRestoreMini() {
+    if (!S.mini) return false;
+    var host = $('pdMini');
+    var wrap = S.wrap;
+    S.mini = false;
+    if (host) { host.hidden = true; host.classList.remove('on'); }
+    if (wrap && S.root) wrap.appendChild(S.root);
+    syncLayer();
+    watchStart();
+    settle();
+    if (window.requestAnimationFrame) requestAnimationFrame(function () { settle(); });
+    return true;
+  }
+  function restoreMiniToTab() {
+    if (!S.mini) return false;
+    var tab = S.miniTab || (document.body && document.body.dataset && document.body.dataset.tab) || '';
+    var cur = (typeof currentTab === 'function' ? currentTab() : '') || (document.body && document.body.dataset && document.body.dataset.tab) || '';
+    if (cur !== tab && typeof gotoTab === 'function') { gotoTab(tab, { animate: false, keepPlayer: true }); return true; }
+    return finishRestoreMini();
+  }
+  function onTabLeave(from, to) {
+    if (!S.open || !to || from === to) return;
+    if (S.mini) return;
+    if (S.full) { close(); return; }
+    if ((S.hostKind === 'detail' || S.hostKind === 'finder') && S.pdMiniCfg && !S.cardClosed) {
+      if (shrinkToMini(from)) return;
+    }
+    close();
+  }
+  function onTabEnter(name) {
+    if (S.mini && name === S.miniTab) finishRestoreMini();
+    syncMiniUi();
   }
 
   function close(silent) {
@@ -409,10 +589,11 @@ host.appendChild(root);
     var detail = hostKind === 'detail';
     var docked = hostKind === 'detail' || hostKind === 'finder';
     var cardClosed = S.cardClosed;
+    var keepMini = S.mini;
     var wasFull = S.full;
     /* 回到哪一页：停靠态就是宿主本身；独立播放器浮在别页上时（.pdstandalone），
        被它盖住的最后一页才是用户要回去的详情/搜索页。 */
-    var fadePage = cardClosed ? null : wrap;
+    var fadePage = (cardClosed || keepMini) ? null : wrap;
     if (!docked && !cardClosed) {
       var pages = document.querySelectorAll('.modal.anidetail, .modal.anifinder, .modal.tagpick');
       fadePage = pages.length ? pages[pages.length - 1] : null;
@@ -425,7 +606,7 @@ host.appendChild(root);
       finished = true;
       S.open = false;
       S.closing = false;
-      document.body.classList.remove('pd-open', 'pd-full', 'pd-bars-off', 'pd-vid');
+      document.body.classList.remove('pd-open', 'pd-full', 'pd-bars-off', 'pd-vid', 'pd-mini');
       /* 洞和背板一起收：body 上的 pd-vid 摘掉之后背板就没了，五个变量留着也不会
          被谁读到，但**必须清**——否则下次开播放器、还没开洞的那几帧，
          洞会按上一轮的旧矩形先挖出来（R-S11 的残留态）。 */
@@ -433,6 +614,8 @@ host.appendChild(root);
       if (wasFull) host('mh_set_fullscreen', false).catch(function () { });
       host('mh_player_detach').catch(function () { });
       if (root && root.parentNode) root.parentNode.removeChild(root);
+      var mh = $('pdMini');
+      if (mh) { mh.hidden = true; mh.classList.remove('on'); }
       /* 停靠（详情卡 / 搜索页）只拆播放器，宿主弹层留着；
          独立播放器才连自己那层 .pdstandalone 一起退。 */
       if (!docked && wrap && wrap.parentNode) wrap.parentNode.removeChild(wrap);
@@ -448,6 +631,8 @@ host.appendChild(root);
       S.full = false;
       S.bars = true;
       S.cardClosed = false;
+      S.mini = false;
+      S.miniTab = '';
       S.hostKind = '';
       S.sentVid = null;
 
@@ -471,7 +656,8 @@ host.appendChild(root);
        不再等壳收完才浮。 */
     function floatPage() {
       var mainWrap = document.querySelector('.wrap');
-      if (fadePage) fadePage.classList.remove('pd-split', 'pd-full', 'pd-cardoff', 'pd-peek');
+      releaseDock(cardClosed ? wrap : null);
+      if (keepMini) return;
       var holdMain = !!(fadePage && mainWrap);
       if (holdMain) mainWrap.style.visibility = 'hidden';
       floatIn(fadePage || mainWrap, 360);
@@ -557,9 +743,15 @@ host.appendChild(root);
     }
   }
 
+  if (document && document.addEventListener) document.addEventListener('mh-pd-mini', onMiniCfgEvt);
+
   return {
     ensure: ensure,
     close: close,
+    onTabLeave: onTabLeave,
+    onTabEnter: onTabEnter,
+    restoreMini: restoreMiniToTab,
+    isMini: function () { return !!S.mini; },
     say: say,
     showErr: showErr,
     setQueue: setQueue,
@@ -570,11 +762,11 @@ host.appendChild(root);
      *  只挪 DOM、不打断播放；没开播放器就什么都不做。 */
     dockTo: function (el, opts) {
       if (!S.open || !el || !document.contains(el)) return false;
-      redock(el, opts && opts.keepOld);
+      redock(el, opts && opts.keepOld, opts ? opts.peek : undefined);
       return true;
     },
     /** 播放器自己还压着一层（抽屉 / 右键菜单 / 全屏）：Esc 先收它，
-     *  不能被上面的页面层抢先退页（见 anime.js 的 pageFirst）。 */
+     *  不能被上面的页面层抢先退页（Esc 先收播放器自己的层，再关播放器）。 */
     hasLayer: function () { return !!(ctxOpen() || S.menu || S.full); },
     /** 详情卡被「只关卡片」收起时调一次：唤醒位置跟随 rAF 覆盖 260ms 过渡。 */
     cardClosed: function () { S.cardClosed = true; watchStart(); },

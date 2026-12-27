@@ -136,6 +136,7 @@ window.MHPD_DOM = function (C) {
       '<div class="pdtop">'
       + '<div class="pdtop-in">'
       + '<div class="pdtop-lead">'
+      + '<button class="pdbtn pdclose" id="pdClose" type="button" title="退出播放（Esc）" aria-label="退出播放">' + ICON.back + '</button>'
       + '<span class="pddot" aria-hidden="true"></span>'
       + '<b id="pdTitle">播放器</b><span id="pdSub"></span>'
       + '</div>'
@@ -144,8 +145,6 @@ window.MHPD_DOM = function (C) {
       + '<button class="pdchip pdsrcbtn" id="pdSrc" type="button" aria-label="切换在线源">'
       + '<img id="pdSrcIco" class="pdsrcico" alt=""><span id="pdSrcLabel">源</span></button>'
       + '<button class="pdchip" id="pdEnh" type="button" aria-label="' + (window.MHWEB ? '栏外观' : '画质增强') + '">' + ICON.spark + '<span id="pdEnhLabel">' + (window.MHWEB ? '外观' : '增强') + '</span></button>'
-      + '<span class="pdsep" aria-hidden="true"></span>'
-      + '<button class="pdbtn pdclose" id="pdClose" type="button" title="关闭播放器（Esc）" aria-label="关闭播放器">' + ICON.close + '</button>'
       + '</div>'
       + '</div>'
       + '</div>'
@@ -281,6 +280,19 @@ window.MHPD_DOM = function (C) {
     var list = document.querySelectorAll('.modal.pd-under');
     for (var i = 0; i < list.length; i++) list[i].classList.remove('pd-under');
   }
+  /** 播放器关闭时把整叠停靠页的抽拉/隐藏态全部摘掉（不只是当前宿主）：
+   *  下层页带着残留 pd-split 会被 overlay 的 stackable 排除，既永不 page-under 隐藏，
+   *  又让 body.has-page 失效，主界面与多张左页同时露出来。keep 留给 pd-cardoff
+   *  那页在退场期间继续保持隐藏。 */
+  function releaseDock(keep) {
+    var list = document.querySelectorAll(
+      '.modal.pd-split, .modal.pd-under, .modal.pd-cardoff, .modal.pd-peek, .modal.pd-full');
+    for (var i = 0; i < list.length; i++) {
+      if (keep && list[i] === keep) continue;
+      list[i].classList.remove('pd-split', 'pd-under', 'pd-cardoff', 'pd-peek', 'pd-full');
+    }
+    if (window.PAGES && typeof window.PAGES.rescan === 'function') window.PAGES.rescan();
+  }
 
   /* --------------------------------------------------------------- 事件 */
 
@@ -290,7 +302,7 @@ window.MHPD_DOM = function (C) {
     icon($('pdPlay'), ICON.play);
     icon($('pdMute'), ICON.vol);
     icon($('pdFull'), ICON.full);
-    icon($('pdClose'), ICON.close);
+    icon($('pdClose'), ICON.back);
     icon($('pdPrev'), ICON.prev);
     icon($('pdNext'), ICON.next);
 
@@ -430,6 +442,6 @@ window.MHPD_DOM = function (C) {
     host: host, getJSON: getJSON, postJSON: postJSON, fmt: fmt, fill: fill, icon: icon,
     tracks: tracks, setQueue: setQueue, queueHas: queueHas, paintQueueBtn: paintQueueBtn,
     stepQueue: stepQueue, goQueue: goQueue, build: build, mount: mount, bind: bind,
-    paintUnder: paintUnder, clearUnder: clearUnder
+    paintUnder: paintUnder, clearUnder: clearUnder, releaseDock: releaseDock
   };
 };

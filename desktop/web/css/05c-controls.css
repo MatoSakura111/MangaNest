@@ -94,7 +94,10 @@ body.has-bg .ws-group{
 }
 .wrap{position:relative;z-index:2;}
 
-body.has-page .wrap{opacity:0;pointer-events:none}
+body.has-page .wrap{pointer-events:none}
+body.has-page .stage > main,
+body.has-page .stage > .statusbar{visibility:hidden;pointer-events:none}
+body.has-page .rail{pointer-events:auto}
 .modal.page-under{visibility:hidden}
 
 button{

@@ -447,22 +447,6 @@ window.MHANIME_DETAIL = function (ctx) {
       });
       var detBackBtn = wrap.querySelector('[data-a="detback"]');
       if (detBackBtn) detBackBtn.onclick = close;
-      wrap.querySelector('[data-a="close"]').onclick = function () {
-        if (window.MHPLAYER && MHPLAYER.isDockedIn && MHPLAYER.isDockedIn(wrap)
-            && !wrap.classList.contains('pd-cardoff')) {
-          close();
-          return;
-        }
-        close();
-        if (stacked) {
-          var rest = document.querySelectorAll('.modal.anidetail, .modal.anifinder, .modal.tagpick');
-          for (var i = rest.length - 1; i >= 0; i--) {
-            if (rest[i] === wrap) continue;
-            var btn = rest[i].querySelector('[data-a="close"], [data-a="tagclose"]');
-            if (btn) btn.click();
-          }
-        }
-      };
       CARD.wireLinks({
         s: s, wrap: wrap,
         getBgmUrl: function () { return bgmUrl; },
@@ -522,7 +506,7 @@ window.MHANIME_DETAIL = function (ctx) {
       var dockP = !!(stacked && window.MHPLAYER && MHPLAYER.isOpen());
       if (dockP) wrap.classList.add('pd-split');
       document.body.appendChild(wrap);
-      if (dockP) MHPLAYER.dockTo(wrap, { keepOld: true });
+      if (dockP) MHPLAYER.dockTo(wrap, { keepOld: true, peek: false });
       /* 从标签页新开详情：纯淡入 + 首屏滚动瞬时到位，避免和骨架/滚动叠加成跳动。 */
       if (stacked) pageIn(wrap, { plain: true });
       var autoLocal = (opts && opts.autoLocal) || '';

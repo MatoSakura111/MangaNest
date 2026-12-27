@@ -13,10 +13,9 @@ window.MHANIME_DETAIL_TAGPICK = function (D) {
     m.className = 'modal tagpick page';
     m.innerHTML = '<div class="modalbox">'
       + '<div class="mhead">'
-      + '<button class="ghost small" type="button" data-a="tagback">'
+      + '<button class="ghost small" type="button" data-a="tagback" title="返回（Esc）" aria-label="返回">'
       + (window.ICON ? ICON.svg('back', 14) : '') + '<span>返回</span></button>'
       + '<b>标签 · ' + esc(tag) + '</b>'
-      + ICON.btn('close', '关闭（Esc）', 'data-a="tagclose"')
       + '</div><div class="mbody">'
       + '<div class="anosrcp oslistpage"><div class="osrows" data-tagrows></div></div>'
       + '</div></div>';
@@ -66,21 +65,6 @@ window.MHANIME_DETAIL_TAGPICK = function (D) {
       if (m.parentNode) m.parentNode.removeChild(m);
     }
     m.querySelector('[data-a="tagback"]').onclick = shut;
-    function shutAll() {
-      if (window.MHPLAYER && window.MHPLAYER.isDockedIn && window.MHPLAYER.isDockedIn(m)
-          && !m.classList.contains('pd-cardoff')) {
-        m.classList.add('pd-cardoff');
-        if (window.MHPLAYER.cardClosed) window.MHPLAYER.cardClosed();
-        return;
-      }
-      shut();
-      var rest = document.querySelectorAll('.modal.anidetail, .modal.anifinder, .modal.tagpick');
-      for (var i = rest.length - 1; i >= 0; i--) {
-        var btn = rest[i].querySelector('[data-a="close"], [data-a="tagclose"]');
-        if (btn) btn.click();
-      }
-    }
-    m.querySelector('[data-a="tagclose"]').onclick = shutAll;
     m.onclick = function (ev) { if (ev.target === m) shut(); };
 
     /* 已上屏的条目：`data-tagi` 就是它在这一摞里的下标（跨页累积）。 */

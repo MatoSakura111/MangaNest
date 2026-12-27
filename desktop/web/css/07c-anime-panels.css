@@ -560,12 +560,10 @@
 .osfacts .aftype{color:var(--accent);background:color-mix(in oklab,var(--accent) 12%,transparent)}
 
 .anifinder .mhead{justify-content:flex-start;gap:12px}
-.anifinder .afheads{margin-left:auto}
-.anifinder .mhead [data-a="close"]{flex:none}
 .modal.tagpick .mhead,.modal.anidetail .mhead{gap:10px}
 .modal.tagpick .mhead>b,.modal.anidetail .mhead>b{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .anifinder .afmhead{display:flex;align-items:center;gap:var(--sp-2);flex:0 0 auto;width:auto}
-.anifinder .af-backhome,.anifinder .af-exit{gap:5px;white-space:nowrap}
+.anifinder .af-backhome{gap:5px;white-space:nowrap}
 .anifinder .afsites{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
 .anifinder .afsites[hidden],
 .anifinder [data-a="backhome"][hidden]{display:none}

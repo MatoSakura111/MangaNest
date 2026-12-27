@@ -7,6 +7,7 @@
       三处读写同一份 config。
    2. 那份「动画画质」的两个总开关在本文件里接（`advFrame` / `advSuper`）。
    3. 外观 → 播放器：片尾连播卡开关（`pdNextCard`，默认开）。
+   4. 外观 → 播放器：切标签小窗开关（`pdMini`，默认开）。
 
    播放器那边是同一份控件（「增强」侧边栏底部，2026-11-25 起和个人化浮层
    合并成一条侧边栏），靠 `mh-pd-glass` 事件同步 —— 谁改谁写盘，
@@ -115,6 +116,36 @@
       })
       .catch(function (e) {
         if (window.console && console.warn) console.warn('[player-settings] load pdNextCard failed:', e);
+        sw.checked = true;
+      });
+  })();
+
+  /* ------------------------------------------------------ 四、切标签小窗
+     默认开；播放器切标签时自动缩成 320×180 画中画。小窗上的开关图标与小窗/设置页共用
+     pdMini 配置和 mh-pd-mini 事件，谁改谁写盘，另一边只跟随。 */
+  (function mini() {
+    var sw = document.getElementById('pdMiniSw');
+    if (!sw) return;
+    function push(save) {
+      document.dispatchEvent(new CustomEvent('mh-pd-mini', { detail: { on: !!sw.checked } }));
+      if (!save) return;
+      post('/api/config', { pdMini: !!sw.checked }).catch(function (e) {
+        if (window.toast) toast('保存小窗设置失败：' + ((e && e.message) || e));
+      });
+    }
+    sw.addEventListener('change', function () { push(true); });
+    document.addEventListener('mh-pd-mini', function (ev) {
+      var on = !(ev && ev.detail && ev.detail.on === false);
+      if (sw.checked !== on) sw.checked = on;
+    });
+    (window.MHCFG ? MHCFG.get() : api('/api/config', { cache: 'no-store' }))
+      .then(function (r) {
+        var c = (r && r.config) || {};
+        sw.checked = c.pdMini !== false;
+        push(false);
+      })
+      .catch(function (e) {
+        if (window.console && console.warn) console.warn('[player-settings] load pdMini failed:', e);
         sw.checked = true;
       });
   })();

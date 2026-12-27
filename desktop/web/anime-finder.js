@@ -34,15 +34,14 @@ window.MHANIME_FINDER = function (ctx) {
       var wrap = document.createElement('div');
       wrap.className = 'modal anifinder page';
       wrap.innerHTML = '<div class="modalbox">'
-        /* ★ 「把搜索栏那行的都搬到『搜索』右边，把『搜索』两字删了」。
-           页头改成**三槽工具栏**（以后加新功能只往槽里放，别再动布局）：
-             左槽 .afmhead —— 返回（结果页才出现）；
+        /* ★ 页头工具栏（以后加新功能只往槽里放，别再动布局）：
+             左槽 .afmhead —— 左上单个「返回」箭头（始终显示，行为与 Esc 一致）；
              主槽 .afq     —— 搜索框 + 回车键 + 联想 + 在线看/资源下载；
-             右槽 .afheads —— 关闭（以后的新按钮也加在这里）。 */
+             屏幕右上角只属于全局窗口三键，页内不再放退出键。 */
         + '<div class="mhead">'
         + '<span class="afmhead">'
-        + '<button class="ghost small af-backhome" type="button" data-a="backhome" hidden>'
-        + ICON.svg('back', 14) + '<span>找番首页</span></button>'
+        + '<button class="ghost small af-backhome" type="button" data-a="backhome" title="返回（Esc）" aria-label="返回">'
+        + ICON.svg('back', 14) + '<span>返回</span></button>'
         + '</span>'
  /* ★ 这页**只干下载这一件事**。
            之前的「在线看」页签被砍了 —— 它是个空页面，还得再点一次搜索才出东西
@@ -69,10 +68,7 @@ window.MHANIME_FINDER = function (ctx) {
         + ' title="直接去在线源找这一部：点一集就播，不用等下载结果">在线看</button>'
         + '<button type="button" data-afmode="dl">资源下载</button>'
         + '</div></div>'
-        + '<span class="afheads">'
-        + '<button class="ghost small af-exit" type="button" data-a="close" title="退出搜索（Esc）">'
-        + ICON.svg('close', 14) + '<span>退出</span></button>'
-        + '</span></div>'
+        + '</div>'
         + '<div class="mbody">'
         /* 结果子栏：只有出结果（或报错）时才出现，装着筛选 / 源提示 / 相关作品 */
         + '<div class="afsub" data-afsub hidden>'
@@ -124,7 +120,6 @@ window.MHANIME_FINDER = function (ctx) {
         }).join('');
       }
       function afHeadForResult(on) {
-        if (backHomeBtn) backHomeBtn.hidden = !on;
         if (siteBox) siteBox.hidden = !on;
       }
 
@@ -173,9 +168,7 @@ window.MHANIME_FINDER = function (ctx) {
       C.search.bindEvents();
       C.suggest.bind();
 
-      if (backHomeBtn) backHomeBtn.onclick = function () {
-        C.home.showHome();
-      };
+      if (backHomeBtn) backHomeBtn.onclick = onBack;
       if (siteBox) siteBox.addEventListener('click', function (ev) {
         var b = ev.target.closest && ev.target.closest('[data-afsite]');
         if (!b) return;
@@ -227,6 +220,13 @@ window.MHANIME_FINDER = function (ctx) {
         /* 下载 = 先选集：季番合集一按就整包下，没有回退余地。 */
         openTorrentPick(it);
       });
+
+      /** 左上「返回」与 Esc 共用：页面被只关页面收起时整层退，否则先退一层，退无可退才关弹层。 */
+      function onBack() {
+        if (wrap.classList.contains('pd-cardoff')) { close(); return; }
+        if (stepBack()) return;
+        close();
+      }
 
       /** 统一的上一级返回：与 Esc 保持完全一致（在线看先按 OSRET 回原模块/结果/首页，再走 goBack）。 */
       function stepBack() {
@@ -296,11 +296,7 @@ window.MHANIME_FINDER = function (ctx) {
          处于栈顶时才轮得到，不会和上层子弹层抢同一次按键。
          页面已经被"只关页面"收起时，Esc 直接整层退（播放器一起关）。 */
       var unbindPeek = window.MHPEEK ? MHPEEK.attach(wrap) : null;
-      var escPop = escPush(function () {
-        if (wrap.classList.contains('pd-cardoff')) { close(); return; }
-        if (stepBack()) return;
-        close();
-      });
+      var escPop = escPush(onBack);
       function close() {
         if (done) return;
         if (window.MHPLAYER && MHPLAYER.isDockedIn && MHPLAYER.isDockedIn(wrap)
@@ -338,7 +334,6 @@ window.MHANIME_FINDER = function (ctx) {
           });
         }
       }
-      wrap.querySelector('[data-a="close"]').onclick = close;
       /* 播放停靠态（pd-split）下空白处不接点击关卡片：防止拖动抽屉松手或误点空白把左侧抽屉直接收没（pd-cardoff）。 */
       wrap.onclick = function (ev) {
         if (ev.target !== wrap || wrap.classList.contains('pd-split')) return;

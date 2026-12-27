@@ -4,7 +4,7 @@ use super::*;
 mod tests {
     use super::*;
     use crate::cloud::{HttpRequest, HttpResponse};
-    use crate::queue::testkit::*;
+    use crate::queue::*;
     use base64::Engine;
     use serde_json::json;
 

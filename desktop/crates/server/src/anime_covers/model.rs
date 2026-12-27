@@ -88,23 +88,6 @@ pub(super) struct HotEntry {
     pub(super) at: f64,
 }
 
-/// 季数：`第三季` / `第2部分` / `Season 3` / `S02`。
-pub(super) static SEASON_RE: Lazy<Option<Regex>> = Lazy::new(|| {
-    Regex::new(r"(?i)第\s*([0-9]+|[一二三四五六七八九十])\s*(?:季|期|部|作|クール)").ok()
-});
-
-pub(super) static SEASON_EN_RE: Lazy<Option<Regex>> =
-    Lazy::new(|| Regex::new(r"(?i)(?:season|\bS)\s*\.?\s*([0-9]+)").ok());
-
-/// 去季号：`第2部分` 必须排在 `第2部` 前面，否则会剩一个孤零零的「分」。
-pub(super) static SEASON_STRIP_RE: Lazy<Option<Regex>> = Lazy::new(|| {
-    Regex::new(
-        r"(?i)[\s　]*(?:第\s*[0-9一二三四五六七八九十]+\s*(?:部分|クール)|第\s*[0-9一二三四五六七八九十]+\s*[季期部作]|(?:part|season|\bS)\s*\.?\s*[0-9]+)",
-    )
-    .ok()
-});
-
-pub(super) static PAREN_RE: Lazy<Option<Regex>> = Lazy::new(|| Regex::new(r"[（(][^）)]*[）)]").ok());
 
 /// 缓存 key 里的路径归一化：`\` → `/`、折叠重复斜杠、去尾斜杠、盘符小写。
 ///
@@ -255,4 +238,3 @@ impl Drop for InflightGuard<'_> {
         let _ = self.tx.send(None);
     }
 }
-

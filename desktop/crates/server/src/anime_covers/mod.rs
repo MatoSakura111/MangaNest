@@ -27,11 +27,30 @@ use mh_core::anime_covers as core_covers;
 use crate::cloud::HttpRequest;
 use crate::state::AppState;
 
-mod part_a;
-mod part_b;
-mod part_c;
-mod part_d;
-pub use part_a::*;
-pub use part_b::*;
-pub use part_c::*;
-pub use part_d::*;
+mod model;
+mod service;
+mod fetch;
+mod warm;
+mod bgm;
+mod image;
+mod url;
+mod http;
+#[cfg(test)]
+mod tests;
+
+pub use http::{get_cover, get_pic, prebaked_name, WEB_PREBAKED_ORIGIN};
+pub use model::CoverService;
+pub(crate) use bgm::{pick_by_season, season_no, series_variants};
+
+use bgm::{mapped_cover, read_search_cache, write_search_cache};
+use http::{prebaked_by_name, prebaked_exists, prebaked_pic};
+use image::{mime_of, now, read_img, sha1_short, write_img};
+use model::{
+    dir_key, norm_pic_width, series_cache_key, BGM_SIZES, COVER_RECIPE, DOWN_SECS, FIT_W, HOT_MAX,
+    HOT_MAX_BYTES, HOT_TTL_SECS, HotEntry, InflightGuard, NetState, PicOutcome, PoolWarmState,
+    WarmState, FetchFail, Pick, PIC_CONCURRENCY, PIC_DOWN_SECS, PIC_FAILS_MAX, PIC_FAIL_SECS,
+    PIC_RACE_SECS, PIC_TIMEOUT_SECS, POOL_BAD_MAX, POOL_WARM_GAP_MS, POOL_WARM_WORKERS,
+    SEARCH_TTL, SRC_IMAGE_TIMEOUT_SECS, WARM_WORKERS,
+};
+use url::{allowed_host, mirror_url, referer_of, url_encode};
+use warm::{pool_bad_insert, pool_bad_prune};

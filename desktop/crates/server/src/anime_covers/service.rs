@@ -375,4 +375,3 @@ impl CoverService {
         Some(format!("data:image/jpeg;base64,{b64}"))
     }
 }
-

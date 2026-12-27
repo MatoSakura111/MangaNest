@@ -190,3 +190,159 @@ mod e2e_tests {
     }
 }
 
+
+#[cfg(test)]
+mod unit_tests {
+use super::*;
+
+#[test]
+fn groups_pages_and_packs() {
+    let items = vec![
+        ("mh/111/p0002.jpg".to_string(), 20),
+        ("mh/111/p0001.jpg".to_string(), 10),
+        ("mh/111/p0002.jpg".to_string(), 20),
+        ("mh/111/book.tar.gz".to_string(), 99),
+        ("mh/111/mh.json".to_string(), 5),
+        ("mh/222/p0001.jpg".to_string(), 7),
+        ("loose.jpg".to_string(), 1),
+    ];
+    let g = group_objects(&items, "mh");
+    assert_eq!(g.len(), 2);
+    let a = &g["111"];
+    assert_eq!(a.pages.len(), 2);
+    assert_eq!(a.first, "mh/111/p0001.jpg");
+    assert_eq!(a.pack, "mh/111/book.tar.gz", "复合后缀也要认出整包");
+    assert_eq!(a.bytes, 20 + 10 + 99, "mh.json 不计入书的大小");
+    assert_eq!(g["222"].pages.len(), 1);
+}
+
+#[test]
+fn duplicate_keys_count_once() {
+    let items = vec![
+        ("mh/1/p0001.jpg".to_string(), 10),
+        ("mh/1/p0001.jpg".to_string(), 10),
+    ];
+    let g = group_objects(&items, "mh");
+    assert_eq!(g["1"].pages.len(), 1);
+    assert_eq!(g["1"].bytes, 10);
+}
+
+#[test]
+fn page_number_rules() {
+    assert_eq!(page_no("p0007.jpg"), 7);
+    assert_eq!(page_no("P12.PNG"), 12);
+    assert_eq!(page_no("cover.jpg"), 0);
+    assert_eq!(page_no("p.jpg"), 0);
+    assert_eq!(page_no("p12a.jpg"), 0);
+}
+
+#[test]
+fn split_object_shape() {
+    assert_eq!(
+        split_obj("mh/123/p0001.jpg", "mh"),
+        ("123".to_string(), "p0001.jpg".to_string())
+    );
+    assert_eq!(split_obj("mh/123/x/y.jpg", "mh"), (String::new(), String::new()));
+    assert_eq!(split_obj("other/123/p.jpg", "mh"), (String::new(), String::new()));
+    assert_eq!(
+        split_obj("123/p.jpg", ""),
+        ("123".to_string(), "p.jpg".to_string())
+    );
+}
+
+#[test]
+fn split_archive_path_counts_as_local() {
+    let dir = std::env::temp_dir().join(format!("mh-cloudlist-split-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let zip = dir.join("book.zip");
+    std::fs::write(&zip, b"PK\x05\x06").unwrap();
+    let split = format!("{}#002_第2話", zip.to_string_lossy());
+    assert!(local_exists(&split), "宿主 zip 在盘上，分话书应算本地已有");
+    let gone = format!("{}#001", dir.join("missing.zip").to_string_lossy());
+    assert!(!local_exists(&gone), "宿主 zip 不在了就不算本地已有");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn entries_sort_missing_first_then_title() {
+    let local = HashMap::new();
+    let mut v = vec![
+        entry("1", None, &local, 1, 0, "", "remote", false, None),
+        entry("2", None, &local, 1, 0, "", "remote", false, None),
+    ];
+    v[0]["inLib"] = json!(true);
+    v[0]["title"] = json!("B");
+    v[1]["inLib"] = json!(false);
+    v[1]["title"] = json!("A");
+    sort_books(&mut v);
+    assert_eq!(v[0]["title"], "A", "本机没有的排前面");
+}
+
+#[test]
+fn relay_url_encodes_every_segment() {
+    let u = object_url("r2", "mh/123/p0001.jpg", true);
+    assert_eq!(u, "/api/cloud/img/r2/mh/123/p0001.jpg?t=1");
+    let u2 = object_url("r2", "mh/书 1/p 1.jpg", false);
+    assert!(u2.contains("%E4%B9%A6%201"), "{u2}");
+}
+
+#[test]
+fn pack_books_get_a_thumb_endpoint_not_an_empty_string() {
+    assert_eq!(
+        pack_thumb_url("r2", "123"),
+        "/api/cloud/thumb?store=r2&id=123"
+    );
+    let u = pack_thumb_url("r 2", "书 1");
+    assert!(u.contains("store=r%202"), "{u}");
+    assert!(u.contains("id=%E4%B9%A6%201"), "{u}");
+}
+
+#[test]
+fn legacy_lists_only_unmigrated_pages() {
+    let mut rec = Map::new();
+    rec.insert("title".into(), json!("老书"));
+    rec.insert(
+        "pages".into(),
+        json!([{"url": "https://telegra.ph/X", "images": 5}]),
+    );
+    let mut have = Map::new();
+    have.insert("pageFiles".into(), json!({"1": "F"}));
+    let led = Ledger {
+        by_id: [("1".to_string(), rec), ("2".to_string(), have)]
+            .into_iter()
+            .collect(),
+        aliases: HashMap::new(),
+    };
+    let local = HashMap::new();
+    let got = legacy_pages(&led, &local);
+    assert_eq!(got.len(), 1, "已有引用的不算 legacy");
+    assert_eq!(got[0]["pages"], 5);
+}
+
+#[test]
+fn ledger_build_uses_pairs_key_when_path_field_missing() {
+    let dir = std::env::temp_dir().join(format!("mh-cloudlist-ledger-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let idx = mh_core::index::Index::new(&dir);
+    let mut books = Map::new();
+    books.insert(
+        "f:/lib/book".to_string(),
+        json!({
+            "title": "上传书",
+            "store": "main",
+            "pageFiles": {"1": "F1"},
+            "totalCount": 1
+        }),
+    );
+    idx.replace_books(books).unwrap();
+    let led = Ledger::build(&idx);
+    let bid = book_id_str("f:/lib/book");
+    assert!(led.rec(&bid).is_some(), "没有 path 字段也要按 pairs 键建立映射");
+    assert_eq!(led.uniq().len(), 1);
+    let rec = led.rec(&bid).unwrap();
+    assert_eq!(store_of(rec), "main");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+}

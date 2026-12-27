@@ -315,6 +315,7 @@ body:not(.dark) .pickdot>.dot{
   display:flex;flex-direction:column;gap:6px;
   min-height:0;
   background:transparent;border:0;box-shadow:none;
+  user-select:none;-webkit-user-select:none;
 }
 .railresume[hidden]{display:none;}
 body:not([data-tab="lib"]) #railResume{display:none;}
@@ -328,10 +329,16 @@ body.online-mode-on .railresume#railResume{display:none;}
 
 .railresume .rrscroll{
   display:flex;flex-direction:row;flex-wrap:nowrap;
-  gap:14px;overflow-x:auto;overflow-y:hidden;margin:0;padding:0;
-  padding-right:0;overscroll-behavior-x:contain;
+  gap:14px;overflow-x:auto;overflow-y:hidden;margin:0;padding:0 0 4px;
+  overscroll-behavior-x:contain;
   scrollbar-width:none;-webkit-overflow-scrolling:touch;
+  background-image:linear-gradient(var(--accent),var(--accent)),linear-gradient(rgba(128,140,155,.14),rgba(128,140,155,.14));
+  background-repeat:no-repeat;
+  background-position:var(--rr-pos,0%) 100%,0 100%;
+  background-size:var(--rr-w,30%) 2px,0 2px;
+  transition:background-size .2s ease;
 }
+.railresume .rrscroll.is-scrolling-x{background-size:var(--rr-w,30%) 2px,100% 2px;}
 .railresume .rrscroll::after{
   content:'';flex:0 0 44px;pointer-events:none;
 }
@@ -350,10 +357,12 @@ body.online-mode-on .railresume#railResume{display:none;}
   position:relative;display:block;width:100%;aspect-ratio:3/4;
   border-radius:14px;corner-shape:squircle;overflow:hidden;
   background:rgba(128,140,155,.12);
+  user-select:none;-webkit-user-select:none;
 }
 .railresume .rrcov{
   width:100%;height:100%;object-fit:cover;display:block;
   border-radius:0;opacity:1;filter:none;
+  -webkit-user-drag:none;
 }
 .railresume .rrbar{
   position:absolute;left:0;right:0;bottom:0;height:2px;

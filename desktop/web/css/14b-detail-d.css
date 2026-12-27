@@ -28,10 +28,11 @@
 
 /* 播放停靠态：左卡固定在左侧边缘，纯 GPU translate3d 抽拉（零 fixed/relative 跳变）；
    外层通过 padding-left 给播放器让出完整空间，展开不遮挡播放器、收回播放器自动放大居中。
-   右侧外探门把手耳（.pd-peek-handle）：从卡片右缘伸出跨在卡片与播放器间隙上，收起与展开都支持点击切换，也支持半拉/半推实时跟手。 */
+   右侧外探门把手耳（.pd-peek-handle）：与左页右缘完全结合的倒置等腰梯形凸起片（外探收窄），
+   内嵌一条竖拖动杠（::after）；底片为 ::before 梯形，热区保持完整矩形。收起与展开都支持点击切换，也支持半拉/半推实时跟手。 */
 .pd-peek-handle{display:none}
 .modal:is(.anidetail.dl-c,.anifinder).pd-split{
-  --pd-drawer-w:clamp(340px,30vw,420px);
+  --pd-drawer-w:clamp(312px,27vw,384px);
   gap:0;
   transition:padding-left .32s cubic-bezier(.22,1,.36,1);
 }
@@ -75,35 +76,44 @@ body:not(.has-bg) .modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-cardoff
   transition:opacity .16s ease;
 }
 .modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-cardoff):not(.pd-full) .pd-peek-handle{
-  display:flex;align-items:center;justify-content:center;
-  position:absolute;top:50%;right:-15px;bottom:auto;transform:translateY(-50%);
-  width:24px;height:92px;z-index:8;
+  display:block;
+  position:absolute;top:50%;left:calc(100% - 2px);right:auto;bottom:auto;transform:translateY(-50%);
+  width:22px;height:88px;z-index:8;
   cursor:col-resize;touch-action:none;
-  border-radius:12px;
-  background:rgba(var(--glass-tint,255,255,255),.88);
-  border:1px solid var(--hair,rgba(128,140,155,.22));
-  box-shadow:0 4px 14px rgba(15,23,42,.12);
-}
-.modal:is(.anidetail.dl-c,.anifinder).pd-split.pd-peek:not(.pd-cardoff):not(.pd-full) .pd-peek-handle{
-  right:-6px;
+  background:transparent;
+  border:0;
+  box-shadow:none;
 }
 .modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-cardoff):not(.pd-full) .pd-peek-handle::before{
-  content:'';width:12px;height:3px;border-radius:99px;pointer-events:none;
-  background:rgba(15,23,42,.42);
-  box-shadow:0 -5px 0 rgba(15,23,42,.42), 0 5px 0 rgba(15,23,42,.42);
-  transition:background .18s ease,box-shadow .18s ease;
+  content:'';position:absolute;inset:0;width:auto;height:auto;
+  border-radius:0;pointer-events:none;
+  background:rgba(var(--glass-tint,255,255,255),.94);
+  clip-path:polygon(0 0, 100% 20%, 100% 80%, 0 100%);
+  transition:background .18s ease;
+}
+.modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-cardoff):not(.pd-full) .pd-peek-handle::after{
+  content:'';position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+  width:3px;height:40px;border-radius:99px;pointer-events:none;
+  background:rgba(15,23,42,.38);
+  transition:background .18s ease;
+}
+body:not(.has-bg) .modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-cardoff):not(.pd-full) .pd-peek-handle::before{
+  background:var(--surface-3);
 }
 .modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-cardoff):not(.pd-full) .pd-peek-handle:hover::before{
-  background:rgba(15,23,42,.75);
-  box-shadow:0 -5px 0 rgba(15,23,42,.75), 0 5px 0 rgba(15,23,42,.75);
+  background:rgba(var(--glass-tint,255,255,255),1);
+}
+.modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-cardoff):not(.pd-full) .pd-peek-handle:hover::after{
+  background:rgba(15,23,42,.78);
 }
 body.dark .modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-cardoff):not(.pd-full) .pd-peek-handle::before{
-  background:rgba(255,255,255,.38);
-  box-shadow:0 -5px 0 rgba(255,255,255,.38), 0 5px 0 rgba(255,255,255,.38);
+  background:rgba(24,28,36,.94);
 }
-body.dark .modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-cardoff):not(.pd-full) .pd-peek-handle:hover::before{
-  background:rgba(255,255,255,.88);
-  box-shadow:0 -5px 0 rgba(255,255,255,.88), 0 5px 0 rgba(255,255,255,.88);
+body.dark .modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-cardoff):not(.pd-full) .pd-peek-handle::after{
+  background:rgba(255,255,255,.38);
+}
+body.dark .modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-cardoff):not(.pd-full) .pd-peek-handle:hover::after{
+  background:rgba(255,255,255,.82);
 }
 .modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-cardoff):not(.pd-full) .modalbox.pd-dragging{
   transition:none;user-select:none;-webkit-user-select:none;will-change:transform;
@@ -142,7 +152,7 @@ body.dark .modal:is(.anidetail.dl-c,.anifinder).pd-split:not(.pd-cardoff):not(.p
 
 /* 窄窗（≤1024px）没有并排空间：左侧卡片整张收掉，播放器独占整窗并居中。
    ⚠ 必须**同时**把 .pd-split 的 padding-left 归零 ——
-   抽屉宽是固定 340~420px，卡片 display:none 之后那段留白还在，
+   抽屉宽是固定 312~384px，卡片 display:none 之后那段留白还在，
    播放器会被挤到右侧、宽度只剩一半（实测 1000px 窗口下只剩 621px）。
    pd-peek 的 34px 留白也要一起覆盖（它的选择器多一个类，优先级更高）。 */
 @media (max-width:1024px){

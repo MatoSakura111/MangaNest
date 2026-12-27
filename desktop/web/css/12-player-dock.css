@@ -124,7 +124,7 @@ body.pd-full{--shell-h:0px}
   background:transparent;color:var(--p-ink);
   border:0;border-radius:var(--pd-r);
   overflow:hidden;
-  box-shadow:0 0 0 1px var(--p-edge), 0 8px 24px rgba(0,0,0,.22);
+  box-shadow:none;
 
   transition:width .26s cubic-bezier(.2,.7,.3,1),opacity .16s ease,
     border-width .2s ease,box-shadow .2s ease,margin .26s cubic-bezier(.2,.7,.3,1);

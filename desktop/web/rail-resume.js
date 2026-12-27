@@ -103,26 +103,111 @@
       railBound.add(sc);
     }
     var drag = null;
+    var wheelTarget = null;
+    var wheelRaf = 0;
+    var wheelLastT = 0;
+    var xFlashTimer = 0;
+
+    function flashX(ms) {
+      if (!sc.classList || typeof sc.classList.add !== 'function') return;
+      sc.classList.add('is-scrolling-x');
+      if (xFlashTimer && typeof clearTimeout === 'function') clearTimeout(xFlashTimer);
+      if (typeof setTimeout === 'function') {
+        xFlashTimer = setTimeout(function () {
+          xFlashTimer = 0;
+          if (sc.classList && typeof sc.classList.remove === 'function') sc.classList.remove('is-scrolling-x');
+        }, ms);
+      }
+    }
+
+    function reportXProgress() {
+      try {
+        var sw = Number(sc.scrollWidth) || 0;
+        var cw = Number(sc.clientWidth) || 0;
+        var max = sw - cw;
+        if (max > 4 && sw > 0 && sc.style && typeof sc.style.setProperty === 'function') {
+          var pct = Math.max(15, Math.round(cw / sw * 100));
+          var ratio = Math.max(0, Math.min(1, (Number(sc.scrollLeft) || 0) / max));
+          var pos = ratio * (100 - pct);
+          sc.style.setProperty('--rr-pct', pct + '%');
+          sc.style.setProperty('--rr-w', pct + '%');
+          sc.style.setProperty('--rr-pos', pos.toFixed(2) + '%');
+        }
+      } catch (err) { }
+    }
+
+    function cancelWheelAnim() {
+      if (wheelRaf && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(wheelRaf);
+      wheelRaf = 0;
+      wheelTarget = null;
+      wheelLastT = 0;
+    }
+
+    sc.addEventListener('dragstart', function (e) {
+      if (e && typeof e.preventDefault === 'function') e.preventDefault();
+    });
 
     sc.addEventListener('wheel', function (e) {
       var dx = Number(e.deltaX) || 0;
       var dy = Number(e.deltaY) || 0;
-      if (Math.abs(dx) > Math.abs(dy)) return;   /* 触控板原生横滑：走默认 */
+      if (Math.abs(dx) > Math.abs(dy)) {
+        if (Math.abs(dx) > 4) flashX(450);       /* 触控板原生横滑：走默认 + 视觉提示 */
+        return;
+      }
       if (!(Math.abs(dy) > 0 && Math.abs(dx) < 10)) return;
+      if (Math.abs(dx) > 4) flashX(450);
       var left = Number(sc.scrollLeft) || 0;
-      var cw = Number(sc.clientWidth) || 0;
-      var sw = Number(sc.scrollWidth) || 0;
+      var maxScroll = Math.max(0, (Number(sc.scrollWidth) || 0) - (Number(sc.clientWidth) || 0));
+      var base = (wheelTarget !== null) ? wheelTarget : left;
+      var raw = Math.abs(dy);
+      var step = (raw >= 50) ? 110 : Math.min(110, raw);
+      var delta = (dy > 0 ? 1 : -1) * step;
+      var nextTarget = Math.max(0, Math.min(maxScroll, base + delta));
       if (dy < 0) {
-        if (left <= 0) return;
-      } else if (!(left + cw < sw - 2)) {
+        if (left <= 0 && nextTarget === 0) return;
+      } else if (left >= maxScroll - 1 && nextTarget >= maxScroll - 1) {
         return;
       }
       if (typeof e.preventDefault === 'function') e.preventDefault();
-      sc.scrollLeft = left + dy;
+      flashX(450);
+      wheelTarget = nextTarget;
+      if (typeof requestAnimationFrame !== 'function') {
+        sc.scrollLeft = wheelTarget;
+        wheelTarget = null;
+        return;
+      }
+      if (wheelRaf) return;
+      wheelLastT = 0;
+      var loop = function (now) {
+        wheelRaf = 0;
+        if (wheelTarget === null) return;
+        now = now || ((typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now());
+        var dt = wheelLastT ? Math.min(64, now - wheelLastT) : 16;
+        wheelLastT = now;
+        var cur = sc.scrollLeft;
+        var k = 1 - Math.exp(-dt / 55);
+        var next = cur + (wheelTarget - cur) * k;
+        if (Math.abs(wheelTarget - next) < 0.4) {
+          sc.scrollLeft = wheelTarget;
+          wheelTarget = null;
+          wheelLastT = 0;
+          return;
+        }
+        sc.scrollLeft = next;
+        wheelRaf = requestAnimationFrame(loop);
+      };
+      wheelRaf = requestAnimationFrame(loop);
     }, { passive: false });
 
     sc.addEventListener('pointerdown', function (e) {
       if (!e || e.button !== 0) return;
+      cancelWheelAnim();
+      var tgt = e.target;
+      var card = tgt && tgt.closest ? tgt.closest('.rrcard') : null;
+      if (card && sc.style) {
+        sc.style.userSelect = 'none';
+        sc.style.webkitUserSelect = 'none';
+      }
       drag = {
         id: e.pointerId,
         startX: Number(e.clientX) || 0,
@@ -173,6 +258,11 @@
     }
     sc.addEventListener('pointerup', endDrag);
     sc.addEventListener('pointercancel', endDrag);
+    sc.addEventListener('scroll', function () {
+      reportXProgress();
+      flashX(380);
+    }, { passive: true });
+    reportXProgress();
   }
 
   function onGuardClick(ev) {

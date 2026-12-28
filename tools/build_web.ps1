@@ -281,7 +281,6 @@ $MobileJsOrder = @(
     "mobile\chrome-sheets.js",
     "mobile\chrome-keyboard.js",
     "mobile\chrome.js",
-    "mobile\look.js",
     "mobile\settings.js",
     "mobile\adjuster.js",
     "mobile\cards-sheet.js",

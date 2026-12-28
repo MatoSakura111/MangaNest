@@ -89,7 +89,6 @@ function createSandbox() {
     'mobile/chrome-sheets.js',
     'mobile/chrome-keyboard.js',
     'mobile/chrome.js',
-    'mobile/look.js',
     'mobile/settings.js',
     'mobile/adjuster.js',
     'mobile/cards-sheet.js',
@@ -2163,12 +2162,12 @@ test('Mobile web frontend contract: opaque context sheets, toast layering, reade
   const mobCss = ['01-base.css', '01b-base-canvas.css', '02-controls.css', '02b-controls-drawers.css', '03-library.css', '03b-library-sheets.css', '04-pages.css', '05-prefs.css', '05b-prefs-sections.css', '06-media.css']
     .map((f) => fs.readFileSync(path.join(mobCssDir, f), 'utf8')).join('\n');
   const mobJsDir = path.join(repoRoot, 'webapp', 'web-shim', 'mobile');
-  const mobJs = ['core.js', 'gestures.js', 'back-history.js', 'back-stack.js', 'chrome-sheets.js', 'chrome-keyboard.js', 'chrome.js', 'look.js', 'settings.js', 'adjuster.js', 'cards-sheet.js', 'cards.js', 'media.js', 'index.js']
+  const mobJs = ['core.js', 'gestures.js', 'back-history.js', 'back-stack.js', 'chrome-sheets.js', 'chrome-keyboard.js', 'chrome.js', 'settings.js', 'adjuster.js', 'cards-sheet.js', 'cards.js', 'media.js', 'index.js']
     .map((f) => fs.readFileSync(path.join(mobJsDir, f), 'utf8')).join('\n');
   // Guard against re-introducing monolithic files
   assert.equal(fs.existsSync(path.join(repoRoot, 'webapp', 'web-shim', 'mobile-adapt.js')), false);
   assert.equal(fs.existsSync(path.join(repoRoot, 'webapp', 'web-shim', 'mobile-adapt.css')), false);
-  for (const f of ['core.js', 'gestures.js', 'back-stack.js', 'chrome.js', 'chrome-keyboard.js', 'look.js', 'settings.js', 'adjuster.js', 'cards.js', 'media.js', 'index.js']) {
+  for (const f of ['core.js', 'gestures.js', 'back-stack.js', 'chrome.js', 'chrome-keyboard.js', 'settings.js', 'adjuster.js', 'cards.js', 'media.js', 'index.js']) {
     const lineCount = fs.readFileSync(path.join(mobJsDir, f), 'utf8').split(/\r?\n/).length;
     assert.ok(lineCount < 800, `mobile/${f} should stay modular (<800 lines), got ${lineCount}`);
   }

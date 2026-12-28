@@ -216,72 +216,56 @@ function renderPresets() {
   markGlassPreset();
 }
 
-/** 8 张玻璃预设卡：克制真实的「材质色板卡」。
- *  #glassPresets 是空 div，卡片现造，点击挂在卡片自身（这块 DOM 由本文件独占）。
- *  分「深色」「浅色」两组各 4 张；每张 = 大圆形色板（用该预设真实 bg/glassTint/accent/wash
- *  分层叠出底色 + 玻璃芯 + 强调色）+ 一行预设名；选中态走 --sel-edge 外扩环 + 色板角小勾。
- *  desc 只进 aria-label 补充语义，不渲染卡内小字、不放 title/data-tip（避免悬停浮签）。
- *  使用说明：`#glassPresets .glasscard[data-i]` 与 `.presettray` 由手机端 webapp shim 依赖，勿改契约。 */
+/** 8 张玻璃预设卡：克制的「材质色板卡」。
+ *  #glassPresets 由本文件独占渲染，点击挂卡片自身。
+ *  每张 = 一枚 64px 色板（左下预设底色 / 右上壁纸色调斜切 + 底部强调色带 + 玻璃胶囊高光）
+ *        + 一行预设名；选中走 --sel-edge 外扩环 + 右上对勾徽标。
+ *  desc 只进 aria-label，不渲染卡内小字、不放 title/data-tip。
+ *  DOM 契约：`#glassPresets .glasscard[data-i]` 与 .on / aria-pressed 由手机端 webapp shim 依赖；
+ *  控件尺寸/选中态取自 Lucian #289 实时预览式色板、shadcn tabs 选中契约（去皮肤与过冲）。 */
 function renderGlassPresets() {
   const g = $('glassPresets');
   if (!g) return;                       // HTML 还没加这一块：静默跳过，不影响老功能
   g.innerHTML = '';
   const SVGNS = 'http://www.w3.org/2000/svg';
-  const groups = [
-    { label: '深色', from: 0, to: 4 },
-    { label: '浅色', from: 4, to: 8 },
-  ];
-  groups.forEach(grp => {
-    const wrap = document.createElement('div');
-    wrap.className = 'gp-group';
-    wrap.setAttribute('role', 'group');
-    wrap.setAttribute('aria-label', grp.label);
-    const head = document.createElement('div');
-    head.className = 'gp-group-h';
-    head.textContent = grp.label;
-    const grid = document.createElement('div');
-    grid.className = 'gp-grid';
-    for (let i = grp.from; i < grp.to; i += 1) {
-      const p = GLASS_PRESETS[i];
-      const b = document.createElement('button');
-      b.type = 'button';                // 在 <form> 里也不会误提交
-      b.className = 'glasscard';
-      b.dataset.i = String(i);
-      b.setAttribute('aria-pressed', 'false');
-      b.setAttribute('aria-label', p.name + '：' + p.desc);
+  for (let i = 0; i < GLASS_PRESETS.length; i += 1) {
+    const p = GLASS_PRESETS[i];
+    const b = document.createElement('button');
+    b.type = 'button';                // 在 <form> 里也不会误提交
+    b.className = 'glasscard';
+    b.dataset.i = String(i);
+    b.setAttribute('aria-pressed', 'false');
+    b.setAttribute('aria-label', p.name + '：' + p.desc);
+    // 色板参数：--gc-* 内联变量（挂卡片根节点，手机 shim 也会读卡片根），供 CSS 组合斜切底色/强调带
+    b.style.setProperty('--gc-bg', p.look.bg);
+    b.style.setProperty('--gc-tint', p.look.glassTint);
+    b.style.setProperty('--gc-acc', p.look.accent);
+    b.style.setProperty('--gc-wash', p.look.wash || p.look.accent);
+    b.style.setProperty('--gc-washA', String(p.look.washA == null ? 0 : p.look.washA));
 
-      // 色板：底色(bg) + 玻璃芯(glassTint×accent) + 色调(wash×washA)。全部走 CSS 变量。
-      const swWrap = document.createElement('span');
-      swWrap.className = 'gc-swatchwrap';
-      swWrap.setAttribute('aria-hidden', 'true');
-      const sw = document.createElement('span');
-      sw.className = 'gc-swatch';
-      sw.style.setProperty('--gc-bg', p.look.bg);
-      sw.style.setProperty('--gc-tint', p.look.glassTint);
-      sw.style.setProperty('--gc-acc', p.look.accent);
-      sw.style.setProperty('--gc-wash', p.look.wash || p.look.accent);
-      sw.style.setProperty('--gc-washA', String(p.look.washA == null ? 0 : p.look.washA));
+    const plate = document.createElement('span');
+    plate.className = 'gp-plate';
+    plate.setAttribute('aria-hidden', 'true');
+    const accbar = document.createElement('i');
+    accbar.className = 'gp-accbar';
+    const tick = document.createElement('span');
+    tick.className = 'gp-tick';
+    const svg = document.createElementNS(SVGNS, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true');
+    const cp = document.createElementNS(SVGNS, 'path');
+    cp.setAttribute('d', 'M20 6 9 17l-5-5');
+    svg.appendChild(cp);
+    tick.appendChild(svg);
+    plate.append(accbar, tick);
 
-      const ck = document.createElementNS(SVGNS, 'svg');
-      ck.setAttribute('class', 'gc-check');
-      ck.setAttribute('viewBox', '0 0 24 24');
-      ck.setAttribute('aria-hidden', 'true');
-      const cp = document.createElementNS(SVGNS, 'path');
-      cp.setAttribute('d', 'M20 6 9 17l-5-5');
-      ck.appendChild(cp);
-      swWrap.append(sw, ck);
+    const nm = document.createElement('b');
+    nm.textContent = p.name;
 
-      const nm = document.createElement('span');
-      nm.className = 'gc-label';
-      nm.textContent = p.name;
-
-      b.append(swWrap, nm);
-      b.onclick = () => applyGlassPreset(i);
-      grid.appendChild(b);
-    }
-    wrap.append(head, grid);
-    g.appendChild(wrap);
-  });
+    b.append(plate, nm);
+    b.onclick = () => applyGlassPreset(i);
+    g.appendChild(b);
+  }
 }
 
 /** 套用第 i 套玻璃预设：**只把预设里写到的字段合进来**，其余保持原样。 */
@@ -345,9 +329,7 @@ function syncBgUI() {
   const has = !!bgImage;
   const st = $('bgState');
   if (st) {
-    st.textContent = has
-      ? '背景图已生效，下面的参数即时可见。'
-      : '当前是纯色底，加上背景图后这些参数才看得出效果。';
+    st.textContent = has ? '背景图已生效' : '纯色底';
   }
   const rm = $('removeBg');
   if (rm) rm.style.display = has ? '' : 'none';
@@ -388,6 +370,8 @@ const sliderDisplay = s => {
 /* ============================ 绑定 ============================ */
 
 function bindLook() {
+  // 先把桌面外观页签绑定好（幂等；手机端不再做外观适配），再绑原控件事件
+  try { bindLookNav(); } catch (e) { }
   /* ---- 背景图上传：压到 2560 宽、jpeg 0.92，再取主色 ---- */
   const fileEl = $('bgFile');
   if (fileEl) fileEl.onchange = async e => {
@@ -573,9 +557,90 @@ function syncLookControls() {
   const gs = $('glassSwatch');
   if (gs) {
     gs.style.background = look.glassTint;
-    gs.title = '玻璃底色 ' + look.glassTint;
+    if (gs.parentNode && gs.parentNode.setAttribute) {
+      gs.parentNode.setAttribute('aria-label', '选择玻璃底色（当前 ' + look.glassTint + '）');
+    }
   }
 
   markGlassPreset();
   syncBgUI();
+}
+
+/* ============================ 桌面外观页签 ============================ */
+
+/** 桌面外观页：绑 #lookNav 三个胶囊页签的点击切换（幂等，bindLook 调用一次）。
+ *  结构已在 index.html 静态落地；切页只改 .on / aria-selected / pane.hidden，
+ *  再 SEG.sync + SEG.all 让新显示 pane 内 #inkMode/#pdBarTone 的 .seg thumb 重算。 */
+function bindLookNav() {
+  const nav = document.getElementById('lookNav');
+  if (!nav || nav.getAttribute('data-nav-bound') === '1') return;
+  nav.setAttribute('data-nav-bound', '1');
+  Array.prototype.forEach.call(nav.querySelectorAll('[data-lk-tab]'), function (b) {
+    b.onclick = function () { switchLookPane(b.getAttribute('data-lk-tab')); };
+  });
+  if (typeof window !== 'undefined') window.bindLookNav = bindLookNav;
+}
+
+/** 切到指定外观 pane（theme/wall/media）：按钮与 pane 状态单源切换，再重排 seg + 预览。 */
+function switchLookPane(key) {
+  const nav = document.getElementById('lookNav');
+  const section = document.getElementById('tab-look');
+  if (nav) {
+    Array.prototype.forEach.call(nav.querySelectorAll('[data-lk-tab]'), function (b) {
+      const on = b.getAttribute('data-lk-tab') === key;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+  }
+  if (section) {
+    Array.prototype.forEach.call(section.querySelectorAll('.lk-pane'), function (p) {
+      const on = p.getAttribute('data-lk-pane') === key;
+      p.classList.toggle('on', on);
+      p.hidden = !on;
+    });
+  }
+  try { if (window.SEG && typeof SEG.sync === 'function') SEG.sync(nav); } catch (e) { }
+  try { if (window.SEG && typeof SEG.all === 'function') SEG.all(); } catch (e) { }
+  if (typeof syncLookPreview === 'function') syncLookPreview();
+}
+
+/** 壁纸实时预览条：从 #bgLayer 的实时计算样式同步铺展/取景/滤镜，
+ *  遮罩层复用 --scrim-rgb/--mask-alpha/--scrim-blur；无壁纸时露 --surface-1 底。 */
+function syncLookPreview() {
+  const img = document.getElementById('lookWallImg');
+  const scrimEl = document.getElementById('lookWallScrim');
+  const layer = document.getElementById('bgLayer');
+  const has = (typeof bgImage !== 'undefined') && !!bgImage;
+  if (img) {
+    if (has && layer && window.getComputedStyle) {
+      let cs = null; try { cs = window.getComputedStyle(layer); } catch (e) { cs = null; }
+      if (cs) {
+        img.style.backgroundImage = cs.backgroundImage;
+        img.style.backgroundSize = cs.backgroundSize;
+        img.style.backgroundPosition = cs.backgroundPosition;
+        img.style.transform = cs.transform;
+        img.style.transformOrigin = cs.transformOrigin;
+        img.style.filter = cs.filter;
+      }
+    } else {
+      const solid = (typeof look !== 'undefined' && look && look.bg) ? look.bg : '';
+      img.style.backgroundImage = 'none';
+      img.style.backgroundColor = solid;
+      img.style.backgroundSize = '';
+      img.style.backgroundPosition = '';
+      img.style.transform = '';
+      img.style.filter = '';
+    }
+  }
+  if (scrimEl) {
+    scrimEl.style.backgroundColor = 'rgba(var(--scrim-rgb,255,255,255), var(--mask-alpha,0))';
+    scrimEl.style.backdropFilter = 'blur(var(--scrim-blur,0px))';
+    if (scrimEl.style.setProperty) scrimEl.style.setProperty('-webkit-backdrop-filter', 'blur(var(--scrim-blur,0px))');
+  }
+  if (typeof syncBgUI === 'function') { try { syncBgUI(); } catch (e) { } }
+}
+if (typeof window !== 'undefined') {
+  window.bindLookNav = bindLookNav;
+  window.switchLookPane = switchLookPane;
+  window.syncLookPreview = syncLookPreview;
 }

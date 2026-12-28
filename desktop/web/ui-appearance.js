@@ -501,15 +501,24 @@ function applyLook() {
 
   // 色块跟着走（元素可能还没进 HTML，静默跳过）
   const acc = $('accentSwatch');
-  if (acc) acc.style.background = look.accent;
+  if (acc) {
+    acc.style.background = look.accent;
+    if (acc.parentNode && acc.parentNode.setAttribute) {
+      acc.parentNode.setAttribute('aria-label', '选择强调色（当前 ' + look.accent + '）');
+    }
+  }
   const gs = $('glassSwatch');
   if (gs) {
     gs.style.background = look.glassTint;
-    gs.title = '玻璃底色 ' + look.glassTint;
+    if (gs.parentNode && gs.parentNode.setAttribute) {
+      gs.parentNode.setAttribute('aria-label', '选择玻璃底色（当前 ' + look.glassTint + '）');
+    }
   }
 
   // 明暗变了 → 让宿主的 DWM 深色边框跟着走。shell.js 在启动时自己也会同步一次
   // （applyLook 第一次跑时 SHELL 还没 init），这里只管外观页里的即时改动。
   try { if (window.SHELL && typeof SHELL.theme === 'function') SHELL.theme(); } catch (e) { }
+  // 外观页壁纸实时预览条 + 壁纸状态胶囊：切预设/换壁纸/拖滑条/恢复默认时同步（定义在 look-ui.js）
+  if (typeof window.syncLookPreview === 'function') window.syncLookPreview();
 }
 

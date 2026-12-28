@@ -1,62 +1,140 @@
-.presettray{
-  margin:0 0 16px;padding:20px 22px 22px;
-  border:0;border-radius:22px;corner-shape:squircle;
-  background:var(--surface-1);
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.05);
+/* ============================================================
+   外观页 · 玻璃预设 = 材质色板卡（桌面静态工作台内，独立网格）
+   每张：64px 色板 = 左下预设底色 / 右上壁纸色调斜切 + 底部强调带 + 玻璃胶囊高光；
+        选中走 --sel-edge 外扩环 + 右上对勾徽标；无假窗口、无卡内小字。
+   控件尺寸/选中态取自 Lucian #289 实时预览色板 + shadcn tabs 选中契约（去皮肤与过冲）。
+   DOM 契约：#glassPresets .glasscard[data-i] 与 .on / aria-pressed（手机端不再适配）。
+   ============================================================ */
+#tab-look .glass-presets{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;}
+@media (max-width:1100px){
+  #tab-look .glass-presets{grid-template-columns:repeat(2,minmax(0,1fr));}
 }
-.presettray .pt-h{margin:0 0 16px;}
-.presettray .pt-h b{font-size:13.5px;font-weight:700;letter-spacing:-.01em;color:var(--ink);}
-.presettray .glass-presets{display:flex;flex-direction:column;gap:18px;}
-.presettray .gp-group{display:flex;flex-direction:column;gap:10px;}
-.presettray .gp-group-h{font-size:11.5px;font-weight:600;letter-spacing:.03em;color:var(--ink-2);}
-.presettray .gp-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;}
-@media (max-width:1180px){
-  .presettray .gp-grid{grid-template-columns:repeat(2,minmax(0,1fr));}
-}
-.presettray .glasscard{
-  display:flex;flex-direction:column;align-items:center;gap:9px;
-  min-height:0;height:auto;padding:14px 10px 12px;text-align:center;
+#tab-look .glasscard{
+  display:flex;flex-direction:column;align-items:stretch;gap:8px;
+  min-height:0;height:auto;padding:8px;text-align:left;
   border-radius:var(--radius);corner-shape:squircle;
   background:var(--surface-1);border:1px solid var(--hair);
   box-shadow:none;position:relative;cursor:pointer;
   transition:background var(--t-fast) var(--ease-out),border-color var(--t-fast) var(--ease-out);
 }
-.presettray .glasscard:hover{background:var(--row-hover);border-color:var(--line-strong);}
-.presettray .glasscard.on{
-  border-color:var(--sel-edge);
-  background:color-mix(in srgb, var(--accent) 6%, transparent);
-}
-.presettray .gc-swatchwrap{position:relative;display:inline-flex;flex:none;}
-.presettray .gc-swatch{
-  width:48px;height:48px;border-radius:999px;flex:none;display:block;
-  background:
-    radial-gradient(circle at 32% 26%, rgba(255,255,255,.32), transparent 46%),
-    radial-gradient(circle at 50% 54%, color-mix(in srgb, var(--gc-acc) 20%, var(--gc-tint)) 0%, transparent 66%),
-    linear-gradient(158deg, color-mix(in srgb, var(--gc-wash) calc(var(--gc-washA,0) * 100%), transparent), transparent 58%),
-    var(--gc-bg);
-  box-shadow:
-    inset 0 0 0 1px color-mix(in srgb, var(--gc-acc) 26%, rgba(128,140,155,.28)),
-    0 1px 3px rgba(0,0,0,.16);
+#tab-look .glasscard:hover{background:var(--row-hover);border-color:var(--line-strong);}
+#tab-look .glasscard.on{border-color:var(--sel-edge);}
+#tab-look .gp-plate{
+  position:relative;display:block;height:64px;flex:none;
+  border-radius:var(--radius-sm);corner-shape:squircle;overflow:hidden;
+  background:linear-gradient(135deg, var(--gc-bg) 0%, var(--gc-bg) 58%, color-mix(in srgb,var(--gc-wash) 42%,var(--gc-tint)) 58%, color-mix(in srgb,var(--gc-wash) 42%,var(--gc-tint)) 100%);
   transition:box-shadow var(--t-fast) var(--ease-out);
 }
-.presettray .glasscard.on .gc-swatch{
-  box-shadow:
-    inset 0 0 0 1px color-mix(in srgb, var(--gc-acc) 26%, rgba(128,140,155,.28)),
-    0 0 0 2px var(--sel-edge);
+/* 右侧细 accent 混色竖块：拉开工位色板冷暖对比（无渐变发光），底 6px 强调带见 .gp-accbar */
+#tab-look .gp-plate::after{
+  content:"";position:absolute;right:0;bottom:6px;width:12px;height:22px;
+  background:color-mix(in srgb,var(--gc-acc) 55%,var(--gc-tint));
+  pointer-events:none;
 }
-.presettray .gc-check{
-  position:absolute;right:-2px;bottom:-2px;width:16px;height:16px;padding:2px;box-sizing:border-box;
-  border-radius:999px;background:var(--surface-1);color:var(--accent);
-  fill:none;stroke:currentColor;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round;
-  box-shadow:0 0 0 1px var(--sel-edge);
-  opacity:0;
-  transition:opacity var(--t-fast) var(--ease-out);
+#tab-look .glasscard.on .gp-plate{box-shadow:0 0 0 2px var(--sel-edge);}
+#tab-look .gp-accbar{position:absolute;left:0;right:0;bottom:0;height:6px;background:var(--gc-acc);}
+#tab-look .gp-tick{
+  position:absolute;right:6px;top:6px;width:20px;height:20px;border-radius:999px;
+  background:var(--sel-edge);color:var(--surface-1);
+  display:flex;align-items:center;justify-content:center;
+  opacity:0;transition:opacity var(--t-fast) var(--ease-out);
 }
-.presettray .glasscard.on .gc-check{opacity:1;}
-.presettray .gc-label{
-  font-size:13px;font-weight:600;line-height:1.2;color:var(--ink);
-  max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+#tab-look .glasscard.on .gp-tick{opacity:1;}
+#tab-look .gp-tick svg{width:12px;height:12px;display:block;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round;}
+#tab-look .glasscard b{
+  font-size:13px;font-weight:500;line-height:1.2;color:var(--ink);
+  text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
 }
+#tab-look .glasscard.on b{font-weight:600;}
+
+/* ============================================================
+   外观页 · 工作台骨架（复用 05d-chrome 的 .ws-* 零件）
+   胶囊页签 + 主题/壁纸/阅读与播放三段；分组标题在 .ws-group 卡外。
+   ============================================================ */
+#tab-look .lk-topacts{display:inline-flex;align-items:center;gap:8px;margin-left:auto;flex:none;}
+#tab-look .lk-pane[hidden]{display:none;}
+#tab-look .lk-pane>.ws-sec:first-child{margin-top:0;}
+#tab-look .lk-nav{gap:2px;}
+#tab-look .lk-actions{gap:10px;flex-wrap:wrap;}
+
+/* 玻璃底色 / 强调色 取色钮：干净的色板圆角钮（id 选择器保证压过 05c/05-workspace 的按钮底样式） */
+#tab-look #pickGlassColor,
+#tab-look #pickAccent{
+  width:38px;height:38px;min-width:38px;min-height:38px;padding:0;gap:0;
+  border:1px solid var(--hair);border-radius:var(--radius-sm);corner-shape:squircle;
+  background:transparent;color:var(--ink);box-shadow:none;
+  display:inline-flex;align-items:center;justify-content:center;flex:none;
+}
+#tab-look #pickGlassColor:hover,
+#tab-look #pickAccent:hover{
+  border-color:var(--line-strong);background:var(--hover);box-shadow:none;transform:none;
+}
+#tab-look #pickGlassColor .dot,
+#tab-look #pickAccent .dot{
+  display:block;width:26px;height:26px;min-width:26px;margin:0;border:0;border-radius:50%;
+  box-shadow:inset 0 0 0 1px rgba(0,0,0,.16);
+  transition:none;transform:none;
+}
+#tab-look #pickGlassColor:hover .dot,
+#tab-look #pickAccent:hover .dot{transform:none;}
+
+/* 实时壁纸预览条（Lucian #289「被调整页面铺满 + 参数浮层」，不做假窗口） */
+#tab-look .lk-wallprev{
+  position:relative;width:100%;height:84px;flex:none;
+  border-radius:var(--radius);corner-shape:squircle;overflow:hidden;
+  background:var(--surface-1);border:1px solid var(--hair);
+}
+#tab-look .lk-wallimg{
+  position:absolute;inset:0;background-repeat:no-repeat;
+  background-size:cover;background-position:50% 50%;
+}
+#tab-look .lk-wallscrim{position:absolute;inset:0;}
+#tab-look .lk-bgstate{
+  position:absolute;left:10px;bottom:10px;max-width:calc(100% - 20px);
+  padding:5px 12px;border-radius:999px;
+  font-size:12px;font-weight:500;color:var(--ink);
+  background:color-mix(in srgb,var(--surface-1) 78%,transparent);
+  border:1px solid var(--hair);
+  -webkit-backdrop-filter:blur(var(--glass-blur,0px));backdrop-filter:blur(var(--glass-blur,0px));
+}
+#tab-look #bgState:empty{display:none;}
+
+/* 主题页/播放器滑条：左标签 + 固定宽滑轨 + 值，4 根右侧轨道左/右端严格对齐成直线 */
+#tab-look .lk-sliderrow{
+  display:flex;align-items:center;justify-content:flex-start;gap:16px;margin:0;
+}
+#tab-look .lk-sliderrow>label{flex:none;width:auto;margin:0;font-size:13px;font-weight:600;color:var(--ink);}
+#tab-look .lk-sliderrow>input[type=range]{flex:0 0 240px;width:240px;min-width:120px;margin:0 0 0 auto;}
+#tab-look .lk-sliderrow>.val{flex:0 0 52px;width:52px;min-width:52px;margin:0;text-align:right;font-size:12px;color:var(--ink-2);opacity:1;font-variant-numeric:tabular-nums;}
+
+/* 字色行 / 开关行（原生开关 34×20 胶囊已在 05c-controls 就位，文字左、开关右） */
+#tab-look .inkrow{display:flex;align-items:center;justify-content:space-between;gap:14px;}
+#tab-look .inkrow .inkrow-l{font-size:13px;font-weight:600;color:var(--ink);}
+#tab-look .lk-checkrow{flex-direction:row-reverse;justify-content:space-between;align-items:center;margin:0;width:100%;gap:14px;}
+#tab-look .lk-checkrow>input[type=checkbox]{flex:none;}
+#tab-look .lk-checkrow>span{font-size:13px;font-weight:500;color:var(--ink);}
+
+/* 壁纸「取景与画面」：8 根滑条 2 列网格，单元内 label+val 一行、滑轨整行满格宽 */
+#tab-look .lk-slgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:24px;row-gap:8px;padding:14px 18px;}
+@media (max-width:980px){
+  #tab-look .lk-slgrid{grid-template-columns:minmax(0,1fr);}
+}
+#tab-look .lk-slcell{
+  display:grid;grid-template-columns:minmax(0,1fr) auto;
+  column-gap:12px;row-gap:8px;align-items:center;
+  padding:12px 0;margin:0;min-height:0;
+}
+#tab-look .lk-slcell>label{grid-column:1;grid-row:1;width:auto;margin:0;font-size:12.5px;font-weight:400;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+#tab-look .lk-slcell>input[type=range]{grid-column:1 / -1;grid-row:2;width:100%;min-width:0;}
+#tab-look .lk-slcell>.val{grid-column:2;grid-row:1;text-align:right;justify-self:end;width:auto;min-width:40px;margin:0;font-size:12px;color:var(--ink-2);opacity:1;font-variant-numeric:tabular-nums;}
+
+/* 外观页滑条：shadcn 6px 轨道（16px thumb → margin-top -5px 居中），
+   进度填充沿用 --p-num，不改 05-workspace 基础变量口径。 */
+#tab-look .slider-row input[type=range]::-webkit-slider-runnable-track{height:6px;}
+#tab-look .slider-row input[type=range]::-webkit-slider-thumb{margin-top:-5px;}
+#tab-look .slider-row input[type=range]::-moz-range-track{height:6px;}
+#tab-look .slider-row input[type=range]::-moz-range-progress{height:6px;}
+
 
 .storepick{display:grid;grid-template-columns:1fr 1fr;gap:var(--sp-2);margin:2px 0 10px;}
 .storecard{
@@ -522,9 +600,22 @@ body:not([data-tab="anime"]) #aniNotice{display:none}
   border-radius:var(--radius-xs);background:var(--hover);box-shadow:var(--poster-rim);
 }
 
-/* 外观页「阅读器」底色圆点：与玻璃预设卡同一套色板语言，放大为主色板；
-   阅读器内嵌菜单的紧凑圆点在 04-reader.css 原位保持小尺寸。 */
-#tab-look #readerBgPick{display:flex;flex-wrap:wrap;gap:10px;}
-#tab-look #readerBgPick .rbgdot{flex:0 0 auto;max-width:none;min-width:0;width:auto;}
-#tab-look #readerBgPick .rbgdot i{width:38px;height:38px;}
-#tab-look #readerBgPick .rbgdot span{font-size:11px;}
+/* 外观页「阅读器」底色 6 色板卡：与玻璃预设同语言，放大为色板小卡；
+   阅读器内嵌菜单的紧凑圆点在 04-reader.css 原位保持小尺寸（选中环统一 --sel-edge）。 */
+#tab-look .lk-readerbox{padding:14px 16px;}
+#tab-look #readerBgPick{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px;}
+@media (max-width:980px){
+  #tab-look #readerBgPick{grid-template-columns:repeat(3,minmax(0,1fr));}
+}
+#tab-look #readerBgPick .rbgdot{
+  flex:none;max-width:none;min-width:0;width:auto;height:auto;
+  display:flex;flex-direction:column;align-items:center;gap:6px;
+  padding:10px 6px;border-radius:var(--radius-sm);corner-shape:squircle;
+  border:1px solid var(--hair);background:var(--surface-1);
+  transition:background var(--t-fast) var(--ease-out),border-color var(--t-fast) var(--ease-out);
+}
+#tab-look #readerBgPick .rbgdot:hover{background:var(--row-hover);border-color:var(--line-strong);}
+#tab-look #readerBgPick .rbgdot i{width:34px;height:34px;}
+#tab-look #readerBgPick .rbgdot span{font-size:12px;color:var(--ink);}
+#tab-look #readerBgPick .rbgdot.on{border-color:var(--sel-edge);}
+#tab-look #readerBgPick .rbgdot.on span{font-weight:600;}

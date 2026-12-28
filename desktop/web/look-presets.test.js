@@ -142,6 +142,7 @@ function loadLookUi() {
 test('1) renderGlassPresets：8 套顺序/名称一致、材质色板卡、无假窗口/无卡内小字、点击与 aria 同步', () => {
   const { sandbox, glassPresets, api } = loadLookUi();
   const EXPECTED = ['深空石墨', '曜石黑', '极光青', '暗夜釉色', '冷雾冰', '白玉', '奶油纸', '青瓷'];
+  const childByTag = (node, tag) => node.children.find((c) => c.tagName === tag.toUpperCase());
 
   assert.equal(api.GP.length, 8, 'GLASS_PRESETS 必须是 8 套');
   assert.deepEqual(Array.from(api.GP, (p) => p.name), EXPECTED, '8 套顺序与名称不得改动');
@@ -156,37 +157,38 @@ test('1) renderGlassPresets：8 套顺序/名称一致、材质色板卡、无�
     const p = api.GP[i];
     assert.equal(card.tagName, 'BUTTON', '预设卡应是 button');
     assert.equal(card.classList.contains('gc-prev'), false, '不得再有 .gc-prev 假窗口');
-    // 可见名 = 一行预设名；desc 只进 aria-label
-    const label = card.querySelectorAll('.gc-label')[0];
-    assert.ok(label, '每张卡应有 .gc-label');
-    assert.equal(label.textContent, p.name, 'label 文本应为预设名');
+    // 名称：<b> 一行；desc 只进 aria-label
+    const b = childByTag(card, 'b');
+    assert.ok(b, '每张卡应有 <b> 名称');
+    assert.equal(b.textContent, p.name, '名称文本应为预设名');
     assert.equal(card.getAttribute('aria-label'), p.name + '：' + p.desc, 'desc 只作为 aria-label 补充语义');
     assert.equal(card.getAttribute('title'), null, '不得使用 title（避免悬停浮签）');
     assert.equal(card.getAttribute('data-tip'), null, '不得使用 data-tip');
     assert.equal(card.getAttribute('aria-pressed'), 'false', '默认 aria-pressed=false');
-    // 大圆形色板：gs-swatch 带四类 --gc-* 内联材质参数
-    const sw = card.querySelectorAll('.gc-swatch')[0];
-    assert.ok(sw, '每张卡应有 .gc-swatch 色板');
-    assert.equal(sw.style.getPropertyValue('--gc-bg'), p.look.bg);
-    assert.equal(sw.style.getPropertyValue('--gc-tint'), p.look.glassTint);
-    assert.equal(sw.style.getPropertyValue('--gc-acc'), p.look.accent);
-    // 勾选：SVG check path，默认透明（未选中不显示）
-    const ck = card.querySelectorAll('.gc-check')[0];
-    assert.ok(ck, '每张卡应有 .gc-check 勾');
-    const cp = ck.children[0];
+    // 色板：.gp-plate + 强调色带；--gc-* 内联变量挂卡片根（手机 shim 亦可读）
+    const plate = card.querySelectorAll('.gp-plate')[0];
+    assert.ok(plate, '每张卡应有 .gp-plate 色板');
+    assert.ok(card.querySelectorAll('.gp-accbar')[0], '色板应有强调色带 .gp-accbar');
+    assert.equal(card.querySelectorAll('.gp-sheen').length, 0, '色板不得再有骨架高光条 .gp-sheen');
+    assert.equal(card.style.getPropertyValue('--gc-bg'), p.look.bg);
+    assert.equal(card.style.getPropertyValue('--gc-tint'), p.look.glassTint);
+    assert.equal(card.style.getPropertyValue('--gc-acc'), p.look.accent);
+    // 选中徽标：SVG check path
+    const tick = card.querySelectorAll('.gp-tick')[0];
+    assert.ok(tick, '每张卡应有 .gp-tick 对勾徽标');
+    const svg = childByTag(tick, 'svg');
+    assert.ok(svg, '对勾应有 svg');
+    const cp = svg.children[0];
     assert.equal(cp.tagName, 'PATH');
     assert.equal(cp.getAttribute('d'), 'M20 6 9 17l-5-5', '勾应使用 check 图标几何');
   });
 
   // 旧假窗口/卡内描述/旧圆点等类名彻底消失
   const createdClasses = ALL_NODES.map((n) => n.className).join(' ');
-  for (const dead of ['gc-prev', 'gc-bar', 'gc-grid', 'gc-dot']) {
+  for (const dead of ['gc-prev', 'gc-bar', 'gc-grid', 'gc-dot', 'gc-swatch', 'gc-check', 'gc-label', 'gp-sheen']) {
     assert.equal(createdClasses.includes(dead), false, '不得再生成 .' + dead);
   }
   assert.equal(ALL_NODES.some((n) => n.innerHTML.includes('gc-bar')), false, '不得再用 innerHTML 拼假窗口');
-  // 分组：深色 / 浅色 两个 gp-group
-  const groups = glassPresets.querySelectorAll('.gp-group');
-  assert.equal(groups.length, 2, '应分深色/浅色两组');
 
   // 点击走 applyGlassPreset(i)
   const calls = [];

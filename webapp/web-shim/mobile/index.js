@@ -258,7 +258,6 @@
       if (mask & ALL_SCOPES.reader) M.syncReaderState();
       if (mask & ALL_SCOPES.resume) M.syncResumePlacement();
       if (mask & ALL_SCOPES.scrim) M.syncGlobalScrim();
-      if (mask & ALL_SCOPES.look) M.syncLookDrilldown();
       if (mask & ALL_SCOPES.settings) {
         M.syncSettingsDrilldown();
         M.enhanceMobileSettingsRows();
@@ -269,7 +268,6 @@
       if (mask & ALL_SCOPES.empty) M.polishMobileEmptyStates();
       if (mask & ALL_SCOPES.chrome) M.syncTopBar();
       if (mask & ALL_SCOPES.capsule) M.syncCapsuleBar();
-      if (mask & (ALL_SCOPES.lookPreview | ALL_SCOPES.look)) M.syncLookPreviews();
       if (mask & ALL_SCOPES.search) M.enhanceSearchInputs();
       if (mask & ALL_SCOPES.toasts) M.syncMobileToastSwipeTargets();
       if (mask & ALL_SCOPES.history) M.syncMobileHistoryStack();
@@ -295,7 +293,6 @@
 
   M.onDeviceModeChanged = function (isMob) {
     M.syncResumePlacement();
-    M.syncLookDrilldown();
     M.syncSettingsDrilldown();
     M.enhanceMobileSliders();
     M.enhanceMobileSettingsRows();
@@ -337,7 +334,6 @@
     M.ensureTopBar();
     M.ensureCapsuleBar();
     M.syncResumePlacement();
-    M.syncLookDrilldown();
     M.syncSettingsDrilldown();
     M.enhanceMobileSliders();
     M.enhanceMobileSettingsRows();

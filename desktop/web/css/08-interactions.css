@@ -48,8 +48,6 @@ body.booting #bgLayer{transition:none}
 }
 #bootVeil[data-phase=out] .boot-dots i{animation:none;}
 
-.lookcard .actions{min-height:36px;}
-
 @media (prefers-reduced-motion: reduce){
   #bootVeil{transform:none;transition:opacity var(--t-fast) linear;}
   #bootVeil[data-phase=out]{opacity:0;transform:none;}

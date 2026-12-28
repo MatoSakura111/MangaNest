@@ -193,6 +193,13 @@
         var dt = wheelLastT ? Math.min(64, now - wheelLastT) : 16;
         wheelLastT = now;
         var cur = sc.scrollLeft;
+        /* 两端边界直接落位：亚像素写入在 DPR>1 下会被浏览器吃掉，导致停在 4px 收不干净 */
+        if (Math.abs(wheelTarget - cur) <= 8) {
+          sc.scrollLeft = wheelTarget;
+          wheelTarget = null;
+          wheelLastT = 0;
+          return;
+        }
         var k = 1 - Math.exp(-dt / 55);
         var next = cur + (wheelTarget - cur) * k;
         if (Math.abs(wheelTarget - next) < 0.4) {

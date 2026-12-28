@@ -82,12 +82,12 @@ body:not(.has-bg).dark{
 }
 
 /* 卡片 / 面板：顶缘一道高光 + 柔和投影（有壁纸时这些本来就靠毛玻璃层次）*/
-body:not(.has-bg) :where(.book, .thumbcell, .lookcard, .panel, .setcard, .ws-group){
+body:not(.has-bg) :where(.book, .thumbcell, .panel, .setcard, .ws-group){
   background-image: none;
   border-color: transparent;
   box-shadow: none;
 }
-body:not(.has-bg).dark :where(.book, .thumbcell, .lookcard, .panel, .setcard, .ws-group){
+body:not(.has-bg).dark :where(.book, .thumbcell, .panel, .setcard, .ws-group){
   background-image: none;
   border-color: transparent;
   box-shadow: none;

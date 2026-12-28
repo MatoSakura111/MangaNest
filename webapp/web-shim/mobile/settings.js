@@ -475,6 +475,56 @@
     }
   }
 
+  /**
+   * Build a level-1 drilldown nav row (button.mh-nav-row).
+   * opts: { icon, title, sub, badge, badgeAlert, danger, onClick }
+   */
+  function makeNavRow(opts) {
+    opts = opts || {};
+    var row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'mh-nav-row' + (opts.danger ? ' danger' : '');
+
+    if (opts.icon) {
+      var ico = document.createElement('span');
+      ico.className = 'mh-nav-ico';
+      if (opts.icon.nodeType) ico.appendChild(opts.icon);
+      row.appendChild(ico);
+    }
+
+    var body = document.createElement('span');
+    body.className = 'mh-nav-body';
+    var b = document.createElement('b');
+    b.textContent = opts.title || '';
+    body.appendChild(b);
+    if (opts.sub) {
+      var subEl = document.createElement('i');
+      subEl.textContent = opts.sub;
+      body.appendChild(subEl);
+    }
+    row.appendChild(body);
+
+    if (opts.badge) {
+      var badge = document.createElement('span');
+      badge.className = 'mh-nav-badge' + (opts.badgeAlert ? ' alert' : '');
+      badge.textContent = opts.badge;
+      row.appendChild(badge);
+    }
+
+    var chev = null;
+    try { chev = (M.icon ? M.icon('chevronRight') : null); } catch (e) { chev = null; }
+    if (chev && chev.nodeType) {
+      var ch = document.createElement('span');
+      ch.className = 'mh-nav-chev';
+      ch.appendChild(chev);
+      row.appendChild(ch);
+    }
+
+    if (typeof opts.onClick === 'function') row.addEventListener('click', opts.onClick);
+    return row;
+  }
+
+  M.makeNavRow = makeNavRow;
   M.SET_CAT_META = SET_CAT_META;
   M.syncSettingsDrilldown = syncSettingsDrilldown;
   M.shouldTriggerSettingsAutoSave = shouldTriggerSettingsAutoSave;

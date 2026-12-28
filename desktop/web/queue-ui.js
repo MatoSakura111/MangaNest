@@ -26,6 +26,10 @@
       btns[i].classList.toggle('on', on);
       btns[i].setAttribute('aria-pressed', on ? 'true' : 'false');
     }
+    var segEl = $('dlFilter');
+    if (segEl && window.SEG && typeof window.SEG.sync === 'function') {
+      try { window.SEG.sync(segEl); } catch (e) { }
+    }
   }
 
   function setFilter(f) {
@@ -122,7 +126,7 @@
   }
 
   window.addEventListener('mh:tabchange', function () {
-    if (isOpen()) { kickRemote(true); ensureTick(); }
+    if (isOpen()) { syncFilterUi(); kickRemote(true); ensureTick(); }
     else if (timer) { clearInterval(timer); timer = 0; }
   });
   document.addEventListener('visibilitychange', function () {

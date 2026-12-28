@@ -63,6 +63,7 @@ function makeHarness(tabInit = 'lib') {
     api: async () => ({ download: { items: [], running: false } }),
     pollQueue() {},
     redrawQueueNow() { redraws++; },
+    SEG: { calls: [], sync(el) { this.calls.push(el); } },
     toast() {}, esc: (s) => String(s), fmtBytes: (n) => String(n),
     addEventListener(type, fn) { (winHandlers[type] = winHandlers[type] || []).push(fn); },
     dispatchEvent(ev) { (winHandlers[ev.type] || []).forEach((fn) => fn(ev)); },
@@ -75,7 +76,7 @@ function makeHarness(tabInit = 'lib') {
   const runIntervals = () => { for (const it of [...intervals.values()]) it.fn(); };
   return {
     ctx, intervals, document, filterBtns, runIntervals, redraws: () => redraws,
-    emitDoc(type) { if (docHandlers[type]) docHandlers[type]({ type }); },
+    getElById: getEl,    emitDoc(type) { if (docHandlers[type]) docHandlers[type]({ type }); },
     emitWin(type) { (winHandlers[type] || []).forEach((fn) => fn({ type, detail: document.body.dataset.tab })); },
     clickFilter(f) {
       const btn = filterBtns.find((b) => b.getAttribute('data-dlf') === f);
@@ -121,6 +122,7 @@ test('点击筛选按钮与统计卡真实切换 curFilter、aria-pressed 并触
   const h = makeHarness('dl');
   h.clickFilter('done');
   assert.equal(h.ctx.MHDLPAGE.filter(), 'done');
+  assert.ok(h.ctx.SEG.calls.some((el) => el === h.getElById('dlFilter')), '切换筛选时调 SEG.sync 移动原生滑块');
   assert.equal(h.filterBtns[2].classList.contains('on'), true);
   assert.equal(h.filterBtns[2].getAttribute('aria-pressed'), 'true');
   assert.equal(h.filterBtns[0].getAttribute('aria-pressed'), 'false');

@@ -69,8 +69,8 @@ body:not([data-tab="lib"]) .ondock{display:none}
 #onHead .onmode-seg button{height:30px;background:transparent;color:var(--ink-2);font-weight:600;
   border-radius:0;box-shadow:none;padding:0 4px;border-bottom:2px solid transparent}
 #onHead .onmode-seg button.on{color:var(--ink);background:transparent;border-bottom-color:var(--accent);box-shadow:none}
-#onHead .onscope-seg{flex:none;gap:2px;padding:2px;background:rgba(128,140,155,.10);border-radius:10px;box-shadow:none}
-#onHead .onscope-seg button{height:26px;line-height:26px;padding:0 10px;font-size:12px;border-radius:8px;white-space:nowrap}
+#onHead .onscope-seg{flex:none;gap:2px;--seg-pad:2px;--seg-r:10px;box-shadow:none}
+#onHead .onscope-seg button{height:26px;line-height:26px;padding:0 10px;font-size:12px;white-space:nowrap}
 .onbar .libicons .iconbtn{position:relative}
 .onbar .libicons .iconbtn.on::after{content:'';position:absolute;top:5px;right:5px;
   width:5px;height:5px;border-radius:50%;background:var(--accent)}

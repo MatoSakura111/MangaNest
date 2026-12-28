@@ -25,12 +25,12 @@
 .rtfly .rth .rtcur{display:none;}
 
 .mhtip{
-  position:fixed;z-index:var(--z-drag-over);pointer-events:none;
+  position:fixed;left:0;top:0;z-index:var(--z-popover);pointer-events:none;
   display:flex;flex-direction:column;gap:1px;
   padding:6px 10px 7px;border-radius:var(--radius-sm);
   background:rgba(22,26,32,.94);color:#fff;
   box-shadow:0 8px 22px rgba(0,0,0,.28);
-  opacity:0;transform:translateX(-3px);
+  opacity:0;transform:translateY(3px);
   transition:opacity var(--t-fast) var(--ease-out),transform var(--t-fast) var(--ease-out);
   max-width:280px;
 }
@@ -40,17 +40,13 @@
   font-style:normal;line-height:1.4;color:rgba(255,255,255,.62);
   white-space:normal;overflow:visible;text-overflow:clip;
 }
-/* 相邻滑行：在 opacity/transform 之外额外过渡 left/top，滑到相邻目标锚点。 */
-.mhtip.mhtip-glide{
-  transition:opacity var(--t-fast) var(--ease-out),transform var(--t-fast) var(--ease-out),left var(--t-mid) var(--ease-out),top var(--t-mid) var(--ease-out);
-}
 
 
 .spitem[data-tipsub] > span{display:none;}
 
 @media (prefers-reduced-motion:reduce){
   body.rail-anim .stage,body.rail-anim .rail{transition:none;}
-  .mhtip,.mhtip.mhtip-glide{transition:none;}
+  .mhtip{transition:none;}
 }
 
 .chanaudit{margin:6px 0 10px;padding:10px 12px;border:1px solid var(--line);

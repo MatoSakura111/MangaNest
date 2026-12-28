@@ -94,7 +94,7 @@ function chanRowHtml(c) {
     + '<button type="button" class="ghost small chan-del"' + (isMain
       ? ' disabled title="main 是没配规则时的兜底库，不能删除"' : '') + '>删除</button>'
     + '</div>'
-    + (isMain ? '<p class="hint chan-mainhint" title="默认库：没匹配到分类规则的书都进它，不能删除。Telegram 那条的 Token / 频道 ID / 转发地址与上面「手动填写」是同一份值。">'
+    + (isMain ? '<p class="hint chan-mainhint">'
       + '默认库，没配规则的书都进它，不能删除。</p>' : '')
     + (s3
  //：R2 这一条原来把 8 个格子平铺，看着比 Telegram 复杂一倍 —— 可实际上

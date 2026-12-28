@@ -252,8 +252,11 @@ body.android #viewSw{display:none}
 
 .thumbcell .tchover.is-open button{visibility:visible}
 
-.thumbcell.sel .tchover,
-.thumbcell.sel .tchover.is-open{opacity:0;pointer-events:none}
+/* 勾选态不再单独收掉遮罩：漫画卡/动画卡 hover 与勾选必须是同一套行为
+   （FRONTEND §三）。以前这里写 `.thumbcell.sel .tchover{opacity:0}`，勾选后
+   悬停不出「立即播放/查看/更多」，也顺带把卡片上两角的遮罩一起摘掉、
+   露出封面角与外框 squircle 的差。遮罩显隐只剩上面 `.thumbcell:hover …`
+   与 `.tchover.is-open` 两条，未勾选与勾选一致。 */
 
 .tchover button.danger{color:#ffd9d4;border-color:rgba(255,120,100,.55)}.hint, .muted, td, th, .qerr, #result, #selfTest, .mbody, .librwarn, .crumbs, .sbtext, .progress, .savenote, .dirrow, .foot, #toast, #earlyLink, .rowline, .book, .earlyurl{overflow-wrap:anywhere;word-break:break-word}
 

@@ -307,14 +307,20 @@ img.skel:not(.skeldone){
 #tab-anime{user-select:none;-webkit-user-select:none;}
 #tab-anime img{-webkit-user-drag:none;user-drag:none;pointer-events:none;}
 
+/* 封面裁切与漫画卡同源：漫画卡的封面本身**不带圆角**，由 `.thumbcell` 的
+   `border-radius:22px;corner-shape:squircle;overflow:hidden` 统一裁。
+   以前这里给 `.anicov` / `img` 写了 `border-radius:inherit` —— 取到的是外层
+   的 22px **正圆角**（`corner-shape` 不继承，外层是 squircle）。squircle 比同半径
+   正圆角更贴角点，于是封面在角上比卡片外框少一块，勾选态（遮罩被 `.sel` 收掉）
+   时上两角就露出底下壁纸色。这里跟漫画卡一样去掉自身圆角，回到「封面铺满、
+   由卡片裁 squircle」，遮罩 `.tchover` 仍靠 border-radius/corner-shape inherit 同形。 */
 .anicell .anicov{
   position:relative;width:100%;height:100%;flex:none;aspect-ratio:3/4;overflow:hidden;
-  border-radius:inherit;background:var(--hover);
+  background:var(--hover);
 }
 .anicell .anicov img{
   position:absolute;inset:0;display:block;width:100%;height:100%;
   object-fit:cover;object-position:top center;background:var(--hover);
-  border-radius:inherit;
   transition:opacity var(--t-slow) var(--ease-out),transform var(--t-slow) var(--ease-out);
 }
 @media (hover: hover){

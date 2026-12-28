@@ -216,45 +216,71 @@ function renderPresets() {
   markGlassPreset();
 }
 
-/** 8 张玻璃预设卡。卡片是现造的（#glassPresets 是空 div），
- *  所以点击处理挂在卡片自己身上，不走事件委托 —— 这块 DOM 由本文件独占，不会漏。 */
+/** 8 张玻璃预设卡：克制真实的「材质色板卡」。
+ *  #glassPresets 是空 div，卡片现造，点击挂在卡片自身（这块 DOM 由本文件独占）。
+ *  分「深色」「浅色」两组各 4 张；每张 = 大圆形色板（用该预设真实 bg/glassTint/accent/wash
+ *  分层叠出底色 + 玻璃芯 + 强调色）+ 一行预设名；选中态走 --sel-edge 外扩环 + 色板角小勾。
+ *  desc 只进 aria-label 补充语义，不渲染卡内小字、不放 title/data-tip（避免悬停浮签）。
+ *  使用说明：`#glassPresets .glasscard[data-i]` 与 `.presettray` 由手机端 webapp shim 依赖，勿改契约。 */
 function renderGlassPresets() {
   const g = $('glassPresets');
   if (!g) return;                       // HTML 还没加这一块：静默跳过，不影响老功能
   g.innerHTML = '';
-  GLASS_PRESETS.forEach((p, i) => {
-    const b = document.createElement('button');
-    b.type = 'button';                  // 在 <form> 里也不会误提交
-    b.className = 'glasscard';
-    b.dataset.i = String(i);
-    b.title = '套用「' + p.name + '」：' + p.desc;
+  const SVGNS = 'http://www.w3.org/2000/svg';
+  const groups = [
+    { label: '深色', from: 0, to: 4 },
+    { label: '浅色', from: 4, to: 8 },
+  ];
+  groups.forEach(grp => {
+    const wrap = document.createElement('div');
+    wrap.className = 'gp-group';
+    wrap.setAttribute('role', 'group');
+    wrap.setAttribute('aria-label', grp.label);
+    const head = document.createElement('div');
+    head.className = 'gp-group-h';
+    head.textContent = grp.label;
+    const grid = document.createElement('div');
+    grid.className = 'gp-grid';
+    for (let i = grp.from; i < grp.to; i += 1) {
+      const p = GLASS_PRESETS[i];
+      const b = document.createElement('button');
+      b.type = 'button';                // 在 <form> 里也不会误提交
+      b.className = 'glasscard';
+      b.dataset.i = String(i);
+      b.setAttribute('aria-pressed', 'false');
+      b.setAttribute('aria-label', p.name + '：' + p.desc);
 
-    // 小圆点 = 这套的强调色（跟右侧「强调色」方块同一个语言）。
-    // 这里只该回答一个问题：点它会变成什么颜色。两色拼接的方块什么都不说明。
-    const pTone = p.look.tone === 'light' ? 'light' : 'dark';
-    const sw = document.createElement('span');
-    sw.className = 'gc-dot';
-    sw.style.background = p.look.accent;
-    sw.title = '强调色 ' + p.look.accent + ' · ' + (pTone === 'light' ? '浅底深字' : '深底浅字');
+      // 色板：底色(bg) + 玻璃芯(glassTint×accent) + 色调(wash×washA)。全部走 CSS 变量。
+      const swWrap = document.createElement('span');
+      swWrap.className = 'gc-swatchwrap';
+      swWrap.setAttribute('aria-hidden', 'true');
+      const sw = document.createElement('span');
+      sw.className = 'gc-swatch';
+      sw.style.setProperty('--gc-bg', p.look.bg);
+      sw.style.setProperty('--gc-tint', p.look.glassTint);
+      sw.style.setProperty('--gc-acc', p.look.accent);
+      sw.style.setProperty('--gc-wash', p.look.wash || p.look.accent);
+      sw.style.setProperty('--gc-washA', String(p.look.washA == null ? 0 : p.look.washA));
 
-    const prev = document.createElement('span');
-    prev.className = 'gc-prev';
-    prev.setAttribute('aria-hidden', 'true');
-    prev.style.setProperty('--gc-bg', p.look.bg);
-    prev.style.setProperty('--gc-tint', p.look.glassTint);
-    prev.style.setProperty('--gc-acc', p.look.accent);
-    prev.style.setProperty('--gc-wash', p.look.wash || p.look.accent);
-    prev.innerHTML = '<i class="gc-bar"></i><span class="gc-grid"><span></span><span></span><span></span><span></span></span>';
+      const ck = document.createElementNS(SVGNS, 'svg');
+      ck.setAttribute('class', 'gc-check');
+      ck.setAttribute('viewBox', '0 0 24 24');
+      ck.setAttribute('aria-hidden', 'true');
+      const cp = document.createElementNS(SVGNS, 'path');
+      cp.setAttribute('d', 'M20 6 9 17l-5-5');
+      ck.appendChild(cp);
+      swWrap.append(sw, ck);
 
-    const nm = document.createElement('b');
-    nm.textContent = p.name;
+      const nm = document.createElement('span');
+      nm.className = 'gc-label';
+      nm.textContent = p.name;
 
-    const ds = document.createElement('i');
-    ds.textContent = p.desc;
-
-    b.append(prev, sw, nm, ds);
-    b.onclick = () => applyGlassPreset(i);
-    g.appendChild(b);
+      b.append(swWrap, nm);
+      b.onclick = () => applyGlassPreset(i);
+      grid.appendChild(b);
+    }
+    wrap.append(head, grid);
+    g.appendChild(wrap);
   });
 }
 
@@ -283,7 +309,11 @@ function markGlassPreset() {
   const cards = g.querySelectorAll('.glasscard');
   let hit = -1;
   GLASS_PRESETS.forEach((p, i) => { if (hit < 0 && glassPresetMatches(p)) hit = i; });
-  cards.forEach((c, i) => c.classList.toggle('on', i === hit));
+  cards.forEach((c, i) => {
+    const on = i === hit;
+    c.classList.toggle('on', on);
+    if (c.setAttribute) c.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
 }
 
 function applyGlassPreset(i) {

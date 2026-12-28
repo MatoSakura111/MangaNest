@@ -447,31 +447,24 @@ function openLibMore() {
   PANEL.open('libmore', {
     title: '更多',
     badge: n ? ('已选 ' + n + ' 部') : '还没选书',
- /* .5：排版重做（「还有个丑到爆的更多选项排版」）。
-       以前是一串 .spitem 紧贴着往下排，标题和说明挤成一片、彼此也没边界；
-       现在按**用途分组**（入库 / 上传 / 清理），每项是带箭头的卡片。
-
- 两条口径：
-         · 「管理来源和对齐目录位置对调」—— 对齐目录是要动手做的事，排前面；
-         · 「这几个选项的副标题选择悬浮后光标右下角显示」—— 说明常驻会把这一屏
-           挤成大段文字，改成卡片只留标题、悬浮才出浮签（见 web/ui-tip.js）。 */
+ /* 库操作按用途分组为带箭头的紧凑行；只留标题，不挂长说明浮签以免遮挡相邻项。 */
     html: '<div class="anmlist">'
       + '<div class="anmgt">入库</div>'
-      + '<button class="anmrow" data-a="addsrc" type="button" title="选一个文件夹或 zip/pdf 登记进漫画">'
+      + '<button class="anmrow" data-a="addsrc" type="button">'
       + '<span class="anmicobox">' + ic('plus') + '</span><b>添加本地漫画</b><span class="anmarr">›</span></button>'
-      + '<button class="anmrow" data-a="recat" type="button" title="' + (n ? ('把选中的 ' + n + ' 本放进另一个分类') : '勾书后放进另一个分类') + '">'
+      + '<button class="anmrow" data-a="recat" type="button">'
       + '<span class="anmicobox">' + ic('folder') + '</span><b>更改分类</b><span class="anmarr">›</span></button>'
-      + '<button class="anmrow" data-a="align" type="button" title="目录搬过 / 改过名后，把上传记录对回新位置">'
+      + '<button class="anmrow" data-a="align" type="button">'
       + '<span class="anmicobox">' + ic('link') + '</span><b>对齐目录</b><span class="anmarr">›</span></button>'
       + '<div class="anmgt" style="margin-top:14px">上传</div>'
-      + '<button class="anmrow" data-a="retry" type="button" title="上次没传完、或传失败的重新传一遍">'
+      + '<button class="anmrow" data-a="retry" type="button">'
       + '<span class="anmicobox">' + ic('upload') + '</span><b>重新传送失败文件</b><span class="anmarr">›</span></button>'
-      + '<button class="anmrow" data-a="queue" type="button" title="选择漫画加入队列">'
+      + '<button class="anmrow" data-a="queue" type="button">'
       + '<span class="anmicobox">' + ic('queue') + '</span><b>选择漫画加入队列</b><span class="anmarr">›</span></button>'
-      + '<button class="anmrow" data-a="movestore" type="button" title="' + (n ? ('把选中的 ' + n + ' 本转移到另一个云端仓库') : '选择漫画转移仓库') + '">'
+      + '<button class="anmrow" data-a="movestore" type="button">'
       + '<span class="anmicobox">' + ic('move') + '</span><b>选择漫画转移仓库</b><span class="anmarr">›</span></button>'
       + '<div class="anmgt" style="margin-top:14px">显示</div>'
-      + '<button class="anmrow" data-a="thumbcols" type="button" title="设置网格视图每行显示的数量">'
+      + '<button class="anmrow" data-a="thumbcols" type="button">'
       + '<span class="anmicobox">' + ic('folder') + '</span><b>每行列数</b><span class="anmarr">›</span></button>'
       + '</div>',
  /* .3：原来这里还有一组「清理 → 回收站（N）」。回收站已经**置顶到左栏最上面**了

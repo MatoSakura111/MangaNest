@@ -262,11 +262,11 @@ function renderCats(boxId, list, cur, onPick, opts) {
 
   // text = 按钮上显示的字 = **标签名**（= catShortName：括号及其中内容一律不显示）。
   // 名字的**显示宽度**由 CSS 的 6 字窗口管（一行高、最多 6 个字，超出的悬停向上滚）；
-  // title 永远给完整分类名 + 本数 —— 这样一来"看到的短"和"查得到的全"两不耽误。
+  // title 只给完整分类名（本数已有右侧 .n 显示）—— 这样一来"看到的短"和"查得到的全"两不耽误。
   const chip = (val, text, n, full) =>
     '<button data-cat="' + encodeURIComponent(val) + '"'
     + (val === cur ? ' class="on"' : '')
-    + ' title="' + esc(full || text) + '（' + n + ' 本）">'
+    + ' title="' + esc(full || text) + '">'
     + '<span class="catname">' + esc(text) + '</span>'
     + '<span class="n">' + n + '</span></button>';
 

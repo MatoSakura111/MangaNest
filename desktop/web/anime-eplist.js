@@ -281,7 +281,6 @@ window.MHEPLIST = (function () {
     function paintNav() {
       var b = pageBounds(curPage);
       var rTxt = rangeText(epNoOf, items, b.from, b.to);
-      var pageTip = '第 ' + (curPage + 1) + ' / ' + pages + ' 页 · 点击选段或输入集数';
       var splitMode = isSplit();
       var compactMode = isCompact();
 
@@ -300,7 +299,7 @@ window.MHEPLIST = (function () {
               + (curPage <= 0 ? ' disabled' : '') + '>'
               + '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M7.6 2.6 4.2 6l3.4 3.4"/></svg></button>'
               + '<button class="epjump-btn" type="button" data-eppg-pop aria-haspopup="dialog" aria-expanded="false"'
-              + ' title="' + esc(pageTip) + '"><span>' + esc(rTxt) + '</span>'
+              + '"><span>' + esc(rTxt) + '</span>'
               + '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.6 4.4 6 7.8l3.4-3.4"/></svg></button>'
               + '<button class="eppg-arrow" type="button" data-eppg-next aria-label="下一页"'
               + (curPage >= pages - 1 ? ' disabled' : '') + '>'
@@ -312,7 +311,7 @@ window.MHEPLIST = (function () {
             if (nextB) nextB.onclick = function (ev) { ev.stopPropagation(); goPage(curPage + 1, splitMode ? false : 'section'); };
           } else {
             slotEl.innerHTML = '<button class="eppg-mid" type="button" data-eppg-pop aria-haspopup="dialog" aria-expanded="false"'
-              + ' title="' + esc(pageTip) + '">'
+              + '">'
               + '<span>' + esc(rTxt) + '</span><i>·</i><em>' + (curPage + 1) + ' / ' + pages + '</em>'
               + '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.6 4.4 6 7.8l3.4-3.4"/></svg></button>';
           }

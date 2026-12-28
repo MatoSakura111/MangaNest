@@ -273,7 +273,7 @@ function renderQueue(q) {
     const meta = `<span class="qstate st-${st[0]}">${esc(stateText)}</span>`;
     const barCls = status === 'error' ? 'qbar qbar-err' : 'qbar';
     const progRow = (status !== 'done' && cnt > 0)
-      ? `<div class="qprog"><span class="${barCls}" title="${pct}%"><i style="width:${pct}%"></i></span>`
+      ? `<div class="qprog"><span class="${barCls}"><i style="width:${pct}%"></i></span>`
         + `<span class="qpct">${pct}%</span></div>`
       : '';
     const pick = `<input type="checkbox" class="qPick" data-p="${enc}" aria-label="选择 ${esc(it.name || '')}"${qSel.has(it.path) ? ' checked' : ''}>`;
@@ -282,7 +282,7 @@ function renderQueue(q) {
       : (it.path ? `<button class="ghost iconbtn openPath" type="button" data-p="${enc}" title="在资源管理器里打开本地位置" aria-label="打开本地位置">${queueLocalOpenIcon()}</button>` : '');
     const retryBtn = status === 'error'
       ? `<button class="ghost small retryOne" type="button" data-p="${enc}">重试</button>` : '';
-    const rmBtn = `<button class="ghost small rmOne" type="button" data-p="${enc}" title="移出队列；若正在传会停止这本并保留已传进度，后面的书继续">移除</button>`;
+    const rmBtn = `<button class="ghost small rmOne" type="button" data-p="${enc}">移除</button>`;
     const detail = [it.note, it.error].filter(Boolean).map(esc).join(' · ');
     const noteRow = detail
       ? `<div class="qnote${status === 'error' ? ' qerr' : ''}">${detail}</div>` : '';
@@ -302,8 +302,8 @@ function renderQueue(q) {
     <div class="qhead">
       ${q.error ? `<button class="ghost small" id="qRetryFail" type="button">重试失败（${q.error}）</button>` : ''}
       ${q.running && !q.paused ? '<button class="ghost small" id="qPause" type="button">暂停</button>'
-        : `<button class="ghost small" id="qStart" type="button"${canResume ? '' : ' disabled'} title="${canResume ? '继续跑队列里没传的书' : '当前没有待上传的书'}">继续</button>`}
-      ${q.running ? '<button class="ghost small" id="qStop" type="button" title="停止整个队列，已传进度保留，点继续可续传">停止全部</button>' : ''}
+        : `<button class="ghost small" id="qStart" type="button"${canResume ? '' : ' disabled'}>继续</button>`}
+      ${q.running ? '<button class="ghost small" id="qStop" type="button">停止全部</button>' : ''}
       <span class="sp"></span>
       <button class="ghost small" id="qSelAll" type="button">全选</button>
       <button class="ghost small" id="qDelSel" type="button"${qSel.size ? '' : ' hidden'}>删除选中(${qSel.size})</button>

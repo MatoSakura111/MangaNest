@@ -606,9 +606,8 @@
       <div class="presettray">
         <div class="pt-h">
           <b>玻璃预设</b>
-          <span>整套换：底色 / 浓度 / 圆角 / 字色</span>
         </div>
-        <div class="glass-presets" id="glassPresets"></div>
+        <div class="glass-presets" id="glassPresets" role="group" aria-label="玻璃预设"></div>
       </div>
       <div class="lookgrid">
 
@@ -675,7 +674,6 @@
                     title="选强调色"><i class="dot" id="accentSwatch"></i>强调色</button>
             <button id="resetLook" class="ghost small push">恢复默认</button>
           </div>
-          
           <div class="slider-row">
             <label>圆角</label>
             <input type="range" id="sldRadius" min="0" max="28" step="1" value="16">
@@ -734,14 +732,11 @@
             <button type="button" data-tone="light">浅色</button>
           </div>
         </div>
-        <p class="hint">指播放器的上下两条栏。最透明也留了可读性下限，字不会跟着变淡；
-          画面亮选深色、画面暗选浅色。播放器「增强」侧边栏底部也能改，两边同步。</p>
+        <p class="hint">指播放器上下两条栏，最透明也保留可读性下限；画面亮选深色、暗选浅色，播放器「增强」栏底部也能改。</p>
         <label class="check"><input type="checkbox" id="pdNextCard" checked><span>片尾连播卡</span></label>
-        <p class="hint">片尾最后约 15 秒在画面右下角浮出「下一集」小卡片，不打断看 ED；
-          关掉后保持现有「播完自动下一集」。</p>
+        <p class="hint">片尾约 15 秒在右下角浮出「下一集」卡片，不打断看 ED；关掉则播完自动下一集。</p>
         <label class="check"><input type="checkbox" id="pdMiniSw" checked><span>切标签时最小化为小窗</span></label>
-        <p class="hint">播放中切换到其它主标签（如漫画 / 外观）时，播放器自动缩成右下角 320×180 悬浮小窗继续播放；
-          切回原标签或点小窗的还原键恢复停靠，小窗上的图标可临时开关此行为。</p>
+        <p class="hint">切到其它主标签时自动缩成右下角 320×180 悬浮小窗继续播放，切回原标签自动恢复。</p>
         <label class="check"><input type="checkbox" id="pdPeekSw" checked><span>停靠时左页默认收起</span></label>
       </div>
 

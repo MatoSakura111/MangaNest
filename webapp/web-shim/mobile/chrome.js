@@ -185,7 +185,7 @@
 
     var aniSumEl = document.getElementById('aniSum');
     var aniSumText = aniSumEl ? aniSumEl.textContent.trim().split('·')[0].trim() : '';
-    var aniFiltered = !!document.querySelector('#aniFilterPop button.on');
+    var aniFiltered = !!document.querySelector('#aniFilterSw button.on[data-afil="todo"], #aniFilterSw button.on[data-afil="done"]');
 
     var rcCountEl = document.getElementById('rcCount');
     var rcCountText = rcCountEl ? rcCountEl.textContent.trim() : '';

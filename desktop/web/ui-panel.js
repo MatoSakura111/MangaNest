@@ -202,7 +202,10 @@ var PANEL = (function () {
     }
 
     wrap.setAttribute('aria-hidden', 'false');
-    /* 纯 transform 开合：滑出中途重开直接从当前插值位置顺滑折返，无需强制回流 */
+    /* 冷开（wasOpen=false）时节点可能刚 build 出来，先强制结算一次闭态样式，
+       否则同一同步任务内直接加 .open 会让浏览器首次计算样式就没有闭态旧值、过渡不触发。
+       纯 transform 开合：滑出中途重开（wasOpen=true）从当前插值位置顺滑折返，不强制回流。 */
+    if (!wasOpen) void wrap.offsetWidth;
     wrap.classList.add('open');
     if (scrim) scrim.classList.add('on');
     openedAt = Date.now();

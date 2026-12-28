@@ -126,11 +126,12 @@
   function syncFilterUI() {
     var btn = document.getElementById('aniFilter');
     if (btn) btn.classList.toggle('on', !!FILTER);
-    var box = document.getElementById('aniFilterPop');
-    if (!box) return;
-    Array.prototype.forEach.call(box.querySelectorAll('[data-afil]'), function (b) {
-      b.classList.toggle('on', b.getAttribute('data-afil') === FILTER);
+    var sw = document.getElementById('aniFilterSw');
+    if (!sw) return;
+    Array.prototype.forEach.call(sw.querySelectorAll('[data-afil]'), function (b) {
+      b.classList.toggle('on', String(b.getAttribute('data-afil') || '') === FILTER);
     });
+    if (window.SEG && window.SEG.sync) window.SEG.sync(sw);
   }
   /* 搜索页当前搜的词：下载时当「番名」交给后端，自动建同名番目录。 */
   var LAST_SEARCH = '';

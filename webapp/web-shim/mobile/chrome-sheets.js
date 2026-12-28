@@ -172,7 +172,7 @@ window.MHCHROME_SHEETS = function (C) {
     }
     body.appendChild(sortChips);
 
-    var filBtns = document.querySelectorAll('#aniFilterPop button[data-afil]');
+    var filBtns = document.querySelectorAll('#aniFilterSw button[data-afil]');
     if (filBtns.length) {
       var filTitle = document.createElement('div');
       filTitle.className = 'mh-csheet-sec';
@@ -207,10 +207,10 @@ window.MHCHROME_SHEETS = function (C) {
     actGrid.className = 'mh-csheet-grid';
     actGrid.appendChild(M.makeQuickTile('重新扫描', M.iconForName('', M.icon('refresh')), '', function () {
       if (root.MHANIME && typeof root.MHANIME.scan === 'function') root.MHANIME.scan();
-      else setTimeout(function () { M.clickById('aniMore'); }, 40);
+      else setTimeout(function () { (typeof window !== 'undefined' && typeof window.openAnimeMore === 'function' ? window.openAnimeMore() : M.clickById('libMoreBtn')); }, 40);
     }));
     actGrid.appendChild(M.makeQuickTile('追更与更多', M.iconForName('', M.icon('moreVert', 18)), '', function () {
-      setTimeout(function () { M.clickById('aniMore'); }, 40);
+      setTimeout(function () { (typeof window !== 'undefined' && typeof window.openAnimeMore === 'function' ? window.openAnimeMore() : M.clickById('libMoreBtn')); }, 40);
     }));
     body.appendChild(actGrid);
 

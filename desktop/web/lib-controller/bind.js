@@ -93,6 +93,13 @@ function initLibrary() {
      以前只绑了 openLibMore，打开后怎么点都只是重新渲染同一个抽屉。 */
   on('libMoreBtn', function () {
     if (typeof PANEL === 'undefined') return;
+    /* 动画页时这颗「更多」复用为动画抽屉 animemore（唯一入口），漫画页仍旧 libmore。 */
+    var isAnime = document.body && document.body.dataset.tab === 'anime';
+    if (isAnime && typeof window.openAnimeMore === 'function') {
+      if (PANEL.isOpen('animemore')) PANEL.close();
+      else window.openAnimeMore();
+      return;
+    }
     if (PANEL.isOpen('libmore')) PANEL.close();
     else openLibMore();
   });
@@ -101,11 +108,13 @@ function initLibrary() {
     var b = get('libMoreBtn');
     if (!b) return;
     var sync = function () {
-      var on = (typeof PANEL !== 'undefined') && PANEL.isOpen('libmore');
+      /* 动画页 animemore、漫画页 libmore 两个抽屉互斥，任一打开都点亮这颗 ⋯。 */
+      var on = (typeof PANEL !== 'undefined') && (PANEL.isOpen('libmore') || PANEL.isOpen('animemore'));
       b.classList.toggle('is-open', !!on);
       try { b.setAttribute('aria-expanded', on ? 'true' : 'false'); } catch (e) { }
     };
     window.addEventListener('spdrawer:change', sync);
+    window.addEventListener('mh:tabchange', sync);
     sync();
   })();
   /* 按库筛选那颗按钮的状态：只有一个库就藏起来；筛着的时候点亮并写库名。

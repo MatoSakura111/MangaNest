@@ -355,56 +355,19 @@ window.MHANIME_EVENTS = function (AC) {
       }
     });
   }
+  /* 顶栏 #libMoreBtn 在动画页要复用为「打开这个抽屉」，跨模块走 window。 */
+  window.openAnimeMore = openAnimeMore;
 
-  /* 筛选浮层：悬停在排序控件上时浮出「未看完 / 已看完」，再点一次已选中项回到全部。 */
-  var fWrap = document.querySelector('.anifwrap');
-  var fPop = document.getElementById('aniFilterPop');
-  var fT = 0, fH = 0, fSuppress = false, fEscPop = null;
-  function hideFilterPop() {
-    if (!fPop || !fPop.classList.contains('show')) return;
-    fPop.classList.remove('show');
-    if (fEscPop) { var pop = fEscPop; fEscPop = null; pop(); }
-  }
-  function showFilterPop() {
-    if (!fPop || fPop.classList.contains('show')) return;
-    fPop.classList.add('show');
-    if (!fEscPop) {
-      fEscPop = AC.escPush(function () {
-        fEscPop = null;
-        if (fPop) fPop.classList.remove('show');
-      });
-    }
-  }
-  if (fWrap && fPop) {
-    fWrap.addEventListener('mouseenter', function () {
-      clearTimeout(fH); clearTimeout(fT);
-      if (fSuppress) return;
-      fT = setTimeout(showFilterPop, 350);
-    });
-    fWrap.addEventListener('mouseleave', function () {
-      clearTimeout(fT); clearTimeout(fH);
-      fSuppress = false;
-      fH = setTimeout(hideFilterPop, 400);
-    });
-    fPop.addEventListener('click', function (ev) {
-      var b = ev.target.closest && ev.target.closest('[data-afil]');
-      if (!b) return;
-      var v = b.getAttribute('data-afil') || '';
-      AC.setFilter(AC.filter() === v ? '' : v);
-      hideFilterPop();
-      fSuppress = true;
-    });
-    document.addEventListener('click', function (ev) {
-      if (!fPop.classList.contains('show')) return;
-      if (fWrap.contains(ev.target)) return;
-      hideFilterPop();
-      fSuppress = true;
+  /* 连体分段：筛选档位点击（全部 / 未看完 / 已看完）。三档显式，无需“再点取消”。 */
+  var filterSw = document.getElementById('aniFilterSw');
+  if (filterSw) {
+    filterSw.addEventListener('click', function (ev) {
+      var b = ev.target.closest && ev.target.closest('button[data-afil]');
+      if (!b || !filterSw.contains(b)) return;
+      AC.setFilter(b.getAttribute('data-afil') || '');
     });
   }
   AC.syncFilterUI();
-
-  var moreBtn = document.getElementById('aniMore');
-  if (moreBtn) moreBtn.addEventListener('click', openAnimeMore);
 
 
   function findSeriesForResume(item) {

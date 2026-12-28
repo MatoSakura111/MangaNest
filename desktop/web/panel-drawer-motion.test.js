@@ -245,6 +245,56 @@ test('reduced-motion：close 同步清空内容', () => {
   assert.equal(h.PANEL.isOpen(), true);
 });
 
+/* 记录 wrap 的闭态几何读取与 .open 添加顺序（build 时 wrap 才被 append，故包住 appendChild）。 */
+function instrumentWrap(h) {
+  const rec = [];
+  const origAppend = h.body.appendChild;
+  h.body.appendChild = function (ch) {
+    const r = origAppend.call(h.body, ch);
+    if (ch && ch.className === 'spdrawer' && !ch._motionInstr) {
+      ch._motionInstr = true;
+      let w = 100;
+      Object.defineProperty(ch, 'offsetWidth', {
+        configurable: true,
+        get() { rec.push(ch.classList.contains('open') ? 'measure:open' : 'measure:closed'); return w; },
+        set(v) { w = v; },
+      });
+      const add = ch.classList.add;
+      ch.classList.add = function (...c) {
+        if (c.indexOf('open') >= 0) rec.push('add:open');
+        return add.apply(ch.classList, c);
+      };
+    }
+    return r;
+  };
+  return rec;
+}
+
+test('首次冷开：先结算闭态几何再添加 .open，过渡才有闭→开起点', () => {
+  const h = load();
+  const rec = instrumentWrap(h);
+  h.PANEL.open('a', { node: h.node('A') });
+  assert.equal(h.PANEL.isOpen(), true);
+  const m = rec.indexOf('measure:closed');
+  const a = rec.indexOf('add:open');
+  assert.ok(m >= 0, '首次打开必须发生一次闭态几何测量');
+  assert.ok(a >= 0, '首次打开添加了 .open');
+  assert.ok(m < a, `闭态测量应早于添加 .open，实际顺序：${rec.join(',')}`);
+  assert.equal(h.PANEL.isOpen('a'), true);
+});
+
+test('抽屉已打开时切到另一面板：不强制闭态回流、不重播外框滑出', () => {
+  const h = load();
+  const rec = instrumentWrap(h);
+  h.PANEL.open('a', { node: h.node('A') });
+  rec.length = 0;
+  h.PANEL.open('other', { node: h.node('B') });
+  assert.equal(h.PANEL.id, 'other');
+  assert.deepEqual(bodyChildLabels(h), ['B']);
+  assert.equal(h.wrapEl().classList.contains('open'), true);
+  assert.equal(rec.indexOf('measure:closed'), -1, `已打开时不应再强制闭态回流，实际顺序：${rec.join(',')}`);
+});
+
 test('真实 PANEL 接口 toggle/isOpen 驱动开合', () => {
   const h = load();
   h.PANEL.toggle('x', { node: h.node('X') });

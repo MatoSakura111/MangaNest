@@ -50,7 +50,7 @@
 .sc-up-bar{
   width:100%;min-width:0;height:12px;border-radius:2px;
   background:rgba(128,140,155,.30);cursor:default;
-  transition:opacity .2s ease;
+  transition:opacity var(--t-mid) var(--ease-out);
 }
 .sc-up-bar.ok{background:var(--accent);opacity:.8}
 .sc-up-bar.warn{background:rgba(251,191,36,.62)}

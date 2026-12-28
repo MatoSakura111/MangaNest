@@ -190,7 +190,6 @@ function applyStartTab() {
   try {
     if (!window.MHWEB) {
       await pollQueue();
-      if (!queueTimer) queueTimer = setInterval(pollQueue, 1500);
     }
   } catch (e) { }
   try {

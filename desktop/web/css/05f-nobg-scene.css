@@ -93,7 +93,7 @@ body:not(.has-bg).dark :where(.book, .thumbcell, .lookcard, .panel, .setcard, .w
   box-shadow: none;
 }
 body:not(.has-bg) :where(.book, .thumbcell){
-  transition: transform var(--t-fast) ease, box-shadow var(--t-mid) ease, border-color var(--t-fast) ease, background-color var(--t-fast) ease;
+  transition:transform var(--t-fast) var(--ease-out), box-shadow var(--t-mid) var(--ease-out), border-color var(--t-fast) var(--ease-out), background-color var(--t-fast) var(--ease-out);
 }
 body:not(.has-bg) :where(.book, .thumbcell):hover{
   transform: none;

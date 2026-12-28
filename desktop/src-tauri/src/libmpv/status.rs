@@ -1,5 +1,7 @@
 use super::control::{apply_live_facts, hold_rate, pending_seek_target, stall_probe};
-use super::enhance::{apply_frame_mode, installed_models, native_rife_dir, record_graph};
+use super::enhance::{
+    apply_frame_mode, installed_models, log_enhance, native_rife_dir, record_graph,
+};
 use super::*;
 
 use std::time::Duration;
@@ -10,6 +12,8 @@ static MEM_CACHE: Lazy<Mutex<(Instant, f64, f64)>> =
     Lazy::new(|| Mutex::new((Instant::now() - Duration::from_secs(60), 0.0, 0.0)));
 static SLOW_POLL_AT: Lazy<Mutex<Instant>> =
     Lazy::new(|| Mutex::new(Instant::now() - Duration::from_secs(60)));
+static HEALTH_LOG: Lazy<Mutex<(Instant, &'static str)>> =
+    Lazy::new(|| Mutex::new((Instant::now() - Duration::from_secs(60), "")));
 
 fn should_slow_poll() -> bool {
     let mut g = SLOW_POLL_AT.lock().unwrap_or_else(|e| e.into_inner());
@@ -257,6 +261,35 @@ fn read_frame_metrics(p: &Inner, v: &mut Value) {
     }
 }
 
+fn health_line(reading: &health::Reading, dropped: u64, target: f64, vf_fps: f64) -> String {
+    format!(
+        "health verdict={} drop_rate={:.4} fps_ratio={:.2} drops={} target_fps={:.2} vf_fps={:.2}",
+        reading.verdict.as_str(),
+        reading.drop_rate,
+        reading.fps_ratio,
+        dropped,
+        target,
+        vf_fps
+    )
+}
+
+/// 节流写 player.log：状态变化立即记，平稳期每 2 秒一条。
+fn log_health(v: &Value, reading: &health::Reading) {
+    let verdict = reading.verdict.as_str();
+    let mut g = HEALTH_LOG.lock().unwrap_or_else(|e| e.into_inner());
+    if g.1 == verdict && g.0.elapsed() < Duration::from_secs(2) {
+        return;
+    }
+    *g = (Instant::now(), verdict);
+    drop(g);
+    log_enhance(&health_line(
+        reading,
+        v["dropped"].as_u64().unwrap_or(0),
+        v["frameTargetFps"].as_f64().unwrap_or(0.0),
+        v["vfFps"].as_f64().unwrap_or(0.0),
+    ));
+}
+
 fn read_health(p: &Inner, v: &mut Value) {
     let reading = p.health.lock().unwrap_or_else(|e| e.into_inner()).sample(
         v["dropped"].as_u64().unwrap_or(0),
@@ -267,6 +300,14 @@ fn read_health(p: &Inner, v: &mut Value) {
     v["health"] = json!(reading.verdict.as_str());
     v["dropRate"] = json!(reading.drop_rate);
     v["fpsRatio"] = json!(reading.fps_ratio);
+    if reading.verdict != health::Verdict::Unknown
+        && v["frameMode"].as_str().unwrap_or("off") != "off"
+        && !v["pause"].as_bool().unwrap_or(false)
+        && !v["starting"].as_bool().unwrap_or(false)
+        && !v["buffering"].as_bool().unwrap_or(false)
+    {
+        log_health(v, &reading);
+    }
     if reading.verdict != health::Verdict::Bad {
         return;
     }
@@ -275,13 +316,23 @@ fn read_health(p: &Inner, v: &mut Value) {
     let Some(g) = plan.filter(|g| g.mode == graph::Mode::Rife) else {
         return;
     };
-    let next = if g.work_h > 1080 {
-        1080
-    } else if g.work_h > 720 {
-        720
-    } else {
-        0
-    };
+    let api = &p.backend.api;
+    let src_h = get_i64(api, p.handle, "video-dec-params/h")
+        .or_else(|| v["videoHeight"].as_i64())
+        .unwrap_or(1080)
+        .max(1) as u32;
+    let next = graph::recommend_downgrade_work_h(
+        g.work_h,
+        src_h,
+        g.model,
+        g.backend,
+        if g.target_fps > 1.0 {
+            g.target_fps
+        } else {
+            v["frameTargetFps"].as_f64().unwrap_or(0.0)
+        },
+        graph::HEADROOM,
+    );
     // 只给建议，不自动改用户档位。
     v["degradeAsk"] = json!({
         "workH": next, "current": g.work_h, "off": next == 0,
@@ -318,5 +369,23 @@ fn correct_sync(p: &Inner, v: &mut Value, paused: bool) {
     drop(sync);
     if let Some(d) = get_double(api, p.handle, "audio-delay") {
         v["audioDelay"] = json!((d * 1000.0).round());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn health_line_exposes_verdict_drop_and_fps() {
+        let r = health::Reading {
+            drop_rate: 0.0213,
+            verdict: health::Verdict::Warn,
+            fps_ratio: 0.87,
+        };
+        assert_eq!(
+            health_line(&r, 120, 48.0, 41.8),
+            "health verdict=warn drop_rate=0.0213 fps_ratio=0.87 drops=120 target_fps=48.00 vf_fps=41.80"
+        );
     }
 }

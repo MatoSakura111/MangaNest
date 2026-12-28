@@ -128,7 +128,7 @@ body:not(.dark) #ctxMenu, body:not(.dark) #aniCtx{
   box-shadow:inset 0 1px 0 rgba(255,255,255,.9), 0 18px 48px rgba(15,17,21,.18);
 }
 #ctxMenu button, #aniCtx button{
-  min-height:32px;height:32px;border:0;border-radius:10px;
+  min-height:32px;height:32px;border:0;border-radius:var(--radius-sm);
   corner-shape:round;background:transparent;box-shadow:none;font-size:12.5px;
 }
 #ctxMenu button:hover:not(:disabled), #aniCtx button:hover:not(:disabled){
@@ -149,7 +149,7 @@ body.dark .statusbar{
   background-color:var(--surface-1);
   border:1px solid var(--line);
   box-shadow:var(--shadow-sm);
-  transition:background-color var(--t-fast) ease,box-shadow var(--t-mid) ease,border-color var(--t-fast) ease,transform var(--t-fast) ease;
+  transition:background-color var(--t-fast) var(--ease-out), box-shadow var(--t-mid) var(--ease-out), border-color var(--t-fast) var(--ease-out), transform var(--t-fast) var(--ease-out);
 }
 .book:hover{
   background-color:var(--surface-2);
@@ -209,7 +209,7 @@ body [hidden]{display:none;}#presetGrid[hidden]{display:none;}
 .rth .rtnew{width:22px;height:22px;border-color:transparent;background:transparent;box-shadow:none;}
 .rth .rtnew:hover{background:var(--hover);border-color:transparent;}
 .rth .rtnew svg{width:14px;height:14px;}
-.rtfold svg{transition:transform var(--t-mid) ease-out;}
+.rtfold svg{transition:transform var(--t-mid) var(--ease-out);}
 .railtags.rtfold .rtfold svg{transform:rotate(-90deg);}
 
 .railtags.rtfold{flex:0 0 auto;}
@@ -217,7 +217,7 @@ body [hidden]{display:none;}#presetGrid[hidden]{display:none;}
 
 .railtags{min-height:104px;}
 .rticon{
-  transition:border-color var(--t-fast) ease,background var(--t-fast) ease,color var(--t-fast) ease;
+  transition:border-color var(--t-fast) var(--ease-out), background var(--t-fast) var(--ease-out), color var(--t-fast) var(--ease-out);
   width:24px;height:24px;padding:0;display:grid;place-items:center;
   border-radius:var(--radius-xs);border:1px solid transparent;
   background:transparent;
@@ -225,7 +225,7 @@ body [hidden]{display:none;}#presetGrid[hidden]{display:none;}
   cursor:pointer;
 }
 .rticon:hover:not(:disabled){background:var(--hover);border-color:transparent;}
-.rticon:active:not(:disabled){background:var(--row-active);}
+.rticon:active:not(:disabled){background:var(--press-bg);transition-duration:0s;}
 .rticon svg{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:1.7;
   stroke-linecap:round;stroke-linejoin:round;color:var(--ink-2);}
 .rticon:hover svg{color:var(--ink);}
@@ -258,7 +258,7 @@ body [hidden]{display:none;}#presetGrid[hidden]{display:none;}
   border-radius:var(--radius-xs);border:1px solid transparent;
   background:transparent;cursor:pointer;text-align:left;
   font-size:12.5px;color:var(--ink);
-  transition:background var(--t-fast) ease,border-color var(--t-fast) ease,color var(--t-fast) ease;
+  transition:background var(--t-fast) var(--ease-out), border-color var(--t-fast) var(--ease-out), color var(--t-fast) var(--ease-out);
 }
 .rtchip:hover{
   background:var(--row-hover);
@@ -276,14 +276,14 @@ body [hidden]{display:none;}#presetGrid[hidden]{display:none;}
 .rtchip.on .rtn{color:var(--ink-2);opacity:.9;}
 .rtchip .rtpin{
   width:15px;text-align:center;font-size:10.5px;line-height:1;
-  color:var(--ink-2);opacity:0;transition:opacity var(--t-fast);
+  color:var(--ink-2);opacity:0;transition:opacity var(--t-fast) var(--ease-out);
 }
 .rtchip:hover .rtpin,.rtchip.pin .rtpin{opacity:.85;}
 .rtchip.pin{background:transparent;}
 .rtchip.pin .rtpin{color:var(--ink);}
 
 .modalbox .rtmore .dirrow{justify-content:flex-start;gap:9px;
-  transition:background var(--t-fast) ease,border-color var(--t-fast) ease}
+  transition:background var(--t-fast) var(--ease-out), border-color var(--t-fast) var(--ease-out)}
 
 .modalbox.rtmorebox .mhead{padding-right:24px}
 .modalbox .rtmore .dirrow .rtmorei{display:flex;flex:0 0 auto;color:var(--ink-2)}
@@ -302,7 +302,7 @@ body [hidden]{display:none;}#presetGrid[hidden]{display:none;}
 .rtgt{
   display:flex;align-items:center;gap:7px;min-width:0;height:38px;padding:0 9px;
   border:1px solid var(--line);border-radius:var(--radius-sm);
-  background:var(--btn);text-align:left;transition:background var(--t-fast),border-color var(--t-fast);
+  background:var(--btn);text-align:left;transition:background var(--t-fast) var(--ease-out), border-color var(--t-fast) var(--ease-out);
 }
 .rtgt:hover{border-color:var(--line-strong);background:var(--row-hover);}
 .rtgt .rtgti{display:flex;flex:0 0 auto;color:var(--ink-2);}
@@ -320,7 +320,7 @@ body [hidden]{display:none;}#presetGrid[hidden]{display:none;}
   border:1px solid var(--b-line-strong);background:var(--btn);color:var(--text);font-size:12.5px;
 }
 .rtpurge{
-  transition:background var(--t-fast) ease,border-color var(--t-fast) ease;
+  transition:background var(--t-fast) var(--ease-out), border-color var(--t-fast) var(--ease-out);
   display:flex;align-items:center;justify-content:flex-start;gap:9px;
   width:100%;height:42px;padding:0 11px;margin-top:10px;
   border:1px solid rgba(196,43,28,.28);border-radius:var(--radius-sm);
@@ -345,14 +345,14 @@ body [hidden]{display:none;}#presetGrid[hidden]{display:none;}
 body:not(.has-bg) .modal:not(.page) .modalbox{
   background:var(--surface-3);
 }
-.mh-modal-in{animation:mhModalBgIn 160ms ease-out both}
-.mh-modal-in .modalbox{animation:mhModalBoxIn 170ms cubic-bezier(.2,0,0,1) both}
+.mh-modal-in{animation:mhModalBgIn var(--t-fast) var(--ease-out) both}
+.mh-modal-in .modalbox{animation:mhModalBoxIn var(--t-mid) var(--ease-out) both}
 @keyframes mhModalBgIn{from{opacity:0}to{opacity:1}}
-@keyframes mhModalBoxIn{from{opacity:0;transform:translateY(6px) scale(.985)}to{opacity:1;transform:none}}
-.mh-modal-out{pointer-events:none;animation:mhModalBgOut 130ms ease-in forwards}
-.mh-modal-out .modalbox{animation:mhModalBoxOut 130ms ease-in forwards}
+@keyframes mhModalBoxIn{from{opacity:0;transform:translateY(12px) scale(.975)}to{opacity:1;transform:none}}
+.mh-modal-out{pointer-events:none;animation:mhModalBgOut var(--t-fast) var(--ease-out) forwards}
+.mh-modal-out .modalbox{animation:mhModalBoxOut var(--t-fast) var(--ease-out) forwards}
 @keyframes mhModalBgOut{from{opacity:1}to{opacity:0}}
-@keyframes mhModalBoxOut{from{opacity:1;transform:none}to{opacity:0;transform:translateY(6px)}}
+@keyframes mhModalBoxOut{from{opacity:1;transform:none}to{opacity:0;transform:translateY(8px) scale(.985)}}
 .mh-modal-hold,.mh-modal-hold .modalbox{animation:none}
 @media (prefers-reduced-motion:reduce){.mh-modal-in,.mh-modal-in .modalbox,.mh-modal-out,.mh-modal-out .modalbox{animation:none}}
 .modal:not(.page) .mhead{
@@ -370,7 +370,7 @@ body:not(.has-bg) .modal:not(.page) .modalbox{
   padding:0 2px 2px;
 }
 .anidel-opt{
-  transition:background var(--t-fast) ease,border-color var(--t-fast) ease;
+  transition:background var(--t-fast) var(--ease-out), border-color var(--t-fast) var(--ease-out);
   display:flex;align-items:center;justify-content:flex-start;gap:9px;
   width:100%;height:46px;padding:0 11px;
   border:1px solid var(--glass-sheet-edge);border-radius:var(--radius-sm);

@@ -162,24 +162,35 @@ async function readBodyWithLimit(res, maxBytes) {
 }
 
 async function fetchWithSsrGuard(url, init, referer, originHdr, customTargetHosts) {
-  let ruleId = 0;
-  if ((referer || originHdr) && chrome.declarativeNetRequest && chrome.declarativeNetRequest.updateSessionRules) {
-    ruleId = nextRuleId++;
-    if (nextRuleId > 900000) nextRuleId = 1000;
-    const reqHeaders = [];
-    if (referer) reqHeaders.push({ header: 'Referer', operation: 'set', value: referer });
-    if (originHdr) reqHeaders.push({ header: 'Origin', operation: 'set', value: originHdr });
+  // 每跳按当前目标 URL 单独下发带 Referer/Origin 的 session 规则：
+  // condition.tabIds=[-1] 只命中扩展后台发起的请求，urlFilter 精确到该跳完整 href，避免污染其它标签页。
+  const dnr = chrome.declarativeNetRequest;
+  const canDnr = !!(referer || originHdr) && !!dnr && !!dnr.updateSessionRules;
+  const reqHeaders = [];
+  if (referer) reqHeaders.push({ header: 'Referer', operation: 'set', value: referer });
+  if (originHdr) reqHeaders.push({ header: 'Origin', operation: 'set', value: originHdr });
+  const usedRuleIds = new Set();
+  let activeRuleId = 0;
+  const applyRuleForHop = async (hopUrl) => {
+    if (!canDnr) return;
     let urlFilter = '|http*';
-    try { urlFilter = '|' + new URL(url).origin + '/'; } catch { /* 保持兜底 */ }
-    await chrome.declarativeNetRequest.updateSessionRules({
+    try { const u = new URL(hopUrl); u.hash = ''; urlFilter = '|' + u.href; } catch { /* 保持兜底 */ }
+    const ruleId = nextRuleId++;
+    if (nextRuleId > 900000) nextRuleId = 1000;
+    const removeRuleIds = activeRuleId ? [activeRuleId] : [];
+    await dnr.updateSessionRules({
+      removeRuleIds,
       addRules: [{
         id: ruleId,
         priority: 1,
         action: { type: 'modifyHeaders', requestHeaders: reqHeaders },
-        condition: { urlFilter, resourceTypes: ['xmlhttprequest', 'other'] },
+        condition: { tabIds: [-1], urlFilter, resourceTypes: ['xmlhttprequest', 'other'] },
       }],
-    }).catch(() => { ruleId = 0; });
-  }
+    }).then(() => {
+      usedRuleIds.add(ruleId);
+      activeRuleId = ruleId;
+    }).catch(() => {});
+  };
   try {
     let curUrl = url;
     let curMethod = init.method;
@@ -187,6 +198,7 @@ async function fetchWithSsrGuard(url, init, referer, originHdr, customTargetHost
     for (let hop = 0; hop <= 5; hop++) {
       const policy = checkTargetAllowedSync(curUrl, curMethod, customTargetHosts);
       if (!policy.ok) throw new Error(policy.reason || '目标地址被扩展拒绝');
+      await applyRuleForHop(curUrl);
       const res = await fetch(curUrl, {
         method: curMethod,
         headers: init.headers,
@@ -213,8 +225,9 @@ async function fetchWithSsrGuard(url, init, referer, originHdr, customTargetHost
     }
     throw new Error('重定向次数过多');
   } finally {
-    if (ruleId && chrome.declarativeNetRequest && chrome.declarativeNetRequest.updateSessionRules) {
-      await chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: [ruleId] }).catch(() => {});
+    if (usedRuleIds.size && dnr && dnr.updateSessionRules) {
+      await dnr.updateSessionRules({ removeRuleIds: Array.from(usedRuleIds) }).catch(() => {});
+      usedRuleIds.clear();
     }
   }
 }

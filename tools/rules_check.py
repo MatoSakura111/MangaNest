@@ -49,6 +49,7 @@ CODE_EXTS = {".rs", ".js", ".css", ".html"}
 FS_RENAME = re.compile(r"(?:std::)?fs::rename\s*\(")
 SCROLLBAR_THIN = re.compile(r"scrollbar-width\s*:\s*thin", re.I)
 RAW_FETCH = re.compile(r"(?<![\w$.])fetch\s*\(")
+SET_INTERVAL_RAW = re.compile(r"(?<![\w.])setInterval\s*\(")
 KEYDOWN_LISTENER = re.compile(r"""addEventListener\s*\(\s*['"]keydown['"]""")
 NUMERIC_Z_INDEX = re.compile(r"(?<!-)z-index\s*:\s*(-?\d+)")
 
@@ -76,6 +77,7 @@ RATCHET_KEYS = (
     ("raw_fetch", "裸 fetch("),
     ("keydown_listeners", "keydown 监听器"),
     ("numeric_z_index", "裸数字 z-index"),
+    ("set_interval_raw", "裸 setInterval("),
     ("blur_max_outside_allowlist", "allowlist 外 blur(max("),
 )
 
@@ -84,25 +86,66 @@ RATCHET_KEYS = (
 SYNC_DOC_REL_PATHS = (
     "AGENTS.md",
     "desktop/web/AGENTS.md",
+    "desktop/web/FRONTEND.md",
     "desktop/crates/AGENTS.md",
     "desktop/src-tauri/AGENTS.md",
     "extension/AGENTS.md",
     "tools/AGENTS.md",
     "webapp/AGENTS.md",
     "docs/约束.md",
-    "docs/前端约束.md",
     "docs/交付口径.md",
     "docs/build-deploy.md",
     "docs/README.md",
     "docs/仓库与发布.md",
 )
 DOC_MAX_LINES = {
-    "AGENTS.md": 165,
+    "AGENTS.md": 120,
+    "desktop/web/AGENTS.md": 80,
+    "desktop/web/FRONTEND.md": 180,
     "docs/约束.md": 185,
-    "docs/前端约束.md": 300,
     "docs/交付口径.md": 185,
     "docs/build-deploy.md": 160,
 }
+# Esc/键盘监听的模块白名单（固定文件路径集合，不按出现次数设基线）：集合外文件注册监听即拦，
+# 白名单内文件清理掉监听后无需维护本表；任何扩充必须显式改这里并说明模块归属。
+KEYDOWN_ALLOWED_FILES = {
+    "desktop/web/anime/ctx-purge.js",
+    "desktop/web/anime-eplist.js",
+    "desktop/web/core/base.js",
+    "desktop/web/core/dialog.js",
+    "desktop/web/core/layout.js",
+    "desktop/web/detail/fill.js",
+    "desktop/web/finder/suggest.js",
+    "desktop/web/lib-controller/bind.js",
+    "desktop/web/mini-page.js",
+    "desktop/web/online-src/detail.js",
+    "desktop/web/online-src/picker.js",
+    "desktop/web/online-src/runtime.js",
+    "desktop/web/online-src/settings.js",
+    "desktop/web/online-src/ui.js",
+    "desktop/web/player/danmaku-ui.js",
+    "desktop/web/player/keys.js",
+    "desktop/web/player/look.js",
+    "desktop/web/queue-ui.js",
+    "desktop/web/rail-resume.js",
+    "desktop/web/rail-tags/cats.js",
+    "desktop/web/rail-tags.js",
+    "desktop/web/reader/chrome.js",
+    "desktop/web/reader/render.js",
+    "desktop/web/run-store.js",
+    "desktop/web/settings/bt-cache.js",
+    "desktop/web/setview/drawer.js",
+    "desktop/web/ui-generate/list.js",
+    "desktop/web/ui-panel.js",
+    "desktop/web/ui-select.js",
+    "desktop/web/ui-tip.js",
+    "desktop/web/wizard/bind.js",
+    "desktop/web/wizard/cloud.js",
+    "webapp/web-shim/mobile/chrome.js",
+}
+KEYDOWN_ANY = re.compile(
+    r"""addEventListener\s*\(\s*['"]key(?:down|up)['"]|\.onkey(?:down|up)\s*="""
+)
 DOC_CODE_REF = re.compile(
     r"`((?:desktop|tools|webapp|extension|crates)/[^`\s*<>]+\.(?:js|mjs|py|rs|ps1|css|html))(?::[0-9][0-9,\-]*)?`"
 )
@@ -377,6 +420,30 @@ def staged_cross_file_problems(
     return problems
 
 
+def keydown_boundary_problems(rels_with_keydown: list[str], allowed: set[str]) -> list[str]:
+    """模块白名单外的文件不得注册键盘监听（纯函数，固定路径集合、无数量棘轮）。"""
+    return [
+        f"{rel}: [ESC1] 文件不在键盘监听模块白名单内：Esc 请走 MHESC / 播放器既有键盘入口，不要新挂 keydown/onkeydown"
+        for rel in sorted(set(rels_with_keydown))
+        if rel not in allowed
+    ]
+
+
+def current_keydown_files() -> list[str]:
+    out: list[str] = []
+    for p in _iter_files(("desktop/web", "webapp/web-shim"), (".js",)):
+        if ".test." in p.name:
+            continue
+        for line in p.read_text(encoding="utf-8", errors="ignore").splitlines():
+            s = line.strip()
+            if s.startswith(("//", "/*", "*")):
+                continue
+            if KEYDOWN_ANY.search(line):
+                out.append(p.relative_to(ROOT).as_posix())
+                break
+    return out
+
+
 def part_rs_problems(rel_paths: list[str], allowed: set[str]) -> list[str]:
     """[Z8] 禁止新增 part_x.rs 式按行数机械切分文件（纯函数）。"""
     out: list[str] = []
@@ -418,6 +485,7 @@ def lint_invariants() -> list[str]:
     except (OSError, ValueError):
         allowed_part_rs = set()
     problems.extend(part_rs_problems(repo_files, allowed_part_rs))
+    problems.extend(keydown_boundary_problems(current_keydown_files(), KEYDOWN_ALLOWED_FILES))
 
     core_toml = ROOT / "desktop" / "crates" / "core" / "Cargo.toml"
     if core_toml.exists():
@@ -572,6 +640,16 @@ def count_full() -> dict:
                 continue
             numeric_z += len(NUMERIC_Z_INDEX.findall(line))
 
+    set_interval_raw = 0
+    for p in _iter_files(("desktop/web",), (".js",)):
+        if p.name.endswith((".min.js", ".test.js")):
+            continue
+        for line in p.read_text(encoding="utf-8", errors="ignore").splitlines():
+            s = line.strip()
+            if s.startswith(("//", "/*", "*")):
+                continue
+            set_interval_raw += len(SET_INTERVAL_RAW.findall(line))
+
     blur_max_outside = 0
     for p in _iter_files(("desktop/web/css", "webapp/web-shim"), (".css",)):
         rel = p.relative_to(ROOT).as_posix()
@@ -592,6 +670,7 @@ def count_full() -> dict:
         "raw_fetch": raw_fetch,
         "keydown_listeners": keydown_listeners,
         "numeric_z_index": numeric_z,
+        "set_interval_raw": set_interval_raw,
         "blur_max_outside_allowlist": blur_max_outside,
         "css_cross_file_dups": cross_file_dup_entries(
             css_selector_file_map({

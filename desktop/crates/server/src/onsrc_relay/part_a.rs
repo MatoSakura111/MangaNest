@@ -12,8 +12,8 @@ pub(super) const SESSION_IDLE: Duration = Duration::from_secs(30 * 60);
 /// 段缓存上限（每会话）。190KB × 48 ≈ 9MB —— 拖动/回退时内存直出。
 pub(super) const SEG_CACHE: usize = 48;
 
-/// 预读段数：只补**后面**两段。
-pub(super) const LOOKAHEAD: usize = 2;
+/// 单条顺序预读保留的缓冲窗口；不增加同时打开的上游连接数。
+pub(super) const LOOKAHEAD: usize = 5;
 
 /// 主列表套主列表最多跟几层。
 pub(super) const MAX_MASTER_DEPTH: usize = 4;
@@ -31,6 +31,7 @@ impl Ads {
         json!({"n": self.n, "secs": (self.secs * 10.0).round() / 10.0, "urls": self.urls})
     }
 }
+
 
 /// 广告路径特征（实测）：暴风的中插广告 URL 自己写着
 /// `.../video/adjump/time/17932819848870000000.ts`。
@@ -294,8 +295,14 @@ pub struct Session {
     pub(super) direct: bool,
     pub(super) ads: Mutex<Ads>,
     pub(super) inner: Mutex<Inner>,
-    pub(super) warming: AtomicBool,
+    pub(super) warming: Mutex<bool>,
     pub(super) inflight: AtomicUsize,
+    /// 预读窗口锚点：下一个期望预读的起始段索引，只随播放器位置移动。
+    pub(super) ahead_from: AtomicUsize,
+    /// 播放器正在处理的分段请求数，预读据此让路。
+    pub(super) player_inflight: AtomicUsize,
+    /// 全 session 上游分段并发硬闸（最多 2 个并发分段下载）。
+    pub(super) seg_permits: tokio::sync::Semaphore,
     /// 同分段单飞去重表（watch 通道无丢唤醒竞态）：预取与播放器同要一段时复用同一条上游下载。
     pub(super) inflight_segs: Mutex<HashMap<String, watch::Sender<bool>>>,
     pub(super) dead: AtomicBool,
@@ -480,8 +487,11 @@ pub fn new_session(tag: &str, vurl: &str, referer: &str) -> Arc<Session> {
         direct,
         ads: Mutex::new(Ads::default()),
         inner: Mutex::new(inner),
-        warming: AtomicBool::new(false),
+        warming: Mutex::new(false),
         inflight: AtomicUsize::new(0),
+        ahead_from: AtomicUsize::new(0),
+        player_inflight: AtomicUsize::new(0),
+        seg_permits: tokio::sync::Semaphore::new(2),
         inflight_segs: Mutex::new(HashMap::new()),
         dead: AtomicBool::new(false),
         prep: OnceCell::new(),
@@ -532,4 +542,3 @@ pub fn direct_of(token: &str, name: &str) -> Option<(String, String)> {
     let up = sess.url_of(name)?;
     Some((up, sess.referer.clone()))
 }
-

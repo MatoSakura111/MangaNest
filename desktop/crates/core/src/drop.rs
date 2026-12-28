@@ -272,7 +272,7 @@ pub fn move_book(store: &Store, path: &str, category: &str) -> Value {
     }
     let name = base_name(&src);
     let dest = unique_dest(&dest_dir, &name, src.is_dir());
-    match std::fs::rename(&src, &dest) {
+    match crate::atomic::atomic_rename(&src, &dest) {
         Ok(()) => json!({"ok": true, "path": dest.to_string_lossy().to_string()}),
         Err(first) => {
             // 跨盘 rename 会失败（ERROR_NOT_SAME_DEVICE）：退回复制 + 删除。

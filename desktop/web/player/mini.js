@@ -46,18 +46,61 @@ window.MHPD_MINI = function (C) {
   }
 
   /* ------------------------------------------------------------ 小窗显隐 */
-  var lastVisible = null;
-  /** 主窗进入阅读器/宿主全屏（body.shell-full）时隐藏小窗；仅 S.mini 时发宿主命令。 */
-  function syncMiniVisible() {
-    if (!S.mini) { lastVisible = null; return; }
+  /* 宿主小窗状态单一串行队列：enter / visible / leave 严格按发出顺序执行，
+     每步 await 完再读最新期望收敛。杜绝并发 HTTP 让 leave 插到 enter 与
+     visible(true) 之间，造成小窗壳可见但视频目标已切回主窗的空壳。 */
+  var hostActive = false, hostVis = false, hostBusy = false, hostDirty = false;
+  var hostChain = Promise.resolve();
+  function wantMiniOn() { return !!(S.open && S.mini); }
+  function wantMiniVis() {
     var hide = !!(document.body && document.body.classList && document.body.classList.contains('shell-full'));
-    var on = !hide;
-    if (on === lastVisible) return;
-    lastVisible = on;
-    host('mh_player_mini_visible', on);
+    return wantMiniOn() && !hide;
+  }
+  function drainMiniHost() {
+    function step() {
+      var on = wantMiniOn(), vis = wantMiniVis();
+      if (hostActive && !on) {
+        return host('mh_player_mini_leave').then(function () { hostActive = false; hostVis = false; return step(); });
+      }
+      if (on && !hostActive) {
+        return host('mh_player_mini_enter', { w: 320, h: 180 }).then(function (r) {
+          if (!r) return;
+          hostActive = true; hostVis = null; return step();
+        });
+      }
+      if (hostActive && hostVis !== vis) {
+        return host('mh_player_mini_visible', vis).then(function () { hostVis = vis; return step(); });
+      }
+      return Promise.resolve();
+    }
+    return step();
+  }
+  function syncMiniHost() {
+    if (hostBusy) {
+      hostDirty = true;
+      return hostChain;
+    }
+    hostBusy = true;
+    hostDirty = false;
+    function pump() {
+      return drainMiniHost().then(function () {
+        if (hostDirty) { hostDirty = false; return pump(); }
+        hostBusy = false;
+      }, function () {
+        if (hostDirty) { hostDirty = false; return pump(); }
+        hostBusy = false;
+      });
+    }
+    hostChain = pump();
+    return hostChain;
+  }
+  /** 主窗进入阅读器/宿主全屏（body.shell-full）时隐藏小窗；仅小窗期生效。 */
+  function syncMiniVisible() {
+    if (!S.mini && !hostActive) return Promise.resolve();
+    return syncMiniHost();
   }
   if (typeof MutationObserver === 'function' && document.body) {
-    var obs = new MutationObserver(function () { if (S.mini) syncMiniVisible(); });
+    var obs = new MutationObserver(function () { if (S.mini || hostActive) syncMiniHost(); });
     obs.observe(document.body, { attributes: true, attributeFilter: ['class'] });
   }
 
@@ -66,22 +109,19 @@ window.MHPD_MINI = function (C) {
     if (!S.open || S.mini) return false;
     S.mini = true;
     S.miniTab = tab || (document.body && document.body.dataset && document.body.dataset.tab) || '';
-    lastVisible = null;
-    host('mh_player_mini_enter', { w: 320, h: 180 });
     C.syncLayer();
     syncMiniUi();
-    syncMiniVisible();
+    syncMiniHost();
     C.settle();
     return true;
   }
-  function finishRestoreMini() {
+  function finishRestoreMini(skipLayout) {
     if (!S.mini) return false;
     S.mini = false;
-    lastVisible = null;
-    host('mh_player_mini_leave');
     C.syncLayer();
     syncMiniUi();
-    C.settle();
+    syncMiniHost();
+    if (!skipLayout) C.settle();
     return true;
   }
   function curTabName() {
@@ -98,7 +138,7 @@ window.MHPD_MINI = function (C) {
   function exitMiniHere() {
     if (!S.mini) return false;
     var needMove = !!(S.miniTab && curTabName() !== S.miniTab);
-    var ok = finishRestoreMini();
+    var ok = finishRestoreMini(needMove);
     if (needMove && S.open && typeof C.redock === 'function' && document.body) {
       var wrap = document.createElement('div');
       wrap.className = 'modal pdstandalone';
@@ -144,6 +184,7 @@ window.MHPD_MINI = function (C) {
     setMiniCfg: setMiniCfg,
     onMiniCfgEvt: onMiniCfgEvt,
     syncMiniVisible: syncMiniVisible,
+    syncMiniHost: syncMiniHost,
     shrinkToMini: shrinkToMini,
     finishRestoreMini: finishRestoreMini,
     restoreMiniToTab: restoreMiniToTab,

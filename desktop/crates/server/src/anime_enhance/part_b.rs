@@ -72,9 +72,8 @@ pub(super) fn copy_dir_into(src: &Path, dst: &Path) -> Result<(), String> {
             std::fs::create_dir_all(&to).map_err(|e| format!("建目录失败：{e}"))?;
             copy_dir_into(&p, &to)?;
         } else if p.is_file() {
-            std::fs::copy(&p, &to).map_err(|e| {
-                format!("复制 {} 失败（先关掉播放器再更新）：{e}", p.display())
-            })?;
+            std::fs::copy(&p, &to)
+                .map_err(|e| format!("复制 {} 失败（先关掉播放器再更新）：{e}", p.display()))?;
         }
     }
     Ok(())
@@ -84,7 +83,9 @@ pub(super) fn unzip_to(zip_path: &Path, dst: &Path) -> Result<(), String> {
     let f = std::fs::File::open(zip_path).map_err(|e| format!("打不开 zip：{e}"))?;
     let mut ar = zip::ZipArchive::new(f).map_err(|e| format!("zip 读不了：{e}"))?;
     for i in 0..ar.len() {
-        let mut e = ar.by_index(i).map_err(|e| format!("zip 第 {i} 项坏了：{e}"))?;
+        let mut e = ar
+            .by_index(i)
+            .map_err(|e| format!("zip 第 {i} 项坏了：{e}"))?;
         if e.is_dir() {
             continue;
         }
@@ -94,10 +95,9 @@ pub(super) fn unzip_to(zip_path: &Path, dst: &Path) -> Result<(), String> {
         if let Some(p) = out.parent() {
             std::fs::create_dir_all(p).map_err(|e| format!("建目录失败：{e}"))?;
         }
-        let mut w = std::fs::File::create(&out)
-            .map_err(|e| format!("写 {} 失败：{e}", rel.display()))?;
-        std::io::copy(&mut e, &mut w)
-            .map_err(|e| format!("解压 {} 失败：{e}", rel.display()))?;
+        let mut w =
+            std::fs::File::create(&out).map_err(|e| format!("写 {} 失败：{e}", rel.display()))?;
+        std::io::copy(&mut e, &mut w).map_err(|e| format!("解压 {} 失败：{e}", rel.display()))?;
     }
     Ok(())
 }
@@ -107,9 +107,13 @@ pub(super) fn recover_previous(root: &Path) {
     let cur = enhance::current_dir(root);
     let prev = enhance::previous_dir(root);
     if !cur.exists() && prev.exists() {
-        match std::fs::rename(&prev, &cur) {
-            Ok(()) => tracing::warn!(path = %cur.display(), "检测到中断残留，已从 previous 恢复 current"),
-            Err(e) => tracing::warn!(prev = %prev.display(), cur = %cur.display(), error = %e, "从 previous 恢复 current 失败"),
+        match mh_core::atomic::atomic_rename(&prev, &cur) {
+            Ok(()) => {
+                tracing::warn!(path = %cur.display(), "检测到中断残留，已从 previous 恢复 current")
+            }
+            Err(e) => {
+                tracing::warn!(prev = %prev.display(), cur = %cur.display(), error = %e, "从 previous 恢复 current 失败")
+            }
         }
     }
 }
@@ -126,13 +130,12 @@ pub(super) fn swap_in(root: &Path, tmp: &Path, version: &str) -> Result<(), Stri
         }
     }
     if cur.exists() {
-        std::fs::rename(&cur, &prev).map_err(|e| {
-            format!("旧版本正在使用（先关掉播放器再更新）：{e}")
-        })?;
+        mh_core::atomic::atomic_rename(&cur, &prev)
+            .map_err(|e| format!("旧版本正在使用（先关掉播放器再更新）：{e}"))?;
     }
-    if let Err(e) = std::fs::rename(tmp, &cur) {
+    if let Err(e) = mh_core::atomic::atomic_rename(tmp, &cur) {
         if prev.exists() {
-            if let Err(rb_err) = std::fs::rename(&prev, &cur) {
+            if let Err(rb_err) = mh_core::atomic::atomic_rename(&prev, &cur) {
                 tracing::warn!(prev = %prev.display(), cur = %cur.display(), error = %rb_err, "换名失败后回滚 previous 失败");
             } else {
                 tracing::warn!(path = %cur.display(), error = %e, "换名失败，已回滚到 previous");
@@ -183,9 +186,7 @@ pub async fn post_remove(State(_state): State<Arc<AppState>>) -> Response {
     for d in [&cur, &prev] {
         if d.is_dir() {
             if let Err(e) = std::fs::remove_dir_all(d) {
-                err = Some(format!(
-                    "删不掉（播放器可能正在用引擎，先关掉再试）：{e}"
-                ));
+                err = Some(format!("删不掉（播放器可能正在用引擎，先关掉再试）：{e}"));
                 break;
             }
         }
@@ -227,10 +228,8 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let root = std::env::temp_dir().join(format!(
-            "mh-enh-already-{}-{stamp}",
-            std::process::id()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("mh-enh-already-{}-{stamp}", std::process::id()));
         let cur = root.join("current");
         std::fs::create_dir_all(&cur).unwrap();
         std::fs::write(cur.join("version.txt"), "1.2.0\n").unwrap();
@@ -248,10 +247,7 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let root = std::env::temp_dir().join(format!(
-            "mh-enh-copy-{}-{stamp}",
-            std::process::id()
-        ));
+        let root = std::env::temp_dir().join(format!("mh-enh-copy-{}-{stamp}", std::process::id()));
         let src = root.join("current");
         let dst = root.join("tmp");
         std::fs::create_dir_all(src.join("models")).unwrap();
@@ -269,4 +265,3 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 }
-

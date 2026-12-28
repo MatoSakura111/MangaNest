@@ -1199,6 +1199,103 @@ test('boot-shim closes reader on native Esc fullscreen exit without closing on p
   assert.equal(img.dataset.mhVloading, undefined);
 });
 
+test('boot-shim hides web download UI and expands player surface to the full stage', async () => {
+  const mkEl = (id, sel) => ({
+    id,
+    nodeType: 1,
+    style: {},
+    hidden: false,
+    matches(s) {
+      return String(s).split(',').some((part) => part.trim() === sel);
+    },
+  });
+  const topDlBtn = mkEl('topDlBtn', '#topDlBtn');
+  const dlpage = mkEl('dlpage', '#dlpage');
+  const afmodes = mkEl('afmodes', '.modal.anifinder .afmodes');
+  const all = [topDlBtn, dlpage, afmodes];
+  const stage = { getBoundingClientRect: () => ({ left: 100, top: 50, width: 800, height: 600 }) };
+  const listeners = new Map();
+  const doc = {
+    documentElement: { style: {}, querySelectorAll: () => [] },
+    body: {
+      classList: { add() {} },
+      querySelectorAll(sel) {
+        if (sel === 'button') return [];
+        return all.filter((el) => el.matches(sel));
+      },
+    },
+    readyState: 'complete',
+    getElementById(id) { return id === 'pdStage' ? stage : null; },
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, []);
+      listeners.get(type).push(fn);
+    },
+  };
+  const layoutCalls = [];
+  const ctx = {
+    console, URL, Promise, Date, setTimeout, clearTimeout, document: doc,
+    location: { href: 'https://manganest-web.pages.dev/', origin: 'https://manganest-web.pages.dev' },
+    MHWEB: {
+      virtualApi: { handleRequest: async () => new Response('{}') },
+      playerSurface: {
+        attach(r) { layoutCalls.push(['attach', r]); return { ok: true }; },
+        applyLayout(r) { layoutCalls.push(['layout', r]); },
+      },
+    },
+  };
+  ctx.globalThis = ctx;
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(path.join(SHIM_DIR, 'boot-images.js'), 'utf8'), ctx, { filename: 'boot-images.js' });
+  vm.runInContext(fs.readFileSync(path.join(SHIM_DIR, 'boot-shim.js'), 'utf8'), ctx, { filename: 'boot-shim.js' });
+
+  // 下载入口（顶栏按钮 / 下载整页）与搜索页「在线看 / 资源下载」分段器在网页版隐藏
+  assert.equal(topDlBtn.hidden, true);
+  assert.equal(topDlBtn.style.display, 'none');
+  assert.equal(dlpage.hidden, true);
+  assert.equal(dlpage.style.display, 'none');
+  assert.equal(afmodes.hidden, true);
+  assert.equal(afmodes.style.display, 'none');
+
+  // 点击顶栏下载按钮被拦截
+  let blocked = false;
+  for (const fn of listeners.get('click') || []) {
+    fn({
+      target: {
+        closest(sel) { return String(sel).includes('#topDlBtn') ? topDlBtn : null; },
+      },
+      preventDefault() { blocked = true; },
+      stopPropagation() {},
+      stopImmediatePropagation() {},
+    });
+  }
+  assert.equal(blocked, true);
+
+  // 宿主收到的是整个 #pdStage 矩形，而不是内接后的视频矩形
+  const vidRect = { x: 140, y: 80, w: 720, h: 540, dpr: 2, vw: 1280, vh: 720, r: 14 };
+  await ctx.manganest.api.mh_player_attach(vidRect);
+  await ctx.manganest.api.mh_player_layout(vidRect);
+  const stageRect = { x: 100, y: 50, w: 800, h: 600, dpr: 2, vw: 1280, vh: 720, r: 14 };
+  assert.equal(layoutCalls.length, 2);
+  assert.deepEqual(JSON.parse(JSON.stringify(layoutCalls[0][1])), stageRect);
+  assert.deepEqual(JSON.parse(JSON.stringify(layoutCalls[1][1])), stageRect);
+
+  // 0×0（舞台无效）原样传给宿主，让画面层收起
+  const dead = { x: 0, y: 0, w: 0, h: 0, dpr: 1, vw: 1280, vh: 720, r: 0 };
+  await ctx.manganest.api.mh_player_layout(dead);
+  assert.deepEqual(JSON.parse(JSON.stringify(layoutCalls[2][1])), dead);
+});
+
+test('web player surface uses black backdrop above wallpaper layers and web CSS hides download entries', () => {
+  const surface = fs.readFileSync(path.join(SHIM_DIR, 'surface-dom.js'), 'utf8');
+  const css = fs.readFileSync(path.join(SHIM_DIR, 'web-shim.css'), 'utf8');
+  assert.match(surface, /z-index:2/);
+  assert.match(surface, /background:#000/);
+  assert.equal(css.includes('body.mh-web #topDlBtn'), true);
+  assert.equal(css.includes('body.mh-web #dlpage'), true);
+  assert.equal(css.includes('body.mh-web .modal.anifinder .afmodes'), true);
+});
+
 test('Anime scan skips .mhcache, noise dirs, loose root videos, and container dirs', async () => {
   const ctx = createSandbox();
   const mkFile = (name) => {
@@ -2237,7 +2334,16 @@ test('onlineAnime onsrc detail/search/play resolve through split-module context 
       return { ok: true, status: 200, text: JSON.stringify({ code: 1, info: { rows: [{ vod_id: 26829, vod_name: '电锯人 蕾塞篇', vod_pic: 'https://pic.example/1.jpg' }] } }) };
     }
     if (u.includes('girigiri') && u.includes('get_detail')) {
-      return { ok: true, status: 200, text: JSON.stringify({ info: { vod_id: 26829, vod_name: '电锯人 蕾塞篇', vod_pic: 'https://pic.example/1.jpg', vod_play_from: 'chs', vod_play_url: '第1集$https://cdn.example/a.m3u8' } }) };
+      return {
+        ok: true, status: 200,
+        text: JSON.stringify({
+          info: {
+            vod_id: 26829, vod_name: '电锯人 蕾塞篇', vod_pic: 'https://pic.example/1.jpg',
+            vod_play_from: 'chs$$$DB$$$HD',
+            vod_play_url: '1080P$https://cdn.example/a.m3u8$$$01$https://cdn.example/e1.m3u8#02$https://cdn.example/e2.m3u8$$$1080P 第03集$https://cdn.example/e3.m3u8',
+          },
+        }),
+      };
     }
     return { ok: false, status: 404, text: '', error: 'not found' };
   };
@@ -2245,8 +2351,14 @@ test('onlineAnime onsrc detail/search/play resolve through split-module context 
 
   const det = await OA.onsrcDetail('26829', 'girigiri');
   assert.equal(det.ok, true);
-  assert.equal(det.lines.length, 1);
+  assert.equal(det.lines.length, 3);
   assert.equal(det.lines[0].eps[0].no, 1);
+  assert.equal(det.lines[0].eps[0].label, '第 1 集');
+  assert.equal(det.lines[1].eps[0].no, 1);
+  assert.equal(det.lines[1].eps[1].no, 2);
+  assert.equal(det.lines[1].eps[1].label, '02');
+  assert.equal(det.lines[2].eps[0].no, 3);
+  assert.equal(det.lines[2].eps[0].label, '1080P 第03集');
   assert.equal(det.cover, 'https://pic.example/1.jpg');
 
   const pr = await OA.onsrcPrepare({ q: '电锯人 蕾塞篇' }, cfg);

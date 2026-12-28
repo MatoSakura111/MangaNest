@@ -60,8 +60,11 @@ body.pd-vid.pd-full #glassLayer{visibility:hidden;clip-path:none}
 .modal.anidetail.pd-split,
 .modal.anifinder.pd-split,
 .modal.tagpick.pd-split,
-.modal.pdstandalone,
-.modal.pd-full{top:var(--rail-h,50px)}
+.modal.pdstandalone{top:var(--rail-h,50px)}
+.modal.pd-full,
+.modal.anidetail.pd-full,
+.modal.anifinder.pd-full,
+.modal.tagpick.pd-full{top:0}
 
 .modal.anidetail.pd-split > .modalbox{
   background-color:transparent;
@@ -118,8 +121,8 @@ body.pd-vid.pd-full #glassLayer{visibility:hidden;clip-path:none}
   overflow:hidden;
   box-shadow:none;
 
-  transition:width .26s cubic-bezier(.2,.7,.3,1),opacity .16s ease,
-    border-width .2s ease,box-shadow .2s ease,margin .26s cubic-bezier(.2,.7,.3,1);
+  transition:width var(--t-slow) var(--ease-out),opacity var(--t-mid) var(--ease-out),
+    border-width var(--t-mid) var(--ease-out),box-shadow var(--t-mid) var(--ease-out),margin var(--t-slow) var(--ease-out);
 }
 
 /* 播放器内部按钮隔离：洗掉全局按钮白框/阴影/蓝底 */
@@ -129,7 +132,7 @@ body.pd-vid.pd-full #glassLayer{visibility:hidden;clip-path:none}
   background:transparent;
   color:rgba(255,255,255,.92);
   text-shadow:none;
-  border-radius:9px;
+  border-radius:var(--radius-sm);
 }
 .pdock button:hover:not(:disabled){
   box-shadow:none;
@@ -189,13 +192,13 @@ body.pd-vid.pd-full #glassLayer{visibility:hidden;clip-path:none}
 .pdtop{
   position:absolute;left:0;right:0;top:0;
   z-index:var(--z-float);
-  transition:opacity .18s ease,transform .18s cubic-bezier(.2,.7,.3,1);
+  transition:opacity var(--t-mid) var(--ease-out),transform var(--t-mid) var(--ease-out);
 }
 .pdtop::before{
   content:"";position:absolute;left:0;right:0;top:0;height:88px;z-index:0;
   pointer-events:none;
   opacity:var(--pd-scrim-a,1);
-  transition:opacity .18s ease;
+  transition:opacity var(--t-mid) var(--ease-out);
   background:linear-gradient(to bottom,
     rgba(0,0,0,.52) 0%,rgba(0,0,0,.38) 24%,rgba(0,0,0,.20) 52%,
     rgba(0,0,0,.07) 78%,rgba(0,0,0,0) 100%);
@@ -226,9 +229,9 @@ body.pd-vid.pd-full #glassLayer{visibility:hidden;clip-path:none}
 }
 .pdg-modes button{
   height:26px;padding:0 4px;font:inherit;font-size:11.5px;font-weight:500;
-  border:0;border-radius:9px;
+  border:0;border-radius:var(--radius-sm);
   background:transparent;color:rgba(255,255,255,.78);cursor:pointer;white-space:nowrap;box-shadow:none;
-  transition:background .14s ease,color .14s ease,box-shadow .14s ease;
+  transition:background var(--t-mid) var(--ease-out),color var(--t-mid) var(--ease-out),box-shadow var(--t-mid) var(--ease-out);
 }
 .pdg-modes button:hover:not(.on){color:#fff;background:rgba(255,255,255,.08);box-shadow:none}
 .pdg-modes button.on{
@@ -237,18 +240,18 @@ body.pd-vid.pd-full #glassLayer{visibility:hidden;clip-path:none}
 }
 .pddot{width:6px;height:6px;border-radius:50%;background:var(--pd-ac);flex:none;opacity:.9}
 .pdtop b{font-size:13px;font-weight:600;letter-spacing:-.01em;white-space:nowrap;
-  overflow:hidden;text-overflow:ellipsis;min-width:0;transition:opacity .09s ease;
+  overflow:hidden;text-overflow:ellipsis;min-width:0;transition:opacity var(--t-fast) var(--ease-out);
   text-shadow:0 1px 4px rgba(0,0,0,.35)}
 .pdtop #pdSub{font-size:11.5px;font-weight:500;letter-spacing:.01em;line-height:1.3;
   color:var(--pd-dim);white-space:nowrap;overflow:hidden;
-  text-overflow:ellipsis;flex:0 1 auto;transition:color .16s ease,opacity .09s ease}
+  text-overflow:ellipsis;flex:0 1 auto;transition:color var(--t-mid) var(--ease-out),opacity var(--t-fast) var(--ease-out)}
 .pdtop #pdSub.say{color:var(--p-ink);font-weight:600}
 .pdtop b.swap,.pdtop #pdSub.swap{opacity:.2}
 
 .pdsrcbtn{display:inline-flex;align-items:center;gap:6px;padding-left:8px}
 .pdsrcico{width:14px;height:14px;border-radius:var(--radius-xs,4px);object-fit:cover;flex:none;
   display:inline-block;background:var(--p-face)}
-.pdsrcbtn #pdSrcLabel{max-width:72px;overflow:hidden;text-overflow:ellipsis;transition:opacity .09s ease}
+.pdsrcbtn #pdSrcLabel{max-width:72px;overflow:hidden;text-overflow:ellipsis;transition:opacity var(--t-fast) var(--ease-out)}
 .pdsrcopt .pdsrcico{width:18px;height:18px;border-radius:var(--radius-xs,5px)}
 .pdgrow{flex:1 1 auto;min-width:8px}
 
@@ -259,7 +262,7 @@ body.pd-vid.pd-full #glassLayer{visibility:hidden;clip-path:none}
   pointer-events:none;overflow:hidden;
   contain:layout style paint;
   opacity:var(--dm-op,.85);
-  transition:opacity .16s ease;
+  transition:opacity var(--t-mid) var(--ease-out);
 }
 .pddm-i{
   position:absolute;left:0;top:0;
@@ -269,7 +272,7 @@ body.pd-vid.pd-full #glassLayer{visibility:hidden;clip-path:none}
   color:#fff;
   text-shadow:1px 0 0 rgba(0,0,0,.86),-1px 0 0 rgba(0,0,0,.86),
     0 1px 0 rgba(0,0,0,.86),0 -1px 0 rgba(0,0,0,.86),0 1px 2px rgba(0,0,0,.55);
-  transition:translate .22s cubic-bezier(.22,.61,.36,1),opacity .22s ease;
+  transition:translate var(--t-mid) var(--ease-out),opacity var(--t-mid) var(--ease-out);
 }
 .pddm-scroll{z-index:1;will-change:transform}
 .pddm-fix{left:50%;transform:translate3d(-50%,0,0);z-index:2;will-change:opacity}
@@ -286,9 +289,9 @@ button.pdskip{
   -webkit-backdrop-filter:blur(22px) saturate(1.75);
   backdrop-filter:blur(22px) saturate(1.75);
   box-shadow:var(--p-glass-shadow),var(--p-glass-rim);
-  transition:opacity .16s ease,transform .16s ease,background .14s ease;
+  transition:opacity var(--t-mid) var(--ease-out),transform var(--t-mid) var(--ease-out),background var(--t-mid) var(--ease-out);
 }
-button.pdskip:hover:not(:disabled){background:var(--p-glass);border-color:var(--p-glass-edge);color:var(--p-ink);transform:translateY(-1px)}
+button.pdskip:hover:not(:disabled){background:var(--p-glass);border-color:var(--p-glass-edge);color:var(--p-ink)}
 button.pdskip:focus-visible{outline:none;box-shadow:0 0 0 2px var(--pd-ac-soft),var(--p-glass-rim)}
 button.pdskip[hidden]{display:none}
 .pdock.bars-off button.pdskip{bottom:18px}
@@ -306,7 +309,7 @@ button.pdskip[hidden]{display:none}
   -webkit-backdrop-filter:blur(22px) saturate(1.75);
   backdrop-filter:blur(22px) saturate(1.75);
   pointer-events:auto;
-  transition:opacity .16s ease,transform .16s ease;
+  transition:opacity var(--t-mid) var(--ease-out),transform var(--t-mid) var(--ease-out);
 }
 .pdnext[hidden]{display:none}
 .pdock.bars-off .pdnext{bottom:18px}
@@ -319,7 +322,7 @@ button.pdskip[hidden]{display:none}
   flex:0 0 auto;height:26px;padding:0 10px;border-radius:var(--radius-xs,6px);
   border:1px solid var(--p-glass-edge);background:transparent;color:var(--p-ink);
   font-size:11.5px;font-weight:600;cursor:pointer;
-  transition:background .13s ease,color .13s ease,border-color .13s ease;
+  transition:background var(--t-fast) var(--ease-out),color var(--t-fast) var(--ease-out),border-color var(--t-fast) var(--ease-out);
 }
 .pdnext-btn:hover{background:var(--p-row-hover)}
 .pdnext-btn:focus-visible{outline:none;box-shadow:0 0 0 2px var(--pd-ac-soft)}
@@ -340,7 +343,7 @@ button.pdskip[hidden]{display:none}
 
 .pdtip{position:absolute;left:50%;top:calc(50% + 56px);transform:translate(-50%,-50%);z-index:3;
   color:var(--pd-dim);font-size:12.5px;letter-spacing:.04em;pointer-events:none;
-  filter:drop-shadow(0 1px 3px rgba(0,0,0,.55));opacity:0;transition:opacity .18s ease}
+  filter:drop-shadow(0 1px 3px rgba(0,0,0,.55));opacity:0;transition:opacity var(--t-mid) var(--ease-out)}
 .pdtip.on{opacity:1}
 
 .pdtip .afdots.mhspin{display:inline-block;width:22px;height:22px;border:2px solid rgba(255,255,255,.2);
@@ -355,7 +358,7 @@ button.pdskip[hidden]{display:none}
   font-size:12.5px;letter-spacing:.01em;
   transform:translate(-50%,-50%) scale(.94);
   opacity:0;pointer-events:none;
-  transition:opacity .12s ease,transform .16s cubic-bezier(.2,.7,.3,1);
+  transition:opacity var(--t-fast) var(--ease-out),transform var(--t-mid) var(--ease-out);
   backdrop-filter:blur(22px) saturate(1.75);-webkit-backdrop-filter:blur(22px) saturate(1.75);
   box-shadow:var(--p-glass-shadow),var(--p-glass-rim);
 }
@@ -391,7 +394,7 @@ button.pdskip[hidden]{display:none}
   corner-shape:round;
   box-shadow:inset 0 1px 0 rgba(255,255,255,.08),0 20px 48px rgba(0,0,0,.42);
   opacity:0;
-  transition:width .22s cubic-bezier(.2,.7,.3,1),opacity .16s ease;
+  transition:width var(--t-mid) var(--ease-out),opacity var(--t-mid) var(--ease-out);
 }
 .pdock.menu-on .pdmenu{width:var(--pd-menu);opacity:1}
 .pdock.pd-menu-resizing .pdmenu,
@@ -403,7 +406,7 @@ button.pdskip[hidden]{display:none}
 }
 .pdmenu-resize::after{
   content:'';position:absolute;top:10px;bottom:10px;left:2px;width:2px;border-radius:2px;
-  background:transparent;transition:background .15s ease,box-shadow .15s ease;
+  background:transparent;transition:background var(--t-mid) var(--ease-out),box-shadow var(--t-mid) var(--ease-out);
 }
 .pdmenu-resize:hover::after,
 .pdmenu-resize.dragging::after{
@@ -417,7 +420,7 @@ button.pdskip[hidden]{display:none}
 
 .pdmwrap{width:var(--pd-menu);height:auto;max-height:calc(100vh - var(--pd-top) - var(--pd-bar) - 24px);min-height:0;display:flex;flex-direction:column;
   opacity:0;transform:translateX(8px);
-  transition:opacity .18s ease,transform .22s cubic-bezier(.2,.7,.3,1)}
+  transition:opacity var(--t-mid) var(--ease-out),transform var(--t-mid) var(--ease-out)}
 .pdock.menu-on .pdmwrap{opacity:1;transform:none}
 
 .pdmh{
@@ -457,7 +460,7 @@ button.pdskip[hidden]{display:none}
   animation-range:0 28px,calc(100% - 28px) 100%;
 }
 @supports not (animation-timeline: scroll()){
-  .pdmscroll{transition:--pd-fade-top .18s ease,--pd-fade-bot .18s ease}
+  .pdmscroll{transition:var(--t-mid) var(--ease-out),var(--t-mid) var(--ease-out)}
   .pdmscroll.more-top{--pd-fade-top:26px}
   .pdmscroll.more-bot{--pd-fade-bot:26px}
 }
@@ -481,10 +484,10 @@ button.pdopt{
   position:relative;
   display:flex;align-items:center;justify-content:flex-start;gap:8px;width:100%;height:auto;min-height:34px;
   padding:7px 9px;margin:0;
-  border:0;border-radius:9px;
+  border:0;border-radius:var(--radius-sm);
   background:rgba(255,255,255,.05);color:rgba(255,255,255,.78);
   font-size:12.5px;font-weight:500;line-height:1.3;text-align:left;cursor:pointer;box-shadow:none;
-  transition:background .12s ease,border-color .12s ease,color .12s ease;
+  transition:background var(--t-fast) var(--ease-out),border-color var(--t-fast) var(--ease-out),color var(--t-fast) var(--ease-out);
 }
 button.pdopt:hover:not(:disabled){background:rgba(255,255,255,.10);border-color:transparent;color:#fff;box-shadow:none}
 .pdopt-i{display:grid;place-items:center;color:var(--pd-dim);flex:none}

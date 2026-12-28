@@ -129,44 +129,10 @@ var WIZARD = (function () {
     var from = document.querySelector('#wizard .wz-pane.on');
     var to = document.querySelector('#wizard .wz-pane[data-step="' + key + '"]');
     if (!to) return;
-    if (from && from !== to) {
-      from.style.transition = 'none';
-      from.style.opacity = '1';
-      from.style.transform = 'none';
-      from.classList.remove('on');
-      from.style.opacity = '';
-      from.style.transform = '';
-      from.style.transition = '';
-    }
+    if (from && from !== to) from.classList.remove('on');
     to.classList.add('on');
-    /* 优先走全站统一的 rAF 单相入场（ANIM.paneIn）：与设置页签 / 在线源同一套缓动与令牌，
-       连点不会叠补间；没有 ANIM 时退回原 CSS transition 兜底。 */
-    if (window.ANIM && ANIM.paneIn) {
-      ANIM.paneIn(to, dir ? { axis: 'x', dir: dir, dist: 14, ms: 200, from: .25 }
-        : { axis: 'none', ms: 160, from: .4 });
-    } else {
-      /* 起终点都写死：起点=当前位置（无过渡地摆过去），下一拍再解到终点。
-         ⚠ 用 setTimeout 而不是 rAF：后台标签页/无头环境里 rAF 可能不触发，
-           那一帧就永远停在 opacity:0（实测整张卡片空白）。最后再兜一次
-           清掉内联样式，保证任何情况下都不会"卡在透明"。 */
-      to.style.transition = 'none';
-      to.style.opacity = '1';
-      to.style.transform = 'none';
-      if (dir) {
-        to.style.opacity = '0';
-        to.style.transform = 'translateX(' + (dir > 0 ? 14 : -14) + 'px)';
-        setTimeout(function () {
-          to.style.transition = 'opacity .24s cubic-bezier(.22,.61,.36,1),transform .24s cubic-bezier(.22,.61,.36,1)';
-          to.style.opacity = '1';
-          to.style.transform = 'translateX(0)';
-        }, 16);
-        setTimeout(function () {
-          to.style.opacity = '';
-          to.style.transform = '';
-          to.style.transition = '';
-        }, 420);
-      }
-    }
+    /* 向导切步统一走全站 ANIM.paneIn（固定参数、令牌防连点）；无 ANIM 时纯切 class 瞬时落位。 */
+    if (window.ANIM && ANIM.paneIn) ANIM.paneIn(to, dir ? { axis: 'x', dir: dir } : { axis: 'none' });
     S.step = key;
     rail();
     stopPoll();

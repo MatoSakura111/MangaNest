@@ -73,6 +73,8 @@
   --radius-sm: 8px;
   --radius-xs: 6px;
   --t-fast: 120ms;
+  --ease-out: cubic-bezier(.22,1,.36,1);
+  --press-bg: rgba(128,140,155,.26);
   --t-mid: 180ms;
   --t-slow: 280ms;
   --t-page: 480ms;
@@ -104,6 +106,10 @@
 
   /* 层叠顺序契约：集中命名浮层/覆盖层 >=20 层级，数值严格保持不变。 */
   --z-float: 20;
+  --z-hover-peek: 68;
+  --z-modal-base: 90;
+  --z-catpanel: 110;
+  --z-sheet: 400;
   --z-player-tip: 25;
   --z-player-panel: 30;
   --z-suggest: 60;
@@ -163,6 +169,7 @@ body.dark{
   --row-hover: rgba(255,255,255,.115);
   --row-hover-edge: rgba(255,255,255,.17);
   --row-active: rgba(255,255,255,.15);
+  --press-bg: rgba(255,255,255,.22);
   --pill-bg: rgba(255,255,255,.10);
   --pill-hover: rgba(255,255,255,.17);
   --glass-sheet: rgba(22,26,34,.52);

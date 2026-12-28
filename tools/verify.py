@@ -1,27 +1,24 @@
 #!/usr/bin/env python3
-"""MangaNest 统一验证入口：一条命令跑完全部闸门。
+"""MangaNest 验证入口（三档分层：日常秒检 / 里程碑合批 / 发版全量）。
 
-把分散的检查合并成一次进程调用：前端静态检查 + 语法检查 + 单测 + Rust 检查。
-提交 / 发版 / CI 都跑这一条。
+日常写代码不跑全量回归；重测试集中在里程碑阶段统一跑一次；重型矩阵只留给发版。
 
 用法：
-  python tools/verify.py                 # 全部检查（独立步骤并行，提交/发版前必跑）
-  python tools/verify.py --fast          # 日常快检：只检 git 改动涉及的 JS/MJS/RS + 廉价结构检查
-  python tools/verify.py --js            # 前端：manifest + css_dead(--strict) + freevar + rules + node-check + node-test
-  python tools/verify.py --rs            # Rust：cargo check + rs_size + rs_panic(--strict)
-  python tools/verify.py --rs-pkg mh-server # 编码中途单包快检：只 check 指定包 lib + 规则检查
-  python tools/verify.py --e2e           # 只跑本地 E2E（Edge CDP，不连外网，串行）
-  python tools/verify.py --accept-parallel            # 并行验收：前置构建后 4 车道并发（js 门禁/移动 E2E/深浅色截图/红线文档）
-  python tools/verify.py --accept-parallel --skip-build # 跳过前置构建，直接对现有 webapp/dist 跑并行验收
-  python tools/verify.py --allow-missing # 缺少外部工具时跳过而非失败
+  python tools/verify.py                 # 默认 = --changed（秒级，不跑测试套件）
+  python tools/verify.py --changed       # 日常微循环：静态红线 + 改动 JS 语法（<2s）
+  python tools/verify.py --milestone     # 里程碑：自上次过门快照以来的改动一次合批测完并更新快照
+  python tools/verify.py --release       # 发版：全量前端 + Rust + 本地 E2E（重型）
+  python tools/verify.py --js / --rs / --fast / --e2e / --rs-pkg <pkg>  # 定向诊断子集（CI 用 --js/--rs）
   python tools/verify.py --quiet         # 只输出失败项与总结果
 
-退出码：0 全过；1 有失败。
+退出码：0 全过；1 有失败。失败详情落盘，stdout 只给摘要与前几条报错。
 """
 from __future__ import annotations
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -265,7 +262,7 @@ def rs_steps(allow_missing: bool = False) -> list[tuple[str, list[str], Path]]:
 def rs_pkg_steps(pkg: str, allow_missing: bool = False) -> list[tuple[str, list[str], Path]]:
     """编码中途单包快检：避免为单个 crates 业务改动 check 整个 workspace 与 Tauri 壳。
 
-    仅替代中途自检；阶段收尾仍须按目录 AGENTS.md 跑 --rs 或全量 verify.py。
+    仅替代中途自检；阶段收尾仍须跑 --rs 或里程碑统一验证。
     """
     steps: list[tuple[str, list[str], Path]] = []
     desktop = ROOT / "desktop"
@@ -372,10 +369,11 @@ def run_accept_parallel(skip_build: bool = False) -> int:
             str(ROOT / "webapp" / "dist"),
             str(ROOT / "artifacts" / "e2e" / "mobile-shots"),
         ]]),
-        ("rules-docs", [
+        ("rules-docs", [c for c in (
             [sys.executable, str(ROOT / "tools" / "rules_check.py"), "--full"],
-            [sys.executable, str(ROOT / "tools" / "agents_md_check.py")],
-        ]),
+            [sys.executable, str(ROOT / "tools" / "agents_md_check.py")]
+            if (ROOT / "tools" / "agents_md_check.py").is_file() else None,
+        ) if c is not None]),
     ]
 
     def run_lane(item: tuple[str, list[list[str]]]) -> tuple[str, int, float, str]:
@@ -418,64 +416,294 @@ def run_accept_parallel(skip_build: bool = False) -> int:
     return 0
 
 
+def git_dir() -> Path:
+    p = subprocess.run(["git", "rev-parse", "--git-dir"], cwd=str(ROOT),
+                       capture_output=True, text=True, encoding="utf-8")
+    if p.returncode == 0 and p.stdout.strip():
+        gd = Path(p.stdout.strip())
+        return gd if gd.is_absolute() else (ROOT / gd).resolve()
+    return ROOT / ".git"
+
+
+def ensure_hooks() -> None:
+    """把入库 .githooks 设为本地 core.hooksPath（幂等，本地仓库自动生效）。"""
+    if not (ROOT / ".githooks" / "pre-commit").is_file():
+        return
+    try:
+        cur = subprocess.run(
+            ["git", "config", "--local", "core.hooksPath"], cwd=str(ROOT),
+            capture_output=True, text=True, encoding="utf-8",
+        ).stdout.strip()
+        if cur != ".githooks":
+            subprocess.run(["git", "config", "--local", "core.hooksPath", ".githooks"],
+                           cwd=str(ROOT), check=True, capture_output=True)
+            print("[hooks] core.hooksPath -> .githooks（pre-commit 只做亚秒静态检查）")
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def snapshot_files() -> dict[str, str]:
+    """源码内容快照（忽略构建产物/vendor），用于精确圈定『距上次里程碑以来』的改动。"""
+    skip = {"target", "node_modules", "dist", "dist-full", "__pycache__", "vendor", "prebaked"}
+    exts = (".js", ".mjs", ".py", ".rs", ".css", ".html", ".ps1", ".toml")
+    snap: dict[str, str] = {}
+    for top in ("desktop", "tools", "webapp", "extension"):
+        base = ROOT / top
+        if not base.is_dir():
+            continue
+        for dp, dn, fn in os.walk(base):
+            dn[:] = [d for d in dn if d not in skip]
+            for name in fn:
+                if not name.endswith(exts):
+                    continue
+                p = Path(dp) / name
+                try:
+                    rel = p.relative_to(ROOT).as_posix()
+                    snap[rel] = hashlib.sha256(p.read_bytes()).hexdigest()
+                except OSError:
+                    continue
+    return snap
+
+
+def uncommitted_rel_paths() -> set[str]:
+    rels: set[str] = set()
+    for args in (["diff", "--name-only", "HEAD"], ["ls-files", "--others", "--exclude-standard"]):
+        p = subprocess.run(["git", *args], cwd=str(ROOT), capture_output=True,
+                           text=True, encoding="utf-8", errors="replace")
+        for line in p.stdout.splitlines():
+            if line.strip():
+                rels.add(line.strip().replace("\\", "/"))
+    return rels
+
+
+def milestone_changed_paths(snap: dict[str, str]) -> set[str]:
+    marker = git_dir() / "mh-milestone.json"
+    try:
+        data = json.loads(marker.read_text(encoding="utf-8"))
+        old: dict[str, str] = data.get("files", {})
+    except (OSError, ValueError):
+        return uncommitted_rel_paths()
+    changed = {k for k, v in snap.items() if old.get(k) != v}
+    changed.update(k for k in old if k not in snap)
+    return changed
+
+
+def save_milestone_snapshot(snap: dict[str, str]) -> None:
+    marker = git_dir() / "mh-milestone.json"
+    try:
+        marker.write_text(json.dumps({"time": int(time.time()), "files": snap}), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def rust_pkg_for(rel: str) -> str | None:
+    if rel.startswith("desktop/crates/core/"):
+        return "mh-core"
+    if rel.startswith("desktop/crates/mpv/"):
+        return "mh-mpv"
+    if rel.startswith("desktop/crates/server/"):
+        return "mh-server"
+    if rel.startswith("desktop/src-tauri/") or rel in ("desktop/Cargo.toml", "desktop/Cargo.lock"):
+        return "manganest"
+    return None
+
+
+def changed_steps(allow_missing: bool = False) -> list[tuple[str, list[str], Path]]:
+    """日常微循环（<2s）：静态红线 + 改动 JS 语法；绝不跑全量 node 测试 / cargo / E2E。"""
+    steps: list[tuple[str, list[str], Path]] = [
+        ("rules", py("rules_check.py", "--full", "--no-node"), ROOT),
+    ]
+    js = [
+        str(p) for p in changed_files()
+        if p.suffix in (".js", ".mjs") and "vendor" not in p.parts and "dist" not in p.parts
+    ]
+    if js:
+        steps.append(("node-check-changed", ["node-check-each", *js], ROOT) if shutil.which("node")
+                     else ("node", ["node", "--version"], ROOT))
+    return steps
+
+
+def milestone_steps(allow_missing: bool = False) -> tuple[list[tuple[str, list[str], Path]], dict[str, str]]:
+    """里程碑合批：自上次过门快照以来的改动一次测完。重测试只在这里统一跑。"""
+    snap = snapshot_files()
+    changed = milestone_changed_paths(snap)
+    steps: list[tuple[str, list[str], Path]] = [
+        ("manifest", py("web_manifest_check.py"), ROOT),
+        ("freevar", py("freevar_check.py"), ROOT),
+        ("rules", py("rules_check.py", "--full", "--no-node"), ROOT),
+        ("rules-test", py("test_rules_check.py"), ROOT),
+    ]
+    if any(p.startswith("tools/") and p.endswith((".ps1", ".py")) for p in changed):
+        steps.append(("deploy-test", py("test_deploy_codeonly.py"), ROOT))
+        if (ROOT / "tools" / "test_workflow_tools.py").is_file():
+            steps.append(("workflow-test", py("test_workflow_tools.py"), ROOT))
+
+    js_changed = [
+        str(ROOT / r) for r in sorted(changed)
+        if r.endswith((".js", ".mjs")) and (ROOT / r).is_file()
+        and "vendor" not in r and "dist" not in r
+    ]
+    if js_changed and shutil.which("node"):
+        steps.append(("node-check-changed", ["node-check-each", *js_changed], ROOT))
+
+    test_files: list[str] = []
+    if any(r.startswith("desktop/web/") for r in changed):
+        test_files.extend(str(p) for p in sorted(ROOT.glob("desktop/web/**/*.test.js")))
+    if any(r.startswith("webapp/") for r in changed):
+        test_files.extend(str(p) for p in sorted(ROOT.glob("webapp/tests/*.test.mjs")))
+    if not changed:
+        test_files.extend(str(p) for p in sorted(ROOT.glob("desktop/web/**/*.test.js")))
+    if test_files and shutil.which("node"):
+        steps.append(("node-test-batch", ["node", "--test", *sorted(set(test_files))], ROOT))
+
+    pkgs: list[str] = []
+    tauri_touched = False
+    for r in sorted(changed):
+        pkg = rust_pkg_for(r)
+        if pkg == "manganest":
+            tauri_touched = True
+        elif pkg and pkg not in pkgs:
+            pkgs.append(pkg)
+    if pkgs:
+        cmd = ["cargo", "test"]
+        for pkg in pkgs:
+            cmd.extend(["-p", pkg])
+        cmd.append("--lib")
+        steps.append(("rs-test-" + "-".join(pkgs), cmd, ROOT / "desktop"))
+        steps.append(("rs_size", py("rs_size_check.py"), ROOT))
+        steps.append(("rs_panic", py("rs_panic_audit.py", "--strict"), ROOT))
+    if tauri_touched:
+        # Tauri 壳无 lib target，单独 --bin 跑避免 generate_context 并发写资源冲突。
+        steps.append(("rs-test-manganest-bin", ["cargo", "test", "-p", "manganest", "--bin", "manganest"], ROOT / "desktop"))
+    return steps, snap
+
+
+def release_steps(allow_missing: bool = False) -> list[tuple[str, list[str], Path]]:
+    steps = js_steps(allow_missing=allow_missing) + rs_steps(allow_missing=allow_missing)
+    steps.append(("rs-test-core", ["cargo", "test", "-p", "mh-core", "-p", "mh-server", "--lib"], ROOT / "desktop"))
+    steps.extend(desktop_fixture_step(allow_missing=allow_missing))
+    if (ROOT / "webapp" / "dist" / "index.html").is_file():
+        steps.append(("e2e-web", ["node", str(ROOT / "tools" / "e2e" / "web-smoke.mjs")], ROOT))
+    return steps
+
+
+def failure_digest(out: str, limit: int = 1200) -> str:
+    """失败输出优先摘报错/断言段，压到 ~1KB 内，避免整份测试日志挤进模型上下文。"""
+    lines = out.splitlines()
+    picked = [
+        ln for ln in lines
+        if any(k in ln for k in ("FAIL", "fail", "Error", "error", "assert", "✖", "not ok", "未通过", "Exception"))
+    ]
+    text = "\n".join(picked[:14]) if picked else "\n".join(lines[-12:])
+    return text[:limit]
+
+
+def run_timed(step: tuple[str, list[str], Path], env: dict[str, str], allow_missing: bool) -> tuple[bool, str, float]:
+    t0 = time.perf_counter()
+    ok, out = run(step[0], step[1], step[2], env, allow_missing=allow_missing)
+    return ok, out, time.perf_counter() - t0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     g = ap.add_mutually_exclusive_group()
-    g.add_argument("--fast", action="store_true", help="日常快检：改动涉及的 JS/MJS/RS + 廉价结构检查 + 全部 node 单测")
-    g.add_argument("--js", action="store_true", help="只跑前端相关")
-    g.add_argument("--rs", action="store_true", help="只跑 Rust 相关")
-    g.add_argument("--rs-pkg", metavar="PKG", help="编码中途单包快检：cargo check -p PKG --lib + rs_size/rs_panic")
-    g.add_argument("--e2e", action="store_true", help="跑本地 Edge CDP 端到端测试")
+    g.add_argument("--changed", action="store_true", help="日常秒检：静态红线 + 改动 JS 语法（不跑测试套件）")
+    g.add_argument("--milestone", action="store_true", help="里程碑合批：自上次过门快照以来的改动一次测完")
+    g.add_argument("--release", action="store_true", help="发版全量：前端全套 + Rust 测试 + 本地 E2E")
+    g.add_argument("--fast", action="store_true", help="兼容旧用法：改动快检 + 全部 node 单测（新流程请用 --changed）")
+    g.add_argument("--js", action="store_true", help="前端全部检查（CI / 定向排障用）")
+    g.add_argument("--rs", action="store_true", help="Rust check + 行数/panic 审计")
+    g.add_argument("--rs-pkg", metavar="PKG", help="单包快检：cargo check -p PKG --lib + rs_size/rs_panic")
+    g.add_argument("--e2e", action="store_true", help="单独跑本地 Edge CDP E2E（串行）")
     ap.add_argument("--allow-missing", action="store_true", help="外部命令缺失时跳过而非失败")
-    ap.add_argument("--quiet", action="store_true", help="只输出失败项")
-    ap.add_argument("--accept-parallel", action="store_true", help="并行验收：前置构建后并发跑 js 门禁、移动 E2E、深浅色截图与红线/文档检查，汇总各车道结果")
-    ap.add_argument("--skip-build", action="store_true", help="与 --accept-parallel 搭配：跳过前置 webapp 构建，直接对现有 webapp/dist 跑并行验收")
+    ap.add_argument("--quiet", action="store_true", help="只输出失败项与总结果")
+    ap.add_argument("--accept-parallel", action="store_true", help="旧版并行移动 E2E / 截图验收（仅发版/移动专项使用）")
+    ap.add_argument("--skip-build", action="store_true", help="与 --accept-parallel 搭配：跳过前置 webapp 构建")
     args = ap.parse_args()
 
+    ensure_hooks()
     if args.accept_parallel:
         return run_accept_parallel(skip_build=args.skip_build)
 
-    if args.fast:
+    mode = "changed"
+    milestone_snap: dict[str, str] | None = None
+    if args.milestone:
+        mode = "milestone"
+        steps, milestone_snap = milestone_steps(allow_missing=args.allow_missing)
+    elif args.release:
+        mode = "release"
+        steps = release_steps(allow_missing=args.allow_missing)
+    elif args.fast:
+        mode = "fast"
         steps = fast_steps(allow_missing=args.allow_missing)
     elif args.js:
+        mode = "js"
         steps = js_steps(allow_missing=args.allow_missing)
     elif args.rs:
+        mode = "rs"
         steps = rs_steps(allow_missing=args.allow_missing)
     elif args.rs_pkg:
+        mode = "rs-pkg"
         steps = rs_pkg_steps(args.rs_pkg, allow_missing=args.allow_missing)
     elif args.e2e:
+        mode = "e2e"
         steps = e2e_steps(allow_missing=args.allow_missing)
     else:
-        # 默认全量包含桌面 E2E（js_steps 已含全部 node 单测）。
-        steps = js_steps(allow_missing=args.allow_missing) + meta_steps() + rs_steps(allow_missing=args.allow_missing) + desktop_fixture_step(allow_missing=args.allow_missing)
+        steps = changed_steps(allow_missing=args.allow_missing)
 
+    t_all = time.perf_counter()
     env = env_with_mingw()
+    results: list[tuple[bool, str, float]] = []
     if args.e2e or len(steps) <= 1:
-        results = [run(name, cmd, cwd, env, allow_missing=args.allow_missing) for name, cmd, cwd in steps]
+        for s in steps:
+            results.append(run_timed(s, env, args.allow_missing))
+    elif mode == "milestone":
+        # 非 Rust 步骤并行一次跑完；Rust 步骤串行，避免 cargo 锁竞争与资源并发写。
+        rust_idx = [i for i, s in enumerate(steps) if s[0].startswith(("rs-", "rs_"))]
+        other_idx = [i for i in range(len(steps)) if i not in rust_idx]
+        indexed: dict[int, tuple[bool, str, float]] = {}
+        with ThreadPoolExecutor(max_workers=min(4, max(1, len(other_idx)))) as ex:
+            for i, r in zip(other_idx, ex.map(lambda i: run_timed(steps[i], env, args.allow_missing), other_idx)):
+                indexed[i] = r
+        for i in rust_idx:
+            indexed[i] = run_timed(steps[i], env, args.allow_missing)
+        results = [indexed[i] for i in range(len(steps))]
     else:
-        workers = min(4, len(steps))
-        with ThreadPoolExecutor(max_workers=workers) as ex:
-            results = list(ex.map(lambda s: run(s[0], s[1], s[2], env, allow_missing=args.allow_missing), steps))
+        with ThreadPoolExecutor(max_workers=min(4, len(steps))) as ex:
+            results = list(ex.map(lambda s: run_timed(s, env, args.allow_missing), steps))
 
     failed: list[tuple[str, str]] = []
-    for (name, _cmd, _cwd), (ok, out) in zip(steps, results):
-        if not ok:
+    for s, (ok, out, dt) in zip(steps, results):
+        name = s[0]
+        if ok:
+            if not args.quiet:
+                print("[ ok ] %s (%.1fs)" % (name, dt))
+        else:
             failed.append((name, out))
-            print("[FAIL] %s" % name)
-        elif not args.quiet:
-            tail = out.splitlines()[-1] if out else ""
-            print("[ ok ] %-12s %s" % (name, tail[:100]))
+            print("[FAIL] %s (%.1fs)" % (name, dt))
 
     if failed:
+        log_dir = Path("D:/manganest-build/tmp/verify-logs") / time.strftime("%Y%m%d-%H%M%S")
+        try:
+            log_dir.mkdir(parents=True, exist_ok=True)
+            for name, out in failed:
+                (log_dir / (name + ".log")).write_text(out, encoding="utf-8")
+        except OSError:
+            log_dir = None
         print()
-        for name, out in failed:
-            print("=== %s ===" % name)
-            print(out[-4000:])
-            print()
-        print("验证未通过：%d/%d 项失败" % (len(failed), len(steps)))
+        for name, out in failed[:5]:
+            print("=== %s ===\n%s" % (name, failure_digest(out)))
+        if len(failed) > 5:
+            print("... 另有 %d 项失败（详见日志目录）" % (len(failed) - 5))
+        if log_dir is not None:
+            print("完整失败日志：%s" % log_dir)
+        print("验证未通过：%d/%d 项失败（总耗时 %.1fs）" % (len(failed), len(steps), time.perf_counter() - t_all))
         return 1
 
-    print("验证通过：%d 项全部通过" % len(steps))
+    if milestone_snap is not None:
+        save_milestone_snapshot(milestone_snap)
+    if not args.quiet:
+        print("验证通过 [%s]：%d 项全部通过（总耗时 %.1fs）" % (mode, len(steps), time.perf_counter() - t_all))
     return 0
 
 

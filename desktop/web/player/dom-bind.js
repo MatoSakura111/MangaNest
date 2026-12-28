@@ -262,7 +262,7 @@ window.MHPD_DOM = function (C) {
     window.addEventListener('resize', C.onWinResize);
     /* 打开播放器也走"从下方浮出"这一套（和关闭回详情/回一级菜单同款）；
        以前 pdock-in 是从右边 24px 滑进来，会被读成"向右滑动"。 */
-    C.floatIn(root, 460);
+    C.floatIn(root);
   }
 
   function paintUnder(host) {

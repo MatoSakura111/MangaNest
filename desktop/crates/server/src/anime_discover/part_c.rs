@@ -489,6 +489,39 @@ mod tests {
 
         let got3 = pick_stale_shelf(Some(old_disk), None).unwrap();
         assert_eq!(got3["at"], "old", "无预烘时仍退回旧磁盘缓存");
+
+        let previous_recipe = json!({"ok": true, "recipe": SHELF_RECIPE - 1, "at": "static"});
+        let got4 = pick_stale_shelf(None, Some(previous_recipe)).unwrap();
+        assert_eq!(got4["at"], "static", "旧口径随包榜单也应立即展示，后台再升级");
+    }
+
+    #[tokio::test]
+    async fn old_recipe_prebaked_shelf_does_not_wait_for_network() {
+        let data = tmp("prebaked-immediate");
+        let web = data.join("web");
+        let st = AppState::with_home(
+            web.clone(),
+            data.clone(),
+            Arc::new(NullHost),
+            Hub::real(),
+            data.join("online"),
+        );
+        let baked = web.join("prebaked");
+        std::fs::create_dir_all(&baked).unwrap();
+        std::fs::write(
+            baked.join("bgm-shelf.json"),
+            serde_json::to_vec(&json!({
+                "ok": true, "recipe": SHELF_RECIPE - 1, "at": "static",
+                "groups": {"top": {"items": [{"id": 1}]}}
+            })).unwrap(),
+        ).unwrap();
+        let doc = tokio::time::timeout(
+            std::time::Duration::from_millis(100),
+            shelf(Arc::clone(&st), false, true),
+        ).await.expect("随包榜单必须先返回，实时刷新不能阻塞请求");
+        assert_eq!(doc["at"], "static");
+        assert_eq!(doc["stale"], true);
+        let _ = std::fs::remove_dir_all(&data);
     }
 
     #[test]

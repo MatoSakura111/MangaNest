@@ -306,10 +306,7 @@ function initLibrary() {
       if (!b) return;
       PREF.setLibView(b.dataset.view);
       syncLibViewUI();
-      if (window.ANIM && ANIM.armList) ANIM.armList();   /* ANIM_215 */
-      /* 两个方向走同一个过场（「切到详细列表的动画怎么不统一」）：
-         以前是直接 renderLibrary()，同一帧里谁再重绘一次就把逐项淡入吃掉，
-         看起来"有时有动画、有时啪一下变了"。现在统一 淡出 → 换内容 → 淡回。 */
+      /* 网格/列表切换只走一次 ANIM.viewSwap 过场，不再叠加 armList 逐项动画或平行重绘。 */
       if (window.ANIM && ANIM.viewSwap) ANIM.viewSwap(mustGet('libContent'), renderLibrary);
       else renderLibrary();
     });

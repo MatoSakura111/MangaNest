@@ -133,6 +133,24 @@
     });
   }
 
+  /* 网页版把播放器画面铺满整个舞台（而不是只铺内接视频矩形），
+     画面比例不足时的留白才会是播放器自己的黑底，而不是透出页面壁纸。 */
+  function webPlayerSurfaceRect(rect) {
+    if (!rect || typeof rect !== 'object') return rect;
+    var w = Number(rect.w) || 0;
+    var h = Number(rect.h) || 0;
+    if (!(w > 0) || !(h > 0)) return rect;
+    if (typeof document === 'undefined' || typeof document.getElementById !== 'function') return rect;
+    var stage = document.getElementById('pdStage');
+    if (!stage || typeof stage.getBoundingClientRect !== 'function') return rect;
+    var sr = stage.getBoundingClientRect();
+    if (!sr || !(Number(sr.width) > 0) || !(Number(sr.height) > 0)) return rect;
+    return {
+      x: sr.left, y: sr.top, w: sr.width, h: sr.height,
+      dpr: rect.dpr, vw: rect.vw, vh: rect.vh, r: rect.r
+    };
+  }
+
   var hostBridge = {
     // Shell: explicitly report frameless=false so desktop window min/max/close buttons do not render in browser
     mh_shell_info: function () {
@@ -171,8 +189,8 @@
 
     // Docked video player surface (exact desktop MHPLAYER parity)
     mh_player_warm: function () { return Promise.resolve(MHWEB.playerSurface.warm()); },
-    mh_player_attach: function (rect) { return Promise.resolve(MHWEB.playerSurface.attach(rect)); },
-    mh_player_layout: function (rect) { MHWEB.playerSurface.applyLayout(rect); return Promise.resolve({ ok: true }); },
+    mh_player_attach: function (rect) { return Promise.resolve(MHWEB.playerSurface.attach(webPlayerSurfaceRect(rect))); },
+    mh_player_layout: function (rect) { MHWEB.playerSurface.applyLayout(webPlayerSurfaceRect(rect)); return Promise.resolve({ ok: true }); },
     mh_player_video: function (show) { return Promise.resolve(MHWEB.playerSurface.setVideoVisible(show)); },
     mh_player_open: function (opts) { return MHWEB.playerSurface.open(opts); },
     mh_player_cmd: function (action, arg) { return MHWEB.playerSurface.cmd(action, arg); },
@@ -361,6 +379,7 @@
   // Only targets resource-download triggers/modals; local browser exports (backup JSON, screenshot PNG) stay intact.
   var WEB_DL_HIDE = [
     '#onDLBtn', '[data-dl]', '[data-mhon-act="dl"]',
+    '#topDlBtn', '#dlpage', '.modal.anifinder .afmodes',
     '.tchover button[data-act="download"]',
     '#ctxMenu button[data-libact="download"]',
     '#libBatchActs button[data-libop="batchDownload"]',
@@ -373,6 +392,7 @@
   var WEB_DL_HIDE_SEL = WEB_DL_HIDE.join(',');
   var WEB_DL_BLOCK_SEL = [
     '#onDLBtn', '[data-dl]', '[data-mhon-act="dl"]',
+    '#topDlBtn', '.modal.anifinder .afmodes',
     '.tchover button[data-act="download"]',
     '#ctxMenu button[data-libact="download"]',
     '#libBatchActs button[data-libop="batchDownload"]',

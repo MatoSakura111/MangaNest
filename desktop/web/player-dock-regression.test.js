@@ -188,8 +188,12 @@ function makePlayerHarness() {
   };
   const noopFactory = () => Object.assign({}, makeNoops());
   ['MHPD_STAGE', 'MHPD_MENU_UI', 'MHPD_PAINT', 'MHPD_ENH_PROMPT', 'MHPD_ENH', 'MHPD_CHAPTERS',
-    'MHPD_DANMAKU_UI', 'MHPD_LOOK', 'MHPD_KEYS', 'MHPD_CTX', 'MHPD_MINI'].forEach((k) => {
+    'MHPD_DANMAKU_UI', 'MHPD_LOOK', 'MHPD_KEYS', 'MHPD_CTX'].forEach((k) => {
     sandbox.window[k] = noopFactory;
+  });
+  /* 小窗宿主队列桩：close() 经 C.syncMiniHost() 收敛到小窗离开（宿主 mini_leave）。 */
+  sandbox.window.MHPD_MINI = () => ({
+    syncMiniHost() { return Promise.resolve(hostStub('mh_player_mini_leave')); },
   });
   sandbox.window.MHPD_ONSRC = () => ({
     setOnsrc() {}, setSrcPending() {}, watchFail() {}, clearFail() {}, paintSrcChip() {},

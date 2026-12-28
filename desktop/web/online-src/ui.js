@@ -210,21 +210,21 @@ window.MHONLINE_UI = function (O) {
       if (!O.S.favOpen && !O.S.histOpen && !O.S.catOpen) return;
       O.S.favOpen = false; O.S.histOpen = false; O.S.catOpen = false;
       O.S.favSel = {};
-      renderHome({ axis: 'x', dir: -1, dist: 10, ms: 180, from: .25 });
+      renderHome({ axis: 'x', dir: -1});
     };
     var c = h.querySelector('#onCat');
     if (c) c.onclick = function () {
       var next = !O.S.catOpen;
       O.S.catOpen = next; O.S.favOpen = false; O.S.histOpen = false;
       O.S.favSel = {};
-      renderHome({ axis: 'x', dir: next ? 1 : -1, dist: 10, ms: 180, from: .25 });
+      renderHome({ axis: 'x', dir: next ? 1 : -1});
     };
     var fv = h.querySelector('#onFav');
     if (fv) fv.onclick = function () {
       if (O.S.favOpen) return;
       O.S.favOpen = true; O.S.catOpen = false; O.S.histOpen = false;
       O.S.favSel = {};
-      renderHome({ axis: 'x', dir: 1, dist: 10, ms: 180, from: .25 });
+      renderHome({ axis: 'x', dir: 1});
       favFixAll();
     };
     var hs = h.querySelector('#onHist');
@@ -232,7 +232,7 @@ window.MHONLINE_UI = function (O) {
       if (O.S.histOpen) return;
       O.S.histOpen = true; O.S.catOpen = false; O.S.favOpen = false;
       O.S.favSel = {};
-      renderHome({ axis: 'x', dir: 1, dist: 10, ms: 180, from: .25 });
+      renderHome({ axis: 'x', dir: 1});
       O.histLoad().then(function () { if (O.S.histOpen) renderHome(); });
     };
     h.querySelectorAll('[data-fscope]').forEach(function (btn) {

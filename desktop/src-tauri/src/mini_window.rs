@@ -273,6 +273,11 @@ pub fn open(app: &AppHandle, w: f64, h: f64) -> Result<(isize, f64, f64), String
     Ok((hwnd, aw as f64 / scale, ah as f64 / scale))
 }
 
+/// 小窗可见的硬前提：视频合成目标必须已指向本小窗 HWND。
+fn target_is_mini(hwnd: isize) -> bool {
+    hwnd != 0 && crate::video_surface::target_hwnd() == hwnd
+}
+
 /// 显示小窗（不激活、不抢焦点）。`open` 之后调用。
 pub fn show() -> Result<(), String> {
     let hwnd = MINI_HWND.load(Ordering::SeqCst);
@@ -280,10 +285,12 @@ pub fn show() -> Result<(), String> {
         return Err("小窗还没建".into());
     }
     WANT_VISIBLE.store(true, Ordering::SeqCst);
-    unsafe {
-        let _ = ShowWindow(HWND(hwnd as *mut _), SW_SHOWNOACTIVATE);
+    if target_is_mini(hwnd) {
+        unsafe {
+            let _ = ShowWindow(HWND(hwnd as *mut _), SW_SHOWNOACTIVATE);
+        }
+        crate::video_surface::notify_render();
     }
-    crate::video_surface::notify_render();
     Ok(())
 }
 
@@ -395,8 +402,9 @@ pub fn set_visible(on: bool) -> Result<(), String> {
     WANT_VISIBLE.store(on, Ordering::SeqCst);
     let hwnd = MINI_HWND.load(Ordering::SeqCst);
     if is_live(hwnd) {
+        let show = on && target_is_mini(hwnd);
         unsafe {
-            let cmd = if on { SW_SHOWNOACTIVATE } else { SW_HIDE };
+            let cmd = if show { SW_SHOWNOACTIVATE } else { SW_HIDE };
             let _ = ShowWindow(HWND(hwnd as *mut _), cmd);
         }
         crate::video_surface::notify_render();
@@ -419,7 +427,7 @@ pub fn on_main_minimized(minimized: bool) {
     if !is_live(hwnd) {
         return;
     }
-    let show = !minimized && WANT_VISIBLE.load(Ordering::SeqCst);
+    let show = !minimized && WANT_VISIBLE.load(Ordering::SeqCst) && target_is_mini(hwnd);
     unsafe {
         let cmd = if show { SW_SHOWNOACTIVATE } else { SW_HIDE };
         let _ = ShowWindow(HWND(hwnd as *mut _), cmd);

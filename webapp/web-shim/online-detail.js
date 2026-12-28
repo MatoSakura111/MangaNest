@@ -2,10 +2,30 @@
 window.MHONLINE_DETAIL = function (C) {
   'use strict';
   var MHWEB = C.MHWEB, lruSet = C.lruSet, playTokens = C.playTokens, getSeason = C.getSeason, getShelf = C.getShelf,
-      detailCache = C.detailCache, enabledSites = C.enabledSites, firstInt = C.firstInt, joinAbs = C.joinAbs,
+      detailCache = C.detailCache, enabledSites = C.enabledSites, joinAbs = C.joinAbs,
       nameKey = C.nameKey, parsePlayerAaaaUrl = C.parsePlayerAaaaUrl, plainText = C.plainText,
       searchOneSite = C.searchOneSite, siteById = C.siteById;
   var DEFAULT_SOURCE = C.DEFAULT_ONSRC_SOURCE || 'girigiri';
+  /* 集号解析：先剔除 1080P / 720p / 4K / HD 等清晰度标记，
+     否则纯清晰度标签（GiriGiri 剧场版常见 "1080P$url"）会被误读成第 1080 集。 */
+  function episodeNoFromLabel(lab) {
+    var s = String(lab || '').trim();
+    if (!s) return 0;
+    var compact = s.replace(/[\s_\-\[\]()（）【】]/g, '');
+    if (/^(?:2160|1440|1080|720|576|540|480|360|240)[pPiI]?$/.test(compact)) return 0;
+    if (/^(?:8K|4K|2K|UHD|FHD|HD|SD|HDR|SDR)$/i.test(compact)) return 0;
+    var t = s
+      .replace(/(?:^|[^0-9A-Za-z])(?:2160|1440|1080|720|576|540|480|360|240)\s*[pPiI](?![0-9A-Za-z])/gi, ' ')
+      .replace(/(?:^|[^0-9A-Za-z])(?:8K|4K|2K|UHD|FHD|HD|SD|HDR|SDR)(?![0-9A-Za-z])/gi, ' ');
+    var m = /第\s*0*(\d+)\s*[集话話期回]/.exec(t);
+    if (m) return Number(m[1]) || 0;
+    m = /(?:^|[^0-9A-Za-z])(?:EP?|Episode)?[\s._-]*0*(\d+)(?![0-9A-Za-z])/i.exec(t);
+    if (m) {
+      var n = Number(m[1]) || 0;
+      if (n > 0 && n < 10000) return n;
+    }
+    return 0;
+  }
   async function onsrcDetail(sid, source) {
     var srcId = String(source || DEFAULT_SOURCE);
     var site = siteById(srcId);
@@ -37,8 +57,9 @@ window.MHONLINE_DETAIL = function (C) {
                 var lab = rawEps[j].slice(0, idx).trim();
                 var url = rawEps[j].slice(idx + 1).trim();
                 if (!url) continue;
-                var no = firstInt(lab) || (eps.length + 1);
-                eps.push({ no: no, label: lab || ('第 ' + no + ' 集'), url: url });
+                var parsedNo = episodeNoFromLabel(lab);
+                var no = parsedNo || (eps.length + 1);
+                eps.push({ no: no, label: (parsedNo && lab) ? lab : ('第 ' + no + ' 集'), url: url });
               }
               if (!eps.length) continue;
               var key = (froms[i] || '').trim();

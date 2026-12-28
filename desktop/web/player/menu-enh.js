@@ -2,7 +2,7 @@
 window.MHPD_ENH = function (C) {
   'use strict';
   var S = C.S, ICON = C.ICON, A = C.A;
-  var ENH_POLL = 0;
+  var enhJobStop = null;
 
   var FRAME_MODES = [
     { k: 'off', label: '关', hint: '不插帧' },
@@ -50,8 +50,8 @@ window.MHPD_ENH = function (C) {
   }
 
   function renderEnh(box) {
-    /* 重画前先停旧轮询：下面会根据当前 job 重新起，避免写进已脱离 DOM 的旧按钮。 */
-    if (ENH_POLL) { clearInterval(ENH_POLL); ENH_POLL = 0; }
+    /* 重画前先退订旧轮询：下面会根据当前 job 重新订阅，避免写进已脱离 DOM 的旧按钮。 */
+    stopEnhPoll();
     if (window.MHWEB) { C.renderLook(box); return; }
     var mode = frameMode();
     var sr = !!(S.st && S.st.superRes);
@@ -110,10 +110,9 @@ window.MHPD_ENH = function (C) {
       s1.appendChild(dtip);
 
       if (window.__mhBindEnhJob) {
-        window.__mhBindEnhJob({
+        enhJobStop = window.__mhBindEnhJob({
           btn: dl,
           backend: needIntel ? 'ov' : 'auto',
-          onTimer: function (t) { ENH_POLL = t; },
           onStart: function () { dl.disabled = true; dtip.textContent = '正在开始下载…'; },
           onStartFail: function (msg) { dl.disabled = false; dtip.textContent = '没开始下载：' + msg; },
           onRunning: function (j) {
@@ -293,7 +292,10 @@ window.MHPD_ENH = function (C) {
   }
 
   function stopEnhPoll() {
-    if (ENH_POLL) { clearInterval(ENH_POLL); ENH_POLL = 0; }
+    if (enhJobStop) {
+      try { enhJobStop(); } catch (e) { }
+      enhJobStop = null;
+    }
   }
 
   return {

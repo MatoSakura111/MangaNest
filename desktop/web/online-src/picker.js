@@ -43,6 +43,7 @@ window.MHONLINE_PICKER = function (O) {
     var wrap = document.createElement('div');
     wrap.className = 'modal onhub';
     var escPop = null, sortable = null, dragY = null, rafScroll = 0, dragEndAt = 0;
+    var sortableGen = 0;
     var scrollHost = null, changedSources = false;
     document.body.appendChild(wrap);
 
@@ -63,6 +64,7 @@ window.MHONLINE_PICKER = function (O) {
     }
 
     function destroySortable() {
+      sortableGen++;
       stopAutoScroll();
       if (sortable && typeof sortable.destroy === 'function') {
         try { sortable.destroy(); } catch (e) {}
@@ -258,7 +260,7 @@ window.MHONLINE_PICKER = function (O) {
           if (next === st.tab) return;
           var from = TAB_ORDER[st.tab] == null ? 0 : TAB_ORDER[st.tab];
           var to = TAB_ORDER[next] == null ? 0 : TAB_ORDER[next];
-          pendingAnim = { axis: 'x', dir: to >= from ? 1 : -1, dist: 8, ms: 170, from: .3 };
+          pendingAnim = { axis: 'x', dir: to >= from ? 1 : -1};
           st.tab = next;
           st.manage = false; st.focusIdx = -1;
           paint();
@@ -266,7 +268,7 @@ window.MHONLINE_PICKER = function (O) {
       });
       var goTab = wrap.querySelector('[data-go-tab]');
       if (goTab) goTab.onclick = function () {
-        pendingAnim = { axis: 'x', dir: 1, dist: 8, ms: 170, from: .3 };
+        pendingAnim = { axis: 'x', dir: 1};
         st.tab = goTab.getAttribute('data-go-tab') || 'store';
         paint();
       };
@@ -295,7 +297,7 @@ window.MHONLINE_PICKER = function (O) {
       var mgBtn = wrap.querySelector('#onHubManage');
       if (mgBtn) mgBtn.onclick = function () {
         st.manage = !st.manage; st.del = {};
-        pendingAnim = { axis: 'y', dir: st.manage ? 1 : -1, dist: 6, ms: 160, from: .3 };
+        pendingAnim = { axis: 'y', dir: st.manage ? 1 : -1};
         paint();
       };
       wrap.querySelectorAll('[data-icat]').forEach(function (b) {
@@ -386,29 +388,34 @@ window.MHONLINE_PICKER = function (O) {
         card.onkeydown = function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); choose(); } };
       });
 
-      if (st.tab === 'installed' && st.manage && window.Sortable) {
+      if (st.tab === 'installed' && st.manage && window.MHLOAD && window.MHLOAD.sortable) {
         var listEl = wrap.querySelector('#onHubList');
         if (listEl) {
-          sortable = window.Sortable.create(listEl, {
-            animation: 140, handle: '.onhub-grip', draggable: '.onhub-mrow[data-k]',
-            ghostClass: 'onhub-ghost', forceFallback: true, fallbackClass: 'onhub-drag',
-            fallbackOnBody: true, scroll: false,
-            onStart: function (evt) {
-              dragEndAt = Date.now();
-              dragY = evt && typeof evt.clientY === 'number' ? evt.clientY : null;
-              if (!rafScroll) rafScroll = requestAnimationFrame(autoScrollTick);
-            },
-            onMove: function (evt) { if (evt && typeof evt.clientY === 'number') dragY = evt.clientY; },
-            onEnd: function () {
-              dragEndAt = Date.now(); stopAutoScroll();
-              var order = Array.prototype.map.call(
-                listEl.querySelectorAll('.onhub-mrow[data-k]'),
-                function (el) { return el.getAttribute('data-k'); }
-              );
-              O.uiSave({ order: order });
-              O.S.sources = O.uiOrdered(O.S.sources);
-            }
-          });
+          var sortGen = sortableGen;
+          window.MHLOAD.sortable().then(function (Sortable) {
+            if (sortGen !== sortableGen || !wrap.parentNode || !listEl.isConnected
+                || listEl !== wrap.querySelector('#onHubList')) return;
+            sortable = Sortable.create(listEl, {
+              animation: 140, handle: '.onhub-grip', draggable: '.onhub-mrow[data-k]',
+              ghostClass: 'onhub-ghost', forceFallback: true, fallbackClass: 'onhub-drag',
+              fallbackOnBody: true, scroll: false,
+              onStart: function (evt) {
+                dragEndAt = Date.now();
+                dragY = evt && typeof evt.clientY === 'number' ? evt.clientY : null;
+                if (!rafScroll) rafScroll = requestAnimationFrame(autoScrollTick);
+              },
+              onMove: function (evt) { if (evt && typeof evt.clientY === 'number') dragY = evt.clientY; },
+              onEnd: function () {
+                dragEndAt = Date.now(); stopAutoScroll();
+                var order = Array.prototype.map.call(
+                  listEl.querySelectorAll('.onhub-mrow[data-k]'),
+                  function (el) { return el.getAttribute('data-k'); }
+                );
+                O.uiSave({ order: order });
+                O.S.sources = O.uiOrdered(O.S.sources);
+              }
+            });
+          }).catch(function () { /* 排序库加载失败时保留静态列表 */ });
         }
       }
 
@@ -424,7 +431,7 @@ window.MHONLINE_PICKER = function (O) {
       var rBack = wrap.querySelector('#onRepoBack');
       if (rBack) rBack.onclick = function () {
         st.repo = null; st.repoQ = '';
-        pendingAnim = { axis: 'x', dir: -1, dist: 8, ms: 170, from: .3 };
+        pendingAnim = { axis: 'x', dir: -1};
         paint();
       };
       var rq = wrap.querySelector('#onRepoQ');

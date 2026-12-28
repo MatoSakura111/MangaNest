@@ -156,7 +156,7 @@ function libWatchDone() {
    「刷新功能一定要能看出刷新，确实是刷新了，但戏得做足，
                     但是这一块用最简单的方式达成就好没必要复杂」。
    三处反馈，全是不花钱的：
-     1. 图标转一圈（`.spin`，750ms）—— 点下去立刻有回音，不用等网络
+     1. 按钮原位 spinner→对勾（快任务不闪圈，自动锁宽）—— 点下去立刻有回音，不用等网络
      2. 书单淡入（`.libflash`，340ms）—— 看得见"内容被换过一次"
      3. 完成一句 toast（「已刷新 · 34 部」）—— 说清结果，而不是默默结束
    ⚠ 只有**手动点**才走这套。上传/删除之后的 loadLibrary(true) 不经过这里，
@@ -169,12 +169,9 @@ function libWatchDone() {
 async function refreshLibrary() {
   var btn = document.getElementById('reloadLib');
   var box = document.getElementById('libContent');
-  if (btn) {
-    btn.classList.remove('spin');
-    void btn.offsetWidth;              /* 强制回流：连点两次也能重新起动画 */
-    btn.classList.add('spin');
-    setTimeout(function () { btn.classList.remove('spin'); }, 750);
-  }
+  if (btn && window.ANIM && ANIM.buttonLoading) ANIM.buttonLoading(btn, 'loading');
+  else if (btn) { btn.classList.add('spin'); setTimeout(function () { btn.classList.remove('spin'); }, 750); }
+  var okDone = false;
   try {
     if (LIB.cloudMode) {
       /* 刷新按钮 = 强制真列一遍桶（绕过后端那 6 小时缓存），旧画面留着直到新数据回来 */
@@ -182,6 +179,7 @@ async function refreshLibrary() {
     } else {
       await loadLibrary(true);
     }
+    okDone = true;
   } finally {
     if (box) {
       box.classList.remove('libflash');
@@ -189,6 +187,8 @@ async function refreshLibrary() {
       box.classList.add('libflash');
       setTimeout(function () { box.classList.remove('libflash'); }, 380);
     }
+    if (btn && window.ANIM && ANIM.buttonLoading) ANIM.buttonLoading(btn, okDone ? 'done' : 'idle');
+    else if (btn) btn.classList.remove('spin');
   }
   var n = (LIB.books || []).length;
   toast('已刷新' + (LIB.cloudMode ? '' : ' · ' + n + ' 部'), 1400);

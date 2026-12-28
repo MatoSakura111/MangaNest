@@ -113,7 +113,12 @@ impl Downloads {
         let mut sources: Vec<(String, String, String)> = Vec::new();
         for part in &job.parts {
             self.stop()?;
-            let real = part.path.split('#').next().unwrap_or(&part.path).to_string();
+            let real = part
+                .path
+                .split('#')
+                .next()
+                .unwrap_or(&part.path)
+                .to_string();
             let src = if Path::new(&real).exists() {
                 real
             } else {
@@ -161,7 +166,7 @@ impl Downloads {
     ) -> Result<(), Stop> {
         let mut out = free_path(&Path::new(&job.dest).join(safe_name(&job.title)));
         /* 先写同卷临时目录 `<out>.part-<job_id>`，全部写完再改名：进程被杀/崩溃不会留下
-           带最终名的半成品目录（与 zip/pdf 的 .part 做法一致）。 */
+        带最终名的半成品目录（与 zip/pdf 的 .part 做法一致）。 */
         let tmp = PathBuf::from(format!("{}.part-{}", out.to_string_lossy(), job_id));
         self.patch(job_id, |it| it.out = out.to_string_lossy().to_string());
         if let Err(e) = std::fs::create_dir_all(&tmp) {
@@ -190,10 +195,10 @@ impl Downloads {
             let _ = std::fs::remove_dir_all(&tmp);
             return Err(e);
         }
-        if std::fs::rename(&tmp, &out).is_err() {
+        if mh_core::atomic::atomic_rename(&tmp, &out).is_err() {
             /* 目标名被并发占走：重新取一个空闲名再试一次。 */
             let out2 = free_path(&Path::new(&job.dest).join(safe_name(&job.title)));
-            if let Err(e) = std::fs::rename(&tmp, &out2) {
+            if let Err(e) = mh_core::atomic::atomic_rename(&tmp, &out2) {
                 let _ = std::fs::remove_dir_all(&tmp);
                 return Err(Stop::Failed(format!("收尾目录失败：{e}")));
             }
@@ -274,7 +279,7 @@ impl Downloads {
             let _ = std::fs::remove_file(&tmp);
             return Err(e);
         }
-        if let Err(e) = std::fs::rename(&tmp, &out) {
+        if let Err(e) = mh_core::atomic::atomic_rename(&tmp, &out) {
             if let Err(rm_err) = std::fs::remove_file(&tmp) {
                 tracing::warn!(path = %tmp.display(), error = %rm_err, "清理 zip 临时文件失败");
             }
@@ -340,7 +345,7 @@ impl Downloads {
             let _ = std::fs::remove_file(&tmp);
             return Err(e);
         }
-        if let Err(e) = std::fs::rename(&tmp, &out) {
+        if let Err(e) = mh_core::atomic::atomic_rename(&tmp, &out) {
             if let Err(rm_err) = std::fs::remove_file(&tmp) {
                 tracing::warn!(path = %tmp.display(), error = %rm_err, "清理 PDF 临时文件失败");
             }

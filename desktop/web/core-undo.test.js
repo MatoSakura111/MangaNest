@@ -83,6 +83,20 @@ function makeEl(tag) {
     querySelector(sel) { return this.querySelectorAll(sel)[0] || null; },
     querySelectorAll() { return []; }
   };
+  const classList = {
+    _arr() { return String(el.className || '').split(/\s+/).filter(Boolean); },
+    _set(a) { el.className = a.join(' '); },
+    add() { const a = this._arr(); for (const c of arguments) if (a.indexOf(c) < 0) a.push(c); this._set(a); },
+    remove() { const rm = Array.prototype.slice.call(arguments); this._set(this._arr().filter((c) => rm.indexOf(c) < 0)); },
+    contains(c) { return this._arr().indexOf(c) >= 0; },
+    toggle(c, force) {
+      const has = this.contains(c);
+      const want = force === undefined ? !has : !!force;
+      if (want && !has) this.add(c); else if (!want && has) this.remove(c);
+      return want;
+    }
+  };
+  el.classList = classList;
   return el;
 }
 
@@ -111,16 +125,18 @@ function makeDoc() {
   };
 }
 
-function loadUndo() {
+function loadUndo(clock) {
   const timers = makeTimers();
   const document = makeDoc();
   const winHandlers = {};
   const toasts = [];
+  const c = clock || { t: 0 };
   const sandbox = {
     console, Promise, Object, Array, String, Number, Boolean, Math, isFinite,
     setTimeout: timers.setTimeout,
     clearTimeout: timers.clearTimeout,
     document,
+    performance: { now() { return c.t; } },
     toast(msg) { toasts.push(String(msg)); }
   };
   sandbox.window = sandbox;
@@ -129,7 +145,7 @@ function loadUndo() {
   };
   vm.createContext(sandbox);
   vm.runInContext(read('core/undo.js'), sandbox);
-  return { sandbox, undo: sandbox.MHUNDO, body: document.body, document, timers, winHandlers, toasts };
+  return { sandbox, undo: sandbox.MHUNDO, body: document.body, document, timers, winHandlers, toasts, clock: c };
 }
 
 test('push：渲染胶囊（文案/撤回/×/进度条），6 秒后自动消失且不执行 undo', () => {
@@ -164,31 +180,86 @@ test('push：点「撤回」执行 undo 并关闭', () => {
   assert.equal(calls, 1, '关闭后定时器不应再触发');
 });
 
-test('push：向上拖动 >=36px 松手关闭，向下/水平不动不关闭', () => {
+test('push：向上拖动 >=36px 松手关闭，向下/水平小位移不动不关闭', () => {
   const { undo, body, timers } = loadUndo();
   undo.push({ msg: '可拖动', undo() { } });
   let el = body.children[0].children[0];
-  el.dispatch('pointerdown', { pointerId: 1, clientY: 200 });
-  el.dispatch('pointermove', { pointerId: 1, clientY: 164 });
-  assert.ok(String(el.style.transform).indexOf('translateY(-36px)') >= 0, '应跟手上移');
+  el.dispatch('pointerdown', { pointerId: 1, clientX: 100, clientY: 200 });
+  el.dispatch('pointermove', { pointerId: 1, clientX: 100, clientY: 164 });
+  assert.ok(String(el.style.transform).indexOf('-36px') >= 0, '应跟手上移');
   assert.ok(Number(el.style.opacity) < 1, '拖动应带透明度变化');
-  el.dispatch('pointerup', { pointerId: 1, clientY: 164 });
+  assert.ok(el.classList.contains('mhundo-drag'), '拖动中应加 .mhundo-drag');
+  el.dispatch('pointerup', { pointerId: 1, clientX: 100, clientY: 164 });
   assert.equal(body.children[0].children.length, 0, '上拖 36px 松手应关闭');
 
-  undo.push({ msg: '下拖不关', undo() { } });
+  undo.push({ msg: '小拖不关', undo() { } });
   el = body.children[0].children[0];
-  el.dispatch('pointerdown', { pointerId: 2, clientY: 200 });
-  el.dispatch('pointermove', { pointerId: 2, clientY: 230 });
-  assert.equal(el.style.transform, '', '向下拖动不位移');
-  el.dispatch('pointerup', { pointerId: 2, clientY: 230 });
-  assert.equal(body.children[0].children.length, 1, '向下拖动不应关闭');
+  el.dispatch('pointerdown', { pointerId: 2, clientX: 100, clientY: 200 });
+  el.dispatch('pointermove', { pointerId: 2, clientX: 100, clientY: 205 });
+  assert.ok(!el.style.transform, '小于 6px 的位移不进入拖动');
+  el.dispatch('pointerup', { pointerId: 2, clientX: 100, clientY: 205 });
+  assert.equal(body.children[0].children.length, 1, '小幅下拖不应关闭');
 
-  el.dispatch('pointerdown', { pointerId: 3, clientY: 200, clientX: 100 });
-  el.dispatch('pointermove', { pointerId: 3, clientY: 200, clientX: 40 });
-  el.dispatch('pointerup', { pointerId: 3, clientY: 200, clientX: 40 });
-  assert.equal(body.children[0].children.length, 1, '水平拖动不应关闭');
+  el.dispatch('pointerdown', { pointerId: 3, clientX: 100, clientY: 200 });
+  el.dispatch('pointermove', { pointerId: 3, clientX: 80, clientY: 200 });
+  el.dispatch('pointerup', { pointerId: 3, clientX: 80, clientY: 200 });
+  assert.equal(body.children[0].children.length, 1, '小幅度水平拖动不应关闭');
+  assert.equal(el.classList.contains('mhundo-drag'), false, '归位后应移除 .mhundo-drag');
+  assert.equal(el.style.transform, '', '归位后应清空内联 transform');
   timers.advance(6000);
   assert.equal(body.children[0].children.length, 0);
+});
+
+test('push：横滑 >=60px 松手关闭撤回条', () => {
+  const { undo, body } = loadUndo();
+  undo.push({ msg: '可横滑', undo() { } });
+  const el = body.children[0].children[0];
+  el.dispatch('pointerdown', { pointerId: 6, clientX: 140, clientY: 200 });
+  el.dispatch('pointermove', { pointerId: 6, clientX: 60, clientY: 200 });
+  assert.ok(String(el.style.transform).indexOf('-80px') >= 0, '应跟手横移');
+  el.dispatch('pointerup', { pointerId: 6, clientX: 60, clientY: 200 });
+  assert.equal(body.children[0].children.length, 0, '横滑 80px 松手应关闭');
+});
+
+test('push：横滑 20px 慢速松手未达阈值 → 不关闭、移除拖动类并归位', () => {
+  const h = loadUndo();
+  const { undo, body } = h;
+  undo.push({ msg: '慢横滑', undo() { } });
+  const el = body.children[0].children[0];
+  el.dispatch('pointerdown', { pointerId: 5, clientX: 100, clientY: 200 });
+  h.clock.t = 500; // 500ms 内横移 20px → 速度极低
+  el.dispatch('pointermove', { pointerId: 5, clientX: 80, clientY: 200 });
+  assert.ok(el.classList.contains('mhundo-drag'), '拖动中应加 .mhundo-drag');
+  el.dispatch('pointerup', { pointerId: 5, clientX: 80, clientY: 200 });
+  assert.equal(body.children[0].children.length, 1, '20px 慢速横滑不应关闭');
+  assert.equal(el.classList.contains('mhundo-drag'), false, '归位后应移除 .mhundo-drag');
+  assert.equal(el.style.transform, '', '归位后应清空内联 transform');
+});
+
+test('push：快速轻甩（30ms 横移 25px）→ 触发关闭', () => {
+  const h = loadUndo();
+  const { undo, body } = h;
+  undo.push({ msg: '轻甩', undo() { } });
+  const el = body.children[0].children[0];
+  el.dispatch('pointerdown', { pointerId: 7, clientX: 100, clientY: 200 });
+  h.clock.t = 30; // 30ms 后横移 25px → vx ≈ 0.83 px/ms
+  el.dispatch('pointermove', { pointerId: 7, clientX: 125, clientY: 200 });
+  el.dispatch('pointerup', { pointerId: 7, clientX: 125, clientY: 200 });
+  assert.equal(body.children[0].children.length, 0, '快速轻甩应关闭');
+});
+
+test('push：点在「撤回」按钮上的 pointerdown/up 不进入拖拽，正常执行撤销', () => {
+  const { undo, body } = loadUndo();
+  let calls = 0;
+  undo.push({ msg: '点按钮', undo() { calls++; } });
+  const el = body.children[0].children[0];
+  const btn = findClass(el, 'mhundo-undo');
+  el.dispatch('pointerdown', { pointerId: 9, clientX: 100, clientY: 200, target: btn });
+  el.dispatch('pointermove', { pointerId: 9, clientX: 200, clientY: 200, target: btn });
+  el.dispatch('pointerup', { pointerId: 9, clientX: 200, clientY: 200, target: btn });
+  assert.equal(body.children[0].children.length, 1, '点按钮不应启动拖拽关闭');
+  btn.dispatch('click');
+  assert.equal(calls, 1, '正常点击撤回应执行 undo');
 });
 
 test('defer：倒计时前不执行，到期才 run；副文案统一显示「6 秒后执行」', () => {

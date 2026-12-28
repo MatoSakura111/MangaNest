@@ -1,8 +1,8 @@
 /**
  * Native-parity HTML5 Video + ASS/SRT Subtitle + HLS Player Surface for MangaNest Web.
  *
- * Mounts directly behind the desktop player-dock (`player-dock.js`) transparent video hole
- * (`#mhWebPlayerSurface`, z-index 0 before `#bgLayer`), implementing the exact `mh_player_*`
+ * Mounts above the page wallpaper layers and behind the desktop player-dock
+ * (`#mhWebPlayerSurface`, z-index 2, full #pdStage rect), implementing the exact `mh_player_*`
  * host contract so every single player UI control, animation, OSD, context menu, drawer,
  * shortcut, and auto-hide bar works identically to the desktop libmpv player.
  */

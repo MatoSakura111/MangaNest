@@ -201,7 +201,7 @@ test('05c-controls.css hides only main/statusbar in has-page and keeps .rail int
   assert.ok(!controlsCss.includes('.win-dock'), '05c-controls.css must not contain .win-dock');
 });
 
-test('12-player-dock.css hides only main/statusbar in pd-vid, keeps .rail, uses --rail-h on .modal.pd-full', () => {
+test('12-player-dock.css hides only main/statusbar in pd-vid, keeps .rail, fullscreen pd-full spans top:0 and hides rail', () => {
   assert.ok(playerCss.includes('body.pd-vid .wrap{pointer-events:none}'),
     'missing body.pd-vid .wrap{pointer-events:none}');
   assert.ok(!/body\.pd-vid \.wrap\s*,[^}]*visibility\s*:\s*hidden/.test(playerCss),
@@ -212,8 +212,16 @@ test('12-player-dock.css hides only main/statusbar in pd-vid, keeps .rail, uses 
     'missing body.pd-vid .stage > .statusbar hide rule');
   assert.ok(playerCss.includes('body.pd-vid .rail{pointer-events:auto}'),
     'missing body.pd-vid .rail{pointer-events:auto}');
-  assert.ok(playerCss.includes('.modal.pd-full{top:var(--rail-h,50px)}'),
-    'missing .modal.pd-full{top:var(--rail-h,50px)}');
+  assert.ok(/\.modal\.pd-full,\s*\n?\.modal\.anidetail\.pd-full,\s*\n?\.modal\.anifinder\.pd-full,\s*\n?\.modal\.tagpick\.pd-full\{top:0\}/.test(playerCss),
+    'missing fullscreen .modal.pd-full{top:0} rule');
+  assert.ok(!/\.modal\.pd-full\{top:var\(--rail-h/.test(playerCss),
+    'fullscreen .modal.pd-full must not be offset by --rail-h');
+  assert.ok(shellCss.includes('body.pd-open.pd-full .rail{transform:translateY(-100%);opacity:0;pointer-events:none;visibility:hidden}'),
+    'missing fullscreen rail hide rule');
+  const standaloneTop = playerCss.indexOf('.modal.pdstandalone{top:var(--rail-h,50px)}');
+  const fullTop = playerCss.indexOf('.modal.pd-full,');
+  assert.ok(standaloneTop >= 0 && fullTop > standaloneTop,
+    '.modal.pdstandalone top must precede .modal.pd-full{top:0} so fullscreen overrides it');
   assert.ok(!playerCss.includes('--shell-h'), '12-player-dock.css must not contain --shell-h');
   assert.ok(!playerCss.includes('.win-dock'), '12-player-dock.css must not contain .win-dock');
 });

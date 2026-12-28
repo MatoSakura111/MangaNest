@@ -8,6 +8,16 @@
 /* ============================ 批量队列 ============================ */
 const qPendingRemove = new Set();   // 已点移出、尚未到期的路径：先隐藏，撤回即恢复
 let _lastQueueSnap = null;          // 最近一次队列快照（撤回时按它重画）
+const QUEUE_POLL_MS = 1200;
+/** 队列轮询唯一入口：启动幂等，周期统一；空闲时由 pollQueue 自己停表。 */
+function ensureQueuePolling() {
+  if (!queueTimer) queueTimer = setInterval(pollQueue, QUEUE_POLL_MS);
+}
+function stopQueuePolling() {
+  if (queueTimer) { clearInterval(queueTimer); queueTimer = null; }
+}
+window.ensureQueuePolling = ensureQueuePolling;
+window.stopQueuePolling = stopQueuePolling;
 /** 所有队列动作都从这里走。**失败必须说出来** ——
  *  「这俩右边的两个按键按下去啥用也没用」。真相是
  *  `/api/queue/remove` 没注册、`/api/queue/start` 不看 paths，而这里的
@@ -35,7 +45,7 @@ async function queueRetryOne(path) {
   if (!r) return;
   if (!r.retried) return toast('这本没有可重试的失败项（可能在跑或已完成）', 3600);
   toast('已重新排队（已传过的图会跳过）', 3200);
-  if (!queueTimer) queueTimer = setInterval(pollQueue, 1200);
+  ensureQueuePolling();
   pollQueue();
 }
 
@@ -133,17 +143,17 @@ async function queueSelected() {
   // 三步（start → queue/resume → /api/resume）都在这一个函数里。
   // 原来只调 start：队列/运行处于暂停时点了没反应（实测踩到）。
   await queueStartRun(paths);
-  if (!queueTimer) queueTimer = setInterval(pollQueue, 1200);
+  ensureQueuePolling();
   pollQueue();
 }
 
-/* 页面隐藏即暂停队列轮询，恢复可见即续上；空闲时仍由 pollQueue 内部唯一收口（queueTimer 语义不变） */
+/* 页面隐藏暂停轮询；恢复可见先恢复定时器再补拉，单次拉取失败不会断掉后续轮询。 */
 try {
   document.addEventListener('visibilitychange', function () {
     if (document.hidden) {
-      if (queueTimer) { clearInterval(queueTimer); queueTimer = null; }
-    } else if (!queueTimer) {
-      queueTimer = setInterval(pollQueue, 1200);
+      stopQueuePolling();
+    } else {
+      ensureQueuePolling();
       pollQueue();
     }
   });
@@ -210,6 +220,10 @@ function renderQueue(q) {
   const allItems = (q && q.items) || [];
   const items = allItems.filter(it => !qPendingRemove.has(it.path));
   queueItems = items;      // 右键菜单要判断"是否已在队列"
+  /* 下载整页隐藏时不做全量 innerHTML 重建和行内事件重绑；_lastQueueSig 不动，
+     下次打开整页后 pollQueue 会按最新快照重画。 */
+  const dlPage = document.getElementById('dlpage');
+  if (dlPage && dlPage.hidden) return;
   if (!q || !items.length) { box.hidden = true; qSel.clear(); _lastQueueSig = ''; return; }
   // 已不在队列里的路径要从勾选集合里剔掉（否则计数虚高、删除时白跑一趟）
   const live = new Set(queueItems.map(i => i.path));
@@ -386,9 +400,12 @@ async function pollQueue() {
       try { if (typeof loadLibrary === 'function') await loadLibrary(); } catch (e) { }
     }
     _qWasLive = live;
-    if (!q.running && !q.pending && queueTimer) {
-      clearInterval(queueTimer); queueTimer = null;
-      if (q.done || q.error) toast(`队列结束：完成 ${q.done}，失败 ${q.error}`);
+    if (!live) {
+      const had = !!queueTimer;
+      stopQueuePolling();
+      if (had && (q.done || q.error)) toast(`队列结束：完成 ${q.done}，失败 ${q.error}`);
+    } else {
+      ensureQueuePolling();
     }
   } catch (e) { }
 }

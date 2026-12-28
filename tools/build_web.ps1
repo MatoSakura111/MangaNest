@@ -417,6 +417,25 @@ if (Test-Path $IcoSrc) {
             try {
                 python -c "from PIL import Image; im=Image.open(r'$PngDst').convert('RGBA'); im.resize((192,192), Image.Resampling.LANCZOS).save(r'$(Join-Path $OutDir 'icon-192.png')'); im.resize((512,512), Image.Resampling.LANCZOS).save(r'$(Join-Path $OutDir 'icon-512.png')')" 2>$null
             } catch { }
+            if (-not (Test-Path (Join-Path $OutDir 'icon-192.png')) -or -not (Test-Path (Join-Path $OutDir 'icon-512.png'))) {
+                try {
+                    Add-Type -AssemblyName System.Drawing
+                    $srcImg = [System.Drawing.Image]::FromFile($PngDst)
+                    foreach ($isz in 192, 512) {
+                        $bmp = New-Object System.Drawing.Bitmap($isz, $isz)
+                        $gfx = [System.Drawing.Graphics]::FromImage($bmp)
+                        $gfx.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+                        $gfx.DrawImage($srcImg, 0, 0, $isz, $isz)
+                        $bmp.Save((Join-Path $OutDir "icon-$isz.png"), [System.Drawing.Imaging.ImageFormat]::Png)
+                        $gfx.Dispose()
+                        $bmp.Dispose()
+                    }
+                    $srcImg.Dispose()
+                } catch {
+                    Write-Warning "[build_web] PWA icon resize failed: $_"
+                }
+            }
+            $global:LASTEXITCODE = 0
             $IcoOut = Join-Path $OutDir "icon.ico"
             if (Test-Path $IcoOut) { Remove-Item -Force $IcoOut }
         }
@@ -522,9 +541,15 @@ foreach ($tag in $AppScripts) {
 [System.IO.File]::WriteAllText($IndexPath, $Patched, $Utf8NoBom)
 
 # 7b. Remove redundant unbundled desktop JS/CSS sources from dist/ (keep runtime workers, vendor, assets)
+$DesktopLazyFiles = @("Sortable.min.js", "pinyin.js")
 Get-ChildItem -Path $OutDir -File -Filter "*.js" | Where-Object {
-    $_.Name -notin @($ShimBundleName, $AppBundleName, $LazyBundleName, $MobileJsName, "look-core.js", "sw.js")
+    $_.Name -notin (@($ShimBundleName, $AppBundleName, $LazyBundleName, $MobileJsName, "look-core.js", "sw.js") + $DesktopLazyFiles)
 } | ForEach-Object { [System.IO.File]::Delete($_.FullName) }
+foreach ($lf in $DesktopLazyFiles) {
+    if (-not (Test-Path (Join-Path $OutDir $lf))) {
+        throw "build_web 暂存产物缺少按需脚本：$lf"
+    }
+}
 Get-ChildItem -Path $OutDir -File -Filter "*.css" | Where-Object {
     $_.Name -notin @($CssBundleName, $MobileCssName)
 } | ForEach-Object { [System.IO.File]::Delete($_.FullName) }

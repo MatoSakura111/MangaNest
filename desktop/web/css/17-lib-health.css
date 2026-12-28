@@ -208,7 +208,7 @@
   border-radius:var(--radius-sm);
   border:1px solid var(--hair);
   background:var(--surface-1);
-  transition:background var(--t-fast) ease,border-color var(--t-fast) ease;
+  transition:background var(--t-fast) var(--ease-out), border-color var(--t-fast) var(--ease-out);
 }
 .lh-item:hover{
   background:var(--row-hover);
@@ -356,7 +356,7 @@
   gap:8px;
   padding:4px 6px;
   border-radius:var(--radius-xs);
-  transition:background var(--t-fast) ease;
+  transition:background var(--t-fast) var(--ease-out);
 }
 .lh-member:hover{
   background:var(--row-hover);

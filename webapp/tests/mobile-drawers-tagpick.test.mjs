@@ -159,12 +159,14 @@ test('queue drawer #qdrawer and .qball have mobile-adapted rules', () => {
   assert.doesNotMatch(ball[0].body, /display:\s*none/);
   assert.match(ball[0].body, /var\(--m-nav-h\)/, 'qball 需避让手机底栏');
 
-  // Static markup + opener exist, so the drawer is genuinely reachable.
+  // Download queue now lives in the full download page; old floating ball/drawer markup must stay gone.
   const html = read(path.join(repoRoot, 'desktop', 'web', 'index.html'));
-  assert.match(html, /id="qball"/);
-  assert.match(html, /<div class="qdrawer" id="qdrawer">/);
+  assert.ok(html.includes('id="dlpage"'), '缺少下载整页 #dlpage');
+  assert.ok(html.includes('id="queueBox"'), '下载整页应保留 #queueBox');
+  assert.ok(!html.includes('id="qball"'), '悬浮下载球 #qball 已移除');
+  assert.ok(!html.includes('id="qdrawer"'), '旧队列抽屉 #qdrawer 已移除');
   const queueUi = read(path.join(repoRoot, 'desktop', 'web', 'queue-ui.js'));
-  assert.match(queueUi, /if \(isOpen\(\)\) closeDrawer\(\); else openDrawer\(true\);/);
+  assert.ok(queueUi.includes("$('dlpage')"), 'queue-ui.js 应驱动下载整页 #dlpage');
 });
 
 test('tagpick modal has full phone layout rules in 04-pages.css', () => {

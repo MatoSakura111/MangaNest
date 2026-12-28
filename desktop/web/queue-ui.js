@@ -22,11 +22,13 @@
 
   function shut() {
     if (!isOpen()) return;
-    page.hidden = true;
+    /* 退场完成置 hidden 后再同步 PAGES/MHROUTER 与顶栏；Esc 栈立即弹出防连按重入。 */
+    window.MHMOTION.hide(page, function () {
+      if (window.PAGES && typeof window.PAGES.rescan === 'function') window.PAGES.rescan();
+      if (window.MHROUTER && typeof window.MHROUTER.sync === 'function') window.MHROUTER.sync();
+      syncTopBtn();
+    });
     if (escPop) { var pop = escPop; escPop = null; pop(); }
-    if (window.PAGES && typeof window.PAGES.rescan === 'function') window.PAGES.rescan();
-    if (window.MHROUTER && typeof window.MHROUTER.sync === 'function') window.MHROUTER.sync();
-    syncTopBtn();
   }
 
   function openPage() {
@@ -34,9 +36,8 @@
     if (typeof PANEL !== 'undefined' && PANEL.isOpen && PANEL.isOpen()) PANEL.close();
     var tab = (document.body && document.body.dataset && document.body.dataset.tab) || 'lib';
     page.setAttribute('data-mh-tab', tab);
-    page.hidden = false;
-    var box = page.querySelector('.modalbox');
-    if (box && window.ANIM && ANIM.floatIn) ANIM.floatIn(box, { ms: 240, lift: 0 });
+    /* 与全站其它 .page 同走 MHMOTION 入场入口（统一 .page 的 modalIn 浮入节奏）。 */
+    window.MHMOTION.enter(page);
     if (window.MHESC) escPop = window.MHESC.push(shut, { page: true, el: page, tab: tab });
     if (window.PAGES && typeof window.PAGES.rescan === 'function') window.PAGES.rescan();
     if (window.MHROUTER && typeof window.MHROUTER.sync === 'function') window.MHROUTER.sync();

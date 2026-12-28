@@ -44,8 +44,9 @@ pub(super) static SEASON: Lazy<Mutex<(f64, Option<Value>)>> = Lazy::new(|| Mutex
 
 pub(super) static SHELF: Lazy<Mutex<(f64, Option<Value>)>> = Lazy::new(|| Mutex::new((0.0, None)));
 
-/// 榜单构建中：补取/后台刷新撞上时直接说“还在取”，不叠第二份请求。
+/// 后台榜单刷新及其期间收到的补取信号；失败时只按补取信号接一次，不常驻轮询。
 pub(super) static SHELF_BUILDING: AtomicBool = AtomicBool::new(false);
+pub(super) static SHELF_REFRESH_REQUESTED: AtomicBool = AtomicBool::new(false);
 
 /// 后台重取中的标记：一次只跑一个，用户反复点开面板不会叠出十几份请求。
 pub(super) static REFRESHING: Lazy<Mutex<HashSet<String>>> = Lazy::new(|| Mutex::new(HashSet::new()));
@@ -439,7 +440,6 @@ pub async fn post_tag(State(state): State<Arc<AppState>>, body: Bytes) -> Respon
     };
     axum::Json(out).into_response()
 }
-
 /// `POST /api/anime/subject {"name"}` —— 番名 → Bangumi 标签 / 分数 / 封面。
 /// 搜索页的在线看面板没有本地卡片，靠这条补左栏标签和缺失的缩略图。
 pub async fn post_subject(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
@@ -452,6 +452,7 @@ pub async fn post_subject(State(state): State<Arc<AppState>>, body: Bytes) -> Re
         .to_string();
     axum::Json(state.scores.subject(&state, &name).await).into_response()
 }
+
 
 /// 盘点一个在传任务（给"追更"用：`sid` 拉每集放送日期）。
 pub(super) async fn aired_episodes(state: &Arc<AppState>, sid: u64) -> (u32, u32) {
@@ -576,4 +577,3 @@ pub(super) fn season_from_disk(state: &AppState) -> (Option<Value>, Option<Value
     }
     (None, Some(doc))
 }
-

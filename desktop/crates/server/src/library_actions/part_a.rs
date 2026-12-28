@@ -190,7 +190,7 @@ pub async fn post_category_rename(
         }))
         .into_response();
     }
-    if let Err(e) = std::fs::rename(&dest, &dst) {
+    if let Err(e) = mh_core::atomic::atomic_rename(&dest, &dst) {
         return jerr(format!("改不动：{e}"));
     }
     axum::Json(json!({
@@ -374,7 +374,7 @@ pub(super) fn move_children(src: &Path, dst: &Path) -> MoveOut {
         let nm = e.file_name().to_string_lossy().to_string();
         let from = src.join(&nm);
         let to = library::unique_path(dst, &nm);
-        match std::fs::rename(&from, &to) {
+        match mh_core::atomic::atomic_rename(&from, &to) {
             Ok(()) => out.pairs.push([native(&from), native(&to)]),
             Err(e) => out.failed.push(format!("{nm}：{e}")),
         }
@@ -461,4 +461,3 @@ pub(super) mod tests_support {
         }
     }
 }
-

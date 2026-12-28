@@ -107,8 +107,8 @@ window.MHFINDER_HOME = function (C) {
 
  /* ★ （「首次加载得等不少时间…不符合观感，让新用户认为
      卡住了」）：后端现在把盘上的旧榜单**立刻**给出来（stale=true），新数据在后台取。
-     这里只补一件事 —— 隔一拍再问一次，取到新的换上去；问满三次就停，不再打扰。
-     没有这个补取，用户要等到下次打开才能看到新榜单。 */
+     这里只补一件事 —— 隔一拍再问一次，取到新的换上去；补取有时限，不再常驻打扰。
+     没有这个补取，用户要等到下次打开才能看到新榜单；最多补取一分钟。 */
   var SHELF_TRIES = 0;
 
   function ensureShelfBuckets(grp) {
@@ -137,7 +137,7 @@ window.MHFINDER_HOME = function (C) {
   function fetchShelf(again) {
     if (SHELF.busy) return;
     if (SHELF.loaded && !again) return;
-    if (again && SHELF_TRIES >= 3) return;
+    if (again && SHELF_TRIES >= 12) return;
     if (again) SHELF_TRIES++;
     SHELF.busy = true;
     SHELF.fail = '';
@@ -152,11 +152,11 @@ window.MHFINDER_HOME = function (C) {
       SHELF.at = (r && r.at) || SHELF.at;
       /* partial：后端还在取或只取到一部分，和 stale 一样继续补取，别停在半空。 */
       SHELF.stale = !!(r && (r.stale || r.partial));
-      if (!SHELF.stale) SHELF_TRIES = 0;   /* 拿到新的：下次过期重新计三次 */
+      if (!SHELF.stale) SHELF_TRIES = 0; /* 拿到新的：下次过期重新计数 */
       SHELF.fail = (r && r.ok === false) ? (r.error || '取不到榜单') : '';
       SHELF.loaded = true;
       topicNotify();
-      if (SHELF.stale) setTimeout(function () { fetchShelf(true); }, 2500);
+      if (SHELF.stale) setTimeout(function () { fetchShelf(true); }, 5000);
     }).catch(function () {
       SHELF.busy = false;
       SHELF.loaded = false;       /* 同上：下次进面板会再试 */
@@ -504,23 +504,22 @@ window.MHFINDER_HOME = function (C) {
       };
   }
 
-  /* 「软件一旦打开，就把所有需要准备的东西加载好」。
-     ⚠ 但要等**首屏画完**再发：启动过场摘掉（body 不再带 booting）= 漫画已经画出来。
-     抢在它前面会跟首屏的扫描 / 渲染抢线程和连接，头一屏反而慢一截
-     （uicheck 的 8 秒虚拟预算里实测卡片从 4 张掉到 2 张）。
-     最多等 12 秒：后端没起来之类的情况不能把这两份永远搁着。 */
+  /* 启动过场结束后的空闲时间取随包榜单，不阻塞启动渲染，也不依赖默认页签。 */
   function warmTopicSoon() {
     if (WARMED) return;
-    var tab = (document.body && document.body.getAttribute('data-tab')) || '';
-    if (tab === 'anime') { warmTopic(); return; }
-    var onAnime = function () {
-      var t = (document.body && document.body.getAttribute('data-tab')) || '';
-      if (t === 'anime') {
-        window.removeEventListener('mh:tabchange', onAnime);
-        warmTopic();
+    var start = function () {
+      if (WARMED) return;
+      if (document.body && document.body.classList.contains('booting')) {
+        setTimeout(start, 250);
+        return;
       }
+      warmTopic();
     };
-    window.addEventListener('mh:tabchange', onAnime);
+    if (window.requestIdleCallback) {
+      window.requestIdleCallback(start, { timeout: 1200 });
+    } else {
+      setTimeout(start, 400);
+    }
   }
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', warmTopicSoon);

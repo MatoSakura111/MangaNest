@@ -18,9 +18,63 @@ window.MHPD_PAINT = function (C) {
 
   /* --------------------------------------------------------------- 绘制 */
 
+  /* 播放掉帧降档建议浮窗（D10：不抢焦点、不挡画面、5 秒自动淡出、同集同档不反复弹）。 */
+  var degradeEl = null;
+  var degradeTimer = 0;
+  function closeDegradeAsk(fp) {
+    if (degradeTimer) { clearTimeout(degradeTimer); degradeTimer = 0; }
+    var el = degradeEl;
+    degradeEl = null;
+    if (el && el.parentNode) el.parentNode.removeChild(el);
+    if (fp && S.st) S.degradeClosedFp = fp;
+  }
+  function paintDegradeAsk(s) {
+    var ask = s && s.degradeAsk;
+    var epKey = String((s && (s.file || s.path || s.url || s.title)) || '');
+    /* 已弹出的浮窗不因单拍 health/degradeAsk 抖动消失，只等 5s 淡出、手动关闭或切档/切集/播完。 */
+    if (degradeEl && (String(s.frameMode || 'off') === 'off' || s.ended || degradeEl.getAttribute('data-ep') !== epKey)) {
+      closeDegradeAsk('');
+    }
+    if (!ask || s.health !== 'bad' || String(s.frameMode || 'off') === 'off') return;
+    var fp = String(ask.workH) + '|' + epKey;
+    if (degradeEl && degradeEl.getAttribute('data-fp') === fp) return;
+    if (S.degradeClosedFp === fp) return;
+    if (degradeEl) closeDegradeAsk('');
+    var el = document.createElement('div');
+    el.className = 'pd-degrade-ask';
+    el.setAttribute('data-fp', fp);
+    el.setAttribute('data-ep', epKey);
+    el.innerHTML = '<div class="pdda-h"><b>播放掉帧，建议调整增强</b>'
+      + '<button type="button" class="pdda-x" aria-label="关闭">×</button></div>'
+      + '<div class="pdda-b"></div>'
+      + '<div class="pdda-a"><button type="button" class="primary small pdda-go"></button></div>';
+    el.querySelector('.pdda-b').textContent = ask.off
+      ? '当前档位跑不满，建议先关闭插帧。'
+      : '当前 ' + (Number(ask.current) || '原画') + 'p 跑不满，建议降到 ' + ask.workH + 'p。';
+    var go = el.querySelector('.pdda-go');
+    go.textContent = ask.off ? '关闭插帧' : ('降到 ' + ask.workH + 'p');
+    function dismiss() {
+      closeDegradeAsk(fp);
+    }
+    el.querySelector('.pdda-x').onclick = dismiss;
+    go.onclick = function () {
+      if (typeof C.setEnh === 'function') {
+        if (ask.off) C.setEnh({ mode: 'off' });
+        else C.setEnh({ height: Number(ask.workH) });
+      }
+      dismiss();
+    };
+    var host = (S.root && S.root.appendChild) ? S.root : document.body;
+    host.appendChild(el);
+    degradeEl = el;
+    requestAnimationFrame(function () { if (degradeEl === el) el.classList.add('show'); });
+    degradeTimer = setTimeout(dismiss, 5000);
+  }
+
   function paint(s) {
     if (!s || typeof s !== 'object') return;
     S.st = s;
+    paintDegradeAsk(s);
 
     /* 片源比例变了（换集 / 右键改画面比例）：视频矩形立刻重算。
        宿主拿矩形当 mpv 画布，晚一拍就是过渡里的一帧黑边。 */

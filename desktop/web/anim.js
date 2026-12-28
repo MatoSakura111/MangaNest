@@ -1,41 +1,17 @@
-/* anim.js — ANIM_215 全站交互动效（C 方案「深度叠化」，2026-10-23 .5）
-
-   为什么单独拆一个文件、何时用 rAF 补间、何时用 CSS keyframes：
-   1) 菜单（menuIn / menuOut）与模态框（modalIn / modalOut）已改为纯 CSS keyframes +
-      状态类幂等切换（与 .dock 的 dockSetShown 同一原理）：入场只在不可见→可见时播一次，
-      已打开时幂等不重播；退场播完（animationend + 定时兜底）才隐藏/执行回调，
-      退场途中重开则取消退场并挂 hold 类（animation:none）定在不透明状态。
-   2) 只动 transform / opacity：不触发布局，合成层就能做完，240ms 内不掉帧。
-   3) prefers-reduced-motion: reduce 时全部退化成瞬时（直接把终态写上），不做任何补间。
-   4) 所有入口都做了「拿不到元素就同步执行原逻辑」的保护：动效永远不许是单点故障。
-
-   五处挂点：
-     tab 切换   → ANIM.switchTab(nextSection)      （core.js 的 nav 点击里调）
-     列表进场   → ANIM.armList() + ANIM.listIn(box, sel)（renderLibrary 里调，只播一次）
-     阅读器打开 → ANIM.flipOpen(layer, body)        （reader.js 的 readerRender 里调）
-     翻页/跳页/列表与视图切换 → ANIM.tween 系列功能性补间（rAF 仅保留给这些场景）
-     翻页       → ANIM.turn(track, outSlot, inSlot, dir, ms, reverse, done)
- 大幅跳页 → ANIM.jump(body, ms, swap) （.8：拖动底部进度条 / 跳页码）
-     弹层显隐   → ANIM.watchModals()（MutationObserver 盯 #[confirm/color/dirPicker/import]Box 的 hidden）
-*/
+/* anim.js — 全站交互动效入口
+   契约：只动 transform/opacity；缓动统一 easeOut 系无超调曲线（easeOutQuint 对应 --ease-out）；
+   菜单与模态显隐走 CSS keyframes + 状态类幂等切换；reduced-motion 全部瞬时完成；
+   任何入口在元素缺失时立即执行回调，绝不让动效阻断业务或残留内联样式。 */
 (function () {
   "use strict";
   var ANIM = window.ANIM = window.ANIM || {};
 
-  var DUR = 240;                      /* 统一时长：240ms */
-  var ENTRY_MS = 432;                 /* 阅读器进场：240 × 1.8 */
-  var TAB_MS = 360;                   /* 侧栏切页：V5（拍板） */
+  var LIST_MS = 160;                  /* 列表整体淡入时长 */
+  var CLOSE_MS = 160;                 /* 阅读器关闭淡出时长 */
 
-  var STAGGER = 20;                   /* 列表逐卡间隔 */
-  var CLOSE_MS = 230;                 /* 关闭/退出比进入快一点，避免拖沓 */
-
-  /* easeSmooth = p*p*(3-2p)：两端速度为 0，中段快。"深度"感来自这个曲线 + 极小的缩放差。 */
   function ease(p) { return p * p * (3 - 2 * p); }
 
-  /* easeOutCubic：起手就有速度、尾巴长。
-     ⚠ 侧栏切页**必须用它，不能用 easeSmooth**：S 型在 p=0 处导数为 0，
-       前 1/4 时间画面几乎不动，变化全挤在中段 120ms —— 的原话是
-       「动画几乎是没有完成在人眼中就像是瞬移了」。见 ANIM.switchTab 的 V5 说明。 */
+  /* easeOutCubic：起手有速度、收尾减速，无过冲。 */
   function easeOutCubic(p) { return 1 - Math.pow(1 - p, 3); }
 
   function reduced() {
@@ -43,11 +19,9 @@
     catch (e) { return false; }
   }
 
-  /* 逐帧补间：step(e, p) 里 e 是缓动后的进度、p 是线性进度。
-     额外挂一个 ms+600 的 setTimeout 兜底：窗口在后台时 rAF 会被暂停，
-     没有兜底就会出现"关掉阅读器但层还在"的僵尸 DOM。 */
+  /* 逐帧补间：ms+600 setTimeout 兜底保证后台 rAF 暂停时也能触发 done 清理内联样式。 */
   function tween(ms, step, done, easeFn) {
-    var ez = easeFn || ease;
+    var ez = easeFn || easeOutCubic;
     var finished = false;
     var finish = function () {
       if (finished) return;
@@ -71,135 +45,137 @@
     try { setTimeout(finish, ms + 600); } catch (e) { }
   }
   ANIM.tween = tween;
-  /* 关闭播放器时壳的收缩曲线：起手就有速度、尾巴减速（收缩不能"先愣一下"） */
   ANIM.easeOutCubic = easeOutCubic;
+  /* easeOutQuint：与 Easings easeOutQuint / cubic-bezier(.22,1,.36,1) 同源，起步利落、长尾丝滑、无超调。 */
+  function easeOutQuint(p) { return 1 - Math.pow(1 - p, 5); }
+  ANIM.easeOutQuint = easeOutQuint;
 
-  /* ------------------------------------------------------------ 2. 漫画库列表进场
-     只在「切到漫画」「切列表/卡片视图」时播一次。搜索框每敲一个字都重绘一次，
-     每次都播会闪，所以用一次性的 arm 开关，播完自动关。 */
+  /* 列表错峰入场：仅 armList 后播一次，前 30 项 16ms 轻错峰 + 12px 浮起，单 rAF 驱动；重入先清上一批防残留。 */
+  var LIST_MAX_ITEMS = 30;
+  var LIST_LIFT = 12;
+  var LIST_ITEM_MS = 250;
+  var LIST_STEP_MS = 16;
+  var LIST_MAX_DELAY = 160;
   var armed = false;
+  var listTok = 0;
+  var listLive = [];
+  function cleanListEls(els) {
+    for (var i = 0; i < els.length; i++) {
+      var el = els[i];
+      if (el && el.style) {
+        el.style.opacity = '';
+        el.style.transform = '';
+        el.style.willChange = '';
+      }
+    }
+  }
   ANIM.armList = function () { armed = true; };
-
   ANIM.listIn = function (box, sel) {
     if (!armed) return;
     armed = false;
-    if (!box || reduced()) return;
-    /* r11：启动过场（#bootVeil）还在 = 这次是"开软件的第一屏"。
-       过场本身就是入场动画，再叠一层「逐卡淡入」等于同一件事做两遍
-       （r7 已经为「进漫画播两遍动画」返工过一次）；而且 60 张卡逐卡错开
-       20ms + 240ms ≈ 最多 1.4 秒，很可能在遮罩滑走之后还在动，
-       看起来就像「漫画还在自己抖」。所以启动时直接跳过，让卡片一出现就是稳定的。 */
+    if (!box || !box.querySelectorAll) return;
+    ++listTok;
+    cleanListEls(listLive);
+    listLive = [];
+    if (reduced()) return;
     if (document.getElementById('bootVeil')) return;
     var nodes = box.querySelectorAll(sel || ".librow");
-    if (!nodes.length) return;
-    var n = Math.min(nodes.length, 60);       /* 上千本时别把首帧拖死 */
-    var els = [], i;
-    for (i = 0; i < n; i++) {
-      els.push(nodes[i]);
-      nodes[i].style.opacity = "0";
-      nodes[i].style.transform = "translateY(14px)";
+    if (!nodes || !nodes.length) return;
+    var n = Math.min(nodes.length, LIST_MAX_ITEMS), els = [], i;
+    for (i = 0; i < n; i++) { if (nodes[i]) els.push(nodes[i]); }
+    if (!els.length) return;
+    listLive = els;
+    var tok = listTok;
+    var delays = [];
+    for (i = 0; i < els.length; i++) {
+      delays.push(Math.min(i * LIST_STEP_MS, LIST_MAX_DELAY));
+      els[i].style.opacity = '0';
+      els[i].style.transform = 'translateY(' + LIST_LIFT + 'px)';
+      els[i].style.willChange = 'opacity, transform';
     }
-    var start = (window.performance && performance.now) ? performance.now() : Date.now();
-    var tick = function () {
-      var now = (window.performance && performance.now) ? performance.now() : Date.now();
-      var t = now - start;
-      var alive = 0;
+    var totalMs = LIST_MAX_DELAY + LIST_ITEM_MS;
+    tween(totalMs, function (_, p) {
+      if (tok !== listTok) return;
+      var t = p * totalMs;
       for (var j = 0; j < els.length; j++) {
-        var el = els[j];
-        if (!el || !el.parentNode) continue;
-        var q = (t - j * STAGGER) / DUR;
-        if (q < 0) { alive++; continue; }
-        if (q > 1) q = 1;
-        var e = ease(q);
-        el.style.opacity = String(0.12 + 0.88 * e);
-        el.style.transform = "translateY(" + ((1 - e) * 14).toFixed(2) + "px)";
-        if (q >= 1) { el.style.opacity = ""; el.style.transform = ""; }
-        else alive++;
+        var lp = Math.max(0, Math.min(1, (t - delays[j]) / LIST_ITEM_MS));
+        var e = easeOutCubic(lp);
+        els[j].style.opacity = e.toFixed(4);
+        els[j].style.transform = 'translateY(' + (LIST_LIFT * (1 - e)).toFixed(2) + 'px)';
       }
-      if (alive > 0) requestAnimationFrame(tick);
-    };
-    requestAnimationFrame(tick);
-    /* 兜底：万一 rAF 没跑（后台），1.2s 后直接把终态写上，别让列表停在 opacity:0 */
-    setTimeout(function () {
-      for (var j = 0; j < els.length; j++) {
-        if (els[j] && els[j].parentNode) { els[j].style.opacity = ""; els[j].style.transform = ""; }
-      }
-    }, (n - 1) * STAGGER + DUR + 600);
+    }, function () {
+      if (tok !== listTok) return;
+      cleanListEls(els);
+      if (listLive === els) listLive = [];
+    }, function (p) { return p; });
   };
 
-  /* --------------------------------------------------- 2b. 视图切换（网格 ↔ 列表）
-     「切到详细列表的动画怎么不统一也就是变了」。
-     原因：切视图只是 armList() + renderLibrary() 硬换 innerHTML —— 谁在同一帧里
-     又调了一次 renderLibrary（队列刷新、封面自愈、loadLibrary 的收尾），
-     那一帧的"逐项淡入"就整个被打掉，于是两个方向的观感一个有一个没有。
-     这里统一成一个过场：先整块淡出 + 极轻微收缩（120ms），换内容，再淡回（160ms），
-     内容的逐项淡入照旧交给 listIn（时长/位移量仍用同一套常量）。
-     两个方向走同一条路，慢动作看也长得一样。 */
-  /* 还原 viewSwap 临时加的 will-change，避免整块容器常驻合成层；
-     传入 tok 时仅当前令牌可清，防止被中断的旧补间误清后一次补间。 */
-  function clearWillChange(box, prev, tok) {
-    if (!box || !box.style) return;
-    if (tok != null && box.__swapTok !== tok) return;
-    box.style.willChange = prev || '';
-  }
+  /* 形态/筛选切换：opacity 谷值 0.45 换内容（防叠影闪底），配极轻 scale(.986) 收放，令牌防连点。 */
   ANIM.viewSwap = function (box, swap) {
-    if (!box || typeof swap !== 'function') { if (swap) { try { swap(); } catch (e) { } } clearWillChange(box, ''); return; }
-    if (reduced()) { try { swap(); } catch (e) { } clearWillChange(box, ''); return; }
+    if (!box || !box.style) { if (typeof swap === 'function') { try { swap(); } catch (e) { } } return; }
+    var prevWC = box.style.willChange || '';
+    if (prevWC.indexOf('opacity') >= 0 || prevWC.indexOf('transform') >= 0) prevWC = '';
+    var clearWC = function () { box.style.willChange = prevWC; };
+    if (reduced() || typeof swap !== 'function') {
+      if (typeof swap === 'function') { try { swap(); } catch (e) { } }
+      box.style.opacity = '';
+      box.style.transform = '';
+      clearWC();
+      return;
+    }
     var tok = (box.__swapTok = (box.__swapTok || 0) + 1);
-    var prevWC = box.style.willChange;
-    if (prevWC === 'opacity, transform') prevWC = '';
+    var quint = function (p) { return 1 - Math.pow(1 - p, 5); };
     box.style.willChange = 'opacity, transform';
-    tween(120, function (e) {
-      if (tok !== box.__swapTok) { clearWillChange(box, prevWC, tok); return; }
-      box.style.opacity = String(1 - 0.55 * e);
-      box.style.transform = 'scale(' + (1 - 0.008 * e).toFixed(4) + ')';
+    tween(110, function (e) {
+      if (tok !== box.__swapTok) return;
+      box.style.opacity = (1 - 0.55 * e).toFixed(4);
+      box.style.transform = 'scale(' + (1 - 0.014 * e).toFixed(4) + ')';
     }, function () {
-      if (tok !== box.__swapTok) { clearWillChange(box, prevWC, tok); return; }
+      if (tok !== box.__swapTok) return;
+      box.style.opacity = '0.45';
+      box.style.transform = 'scale(0.986)';
       try { swap(); } catch (e) { }
-      tween(160, function (e) {
-        if (tok !== box.__swapTok) { clearWillChange(box, prevWC, tok); return; }
-        box.style.opacity = String(0.45 + 0.55 * e);
-        box.style.transform = 'scale(' + (0.992 + 0.008 * e).toFixed(4) + ')';
+      tween(190, function (e2) {
+        if (tok !== box.__swapTok) return;
+        box.style.opacity = (0.45 + 0.55 * e2).toFixed(4);
+        box.style.transform = 'scale(' + (0.986 + 0.014 * e2).toFixed(4) + ')';
       }, function () {
-        if (tok !== box.__swapTok) { clearWillChange(box, prevWC, tok); return; }
+        if (tok !== box.__swapTok) return;
         box.style.opacity = '';
         box.style.transform = '';
-        clearWillChange(box, prevWC, tok);
-      });
-    });
+        clearWC();
+      }, quint);
+    }, easeOutCubic);
   };
 
-  /* ---------------------------------------------- 2c. 子视图 / 内容区切换（paneIn）
-     与 viewSwap 的分工：viewSwap 是「同一块区域原地换列表形态」（先淡出再淡入，两相）；
-     paneIn 是「切页签 / 切模式 / 换源 / 异步内容到达」的单相入场 —— 新内容直接以
-     from 透明度 + 极小位移起手，第一帧就有响应，不出现空白帧，也不阻塞输入。
-     参数：{ axis: 'x'|'y'|'none', dir: 1|-1, dist: 8, ms: 180, from: 0.55（下限 0.55，避免内容透出大片底色闪白） }
-     - x：横向切页（设置页签 / 在线源模式 / 面板换类目），dir 与页面方向一致；
-     - y：纵向换内容（进/出在线源 / 向导步骤 / 异步结果到达）；
-     - none：只淡化（阅读器模式切换等不能碰 transform 的场景）。
-     令牌 __floatTok 与 floatIn 共用：快速连点时后一次直接接管，旧补间自动停写。 */
+  /* ---------------------------------------------- 2c. 内容/子视图切换（paneIn 单相入场）
+     方向性微滑入：axis='x' 默认 24px、axis='y' 默认 14px（外部 dist 限幅 0~32px），
+     时长默认 x 240ms / y 210ms / none 170ms（外部 ms 限幅 150~280ms），起始透明度默认 0.62（限幅 0.56~0.9）；
+     axis='none' 纯淡化不写 transform；曲线 easeOutQuint 无超调，令牌防连点串台。 */
   ANIM.paneIn = function (el, opts) {
     if (!el || !el.style) return;
     var o = opts || {};
     var axis = (o.axis === 'x' || o.axis === 'y') ? o.axis : 'none';
     var dir = o.dir < 0 ? -1 : 1;
-    var dist = o.dist == null ? 8 : Number(o.dist);
-    var ms = o.ms > 0 ? Number(o.ms) : 180;
-    var from = o.from == null ? 0.55 : Math.max(0.55, Math.min(1, Number(o.from)));
+    var dist = axis === 'none' ? 0
+      : (typeof o.dist === 'number' && isFinite(o.dist) ? Math.max(0, Math.min(32, Math.abs(o.dist))) : (axis === 'x' ? 24 : 14));
+    var ms = typeof o.ms === 'number' && isFinite(o.ms)
+      ? Math.max(150, Math.min(280, o.ms))
+      : (axis === 'x' ? 240 : (axis === 'y' ? 210 : 170));
+    var from = typeof o.from === 'number' && isFinite(o.from) ? Math.max(0.56, Math.min(0.9, o.from)) : 0.62;
     var tok = (el.__floatTok = (el.__floatTok || 0) + 1);
-    if (reduced() || !(ms > 0)) {
+    if (reduced()) {
       el.style.opacity = '';
-      if (axis !== 'none') el.style.transform = '';
+      el.style.transform = '';
       el.style.willChange = '';
       return;
     }
-    var shift = axis === 'x' ? dir * dist : (axis === 'y' ? dir * dist : 0);
+    var quint = function (p) { return 1 - Math.pow(1 - p, 5); };
+    var shift = dir * dist;
     var fmt = function (e) {
       return 'translate' + (axis === 'x' ? 'X' : 'Y') + '(' + ((1 - e) * shift).toFixed(2) + 'px)';
     };
-    /* 同步写初始态：rAF 第一帧之前就位，避免先闪一帧全不透明。
-       axis:'none' 绝不碰 transform（阅读器缩放 / 平移就写在同一层上）。 */
-    el.style.willChange = 'opacity, transform';
+    el.style.willChange = axis === 'none' ? 'opacity' : 'opacity, transform';
     el.style.opacity = String(from);
     if (axis !== 'none') el.style.transform = fmt(0);
     tween(ms, function (e) {
@@ -209,138 +185,39 @@
     }, function () {
       if (tok !== el.__floatTok) return;
       el.style.opacity = '';
-      if (axis !== 'none') el.style.transform = '';
+      el.style.transform = '';
       el.style.willChange = '';
-    }, easeOutCubic);
+    }, quint);
   };
 
-
-  /* ------------------------------------------------------------ 3. 阅读器打开
-     2026-10-23 改：**点击即播，不再等首屏图**。
-     旧版要等第一张图 load（兜底 320ms），—— 手指点下去到看见动画之间
-     空了一段，观感像"点了没反应"。现在立刻开跑，432ms（240 × 1.8，约定放慢
-     1.8 倍）里从 0 淡到 1、body 从 1.012 收到 1；图片晚到也只是在黑底上补出来，
-     不会再有"先静默再播"的空窗。 */
-  ANIM.flipOpen = function (layer, body) {
-    if (!layer) return;
-    if (!layer.parentNode) return;
-    layer.style.opacity = "0";
-    if (body) body.style.transform = "scale(1.012)";
-    layer.style.willChange = "opacity";
-    tween(ENTRY_MS, function (e) {
-      layer.style.opacity = String(e);
-      if (body) body.style.transform = "scale(" + (1.012 - 0.012 * e).toFixed(4) + ")";
-    }, function () {
-      layer.style.opacity = "";
-      layer.style.willChange = "";
-      if (body) body.style.transform = "";
-      try { if (window.readerInvalidateFrame) window.readerInvalidateFrame(); } catch (e) { }
-    });
-  };
-
-  /* ------------------------------------------------------------ 4. 阅读器关闭
-     反向 230ms 淡出。调用方把 removeChild 放在 done 里 —— 直接删 = 硬切。
-     缓动必须走 easeOutCubic：tween 默认的 S 型在 p=0 处导数为 0，前 1/4 里
-     黑幕几乎不动、亮度全挤在中段一下子冲完 —— 退出过程看着像"中途闪一下白"。
-     easeOutCubic 起手就有速度、尾巴长，整屏从黑到书库是渐亮而不是爆亮。 */
+  /* ------------------------------------------------------------ 3. 阅读器关闭
+     只淡出不碰缩放/位移，easeOutCubic 起步即走，避免黑幕尾段突亮。 */
   ANIM.flipClose = function (layer, body, done) {
     if (!layer || !layer.parentNode) { if (done) done(); return; }
     tween(CLOSE_MS, function (e) {
       layer.style.opacity = String(1 - e);
     }, function () {
-      if (done) done();
+      layer.style.opacity = '';
+      if (done) { try { done(); } catch (e) { } }
     }, easeOutCubic);
   };
 
-  /* ------------------------------------------------------------ 5. 翻页（单页 / 双页）
-     2026-10-23 改：**只横移 + 淡化，绝不改画面尺寸**。
-     上一版给进/出屏乘了 1.012→1 的缩放，是"页面内容发生一定偏移再回归
-     原位，这个不行" —— 那是缩放让画面先涨大一点再缩回来，读图时非常出戏。
-     现在 --rturn 不再写入（CSS 里默认 1），只写 --ropacity 做交叉淡化：
-     出屏 1 → 0（前 74% 就化完）、进屏 0 → 1。轨道仍然是逐帧 translateX，
-     画面只会平移，没有任何缩放/形变。 */
-  var turnTok = 0;
-  var turnDone = null;
-
-  function clearVars(slot) {
-    if (!slot || !slot.style) return;
-    slot.style.removeProperty("--ropacity");
-    slot.style.removeProperty("--rturn");
-  }
-
-  ANIM.turn = function (track, outSlot, inSlot, dir, ms, reverse, done) {
-    /* 上一次翻页还在跑就被再翻一次：先把上次的收尾跑掉，避免轨道停在半路 */
-    if (turnDone) { var d0 = turnDone; turnDone = null; try { d0(); } catch (e) { } }
-    var tok = ++turnTok;
-    var d = dir > 0 ? 1 : (dir < 0 ? -1 : 0);
-    if (!track || !d) { if (done) done(); return; }
-    turnDone = done;
-    var from = -33.3333;
-    var to = from + d * (reverse ? 33.3333 : -33.3333);
-    var setOp = function (slot, op) {
-      if (!slot || !slot.style) return;
-      slot.style.setProperty("--ropacity", String(op));
-    };
-    if (reduced()) {
-      clearVars(outSlot); clearVars(inSlot);
-      turnDone = null;
-      if (done) done();
-      return;
-    }
-    track.style.transition = "none";     /* 逐帧推进，不要 CSS 过渡来抢 */
-    tween(ms > 0 ? ms : DUR, function (e) {
-      if (tok !== turnTok) return;
-      track.style.transform = "translateX(" + (from + (to - from) * e).toFixed(4) + "%)";
-      setOp(outSlot, Math.max(0, 1 - e * 1.35).toFixed(4));
-      setOp(inSlot, Math.min(1, e * 1.15).toFixed(4));
-    }, function () {
-      if (tok !== turnTok) return;
-      clearVars(outSlot); clearVars(inSlot);
-      track.style.transition = "none";
-      track.style.transform = "translateX(-33.3333%)";
-      turnDone = null;
-      if (done) done();
-    });
-  };
-
- /* ------------------------------------------------------------ 5b. 大幅跳页（.8）
-     「以此换页，尤其是大幅度换页的过渡生硬有类似残影的样子，
-     滚动模式没有这个问题，但是单页或双页模式需要……动画最好要比连续条漫的
-     大幅度切页动画速度快两倍。」
-
-     病因不是"动画太短"，是**根本没有动画**：readerGoPage 对非相邻跳页直接
-     readerTrackSettle()，三个槽 innerHTML 全清重建、同步换完。旧画面那张合成
-     纹理还没被新帧覆盖，于是先看到 1~2 帧旧图 —— 就是的"残影"，然后硬切。
-
-     做法：把"换"这一步藏进一次极短的淡出淡入里。
-       p 0 → .45   画面淡到 0（约 85ms）
-       p = .45     在**完全不透明为 0 的那一帧**里同步 swap()（重建槽位，看不见）
-       p .45 → 1   从 0 淡回来（约 105ms）
-     ⚠ 只动 opacity，绝不碰 transform：阅读器的缩放/平移就写在同一层
-       （--rzoom / --rpanx / --rpany，以及进场时 body.style.transform），
-       碰 transform 会和缩放打架。opacity 是正交的一条，任何缩放下都安全。
-     ⚠ 用到的是 tween 的**线性**进度 p（不是缓动后的 e）：p 决定"什么时候换"，
-       必须可预测；缓动只留给人眼看到的明暗变化。 */
-  var JUMP_MS = 190;                  /* 条漫大跳走 smooth scroll 约 350~450ms，取一半 */
-  var jumpTok = 0;                    /* 连续拖两次进度条：后一次作废前一次的补间 */
+  /* 大幅跳页：前 45% 线性进度淡至 0，在全透明帧同步 swap()，后 55% 淡回；只动 opacity 不与缩放冲突。 */
+  var JUMP_MS = 160;
+  var jumpTok = 0;
   ANIM.jump = function (el, ms, swap, done) {
     var tok = ++jumpTok;
- /* 这一处是**原有**的写法，不是这轮加的：jump 的 done 会切页，
-       出错不能把阅读器卡在半路，所以留着兜底。 */
     var finish = function () { if (done) { try { done(); } catch (e) { } } };
     var doSwap = function () {
       if (!swap) return;
       var s = swap; swap = null;
       try { s(); } catch (e) { }
     };
-    if (!el || !el.style) { doSwap(); finish(); return; }
-    if (reduced()) { doSwap(); finish(); return; }
+    if (!el || !el.style || reduced()) { doSwap(); finish(); return; }
     el.style.willChange = "opacity";
-    tween(ms > 0 ? ms : JUMP_MS, function (e, p) {
+    tween(ms > 0 ? Math.min(ms, 200) : JUMP_MS, function (e, p) {
       if (tok !== jumpTok) return;
       if (swap) {
-        /* 还没换：前 45% 淡出；到点了**先写 opacity=0 再换**，
-           这样换页发生在"已经完全不透明为 0"的那一帧（顺序不能倒）。 */
         if (p < 0.45) { el.style.opacity = (1 - p / 0.45).toFixed(3); return; }
         el.style.opacity = "0";
         doSwap();
@@ -356,30 +233,41 @@
     });
   };
 
-  /* 页面/卡片从下方浮出：只动 opacity + translateY，不碰宽度、不碰缩放。
-     关闭播放器回详情/回一级菜单、换页回港都用这一套（2026-11-30）。
-     用 rAF 而不是 CSS keyframes：WebView2 会合帧（见文件头）。 */
+  /* 原位淡化入场（返回/关层露出底层统一口径）：位移固定 0，时长固定 160ms，结束清空内联样式。
+     opts 仅为兼容旧调用签名保留，传入 lift/ms 不再改变收敛档位。 */
+  /* 浮入入场（露出底层/面板/.page 子页）：默认 14px 浮起 + 0.3→1 淡化、240ms easeOutQuint；
+     显式 opts.lift（含 0）与 opts.ms 在 ±24px / 140~320ms 内生效，结束清空内联样式。 */
   ANIM.floatIn = function (el, opts) {
-    if (!el) return;
+    if (!el || !el.style) return;
     var o = opts || {};
-    var lift = o.lift == null ? 28 : o.lift;
-    var ms = o.ms > 0 ? o.ms : 460;
+    var lift = typeof o.lift === 'number' && isFinite(o.lift) ? Math.max(-24, Math.min(24, o.lift)) : 14;
+    var ms = typeof o.ms === 'number' && isFinite(o.ms) ? Math.max(140, Math.min(320, o.ms)) : 240;
+    var from = 0.3;
     var tok = (el.__floatTok = (el.__floatTok || 0) + 1);
+    if (reduced()) {
+      el.style.transition = '';
+      el.style.opacity = '';
+      el.style.transform = '';
+      el.style.willChange = '';
+      return;
+    }
+    var quint = function (p) { return 1 - Math.pow(1 - p, 5); };
+    var fmt = function (e) { return 'translateY(' + ((1 - e) * lift).toFixed(2) + 'px)'; };
     el.style.transition = 'none';
-    el.style.opacity = '0';
-    el.style.transform = 'translateY(' + lift + 'px)';
+    el.style.opacity = String(from);
+    el.style.transform = fmt(0);
     el.style.willChange = 'opacity, transform';
     tween(ms, function (e) {
       if (tok !== el.__floatTok) return;
-      el.style.opacity = String(e);
-      el.style.transform = 'translateY(' + (lift * (1 - e)).toFixed(2) + 'px)';
+      el.style.opacity = String(from + (1 - from) * e);
+      el.style.transform = fmt(e);
     }, function () {
       if (tok !== el.__floatTok) return;
       el.style.transition = '';
       el.style.opacity = '';
       el.style.transform = '';
       el.style.willChange = '';
-    }, easeOutCubic);
+    }, quint);
   };
 
   /* 瞬态菜单与模态框：状态驱动的纯 CSS 出入场（与 .dock 的 dockSetShown 同一原理）。
@@ -416,10 +304,57 @@
     });
   }
 
+  /* 学 Transitions menu-dropdown：transform-origin 跟随触发点（光标右键位置或按钮锚点），
+     而不是永远从菜单左上角缩放。调用方在 showMenu 后才写 left/top，故放到微任务里（首帧 paint 前）
+     读最终 getBoundingClientRect 并 clamp 进菜单矩形；__mtok 防过期回调写到已关闭/重开的菜单。 */
+  function applyMenuOrigin(el, tok) {
+    if (!el || !el.style || tok !== el.__mtok) return;
+    if (!el.classList || !el.classList.contains('show')) return;
+    if (typeof el.getBoundingClientRect !== 'function') return;
+    var r = el.getBoundingClientRect();
+    if (!r || !(r.width > 0) || !(r.height > 0)) return;
+    var a = el.__menuAnchor;
+    el.__menuAnchor = null;
+    var ax = a && isFinite(a.x) ? Number(a.x) : (r.left + r.width * 0.5);
+    var ay = a && isFinite(a.y) ? Number(a.y) : r.top;
+    /* transform-origin 点是缩放不动点（屏幕位置恒为「未变换布局左上角 L + u」），
+       故本地坐标 u = anchor - L（L 取不受 transform 影响的 offsetLeft/offsetTop）；
+       非 fixed / 沙箱环境回退用当前 r 与当前 origin 反推 L。 */
+    var lw = el.offsetWidth || r.width, lh = el.offsetHeight || r.height;
+    var bx = null, by = null;
+    if (el.offsetParent === null && isFinite(el.offsetLeft) && isFinite(el.offsetTop)) {
+      bx = el.offsetLeft; by = el.offsetTop;
+    } else {
+      var uCur = 0, vCur = 0;
+      try {
+        var cs = window.getComputedStyle ? window.getComputedStyle(el) : null;
+        if (cs && cs.transformOrigin) {
+          var pp = String(cs.transformOrigin).split(/\s+/);
+          uCur = parseFloat(pp[0]) || 0; vCur = parseFloat(pp[1]) || 0;
+        }
+      } catch (e) { }
+      bx = r.left - uCur * (1 - r.width / lw);
+      by = r.top - vCur * (1 - r.height / lh);
+    }
+    var ox = Math.max(0, Math.min(lw, ax - bx));
+    var oy = Math.max(0, Math.min(lh, ay - by));
+    el.style.transformOrigin = Math.round(ox) + 'px ' + Math.round(oy) + 'px';
+  }
+  function queueMenuOrigin(el) {
+    if (!el || typeof el.getBoundingClientRect !== 'function') return;
+    var tok = el.__mtok;
+    if (typeof Promise !== 'undefined' && Promise.resolve) {
+      Promise.resolve().then(function () { applyMenuOrigin(el, tok); }, function () { });
+    } else {
+      setTimeout(function () { applyMenuOrigin(el, tok); }, 0);
+    }
+  }
+
   ANIM.menuIn = function (el) {
     if (!el) return;
     bindMenuMotion(el);
     el.__mtok = (el.__mtok || 0) + 1;
+    queueMenuOrigin(el);
     if (el.__mMenuT) { clearTimeout(el.__mMenuT); el.__mMenuT = 0; }
     el.style.pointerEvents = '';
     if (el.classList.contains('mh-menu-leave')) {
@@ -476,9 +411,13 @@
         || el.classList.contains('pdstandalone')) return;
     el.__mtok = (el.__mtok || 0) + 1;
     if (el.classList.contains('page')) {
+      if (el.__mModalT) { clearTimeout(el.__mModalT); el.__mModalT = 0; }
+      el.__mModalCbs = [];
+      el.classList.remove('mh-modal-out', 'mh-modal-hold');
+      el.style.pointerEvents = '';
       el.hidden = false;
       var boxP = el.querySelector('.modalbox') || el.firstElementChild;
-      if (boxP && !reduced()) ANIM.floatIn(boxP, { ms: 200, lift: 8 });
+      if (boxP && !reduced()) ANIM.floatIn(boxP, { ms: 250, lift: 16 });
       return;
     }
     bindModalMotion(el);
@@ -501,20 +440,17 @@
   ANIM.modalOut = function (el, done) {
     var finish = function () { if (done) done(); };
     if (!el || !el.classList) { finish(); return; }
-    if (el.classList.contains('page')) {
-      el.__floatTok = (el.__floatTok || 0) + 1;
-      finish();
-      var others = document.querySelectorAll('.modal.page:not([hidden])');
-      var backToMain = Array.prototype.every.call(others, function (n) { return n === el; });
-      if (backToMain) {
-        var target = document.querySelector('section.active') || document.querySelector('.wrap');
-        if (target) ANIM.floatIn(target, { ms: 240, lift: 8 });
-      }
-      return;
-    }
     bindModalMotion(el);
     el.__floatTok = (el.__floatTok || 0) + 1;
     el.__mtok = (el.__mtok || 0) + 1;
+    var boxOut = el.querySelector && el.querySelector('.modalbox');
+    if (boxOut && boxOut.style) {
+      boxOut.__floatTok = (boxOut.__floatTok || 0) + 1;
+      boxOut.style.transition = '';
+      boxOut.style.opacity = '';
+      boxOut.style.transform = '';
+      boxOut.style.willChange = '';
+    }
     if (done) (el.__mModalCbs = el.__mModalCbs || []).push(finish);
     if (reduced() || el.hidden) {
       if (el.__mModalT) { clearTimeout(el.__mModalT); el.__mModalT = 0; }
@@ -560,6 +496,309 @@
       }
     });
     bodyObs.observe(document.body, { childList: true });
+  };
+
+  /* ------------------------------------------------------------ 4. FLIP 飞行归位
+     学 Transitions Free `table-sort-reorder`：先记旧位，DOM 更新后测新位，对存活项补间「旧-新」差值归零。
+     剥掉位移以外的一切皮肤与过冲：只写纯 transform: translate(x,y)（不 scale 文字/封面、不碰 opacity 保玻璃亮度），
+     统一走 tween + easeOutQuint；每项 __flipTok 防连点串台，结束/重入清干净内联样式。 */
+  ANIM.flipMove = function (moves, opts) {
+    if (!moves || !moves.length) return;
+    var o = opts || {};
+    var ms = typeof o.ms === 'number' && isFinite(o.ms) ? Math.max(150, Math.min(320, o.ms)) : 280;
+    var rm = reduced();
+    for (var i = 0; i < moves.length; i++) {
+      (function (m) {
+        if (!m || !m.el || !m.el.style) return;
+        var el = m.el;
+        var tok = (el.__flipTok = (el.__flipTok || 0) + 1);
+        var dx = Number(m.dx) || 0, dy = Number(m.dy) || 0;
+        el.style.transform = '';
+        el.style.willChange = '';
+        if (rm || (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5)) return;
+        el.style.willChange = 'transform';
+        el.style.transform = 'translate(' + dx.toFixed(2) + 'px,' + dy.toFixed(2) + 'px)';
+        tween(ms, function (e) {
+          if (tok !== el.__flipTok) return;
+          var k = 1 - e;
+          el.style.transform = 'translate(' + (dx * k).toFixed(2) + 'px,' + (dy * k).toFixed(2) + 'px)';
+        }, function () {
+          if (tok !== el.__flipTok) return;
+          el.style.transform = '';
+          el.style.willChange = '';
+        }, easeOutQuint);
+      })(moves[i]);
+    }
+  };
+
+  ANIM.flipChildren = function (host, mutate, opts) {
+    if (!host || typeof host.querySelectorAll !== 'function') {
+      if (typeof mutate === 'function') { try { mutate(); } catch (e) { } }
+      return 0;
+    }
+    var o = opts || {};
+    var attr = o.attr || 'data-id';
+    var sel = ':scope > [' + attr + ']';
+    var childrenOf = function () {
+      if (host.children && typeof host.children.length === 'number') {
+        var out = [];
+        for (var i = 0; i < host.children.length; i++) {
+          var c = host.children[i];
+          if (c && c.nodeType === 1 && c.getAttribute && c.getAttribute(attr) != null) out.push(c);
+        }
+        return out;
+      }
+      return Array.prototype.slice.call(host.querySelectorAll(sel));
+    };
+    var rm = reduced();
+    var first = {}, firstList = childrenOf(), i, el, key;
+    if (!rm) {
+      for (i = 0; i < firstList.length; i++) {
+        el = firstList[i];
+        key = String(el.getAttribute(attr));
+        if (first[key]) continue;
+        var r = el.getBoundingClientRect();
+        first[key] = { left: r.left, top: r.top };
+      }
+    }
+    try { if (typeof mutate === 'function') mutate(); } catch (e) { }
+    if (rm) return 0;
+
+    var after = childrenOf(), moves = [], enters = [], seen = {};
+    for (i = 0; i < after.length; i++) {
+      el = after[i];
+      key = String(el.getAttribute(attr));
+      if (seen[key]) continue;
+      seen[key] = 1;
+      if (first[key]) {
+        var r2 = el.getBoundingClientRect();
+        moves.push({ el: el, dx: first[key].left - r2.left, dy: first[key].top - r2.top });
+      } else {
+        enters.push(el);
+      }
+    }
+    ANIM.flipMove(moves, { ms: o.ms });
+    var enterMax = typeof o.enterMax === 'number' ? Math.max(0, Math.min(60, o.enterMax)) : 36;
+    var nEnter = Math.min(enters.length, enterMax);
+    for (i = 0; i < nEnter; i++) {
+      ANIM.paneIn(enters[i], { axis: 'y', dir: 1, dist: 10, ms: 210, from: 0.5 });
+    }
+    return moves.length + enters.length;
+  };
+
+  /* ------------------------------------------------------------ 5. 数字定向微滚动 / 按钮加载与复制态
+     只给变化的字符位包一层 overflow:hidden 的滚动窗：旧位与新位同向交错（值变大向上、变小向下），
+     相同位保留纯文本节点不动；结束后移除旧位节点保证 textContent 干净。reduced-motion 直接写文本。 */
+  ANIM.numRoll = function (el, value) {
+    if (!el) return;
+    var str = String(value == null ? '' : value);
+    var prev = el.__mhNumCur;
+    var first = !el.__mhNumInit;
+    el.__mhNumInit = true;
+    el.__mhNumCur = str;
+    el.__mhNumTok = (el.__mhNumTok || 0) + 1;
+    if (el.__mhNumT) { clearTimeout(el.__mhNumT); el.__mhNumT = 0; }
+    if (first || str === prev || reduced() || typeof document === 'undefined'
+        || !document.createElement || !document.createTextNode || !el.appendChild) {
+      el.textContent = str;
+      return;
+    }
+    var prevLen = prev.length, nextLen = str.length;
+    var maxLen = Math.max(prevLen, nextLen);
+    var na = Number(prev), nb = Number(str);
+    var dnAll = (!isNaN(na) && !isNaN(nb)) ? (nb < na) : (str < prev);
+    var cols = [], col;
+    for (col = maxLen - 1; col >= 0; col--) {
+      cols.push({
+        och: (prevLen - 1 - col >= 0) ? prev.charAt(prevLen - 1 - col) : '',
+        nch: (nextLen - 1 - col >= 0) ? str.charAt(nextLen - 1 - col) : ''
+      });
+    }
+    var frag = document.createDocumentFragment ? document.createDocumentFragment() : el;
+    var olds = [];
+    for (var i = 0; i < cols.length; i++) {
+      var och = cols[i].och, nch = cols[i].nch;
+      if (och === nch) {
+        frag.appendChild(document.createTextNode(nch));
+        continue;
+      }
+      var w = document.createElement('span');
+      w.className = dnAll ? 'mh-num-w mh-num-dn' : 'mh-num-w';
+      w.setAttribute('aria-hidden', 'true');
+      var o = document.createElement('span');
+      o.className = 'mh-num-o';
+      o.textContent = och;
+      var n = document.createElement('span');
+      n.className = 'mh-num-n';
+      n.textContent = nch;
+      w.appendChild(o);
+      w.appendChild(n);
+      frag.appendChild(w);
+      olds.push(o);
+    }
+    el.textContent = '';
+    if (el.setAttribute) el.setAttribute('aria-label', str);
+    el.appendChild(frag);
+    el.__mhNumT = setTimeout(function () {
+      el.__mhNumT = 0;
+      for (var k = 0; k < olds.length; k++) {
+        if (olds[k] && olds[k].parentNode) olds[k].parentNode.removeChild(olds[k]);
+      }
+    }, 200);
+  };
+
+  function ensureBtnRelative(btn) {
+    try {
+      var cs = window.getComputedStyle ? window.getComputedStyle(btn) : null;
+      if (!cs || cs.position === 'static') btn.style.position = 'relative';
+    } catch (e) { btn.style.position = 'relative'; }
+  }
+
+  function wrapBtnKids(btn, cls) {
+    var wrap = document.createElement('span');
+    wrap.className = cls;
+    var kids = [], i;
+    if (btn.childNodes && typeof btn.childNodes.length === 'number') {
+      for (i = 0; i < btn.childNodes.length; i++) kids.push(btn.childNodes[i]);
+    } else if (btn.firstChild) {
+      for (var c = btn.firstChild; c; c = c.nextSibling) kids.push(c);
+    }
+    if (!kids.length && btn.textContent) kids.push(document.createTextNode(btn.textContent));
+    for (var k = 0; k < kids.length; k++) wrap.appendChild(kids[k]);
+    btn.appendChild(wrap);
+    return wrap;
+  }
+
+  function clearBlTimers(btn) {
+    if (btn.__mhBlT1) { clearTimeout(btn.__mhBlT1); btn.__mhBlT1 = 0; }
+    if (btn.__mhBlT2) { clearTimeout(btn.__mhBlT2); btn.__mhBlT2 = 0; }
+  }
+
+  function blShowDone(btn, doneHold) {
+    clearBlTimers(btn);
+    btn.__mhBlWant = 'done';
+    btn.__mhBlMinOk = false;
+    btn.setAttribute('data-mh-state', 'done');
+    btn.setAttribute('data-mh-phase', 'done');
+    if (btn.removeAttribute) btn.removeAttribute('aria-busy');
+    btn.__mhBlT2 = setTimeout(function () {
+      btn.__mhBlT2 = 0;
+      if (btn.__mhBlWant === 'done') ANIM.buttonLoading(btn, 'idle');
+    }, doneHold);
+  }
+
+  /* 按钮加载/完成态（学 Transitions button-loading + Lucian #178）：
+     · 一次性把原内容包进 .mh-btn-lb（不复制节点、不丢子元素监听），叠一层居中 .mh-btn-ico（双圈 spinner + 描边对勾）；
+     · loading 先进 pending（~200ms 内完成的任务不显示 spinner，防快任务闪圈），超时才进 spin；
+     · spin 至少停留 minSpin(~380ms) 才亮 done 对勾；done 停留 doneHold(~700ms) 自动回 idle 并解锁原内联 minWidth；
+     · 全程 __mhBlT1/T2 + __mhBlWant 状态校验，连点/重入不会被旧定时器串台。 */
+  ANIM.buttonLoading = function (btn, state, opts) {
+    if (!btn || !btn.classList || typeof document === 'undefined' || !document.createElement) return btn;
+    var o = opts || {};
+    var st = state || 'idle';
+    if (['loading', 'done', 'idle'].indexOf(st) < 0) st = 'idle';
+    if (!btn.__mhBlInit) {
+      btn.__mhBlInit = true;
+      btn.__mhBlOrigMinW = btn.style.minWidth || '';
+      wrapBtnKids(btn, 'mh-btn-lb');
+      var ico = document.createElement('span');
+      ico.className = 'mh-btn-ico';
+      ico.setAttribute('aria-hidden', 'true');
+      ico.innerHTML = '<svg class="mh-btn-sp" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">'
+        + '<circle class="mh-btn-sp-t" cx="10" cy="10" r="7.5" pathLength="100"></circle>'
+        + '<circle class="mh-btn-sp-h" cx="10" cy="10" r="7.5" pathLength="100"></circle></svg>'
+        + '<svg class="mh-btn-ck" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">'
+        + '<path d="M4.8 10.3l3.4 3.4 7-7.2" pathLength="100"></path></svg>';
+      btn.appendChild(ico);
+      btn.classList.add('mh-btn-st');
+      btn.setAttribute('data-mh-state', 'idle');
+      btn.setAttribute('data-mh-phase', 'idle');
+    }
+    ensureBtnRelative(btn);
+    var spinDelay = typeof o.spinDelay === 'number' && isFinite(o.spinDelay) ? Math.max(0, Math.min(600, o.spinDelay)) : 200;
+    var minSpin = typeof o.minSpin === 'number' && isFinite(o.minSpin) ? Math.max(0, Math.min(1500, o.minSpin)) : 380;
+    var doneHold = typeof o.doneHold === 'number' && isFinite(o.doneHold) ? Math.max(120, Math.min(4000, o.doneHold)) : 700;
+    var blOpts = { spinDelay: spinDelay, minSpin: minSpin, doneHold: doneHold };
+
+    if (st === 'loading') {
+      clearBlTimers(btn);
+      btn.__mhBlWant = 'loading';
+      btn.__mhBlMinOk = false;
+      if (!btn.__mhBlLocked && o.lockWidth !== false) {
+        var w = 0;
+        if (typeof btn.getBoundingClientRect === 'function') w = btn.getBoundingClientRect().width || 0;
+        if (!(w > 0) && btn.offsetWidth) w = btn.offsetWidth;
+        if (w > 0) {
+          if (btn.__mhBlOrigMinW === undefined) btn.__mhBlOrigMinW = btn.style.minWidth || '';
+          btn.style.minWidth = Math.ceil(w) + 'px';
+          btn.__mhBlLocked = true;
+        }
+      }
+      btn.setAttribute('data-mh-state', 'loading');
+      btn.setAttribute('data-mh-phase', 'pending');
+      btn.setAttribute('aria-busy', 'true');
+      btn.__mhBlT1 = setTimeout(function () {
+        btn.__mhBlT1 = 0;
+        if (btn.__mhBlWant !== 'loading') return;
+        btn.setAttribute('data-mh-phase', 'spin');
+        btn.__mhBlT2 = setTimeout(function () {
+          btn.__mhBlT2 = 0;
+          btn.__mhBlMinOk = true;
+          if (btn.__mhBlWant === 'done') blShowDone(btn, blOpts.doneHold);
+        }, blOpts.minSpin);
+      }, spinDelay);
+    } else if (st === 'done') {
+      btn.__mhBlWant = 'done';
+      var phase = btn.getAttribute('data-mh-phase');
+      if (phase !== 'spin') {
+        /* pending 阶段就完成了：直接亮勾，绝不闪一下 spinner */
+        blShowDone(btn, doneHold);
+      } else if (btn.__mhBlMinOk) {
+        blShowDone(btn, doneHold);
+      } else if (btn.__mhBlT1) {
+        clearTimeout(btn.__mhBlT1);
+        btn.__mhBlT1 = 0;
+      }
+    } else {
+      clearBlTimers(btn);
+      btn.__mhBlWant = 'idle';
+      btn.__mhBlMinOk = false;
+      btn.setAttribute('data-mh-state', 'idle');
+      btn.setAttribute('data-mh-phase', 'idle');
+      if (btn.removeAttribute) btn.removeAttribute('aria-busy');
+      if (btn.__mhBlLocked) {
+        btn.style.minWidth = btn.__mhBlOrigMinW || '';
+        btn.__mhBlLocked = false;
+      }
+    }
+    return btn;
+  };
+
+  /* 复制成功原位反馈（学 Lucian #061 / shadcn copy-button）：原内容包一层轻淡出，原位叠一个 accent 色描边对勾，
+     ~1400ms 自动恢复；不插文字、不改宽度，也不弹冗余成功 toast。ok === false 时不做任何事并返回 false（调用方走失败提示）。 */
+  ANIM.copyFeedback = function (btn, ok) {
+    if (ok === false || !btn || !btn.classList || typeof document === 'undefined' || !document.createElement) return false;
+    if (!btn.__mhCpInit) {
+      btn.__mhCpInit = true;
+      wrapBtnKids(btn, 'mh-cp-c');
+      var ci = document.createElement('span');
+      ci.className = 'mh-cp-i';
+      ci.setAttribute('aria-hidden', 'true');
+      ci.innerHTML = '<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">'
+        + '<path d="M4.5 10.4l3.4 3.4 7.6-7.6" pathLength="100"></path></svg>';
+      btn.appendChild(ci);
+      btn.classList.add('mh-cp-b');
+    }
+    ensureBtnRelative(btn);
+    if (btn.__mhCpT) { clearTimeout(btn.__mhCpT); btn.__mhCpT = 0; }
+    btn.classList.add('mh-cp-on');
+    btn.setAttribute('data-copied', 'true');
+    btn.__mhCpT = setTimeout(function () {
+      btn.__mhCpT = 0;
+      btn.classList.remove('mh-cp-on');
+      if (btn.removeAttribute) btn.removeAttribute('data-copied');
+    }, 1400);
+    return true;
   };
 
   if (document.readyState === "loading") {

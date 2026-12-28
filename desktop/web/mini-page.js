@@ -1,5 +1,5 @@
-/* 独立小窗页控制器：mini.html 加载激活（body.miniwin）；index.html 为清单完整同引一次，主页面守卫 no-op。
-   只渲染控件、转发宿主命令，不承载播放器 DOM。 */
+/* 独立小窗页控制器：仅由 mini.html 加载（body.miniwin）；主页面不再加载本脚本。
+   只渲染控件、转发宿主命令，不承载播放器 DOM；顶层 projectResize 导出供单测直接加载。 */
 (function () {
   'use strict';
   var MINI_W = 320, MINI_H = 180, MINI_MIN_W = 160;
@@ -121,13 +121,13 @@
       if (ev.stopPropagation) ev.stopPropagation();
       var w0 = window.innerWidth || MINI_W;
       var h0 = projectResize(w0, 0, 0, maxW).h;
-      rsDrag = { id: ev.pointerId, sx: ev.clientX, sy: ev.clientY, w0: w0, w: w0, h: h0 };
+      rsDrag = { id: ev.pointerId, sx: ev.screenX, sy: ev.screenY, w0: w0, w: w0, h: h0 };
       rsLastSent = null;
       try { rs.setPointerCapture(ev.pointerId); } catch (e) { }
     });
     rs.addEventListener('pointermove', function (ev) {
       if (!rsDrag || ev.pointerId !== rsDrag.id) return;
-      var p = projectResize(rsDrag.w0, ev.clientX - rsDrag.sx, ev.clientY - rsDrag.sy, maxW);
+      var p = projectResize(rsDrag.w0, ev.screenX - rsDrag.sx, ev.screenY - rsDrag.sy, maxW);
       rsDrag.w = p.w;
       rsDrag.h = p.h;
       if (!rsRaf) {

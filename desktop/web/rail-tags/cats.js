@@ -76,6 +76,7 @@ window.MHRAILTAGS_CATS = function (RC) {
       var w = m.offsetWidth, h = m.offsetHeight;
       m.style.left = Math.max(6, Math.min(x, window.innerWidth - w - 8)) + 'px';
       m.style.top = Math.max(6, Math.min(y, window.innerHeight - h - 8)) + 'px';
+      m.__menuAnchor = { x: x, y: y };
       m.onclick = function (ev) {
         var b = ev.target.closest ? ev.target.closest('button[data-rtact]') : null;
         if (!b) return;

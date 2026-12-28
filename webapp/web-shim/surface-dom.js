@@ -7,7 +7,9 @@ window.MHSURFACE_DOM = function (C) {
     var wrap = document.createElement('div');
     wrap.id = 'mhWebPlayerSurface';
     wrap.setAttribute('aria-hidden', 'true');
-    wrap.style.cssText = 'position:fixed;left:0;top:0;width:0;height:0;z-index:0;'
+    /* z-index 2：高于 #bgLayer(0)/#bgTint(1)/#glassLayer(1)，仍低于 .modal(90)。
+       宿主把整个 #pdStage 的矩形交给这里，画面按 contain 居中，留白即播放器黑底。 */
+    wrap.style.cssText = 'position:fixed;left:0;top:0;width:0;height:0;z-index:2;'
       + 'pointer-events:none;background:#000;overflow:hidden;display:none;';
 
     var video = document.createElement('video');

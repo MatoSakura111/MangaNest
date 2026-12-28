@@ -168,15 +168,8 @@ window.MHANIME_DETAIL_FILL = function (D) {
       else if (epListEl && epListEl.parentNode) {
         epListEl.parentNode.insertBefore(row, epListEl);
       } else wrap.querySelector('.mbody').appendChild(row);
-      /* 生硬地"啪"一下多出一行很扎眼 —— 「这个正在下载的窗口
-         记得也要做点动画不要生硬」。240ms 从上方落下 + 淡入。 */
-      if (!MHMOTION.reduce) {
-        try {
-          row.animate([{ opacity: 0, transform: 'translateY(-6px)' },
-                       { opacity: 1, transform: 'none' }],
-                      { duration: 240, easing: 'cubic-bezier(.2,.7,.3,1)' });
-        } catch (e) { /* 老内核没有 WAAPI：直接显示 */ }
-      }
+      /* 新行到达统一走 ANIM.paneIn 原位短淡化（零位移，自带 reduced-motion 守卫） */
+      if (window.ANIM && ANIM.paneIn) ANIM.paneIn(row, { axis: 'none' });
     }
     /* 这个番目录下的下载任务（最新的那条）。路径比较不分大小写 ——
        任务的落点和索引里的 dir 大小写不一定一样。 */

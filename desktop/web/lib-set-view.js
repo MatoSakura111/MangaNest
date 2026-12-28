@@ -322,6 +322,7 @@ var SETVIEW = (function () {
       MHMOTION.showMenu(m);
       m.style.left = Math.min(x, window.innerWidth - 180) + 'px';
       m.style.top = Math.min(y, window.innerHeight - 140) + 'px';
+      m.__menuAnchor = { x: x, y: y };
       m.querySelectorAll('button').forEach(function (btn) {
         btn.onclick = async function () {
           hideSetMenu();

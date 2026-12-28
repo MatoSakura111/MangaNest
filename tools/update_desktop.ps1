@@ -14,6 +14,10 @@ param(
     [switch]$Fast,
     [switch]$AlsoClean,
     [switch]$FullRelease,
+    # 里程碑统一验收：本批次改动在构建前只跑一次 verify.py --milestone；非 -Fast 标准路径默认开启。
+    # -Fast 预览迭代默认只跑秒级 --changed（不跑测试套件），可用 -Milestone 显式指定本次为里程碑。
+    [switch]$Milestone,
+    [switch]$SkipVerify,
     [string]$FullTarget = "D:\MangaNest-3.0.0",
     [string]$CleanTarget = "D:\MangaNest-3.0.0-纯净版",
     [string]$FullData = "D:\MangaNest-3.0.0\data"
@@ -111,6 +115,9 @@ if ($Fast) {
 $launchExe = Join-Path $FullTarget "MangaNest-自用版.exe"
 
 Write-Host "== 路径 A 更新计划 ==" -ForegroundColor Cyan
+$doMilestoneVerify = ($Milestone -or (-not $Fast)) -and (-not $SkipVerify)
+$doFastChangedCheck = (-not $doMilestoneVerify) -and (-not $SkipVerify)
+Write-Host ("  验证批次：{0}" -f $(if ($doMilestoneVerify) { "里程碑统一验证 --milestone（本批次一次）" } elseif ($doFastChangedCheck) { "日常秒检 --changed（无测试套件）" } else { "跳过验证（-SkipVerify）" }))
 Write-Host ("  模式：{0}" -f $(if ($Fast) { "Fast 日常快更（CodeOnly + SkipPrebake + SkipDataStage）" } else { "标准完整交付" }))
 Write-Host ("  构建决策：{0}（{1}）" -f $(if ($needBuild) { "执行 cargo build（" + ($profileArgs -join ' ') + "）" } else { "跳过 build" }), $reason)
 Write-Host "  1. powershell $($fullBuildArgs -join ' ')"
@@ -128,10 +135,23 @@ if ($DryRun) {
     return
 }
 
+if ($SkipVerify -and $Milestone) { throw "不能同时指定 -SkipVerify 与 -Milestone。" }
+
 $running = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -like "MangaNest*" })
 if ($running.Count -gt 0) {
     $names = ($running | ForEach-Object { "$($_.ProcessName)($($_.Id))" }) -join ", "
     throw "MangaNest 正在运行：$names。请先关闭后再运行 update_desktop.ps1。"
+}
+
+$VerifyScript = Join-Path $PSScriptRoot "verify.py"
+if ($doMilestoneVerify) {
+    Write-Host "== 里程碑统一验证（本批次只跑这一次） ==" -ForegroundColor Cyan
+    & python $VerifyScript --milestone
+    if ($LASTEXITCODE -ne 0) { throw "里程碑统一验证未通过（exit=$LASTEXITCODE），已中止部署。" }
+} elseif ($doFastChangedCheck) {
+    Write-Host "== 日常秒级静态检查（--changed，不跑测试套件） ==" -ForegroundColor Cyan
+    & python $VerifyScript --changed
+    if ($LASTEXITCODE -ne 0) { throw "日常静态检查未通过（exit=$LASTEXITCODE），已中止部署。" }
 }
 
 Write-Host "== 组装自用版 ==" -ForegroundColor Cyan

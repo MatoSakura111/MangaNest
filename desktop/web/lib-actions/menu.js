@@ -130,8 +130,10 @@ function libShowInfo(b) {
   if (typeof LIBMETA !== 'undefined') LIBMETA.attach(wrap, m.path || '', close);
   wrap.querySelector('[data-a="ok"]').onclick = close;
   wrap.querySelector('[data-a="copy"]').onclick = async function () {
+    var b = this;
     var ok = await copyText(m.path || m.folder || '');
-    toast(ok ? '已复制路径' : '复制失败');
+    if (ok && window.ANIM && ANIM.copyFeedback) { ANIM.copyFeedback(b, true); }
+    else { toast(ok ? '已复制路径' : '复制失败'); }
   };
   /* 「用这一形态读」：关掉卡片，直接按那个形态的 id 进阅读器。
      后端 /api/reader/book 是按 id 在**整份书库**里找的，同名被合并藏起来的那份也在里面，

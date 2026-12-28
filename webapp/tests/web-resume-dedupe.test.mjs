@@ -39,6 +39,7 @@ function makeEnv(store, series) {
     },
     vfs: {
       init: async () => {},
+      webdavClients: new Map(),
       animeIndex: { files: [], series: series || [], ts: 0, at: '' },
     },
   };
@@ -163,4 +164,57 @@ test('resume still honors hidden entries stored under legacy non-normalized key'
   const data = await resp.json();
   assert.equal(data.ok, true);
   assert.equal(data.items.length, 0, 'legacy hidden key must hide merged item');
+});
+
+test('legacy single-episode online record (1080) normalizes to episode 1 in list/resume/progress', async () => {
+  const at = '2026-12-27T10:00:00.000Z';
+  const env = makeEnv({
+    anime_online_watch: {
+      '电锯人蕾塞篇': {
+        name: '电锯人 蕾塞篇',
+        ep: 1080, label: '第 1080 集', pos: 42, duration: 100, done: true,
+        at, count: 1,
+        eps: { '1080': { pos: 42, duration: 100, done: true, at } },
+      },
+    },
+  });
+
+  // /api/anime/list 返回的 onlineWatch 不能继续显示 1080
+  const listResp = await env.call('GET', '/api/anime/list');
+  const listText = await listResp.text();
+  const listData = JSON.parse(listText);
+  assert.equal(listData.ok, true);
+  assert.equal(listData.onlineWatch['电锯人蕾塞篇'].ep, 1);
+  assert.equal(listData.onlineWatch['电锯人蕾塞篇'].label, '第 1 集');
+  assert.equal(listText.includes('1080'), false, 'list response must not leak 1080');
+
+  // /api/anime/resume 不能显示第 1080 集，也不能因 done 推进到第 2 集
+  const resumeResp = await env.call('GET', '/api/anime/resume');
+  const resumeText = await resumeResp.text();
+  const resumeData = JSON.parse(resumeText);
+  assert.equal(resumeData.ok, true);
+  assert.equal(resumeData.items.length, 1);
+  assert.equal(resumeData.items[0].ep, 1);
+  assert.equal(resumeData.items[0].label, '第 1 集');
+  assert.equal(resumeData.items[0].count, 1);
+  assert.equal(resumeData.items[0].nextUp, false);
+  assert.equal(resumeText.includes('1080'), false);
+  assert.equal(resumeText.includes('第 2 集'), false);
+
+  // 旧前端仍写入 ep=1080 时，写入端也要钳正并迁移逐集记录
+  const progResp = await env.call('POST', '/api/anime/progress', {
+    name: '电锯人 蕾塞篇', ep: 1080, label: '第 1080 集',
+    pos: 60, duration: 100, done: true, count: 1,
+  });
+  const prog = await progResp.json();
+  assert.equal(prog.ok, true);
+  assert.equal(prog.ep, 1);
+  assert.equal(prog.label, '第 1 集');
+  assert.equal(prog.maxEp, 1);
+  const stored = env.db.get('anime_online_watch')['电锯人蕾塞篇'];
+  assert.equal(stored.ep, 1);
+  assert.equal(stored.label, '第 1 集');
+  assert.equal(stored.count, 1);
+  assert.ok(stored.eps['1'], 'progress must migrate to eps["1"]');
+  assert.equal(stored.eps['1080'], undefined, 'legacy eps["1080"] must be removed');
 });

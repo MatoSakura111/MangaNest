@@ -41,20 +41,12 @@ window.MHANIME_DETAIL = function (ctx) {
   var FILL = window.MHANIME_DETAIL_FILL(D);
   var openTagPick = TAGPICK.openTagPick;
 
-  /** 换页只给**左页卡片**一个下方浮入，播放器一个像素都不动。
-   *  不再左移：translateX 读起来就是「向右移入」；旧版还是 CSS keyframes，
-   *  WebView2 会合帧（2026-11-30）。整页 .modal 做动画会留残影，所以只动卡片。 */
-  function pageIn(el, opts) {
+  /** 换页/回港只给左页卡片原位淡入，零纵向位移，播放器与底层卡片像素不动。 */
+  function pageIn(el) {
     if (!el) return;
     var box = el.querySelector && el.querySelector('.modalbox');
     if (!box) return;
-    /* 回港（从详情退回标签页/搜索页）用 28px 浮入；从标签页**新开**详情时只做
-       240ms 纯淡入 —— 那一刻同时还在插在线看骨架、首屏滚动，再叠 28px 位移
-       就是用户说的「一开始有微小跳动」（2026-11-30）。 */
-    var plain = !!(opts && opts.plain);
-    if (window.ANIM && ANIM.floatIn) {
-      ANIM.floatIn(box, { ms: plain ? 240 : 420, lift: plain ? 0 : 26 });
-    }
+    if (window.ANIM && ANIM.floatIn) ANIM.floatIn(box);
   }
 
   /** 标签页（详情卡左栏 / 搜索页在线看左栏共用）。
@@ -330,7 +322,7 @@ window.MHANIME_DETAIL = function (ctx) {
         select.paintLocalEps(true);
         /* 从「在线看」手动切回「剧集」：列表沿横向轴轻入，与滑块方向一致（首次打开不播）。 */
         if (wasOnline && listEl && window.ANIM && ANIM.paneIn) {
-          ANIM.paneIn(listEl, { axis: 'x', dir: -1, dist: 8, ms: 180, from: .25 });
+          ANIM.paneIn(listEl, { axis: 'x', dir: -1 });
         }
       }
       /* 滚动容器随布局变：双栏时是右栏 .dlrightbody；播放器打开或手机窄屏详情里
@@ -403,7 +395,7 @@ window.MHANIME_DETAIL = function (ctx) {
         if (listEl) listEl.hidden = true;
         if (fillBox) fillBox.hidden = true;
         if (!first && window.ANIM && ANIM.paneIn) {
-          ANIM.paneIn(host, { axis: 'x', dir: 1, dist: 8, ms: 180, from: .25 });
+          ANIM.paneIn(host, { axis: 'x', dir: 1 });
         }
         /* ★ 「在线看你跳出这个剧集才有的搜索源干啥？」
            `.andgo`（这部还没下载 → 去搜索挑一个源）说的是**本地那一页**的事，

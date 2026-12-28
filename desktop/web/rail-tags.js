@@ -55,10 +55,8 @@
       if (!b) return;
       PREF.setLibSort(b.getAttribute('data-sort'));
       paintSort();
-      /* 与动画库排序切换同一套两相过场（淡出→换列表→淡入），不再硬切。 */
-      var lc = $('libContent');
-      if (lc && window.ANIM && ANIM.viewSwap) ANIM.viewSwap(lc, function () { renderLibrary(); });
-      else if (typeof renderLibrary === 'function') renderLibrary();
+      /* 排序只改次序：交 renderLibrary 内部按 data-id 复用节点做 FLIP 飞行归位，不再整块淡出再重建。 */
+      if (typeof renderLibrary === 'function') renderLibrary({ motion: 'auto' });
     };
     paintSort();
     window.__paintSort = paintSort;      /* 设置改回来时同步高亮 */
@@ -83,10 +81,8 @@
       PREF.setLibOnly(patch);
       paintOnly();
       if (typeof SEL !== 'undefined' && SEL.clear) SEL.clear();
-      if (typeof renderLibrary === 'function') renderLibrary();
-      /* 浏览型筛选：单相轻落（不拖慢连续点击）。 */
-      var lc = $('libContent');
-      if (lc && window.ANIM && ANIM.paneIn) ANIM.paneIn(lc, { axis: 'y', dir: 1, dist: 6, ms: 150, from: .35 });
+      /* 浏览型筛选：存活卡由 renderLibrary 内部 FLIP 归位、整体被替换时轻淡入，不再额外推整个容器下滑。 */
+      if (typeof renderLibrary === 'function') renderLibrary({ motion: 'auto' });
     };
     paintOnly();
     window.__paintOnly = paintOnly;
@@ -188,7 +184,7 @@
         renderLibCats();
         if (typeof renderLibrary === 'function') renderLibrary();
         var lc = $('libContent');
-        if (lc && window.ANIM && ANIM.paneIn) ANIM.paneIn(lc, { axis: 'y', dir: 1, dist: 6, ms: 150, from: .35 });
+        if (lc && window.ANIM && ANIM.paneIn) ANIM.paneIn(lc, { axis: 'y', dir: 1 });
       }
       return;
     }

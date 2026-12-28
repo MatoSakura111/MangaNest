@@ -1,8 +1,9 @@
 /* ============================================================================
    顶栏辅助层
    ----------------------------------------------------------------------------
-   只做三件事：滚动毛玻璃（.rail.scrolled）、在线源模式类（body.online-mode-on）、
-   #topViewBtn 的视图图标与点击切换。不搬动任何节点，布局归 index.html 与各模块。
+   只做四件事：滚动毛玻璃（.rail.scrolled）、在线源模式类（body.online-mode-on）、
+   #topViewBtn 的视图图标与点击切换、#topNavMain 滑动下划线指示条。
+   除插入 .railtabs-ind 指示节点外不搬动任何业务节点，布局归 index.html 与各模块。
    ============================================================================ */
 (function () {
   'use strict';
@@ -15,7 +16,7 @@
 
   /* ---------------- 1. 顶栏滚动毛玻璃 ---------------- */
   var rail = document.querySelector('.rail');
-  var scrollRaf = 0;
+  var scrollRaf = 0, lastSub = null;
 
   /* 顶栏吸附态只反映当前可见根页滚动：进入子页（body.page-sub）时一律视为未吸附，不回写滚动位置。 */
   function syncScrolled() {
@@ -24,6 +25,7 @@
     if (!rail) return;
     var mainEl = document.querySelector('main');
     var sub = !!(document.body && document.body.classList && document.body.classList.contains('page-sub'));
+    lastSub = sub;
     var on = !sub && !!((mainEl && mainEl.scrollTop > 8) || (window.scrollY || 0) > 8);
     rail.classList.toggle('scrolled', on);
   }
@@ -96,6 +98,62 @@
     raf(syncViewIcon);
   }
 
+  /* ---------------- 4. 顶栏主导航滑动指示条（.railtabs-ind） ---------------- */
+  function reducedMotion() {
+    try { return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); }
+    catch (e) { return false; }
+  }
+
+  function initRailTabsInd() {
+    var nav = byId('topNavMain');
+    if (!nav || !nav.classList || !nav.classList.contains('railtabs')) return;
+    if (nav.querySelector('.railtabs-ind')) return;
+    var ind = document.createElement('i');
+    ind.className = 'railtabs-ind';
+    ind.setAttribute('aria-hidden', 'true');
+    nav.insertBefore(ind, nav.firstChild || null);
+    nav.classList.add('has-ind');
+    var rafPending = false;
+
+    function place(instantOpt) {
+      var on = nav.querySelector('button.active');
+      var w = on ? on.offsetWidth : 0;
+      if (!on || !w) {
+        ind.style.opacity = '0';
+        return;
+      }
+      var x = on.offsetLeft + 6;
+      var bw = Math.max(0, w - 12);
+      var instant = instantOpt || reducedMotion() || !ind.__indReady;
+      var prev = ind.style.transition;
+      if (instant) ind.style.transition = 'none';
+      ind.style.width = bw + 'px';
+      ind.style.transform = 'translateX(' + x + 'px)';
+      ind.style.opacity = '1';
+      if (instant) {
+        void ind.offsetWidth;
+        ind.style.transition = prev;
+        ind.__indReady = 1;
+      }
+    }
+
+    function schedulePlace(instantOpt) {
+      if (rafPending) return;
+      rafPending = true;
+      raf(function () {
+        rafPending = false;
+        place(instantOpt);
+      });
+    }
+
+    window.addEventListener('mh:tabchange', function () { schedulePlace(false); });
+    window.addEventListener('resize', function () { place(true); });
+    if (document.fonts && document.fonts.ready && document.fonts.ready.then) {
+      document.fonts.ready.then(function () { place(true); });
+    }
+    place(true);
+  }
+
   /* ---------------- 启动 ---------------- */
   function init() {
     if (!document.body) return;
@@ -116,6 +174,8 @@
       if (pane) moOn.observe(pane, opts);
     }
 
+    initRailTabsInd();
+
     var viewBtn = byId('topViewBtn');
     if (viewBtn) viewBtn.addEventListener('click', onViewClick);
     ['viewSw', 'aniViewSw'].forEach(function (id) {
@@ -130,8 +190,11 @@
       syncViewIcon();
     });
     if (typeof MutationObserver === 'function') {
-      new MutationObserver(function () { syncScrolled(); })
-        .observe(document.body, { attributes: true, attributeFilter: ['class'] });
+      /* 只在 page-sub 投影翻转时补算，普通 body class 变化（如播放器栏显隐）不读 scrollTop 触发布局。 */
+      new MutationObserver(function () {
+        var sub = !!(document.body && document.body.classList && document.body.classList.contains('page-sub'));
+        if (sub !== lastSub) onScroll();
+      }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
     }
   }
 

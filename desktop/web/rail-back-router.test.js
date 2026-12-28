@@ -276,7 +276,8 @@ test('5) 静态契约：返回槽位、顶栏毛玻璃 token、子页库图标�
     assert.equal(html.split('src="' + src + '"').length - 1, 1, src + ' 必须在 index.html 登记一次');
   }
   assert.ok(idx('/core/base.js') < idx('/core/router.js') && idx('/core/router.js') < idx('/core/nav.js'));
-  assert.equal(html.split('src="/mini-page.js"').length - 1, 1, 'mini-page.js 在 index.html 登记一次且带主页面守卫');
+  assert.equal(html.split('src="/mini-page.js"').length - 1, 0, 'mini-page.js 不在 index.html 登记（主页面不加载小窗脚本）');
+  assert.equal(read('mini.html').split('src="/mini-page.js"').length - 1, 1, 'mini-page.js 由 mini.html 自引登记一次');
 
   assert.ok(/\.railbrand\{[^}]*flex:0 0 116px;width:116px;min-width:116px;max-width:116px/.test(css));
   assert.ok(/@media \(max-width: 960px\)\{[\s\S]*?\.railbrand\{flex-basis:96px;width:96px;min-width:96px;max-width:96px\}/.test(css));

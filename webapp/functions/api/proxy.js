@@ -221,13 +221,25 @@ async function readBodyWithLimit(res, maxBytes) {
 }
 
 async function fetchFollowingSafeRedirects(parsed, init, timeoutMs = 7000, allow, mediaOnly = false) {
+  /* 返回最终落地上下文，供外层按最终路径/最严格策略做鉴权、限长与缓存判定。 */
   let cur = parsed;
   let reqInit = { ...init, redirect: 'manual' };
+  let finalPolicy = checkProxyTarget(cur, reqInit.method || 'GET', allow);
+  let redirected = false;
+  let hopMediaOnly = mediaOnly;
+  const ctx = (res) => ({
+    response: res,
+    finalUrl: cur,
+    finalPolicy,
+    isKey: isKeyPath(cur.pathname),
+    redirected,
+    hopMediaOnly,
+  });
   for (let hop = 0; hop < 5; hop += 1) {
     const res = await fetchWithTimeout(cur.toString(), reqInit, timeoutMs);
     if (res.status >= 300 && res.status < 400) {
       const loc = res.headers.get('location');
-      if (!loc) return res;
+      if (!loc) return ctx(res);
       const next = new URL(loc, cur);
       if ((next.protocol !== 'http:' && next.protocol !== 'https:') || isBlockedHost(next.hostname)) {
         throw new Error('重定向目标地址被禁止访问');
@@ -243,21 +255,25 @@ async function fetchFollowingSafeRedirects(parsed, init, timeoutMs = 7000, allow
         reqInit = { ...reqInit, headers: stripped };
       }
       cur = next;
+      finalPolicy = hopPolicy;
+      hopMediaOnly = hopMediaOnly || hopPolicy.mediaOnly;
+      redirected = true;
       if (res.status === 303 || ((res.status === 301 || res.status === 302) && reqInit.method === 'POST')) {
         reqInit = { ...reqInit, method: 'GET', body: undefined };
       }
       continue;
     }
-    return res;
+    return ctx(res);
   }
   throw new Error('重定向次数过多');
 }
 
 async function fetchUpstream(parsed, init, timeoutMs = 7000, allow, mediaOnly = false) {
   try {
-    const res = await fetchFollowingSafeRedirects(parsed, init, timeoutMs, allow, mediaOnly);
+    const out = await fetchFollowingSafeRedirects(parsed, init, timeoutMs, allow, mediaOnly);
+    const res = out.response;
     const isBgmApi = parsed.hostname.toLowerCase() === 'api.bgm.tv';
-    if (res.ok || !isBgmApi || (res.status !== 429 && res.status < 500)) return res;
+    if (res.ok || !isBgmApi || (res.status !== 429 && res.status < 500)) return out;
   } catch (e) {
     if (parsed.hostname.toLowerCase() !== 'api.bgm.tv') throw e;
   }
@@ -344,7 +360,8 @@ export async function onRequestPost(context) {
   }
 
   try {
-    const upstream = await fetchUpstream(parsed, init, 7000, allow, false);
+    const upstreamCtx = await fetchUpstream(parsed, init, 7000, allow, false);
+    const upstream = upstreamCtx.response;
     if (responseType === 'binary') {
       const ct = safeProxyContentType(upstream.headers.get('content-type'));
       const bytes = await readBodyWithLimit(upstream, MAX_PROXY_BIN_BYTES);
@@ -464,12 +481,19 @@ export async function onRequestGet(context) {
     fetchInit.cf = { cacheEverything: true, cacheTtl: 3600 };
   }
   try {
-    const upstream = await fetchUpstream(parsed, fetchInit, isBgmPublic ? 7000 : 20000, allow, policy.mediaOnly);
-    if (policy.mediaOnly && !isAllowedMediaResponse(parsed.pathname, upstream.headers.get('content-type'))) {
+    const upstreamCtx = await fetchUpstream(parsed, fetchInit, isBgmPublic ? 7000 : 20000, allow, policy.mediaOnly);
+    const upstream = upstreamCtx.response;
+    const finalPathname = upstreamCtx.finalUrl ? upstreamCtx.finalUrl.pathname : parsed.pathname;
+    const finalPolicy = upstreamCtx.finalPolicy || policy;
+    const finalIsKey = isKeyPath(finalPathname);
+    const effIsKey = isKey || finalIsKey || Boolean(upstreamCtx.isKey);
+    const effMediaOnly = policy.mediaOnly || finalPolicy.mediaOnly || Boolean(upstreamCtx.hopMediaOnly);
+    const didRedirect = Boolean(upstreamCtx.redirected) || Boolean(upstream.url && upstream.url !== parsed.toString());
+    if (effMediaOnly && !isAllowedMediaResponse(finalPathname, upstream.headers.get('content-type'))) {
       try { await upstream.body?.cancel?.(); } catch { }
       return jsonResp({ ok: false, status: 403, error: '非媒体类型的响应禁止经媒体通道转发' }, 403);
     }
-    const cacheHeader = (isKey || policy.mediaOnly) ? 'no-store' : !canCacheGet ? 'no-store'
+    const cacheHeader = (effIsKey || effMediaOnly || didRedirect) ? 'no-store' : !canCacheGet ? 'no-store'
       : isBgmPublic
       ? ((isLongCacheHost || isImg) ? 'public, max-age=86400, stale-while-revalidate=604800' : 'public, max-age=600, stale-while-revalidate=3600')
       : ((isImg && !range) ? 'public, max-age=3600, stale-while-revalidate=86400' : 'private, max-age=600');
@@ -483,7 +507,7 @@ export async function onRequestGet(context) {
       const v = upstream.headers.get(h);
       if (v) outHeaders.set(h, v);
     }
-    if (isKey) {
+    if (effIsKey) {
       const keyBytes = await readBodyWithLimit(upstream, 1024);
       outHeaders.set('content-length', String(keyBytes.byteLength));
       return new Response(keyBytes, { status: upstream.status, headers: outHeaders });
@@ -498,7 +522,7 @@ export async function onRequestGet(context) {
       status: upstream.status,
       headers: outHeaders,
     });
-    if (cache && cacheKey && upstream.ok && context.waitUntil) {
+    if (cache && cacheKey && upstream.ok && !didRedirect && !effIsKey && context.waitUntil) {
       context.waitUntil(cache.put(cacheKey, outRes.clone()));
     }
     return outRes;

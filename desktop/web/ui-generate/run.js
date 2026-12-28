@@ -17,7 +17,7 @@ async function pickArchiveFiles() {
     toast(res.added ? ('已加入 ' + res.added + ' 个压缩包/PDF，开始处理…')
                     : '这些压缩包/PDF 已经在队列里了，这就把队列跑起来…');
     await queueStartRun(paths);
-    if (!queueTimer) queueTimer = setInterval(pollQueue, 1200);
+    if (window.ensureQueuePolling) window.ensureQueuePolling();
     pollQueue();
     // 拖拽入口由别处实现；这里顺口提一句，省得用户每次都去找按钮
     setTimeout(() => toast('提示：拖拽压缩包/PDF 进窗口也能直接加入队列', 5000), 1200);
@@ -144,6 +144,7 @@ function showCtxMenu(x, y, book, rowEl) {
     const maxY = window.innerHeight - h - 8;
     m.style.left = Math.max(6, Math.min(x, maxX)) + 'px';
     m.style.top = Math.max(6, Math.min(y, maxY)) + 'px';
+    m.__menuAnchor = { x: x, y: y };
 
     m.querySelectorAll('button[data-id]').forEach(btn => {
       btn.onclick = async () => {
@@ -414,7 +415,8 @@ async function poll() {
       showResult();
     } else if (s.result) {
       renderResult(s.result);
-      if (!queueTimer) { queueTimer = setInterval(pollQueue, 1500); pollQueue(); }
+      if (window.ensureQueuePolling) window.ensureQueuePolling();
+      pollQueue();
     }
   }
 }

@@ -13,9 +13,8 @@ document.querySelectorAll('nav button').forEach(b => {
    存法是 config.json 里的 startTab 键（/api/config 本来就能存任意键，
    所以这一项完全不用动后端、不用重打包 exe），设置页「高级设置 · 启动」里改。
 
-   ⚠ 为什么不用 ANIM.switchTab：切页动效是「旧页退 + 新页浮起」，
-     启动时压根没有旧页 —— 拿它当第一帧只会看到一个凭空滑入的位移。
-     这里直接改 class，与 core.js 上面那段 fallback 分支同一种做法。
+   ⚠ 启动首帧不走 ANIM.switchTab 过场：启动时还没有旧页可交接，
+     直接落 class 避免开局凭空滑入；启动后的切页统一走 gotoTab → ANIM.switchTab。
    --------------------------------------------------------------------------- */
 /*：'run'（上传页）已经从 START_TABS 里拿掉 —— 配置里如果还存着
    startTab:'run'（老版本设过），走的是下面那句 startTabOf 的回落，落到漫画。
@@ -62,7 +61,7 @@ function currentTab() {
 const _tabScroll = Object.create(null);
 
 /** 全站唯一切页入口（导航高亮 + 离开清理 + 滚动记忆 + section 切换 + 页签副作用）。
- *  opts.animate=true 走淡切动画；默认无动效（启动/脚本跳转），但同样经 ANIM.switchTab 推进世代号。 */
+ *  opts.animate=true 走方向性空间过场；默认无动效（启动/脚本跳转），但同样经 ANIM.switchTab 推进世代号。 */
 function gotoTab(name, opts) {
   name = startTabOf(name);
   const sec = $('tab-' + name);
@@ -99,7 +98,10 @@ function gotoTab(name, opts) {
   });
 
   const targetScroll = (prev === name && main) ? main.scrollTop : (_tabScroll[name] || 0);
-  if (!(window.ANIM && ANIM.switchTab && ANIM.switchTab(sec, { instant: !animate, scrollTop: targetScroll }))) {
+  const tabOrder = ['lib', 'anime', 'look', 'recycle', 'set']; /* 与顶栏视觉左右次序一致（回收站图标在设置左侧） */
+  const pi = tabOrder.indexOf(prev), ni = tabOrder.indexOf(name);
+  const tabDir = (pi >= 0 && ni >= 0 && ni < pi) ? -1 : 1;
+  if (!(window.ANIM && ANIM.switchTab && ANIM.switchTab(sec, { instant: !animate, scrollTop: targetScroll, dir: tabDir }))) {
     document.querySelectorAll('main > section').forEach(function (s) {
       s.classList.toggle('active', s === sec);
     });

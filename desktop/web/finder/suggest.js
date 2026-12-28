@@ -44,18 +44,33 @@ window.MHFINDER_SUGGEST = function (C) {
             JSON.stringify({ at: Date.now(), items: SUG_POOL.slice(0, 2500) }));
         } catch (e) { /* 隐私模式 / 配额满：不影响功能 */ }
       }
-      /** 一个条目的拼音（缓存在条目上）。日文假名不参与 —— 与漫画库同一口径。 */
+      /** 一个条目的拼音（缓存在条目上）。日文假名不参与 —— 与漫画库同一口径。
+         PY 尚未懒加载完成时不写 `_p`，避免把整池永久标成“无拼音”。 */
       function sugPy(it) {
         if (it._p !== undefined) return it._p;
-        if (typeof PY === 'undefined' || !PY || typeof PY.ofText !== 'function') {
-          it._p = null; return null;
-        }
+        if (typeof PY === 'undefined' || !PY || typeof PY.ofText !== 'function') return null;
         var cn = String(it.name_cn || '');
         var jp = String(it.name || '');
         var src = /[\u3040-\u30ff]/.test(cn) ? '' : cn;
         if (!src) src = /[\u3040-\u30ff]/.test(jp) ? '' : jp;
         it._p = src ? PY.ofText(src) : null;
         return it._p;
+      }
+      var PINYIN_P = null;
+      function ensurePinyin() {
+        if (typeof PY !== 'undefined' && PY && typeof PY.ofText === 'function') return Promise.resolve(PY);
+        if (!window.MHLOAD || !window.MHLOAD.pinyin) return Promise.resolve(null);
+        if (!PINYIN_P) {
+          PINYIN_P = window.MHLOAD.pinyin().then(function (py) {
+            sugWarm();
+            if (input && typeof input.value === 'string') {
+              var q = input.value.trim();
+              if (q && !COMPOSING) sugRun(q, false);
+            }
+            return py;
+          }).catch(function () { PINYIN_P = null; return null; });
+        }
+        return PINYIN_P;
       }
       /** 空闲时分批把池子的拼音算好，别等用户按键时才卡一下。 */
       function sugWarm() {
@@ -316,10 +331,12 @@ window.MHFINDER_SUGGEST = function (C) {
         sugRun(q, false);
       });
       input.addEventListener('focus', function () {
+        ensurePinyin();
         sugPoolLoad();
         var q = input.value.trim();
         if (q) sugRun(q, false);
       });
+      input.addEventListener('pointerenter', function () { ensurePinyin(); });
       input.addEventListener('blur', function () {
         setTimeout(sugHide, 120);                       // 让 mousedown 先落地
       });
@@ -354,8 +371,13 @@ window.MHFINDER_SUGGEST = function (C) {
         sugHide();
         C.search.startSearch(input.value.trim(), 'os');
       });
-      /* 输入框一出现在页面上就开始备池子（本地接口，几十毫秒） */
+      /* 输入框一出现在页面上就开始备池子（本地接口，几十毫秒）；拼音表留到空闲期预取。 */
       sugPoolLoad();
+      if (typeof window.requestIdleCallback === 'function') {
+        window.requestIdleCallback(function () { ensurePinyin(); }, { timeout: 2500 });
+      } else {
+        setTimeout(function () { ensurePinyin(); }, 0);
+      }
       goBtn.onclick = function () { sugHide(); C.search.startSearch(input.value.trim(), 'os'); };
   }
 

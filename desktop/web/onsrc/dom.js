@@ -291,7 +291,6 @@ window.MH_ONSRC_DOM = function (OS) {
         wrap.className = 'modal anidetail anosrc anosrcp page';
         wrap.innerHTML = '<div class="modalbox">'
           + '<div class="mhead"><b data-ostitle>' + esc(o.title || '在线看') + '</b>'
-          + ICON.btn('close', '关闭（Esc）', 'data-a="close"')
           + '</div>'
           + '<div class="mbody">' + inner + '</div>'
           + '</div>';

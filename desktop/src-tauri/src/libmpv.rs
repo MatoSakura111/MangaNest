@@ -33,7 +33,7 @@ pub(crate) use enhance::{native_rife_dir, probe_source};
 pub use status::state;
 
 use control::{clear_pending_seek, double_click_ms, hold_stop};
-use enhance::RifeShape;
+use enhance::{RifeApplied, RifeShape};
 use events::event_loop;
 
 struct Inner {
@@ -46,6 +46,7 @@ struct Inner {
     plan: Arc<Mutex<Option<graph::Graph>>>,
     health: Arc<Mutex<health::Monitor>>,
     rife: Arc<Mutex<Option<RifeShape>>>,
+    rife_applied: Arc<Mutex<Option<RifeApplied>>>,
 }
 
 /// 播放速率采样：`pos`/`at` 是窗口起点，`value` 是上一次算出的倍速。
@@ -352,6 +353,7 @@ fn ensure(backend: &Arc<Backend>, _video: isize, requested: Value) -> Result<Pla
         plan: Arc::new(Mutex::new(None)),
         health: Arc::new(Mutex::new(health::Monitor::new())),
         rife: Arc::new(Mutex::new(None)),
+        rife_applied: Arc::new(Mutex::new(None)),
     };
     let ev_view = Inner {
         backend: inner.backend.clone(),
@@ -363,6 +365,7 @@ fn ensure(backend: &Arc<Backend>, _video: isize, requested: Value) -> Result<Pla
         plan: inner.plan.clone(),
         health: inner.health.clone(),
         rife: inner.rife.clone(),
+        rife_applied: inner.rife_applied.clone(),
     };
     let join = thread::Builder::new()
         .name("mh-libmpv".into())

@@ -117,6 +117,7 @@ window.MHANIME_CTX = function (C) {
       var top = Math.min(y, window.innerHeight - h - 8);
       m.style.left = Math.max(6, left) + 'px';
       m.style.top = Math.max(6, top) + 'px';
+      m.__menuAnchor = { x: x, y: y };
       if (ctxEscPop) { ctxEscPop(); ctxEscPop = null; }
       ctxEscPop = C.escPush(hideCtx, { modal: true });
     };

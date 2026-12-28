@@ -285,7 +285,7 @@ window.MHFINDER_RESULTS = function (C) {
 
   function softPaint() {
     paint();
-    if (listEl && window.ANIM && ANIM.paneIn) ANIM.paneIn(listEl, { axis: 'y', dir: 1, dist: 6, ms: 150, from: .3 });
+    if (listEl && window.ANIM && ANIM.paneIn) ANIM.paneIn(listEl, { axis: 'y', dir: 1 });
   }
   function gotoPage(n) {
     PAGE = n;

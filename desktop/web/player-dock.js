@@ -374,12 +374,11 @@ host.appendChild(root);
     settle();
   }
 
-  /** 一层页面从下方浮出：只动 opacity + translateY，不碰宽度/缩放。
-      关闭播放器回详情页、回一级菜单共用这一套（2026-11-30 用户要的「浮动出来」；
-      整页缩放会把贴左的封面/左栏往右推，横向位移一律不做）。 */
-  function floatIn(el, ms) {
+  /** 一层页面原位淡入：只动 opacity，不做纵向位移。
+      关闭播放器回详情页、回一级菜单共用这一套。 */
+  function floatIn(el) {
     if (!el || !window.ANIM || !ANIM.floatIn) return;
-    ANIM.floatIn(el, { ms: ms || 460 });
+    ANIM.floatIn(el);
   }
 
   /* 顶栏返回键等路由态跟随播放器开关变化（MHROUTER 由导航车道提供，未加载时跳过）。 */
@@ -461,9 +460,9 @@ host.appendChild(root);
       syncHole(null);
       if (wasFull) host('mh_set_fullscreen', false).catch(function () { });
       /* 小窗态先让宿主把视频目标切回主窗并隐藏小窗，再 detach：
-         否则视频表面会停在已隐藏的小窗目标上。 */
+         走 mini.js 的单一串行队列，保证不会排在尚未完成的 enter 前面。 */
       if (keepMini) {
-        Promise.resolve(host('mh_player_mini_leave')).catch(function () { }).then(function () {
+        Promise.resolve(C.syncMiniHost()).then(function () {
           host('mh_player_detach').catch(function () { });
         });
       } else {
@@ -505,17 +504,17 @@ host.appendChild(root);
     } catch (e) { }
     /* 两段式只给"有视频、非全屏、能跑 rAF"的停靠/独立播放器；
        全屏有窗口自己的还原动画，加载中/减少动画时退回瞬时收。 */
-    var shrink = !!(root && !wasFull && S.vidShown === true && !noMotion
+    var shrink = !!(root && !wasFull && !keepMini && S.vidShown === true && !noMotion
       && window.ANIM && ANIM.tween && ANIM.easeOutCubic);
-    /* 详情页/一级菜单的浮入起手式。壳收缩与它同一帧开始（两段重叠，总 360ms），
-       不再等壳收完才浮。 */
+    /* 详情页/一级菜单原位淡入。壳收缩与它同一帧开始（两段重叠，总 360ms），
+       不再等壳收完才淡入。 */
     /* 骨架顶栏常驻：关闭动画一律不隐藏 .wrap（它包着 .rail，隐藏 360ms 就是
        「返回详情页顶栏连同窗口三键一起闪没」的根因）；主内容显隐走 body.has-page 口径。 */
     function floatPage() {
       var mainWrap = document.querySelector('.wrap');
       releaseDock(cardClosed ? wrap : null);
       if (keepMini) return;
-      floatIn(fadePage || mainWrap, 360);
+      floatIn(fadePage || mainWrap);
     }
     if (!shrink) {
       floatPage();
@@ -620,7 +619,7 @@ host.appendChild(root);
     },
     /** 播放器自己还压着一层（抽屉 / 右键菜单 / 全屏）：Esc 先收它，
      *  不能被上面的页面层抢先退页（Esc 先收播放器自己的层，再关播放器）。 */
-    hasLayer: function () { return !!(ctxOpen() || S.menu || S.full); },
+    hasLayer: function () { return !!(ctxOpen() || S.menu || S.full || S.nextCard === 'showing'); },
     /** 详情卡被「只关卡片」收起时调一次：唤醒位置跟随 rAF 覆盖 260ms 过渡。 */
     cardClosed: function () { S.cardClosed = true; watchStart(); },
     /** 详情卡在 pd-peek（左边缘收起）与展开之间切换时同步视频窗矩形。 */

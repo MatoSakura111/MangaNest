@@ -14,7 +14,11 @@
   box-shadow:var(--shadow-float);
   backdrop-filter:blur(var(--glass-blur));-webkit-backdrop-filter:blur(var(--glass-blur));
   overflow:hidden;touch-action:none;user-select:none;
-  animation:mhundoIn var(--t-mid) cubic-bezier(.2,0,0,1) both;
+  animation:mhundoIn var(--t-mid) var(--ease-out) both;
+  transition:transform var(--t-mid) var(--ease-out);
+}
+.mhundo-item.mhundo-drag{
+  transition:none;
 }
 .mhundo-body{
   display:flex;align-items:center;gap:10px;
@@ -31,7 +35,7 @@
   flex:none;padding:4px 12px;border:0;border-radius:999px;
   background:var(--accent-soft);color:var(--accent);
   font-size:12px;font-weight:600;line-height:1.5;cursor:pointer;
-  transition:background var(--t-fast) ease,color var(--t-fast) ease;
+  transition:background var(--t-fast) var(--ease-out), color var(--t-fast) var(--ease-out);
 }
 .mhundo-undo:hover{background:color-mix(in srgb,var(--accent) 22%,transparent)}
 .mhundo-undo:focus-visible{outline:none;box-shadow:var(--focus-ring)}
@@ -40,7 +44,7 @@
   display:flex;align-items:center;justify-content:center;
   border:0;border-radius:50%;background:transparent;
   color:var(--sub);font-size:16px;line-height:1;cursor:pointer;
-  transition:background var(--t-fast) ease,color var(--t-fast) ease;
+  transition:background var(--t-fast) var(--ease-out), color var(--t-fast) var(--ease-out);
 }
 .mhundo-x:hover{background:var(--hover);color:var(--text)}
 .mhundo-x:focus-visible{outline:none;box-shadow:var(--focus-ring)}
@@ -60,6 +64,7 @@
 }
 @media (prefers-reduced-motion:reduce){
   .mhundo-item{animation:none}
+  .mhundo-item.mhundo-drag{transition:none}
   .mhundo-bar{animation:none;transform:scaleX(0)}
   .mhundo-undo,.mhundo-x{transition:none}
 }

@@ -9,7 +9,6 @@
 //! 3. **压不成不是失败**：解不开的图原样回给前端（降级），不许 500。
 
 use std::collections::{HashMap, VecDeque};
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -138,15 +137,8 @@ impl ThumbCache {
 
     /// 同上，但可指定长边与质量（阅读页降采样也复用这一套）。
     fn write_raw(&self, p: &Path, bytes: &[u8]) -> bool {
-        static THUMB_TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let seq = THUMB_TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let tmp = p.with_extension(format!("jpg.tmp-{}-{seq}", std::process::id()));
-        let wrote = std::fs::File::create(&tmp)
-            .and_then(|mut f| f.write_all(bytes))
-            .and_then(|_| std::fs::rename(&tmp, p));
-        if let Err(e) = wrote {
+        if let Err(e) = crate::atomic::atomic_bytes(p, bytes) {
             tracing::warn!(path = %p.display(), error = %e, "缩略图写缓存失败（每次都要重压）");
-            let _ = std::fs::remove_file(&tmp);
             return false;
         }
         true

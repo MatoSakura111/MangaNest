@@ -41,9 +41,9 @@ pub fn build(sync: Sync, rt: &Runtime) -> Vec<(String, String)> {
     put("volume", "200");
     put("cache", "yes");
     put("cache-pause-initial", "no");
-    put("cache-pause-wait", "0.5");
-    put("cache-secs", "15");
-    put("demuxer-readahead-secs", "15");
+    put("cache-pause-wait", "1");
+    put("cache-secs", "30");
+    put("demuxer-readahead-secs", "30");
     put("demuxer-max-bytes", "128MiB");
     put("demuxer-max-back-bytes", "32MiB");
     put("network-timeout", "15");
@@ -126,5 +126,14 @@ mod tests {
 
         let o = build(Sync::Audio, &Runtime { no_vo: true, ..Runtime::default() });
         assert_eq!(get(&o, "vo"), Some("null"));
+    }
+
+    #[test]
+    fn network_cache_covers_segment_delivery_jitter() {
+        let o = build(Sync::Audio, &Runtime::default());
+        assert_eq!(get(&o, "cache"), Some("yes"));
+        assert_eq!(get(&o, "cache-secs"), Some("30"));
+        assert_eq!(get(&o, "demuxer-readahead-secs"), Some("30"));
+        assert_eq!(get(&o, "cache-pause-wait"), Some("1"));
     }
 }

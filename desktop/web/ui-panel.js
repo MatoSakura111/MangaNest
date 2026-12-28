@@ -15,6 +15,10 @@ var PANEL = (function () {
      否则下次再打开就是"节点在抽屉里、但父节点已经换人"的幽灵。 */
   var parked = null;            // { node, parent, next }
 
+  /* 退场清理：关闭时把内容留到滑出（transform）结束再清。
+     closeGen 令牌防止"关闭 → 秒开"时那次延迟清理误清新内容。 */
+  var closeGen = 0, closeTimer = null, closeTranHandler = null;
+
   /** 底部批量条（dock）的上沿；没有就返回 0。
    *
    *  底部批量条有 #libBatchActs（漫画库）、#aniBatchActs（动画库）、#onBatchActs（在线收藏）。
@@ -157,6 +161,13 @@ var PANEL = (function () {
     bodyEl.innerHTML = '';
   }
 
+  /* 清掉上一次未完成的退场清理（兜底定时器 + transitionend 监听）。 */
+  function clearClosePending() {
+    if (closeTimer) { try { clearTimeout(closeTimer); } catch (e) { /* 忽略 */ } closeTimer = null; }
+    if (closeTranHandler && wrap) { try { wrap.removeEventListener('transitionend', closeTranHandler); } catch (e) { /* 忽略 */ } }
+    closeTranHandler = null;
+  }
+
   /**
    * @param {string} id    面板标识（同 id 再开 = 原地换内容，不重放滑出动画）
    * @param {object} opts  { title, badge, html, node, onMount, force }
@@ -164,6 +175,8 @@ var PANEL = (function () {
   function open(id, opts) {
     build();
     opts = opts || {};
+    closeGen++;            // 令未完成的退场清理令牌失效，防止误清即将渲染的新内容
+    clearClosePending();
     var same = (cur === id) && !opts.force;
     var wasOpen = isOpen();
 
@@ -185,20 +198,17 @@ var PANEL = (function () {
     }
     /* 抽屉已开着又切到另一类面板：只让主体区轻入场，抽屉外框不重放滑出。 */
     if (wasOpen && !same && window.ANIM && ANIM.paneIn) {
-      ANIM.paneIn(bodyEl, { axis: 'y', dir: 1, dist: 4, ms: 140, from: .75 });
+      ANIM.paneIn(bodyEl, { axis: 'y', dir: 1 });
     }
 
     wrap.setAttribute('aria-hidden', 'false');
-    if (!same) {
-      /* 先量一次高度再加 open，避免"从 0 宽滑出"那一下被内容撑出跳动 */
-      void wrap.offsetWidth;
-    }
+    /* 纯 transform 开合：滑出中途重开直接从当前插值位置顺滑折返，无需强制回流 */
     wrap.classList.add('open');
     if (scrim) scrim.classList.add('on');
     openedAt = Date.now();
     syncBottomLock();
     requestAnimationFrame(syncBottomLock);
-    setTimeout(syncBottomLock, 360);   // 宽度动画 300ms 跑完再量一次
+    setTimeout(syncBottomLock, 360);   // 滑入 280ms 跑完再量一次
     /* 抽屉宽度/开关状态变化：通知角标与外部联动刷新 */
     try { window.dispatchEvent(new Event('spdrawer:change')); } catch (e) { /* 忽略 */ }
   }
@@ -219,7 +229,6 @@ var PANEL = (function () {
 
   function close(id) {
     if (!isOpen(id)) return;
-    clearBody();
     cur = '';
     curOpts = null;
     if (wrap) {
@@ -228,6 +237,30 @@ var PANEL = (function () {
     }
     if (scrim) scrim.classList.remove('on');
     syncBottomLock();
+
+    /* 退场播完才清内容：令牌 + transitionend / ~220ms 兜底，谁先到谁执行；
+       期间若重新 open()，令牌失效 + 挂起清理被清掉，绝不误清新内容。 */
+    var gen = ++closeGen;
+    clearClosePending();
+    var reduced = false;
+    try { reduced = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e) { reduced = false; }
+    var finalize = function () {
+      if (gen !== closeGen) return;   // 令牌已过期（期间又开过）
+      if (isOpen()) return;           // 已重新打开
+      clearClosePending();
+      clearBody();
+    };
+    if (reduced || !wrap) {
+      clearClosePending();
+      clearBody();
+    } else {
+      closeTranHandler = function (ev) {
+        if (!ev || ev.target !== wrap || ev.propertyName !== 'transform') return;
+        finalize();
+      };
+      wrap.addEventListener('transitionend', closeTranHandler);
+      closeTimer = setTimeout(function () { finalize(); }, 220);
+    }
     try { window.dispatchEvent(new Event('spdrawer:change')); } catch (e) { /* 忽略 */ }
   }
 

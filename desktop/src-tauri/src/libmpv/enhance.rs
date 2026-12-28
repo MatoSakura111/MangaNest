@@ -22,6 +22,16 @@ pub(super) struct RifeShape {
     pub dir: String,
 }
 
+/// 当前已生效的插帧完整参数：形状 + 档位 / worker / CPU 模式。
+/// 与目标完全一致时不再调用 mpv 的 `reconfig` / `set_vf`。
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct RifeApplied {
+    pub shape: RifeShape,
+    pub work_h: u32,
+    pub workers: u32,
+    pub cpu: bool,
+}
+
 /// 自检用：只读片源帧率与解码尺寸（不触发 ov 回退或写入 `p.state`）。
 pub(crate) fn probe_source() -> (f64, u32, u32) {
     let guard = PLAYER.lock().unwrap_or_else(|e| e.into_inner());
@@ -137,7 +147,7 @@ fn caps_now(api: &Api, h: *mut c_void) -> graph::Caps {
             .map(|g| g.vendor_id)
             .unwrap_or(0),
         installed_backends,
-        headroom: 0.95,
+        headroom: graph::HEADROOM,
     }
 }
 
@@ -180,7 +190,7 @@ fn profile_now(meta: &Value, mode: &str, work_h: i64, glsl: Option<String>) -> g
 }
 
 /// 增强排障日志：写到 `exe/data/logs/player.log`，超过 4MB 清空重记。
-fn log_enhance(line: &str) {
+pub(super) fn log_enhance(line: &str) {
     let Ok(exe) = std::env::current_exe() else {
         return;
     };
@@ -254,6 +264,7 @@ pub(super) fn apply_frame_mode(
 }
 
 fn disable_rife(p: &Inner, g: &graph::Graph) -> Result<(), &'static str> {
+    *p.rife_applied.lock().unwrap_or_else(|e| e.into_inner()) = None;
     // 滤镜保持挂载但 enable=0，避免关闭时重建视频链。
     let attached = p.rife.lock().unwrap_or_else(|e| e.into_inner()).is_some();
     if attached
@@ -288,9 +299,18 @@ fn apply_native_rife(p: &Inner, mode: &str, g: &graph::Graph) -> Result<(), &'st
             })
             .unwrap_or_default(),
     };
+    let applied = RifeApplied {
+        shape: shape.clone(),
+        work_h: g.work_h,
+        workers: g.workers,
+        cpu: mode == "cpu",
+    };
     let current = p.rife.lock().unwrap_or_else(|e| e.into_inner()).clone();
 
     if current.as_ref() == Some(&shape) {
+        if *p.rife_applied.lock().unwrap_or_else(|e| e.into_inner()) == Some(applied.clone()) {
+            return Ok(());
+        }
         let arg = format!(
             "h={};w={};c={}",
             g.work_h,
@@ -307,9 +327,11 @@ fn apply_native_rife(p: &Inner, mode: &str, g: &graph::Graph) -> Result<(), &'st
             started.elapsed().as_millis()
         ));
         if !ok {
+            *p.rife_applied.lock().unwrap_or_else(|e| e.into_inner()) = None;
             tracing::warn!(arg, "reconfig / enable 没被接受");
             return Err("vf");
         }
+        *p.rife_applied.lock().unwrap_or_else(|e| e.into_inner()) = Some(applied);
         tracing::info!(arg, "vf_rife 就地改档（未重建 vf）");
         return Ok(());
     }
@@ -330,6 +352,7 @@ fn apply_native_rife(p: &Inner, mode: &str, g: &graph::Graph) -> Result<(), &'st
     match result {
         Ok(()) => {
             *p.rife.lock().unwrap_or_else(|e| e.into_inner()) = Some(shape);
+            *p.rife_applied.lock().unwrap_or_else(|e| e.into_inner()) = Some(applied);
             tracing::info!(
                 vf = %mpv::describe(&g.vf), work_h = g.work_h, target = g.target_fps,
                 fits = g.fits, ratio = g.expected_ratio, "原生 vf_rife 已挂上"
@@ -337,6 +360,7 @@ fn apply_native_rife(p: &Inner, mode: &str, g: &graph::Graph) -> Result<(), &'st
             Ok(())
         }
         Err(e) => {
+            *p.rife_applied.lock().unwrap_or_else(|e| e.into_inner()) = None;
             tracing::warn!(err = %e, vf = %mpv::describe(&g.vf), "挂原生 vf_rife 失败");
             log_enhance(&format!("apply failed mode={mode} err={e}"));
             Err("vf")

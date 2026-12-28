@@ -52,7 +52,7 @@
     }
   }
   var tokenSeq = 1;
-  var CACHE_FRESH_MS = 6 * 3600 * 1000;
+  var CACHE_FRESH_MS = 12 * 3600 * 1000;
   var CACHE_STALE_MS = 7 * 24 * 3600 * 1000;
 
   function mdHm() {
@@ -71,15 +71,26 @@
       var fn = MHWEB.origFetch || fetch;
       var ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
       var timer = ac ? setTimeout(function () { try { ac.abort(); } catch (e) { } }, 15000) : 0;
+      var res = null;
       try {
-        var res = await fn('/api/proxy?u=' + encodeURIComponent(url), {
+        res = await fn('/api/proxy?u=' + encodeURIComponent(url), {
           method: 'GET',
           signal: ac ? ac.signal : undefined,
         });
-        if (res.ok) return await res.json();
       } catch (e) {
+        res = null; /* 纯网络层 reject：保留原有桥接回退 */
       } finally {
         if (timer) clearTimeout(timer);
+      }
+      /* 只要拿到了 Response（哪怕 res.ok 为 false，如 404/429/500，或响应体 JSON 解析失败），
+         直接抛错，绝不落入下方 MHWEB.onlineBridge.request 用 POST /api/proxy 把同一 URL 重发一遍。 */
+      if (res) {
+        if (!res.ok) throw new Error('Bangumi HTTP ' + (res.status || 0));
+        try {
+          return await res.json();
+        } catch (eJson) {
+          throw new Error('Bangumi 响应解析失败');
+        }
       }
     }
 
@@ -280,12 +291,9 @@
       }
     }
     if (!force && seasonCache && seasonCache.doc) {
-      var age = Date.now() - (seasonCache.ts || 0);
-      if (age < CACHE_FRESH_MS) return seasonCache.doc;
-      if (age < CACHE_STALE_MS) {
-        fetchSeasonFresh();
-        return seasonCache.doc;
-      }
+      /* 预烤/IndexedDB/本地已有可用文档：非 force 直接返回，不再后台 SWR 偷跑实时接口。
+         实时拉取只发生在 force===true（用户显式 refresh=1）或本地/预烤完全无可用数据时。 */
+      return seasonCache.doc;
     }
     return fetchSeasonFresh();
   }
@@ -395,12 +403,9 @@
       }
     }
     if (!force && shelfCache && shelfCache.doc) {
-      var age = Date.now() - (shelfCache.ts || 0);
-      if (age < CACHE_FRESH_MS) return shelfCache.doc;
-      if (age < CACHE_STALE_MS) {
-        fetchShelfFresh();
-        return shelfCache.doc;
-      }
+      /* 预烤/IndexedDB/本地已有可用文档：非 force 直接返回，不再后台 SWR 偷跑实时接口。
+         实时拉取只发生在 force===true（用户显式 refresh=1）或本地/预烤完全无可用数据时。 */
+      return shelfCache.doc;
     }
     return fetchShelfFresh();
   }

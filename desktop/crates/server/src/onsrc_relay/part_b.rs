@@ -75,6 +75,7 @@ pub async fn rewrite(sess: &Arc<Session>, name: &str) -> Result<String, NetErr> 
     Ok(out)
 }
 
+
 /// 把「主列表 → 变体」当场解析掉，并且**验一遍它真能播**。
 ///
 /// 报「播放器闪退无任何提示」，根因就是这两跳以前放在后台线程里：
@@ -100,30 +101,13 @@ pub fn start_prepare(sess: &Arc<Session>) {
     });
 }
 
-/// 预拉开头 1~2 段（含 fMP4 `#EXT-X-MAP` init 段 + 首个媒体段），顺序单连接，不抢占 CDN 并发。
+/// 预拉开头的缓冲窗口（含 fMP4 init 段），顺序单连接，不抢占 CDN 并发。
 pub fn prefetch_head(sess: &Arc<Session>) {
     if sess.direct || sess.dead.load(Ordering::SeqCst) {
         return;
     }
-    if sess.warming.swap(true, Ordering::SeqCst) {
-        return;
-    }
-    let s = sess.clone();
-    tokio::spawn(async move {
-        let head: Vec<String> = lock(&s.inner).segs.iter().take(2).cloned().collect();
-        for name in head {
-            if s.dead.load(Ordering::SeqCst) {
-                break;
-            }
-            if lock(&s.inner).cache.iter().any(|(k, _)| *k == name) {
-                continue;
-            }
-            if fetch_segment(&s, &name).await.is_err() {
-                break;
-            }
-        }
-        s.warming.store(false, Ordering::SeqCst);
-    });
+    /* 迟到预热不回退玩家已推进的游标；初始游标为 0 时仍从头拉窗口。 */
+    schedule_ahead(sess);
 }
 
 /// 最多等 `dur`：`Some` 是已有结论（成功/失败），`None` 是还在跑。
@@ -218,6 +202,9 @@ pub(super) async fn fetch_segment(sess: &Arc<Session>, name: &str) -> Result<Vec
         let Some(url) = url else {
             return Err(NetErr::Other("没有这个分段".into()));
         };
+        let Ok(_permit) = sess.seg_permits.acquire().await else {
+            return Err(NetErr::Other("分段并发信号量已关闭".into()));
+        };
         let body = crate::onsrc_http::net_segment(&url, Some(&sess.referer), 20).await?;
         if !body.is_empty() {
             sess.cache_put(name, body.clone());
@@ -226,31 +213,105 @@ pub(super) async fn fetch_segment(sess: &Arc<Session>, name: &str) -> Result<Vec
     }
 }
 
-/// 把 name 之后的 1~2 段补进缓存（顺序单任务 + 与主请求总并发 ≤ 2，既不卡顿也不触发 CDN 限流）。
-pub(super) fn lookahead(sess: &Arc<Session>, name: &str) {
-    let Some(idx) = sess.seg_index(name) else {
-        return;
-    };
-    if sess.warming.swap(true, Ordering::SeqCst) {
-        return;
+/// 有界窗口 `[from, from + LOOKAHEAD)` 内未缓存且本轮未失败的段；返回前释放锁。
+fn window_missing_segments(sess: &Session, from: usize, failed: &HashSet<String>) -> Vec<String> {
+    let inner = lock(&sess.inner);
+    inner
+        .segs
+        .iter()
+        .skip(from)
+        .take(LOOKAHEAD)
+        .filter(|name| {
+            !failed.contains(*name) && !inner.cache.iter().any(|(cached, _)| cached == *name)
+        })
+        .cloned()
+        .collect()
+}
+
+struct PlayerInflightGuard<'a> {
+    sess: &'a Session,
+}
+
+impl Drop for PlayerInflightGuard<'_> {
+    fn drop(&mut self) {
+        self.sess.player_inflight.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+struct WarmingGuard<'a> {
+    sess: &'a Session,
+}
+
+impl Drop for WarmingGuard<'_> {
+    fn drop(&mut self) {
+        *lock(&self.sess.warming) = false;
+    }
+}
+
+/// 预读窗口只随共享游标 `ahead_from` 移动：拉满当前窗口即退出，不自行向片尾滑动。
+async fn run_ahead(sess: Arc<Session>) {
+    let _warming = WarmingGuard { sess: sess.as_ref() };
+    let mut failed: HashSet<String> = HashSet::new();
+    let mut last_from = usize::MAX;
+    loop {
+        if sess.dead.load(Ordering::SeqCst) {
+            break;
+        }
+        let from = sess.ahead_from.load(Ordering::SeqCst);
+        if from != last_from {
+            failed.clear();
+            last_from = from;
+        }
+        let todo = window_missing_segments(&sess, from, &failed);
+        if todo.is_empty() {
+            /* 与 schedule_ahead 共用 warming 锁并在锁内复核游标，避免退出瞬间丢唤醒。 */
+            let mut warming = lock(&sess.warming);
+            let cur_from = sess.ahead_from.load(Ordering::SeqCst);
+            let still_empty =
+                cur_from == from && window_missing_segments(&sess, cur_from, &failed).is_empty();
+            if still_empty {
+                *warming = false;
+                break;
+            }
+            continue;
+        }
+        if sess.player_inflight.load(Ordering::SeqCst) > 0
+            || sess.inflight.load(Ordering::SeqCst) >= 2
+        {
+            tokio::time::sleep(Duration::from_millis(80)).await;
+            continue;
+        }
+        if fetch_segment(&sess, &todo[0]).await.is_err() {
+            failed.insert(todo[0].clone());
+        }
+    }
+}
+
+/// 确保当前共享游标 `ahead_from` 有一条预读任务在跑；游标只由播放器入口更新。
+fn schedule_ahead(sess: &Arc<Session>) {
+    {
+        let mut warming = lock(&sess.warming);
+        if *warming || sess.dead.load(Ordering::SeqCst) {
+            return;
+        }
+        *warming = true;
     }
     let s = sess.clone();
-    tokio::spawn(async move {
-        let segs: Vec<String> = lock(&s.inner).segs.clone();
-        for n in (idx + 1)..(idx + 1 + LOOKAHEAD).min(segs.len()) {
-            let other = segs[n].clone();
-            if s.inflight.load(Ordering::SeqCst) >= 2
-                || s.dead.load(Ordering::SeqCst)
-                || lock(&s.inner).cache.iter().any(|(k, _)| *k == other)
-            {
-                break;
-            }
-            if fetch_segment(&s, &other).await.is_err() {
-                break;
-            }
-        }
-        s.warming.store(false, Ordering::SeqCst);
-    });
+    tokio::spawn(run_ahead(s));
+}
+
+/// 同一类 HLS 可能混有 TS 和 fMP4；本机 `rN` 名字不能丢失真实媒体类型。
+pub(super) fn segment_content_type(url: &str) -> &'static str {
+    let path = path_of(url).to_ascii_lowercase();
+    if path.ends_with(".mp4") || path.ends_with(".m4s") || path.ends_with(".m4v") {
+        "video/mp4"
+    } else if path.ends_with(".m4a") || path.ends_with(".aac") {
+        "audio/aac"
+    } else if path.ends_with(".ts") || path.ends_with(".m2ts") {
+        "video/mp2t"
+    } else {
+        "application/octet-stream"
+    }
 }
 
 /// `GET /api/anime/onsrc/hls/<token>/<name>` → (状态码, content-type, body)。
@@ -285,10 +346,19 @@ pub async fn serve(token: &str, name: &str) -> (u16, &'static str, Vec<u8>) {
     if !lock(&sess.inner).urls.contains_key(name) {
         return (404, TEXT, b"no segment".to_vec());
     }
+    sess.player_inflight.fetch_add(1, Ordering::SeqCst);
+    let _player_flight = PlayerInflightGuard { sess: sess.as_ref() };
+    if let Some(idx) = sess.seg_index(name) {
+        sess.ahead_from.store(idx + 1, Ordering::SeqCst);
+    }
     match fetch_segment(&sess, name).await {
         Ok(body) => {
-            lookahead(&sess, name);
-            (200, TS, body)
+            /* 入口已按本次请求更新游标；完成后只唤醒任务，避免乱序完成把新游标改回旧段。 */
+            schedule_ahead(&sess);
+            let content_type = sess
+                .url_of(name)
+                .map_or("application/octet-stream", |url| segment_content_type(&url));
+            (200, content_type, body)
         }
         // 上游 403/404/断线：老实回 502 并留下原因，别让播放器对着 200 空体发懵
         Err(e) => (502, TEXT, format!("取分段失败：{}", e.why()).into_bytes()),
@@ -299,10 +369,7 @@ pub(super) const TEXT: &str = "text/plain; charset=utf-8";
 
 pub(super) const M3U8: &str = "application/vnd.apple.mpegurl; charset=utf-8";
 
-pub(super) const TS: &str = "video/mp2t";
-
 /// 会话的入口地址（本机相对路径）。
 pub fn entry_path(sess: &Arc<Session>) -> String {
     sess.local_path(&sess.entry)
 }
-

@@ -118,6 +118,7 @@ test('MHDLPAGE：以 MHESC page 条目打开/关闭，Esc 意图函数关页并�
     setAttribute(k, v) { this.attrs[k] = String(v); },
   };
   const stack = [];
+  const motionCalls = [];
   const body = { dataset: { tab: 'anime' }, classList: mkClassList() };
   const document = {
     body,
@@ -135,7 +136,11 @@ test('MHDLPAGE：以 MHESC page 条目打开/关闭，Esc 意图函数关页并�
     },
     PAGES: { rescan() { rescan++; } },
     MHROUTER: { sync() { routerSync++; } },
-    ANIM: { floatIn() {} },
+    MHMOTION: {
+      enter(el) { motionCalls.push('enter'); el.hidden = false; },
+      hide(el, done) { motionCalls.push('hide'); el.hidden = true; if (done) done(); },
+    },
+    ANIM: { floatIn() { throw new Error('下载整页不得私调 floatIn，必须走 MHMOTION 统一 .page 动效'); } },
     MHQ_MIRROR() { return { ensureTick() {} }; },
     pollQueue() { polls++; },
     addEventListener() {},
@@ -165,6 +170,7 @@ test('MHDLPAGE：以 MHESC page 条目打开/关闭，Esc 意图函数关页并�
   assert.equal(page.hidden, false, '顶栏 #topDlBtn 打开整页');
   topBtn.handlers.click();
   assert.equal(page.hidden, true, '再次点击顶栏按钮关闭整页');
+  assert.deepEqual(motionCalls, ['enter', 'hide', 'enter', 'hide'], '开关整页每次都走 MHMOTION 统一动效');
 });
 
 test('下载整页与通用抽屉、批量栏静态契约：无悬浮球/旧抽屉，抽屉类名独立，状态栏高度单一真源', () => {

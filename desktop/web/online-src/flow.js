@@ -54,7 +54,7 @@ window.MHONLINE_FLOW = function (O) {
       if (!stay) { O.S.favOpen = false; O.S.histOpen = false; }
       O.S.view = O.S.cache[key];
       if (stay) O.renderHome();
-      else O.renderHome({ axis: 'x', dir: 1, dist: 10, ms: 180, from: .25 });
+      else O.renderHome({ axis: 'x', dir: 1});
       return;
     }
     var e = ex[i];
@@ -115,7 +115,7 @@ window.MHONLINE_FLOW = function (O) {
       O.S.view = v;
       O.S.countText = countOf(v);
       if (O.S.favOpen || O.S.histOpen) O.renderHome();
-      else O.renderHome({ axis: 'y', dir: 1, dist: 8, ms: 190, from: .25 });
+      else O.renderHome({ axis: 'y', dir: 1});
     }).catch(function (err) {
       if (flowStale(gen, cur0, i)) return;
       O.S.loading = false;
@@ -156,7 +156,7 @@ window.MHONLINE_FLOW = function (O) {
           cursor: true
         });
         O.S.countText = countOf(O.S.view);
-        O.renderHome({ axis: 'y', dir: 1, dist: 8, ms: 180, from: .25 });
+        O.renderHome({ axis: 'y', dir: 1});
       }).catch(function (err) {
         if (flowStale(gen, cur0)) return;
         O.S.loading = false; O.renderHome();
@@ -186,7 +186,7 @@ window.MHONLINE_FLOW = function (O) {
         maxPage: (r && r.maxPage) || v.maxPage
       });
       O.S.countText = countOf(O.S.view);
-      O.renderHome({ axis: 'y', dir: 1, dist: 8, ms: 180, from: .25 });
+      O.renderHome({ axis: 'y', dir: 1});
     }).catch(function (err) {
       if (flowStale(gen, cur0)) return;
       O.S.loading = false; O.renderHome();
@@ -214,7 +214,7 @@ window.MHONLINE_FLOW = function (O) {
         title: cat, cat: cat, param: prm, opts: chosen
       };
       O.S.countText = countOf(O.S.view);
-      O.renderHome({ axis: 'y', dir: 1, dist: 8, ms: 180, from: .25 });
+      O.renderHome({ axis: 'y', dir: 1});
     }).catch(function (err) {
       if (flowStale(gen, cur0)) return;
       O.S.loading = false; O.renderHome();
@@ -250,7 +250,7 @@ window.MHONLINE_FLOW = function (O) {
         title: '「' + kw + '」的结果'
       };
       O.S.countText = countOf(O.S.view);
-      O.renderHome({ axis: 'y', dir: 1, dist: 8, ms: 180, from: .25 });
+      O.renderHome({ axis: 'y', dir: 1});
       if (!O.S.view.comics.length) O.setErr('这个源没搜到内容（也可能被限流或需登录）');
     }).catch(function (e) {
       if (flowStale(gen, cur0)) return;

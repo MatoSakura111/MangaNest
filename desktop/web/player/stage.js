@@ -141,9 +141,10 @@ window.MHPD_STAGE = function (C) {
       }
       return null;
     }
-    /* 播放器开着时每帧都会调到这里（watchLoop）：值没变就一个字节都不写。 */
+    /* 播放器开着时每帧都会调到这里（watchLoop）：值没变就一个字节都不写。
+       坐标取整，避免亚像素抖动反复重写 --pd-clip 触发三层全屏重绘。 */
     var rad = r.r == null ? radius() : r.r;
-    var key = [r.x, r.y, r.w, r.h, rad, window.innerWidth, window.innerHeight].join(',');
+    var key = [Math.round(r.x), Math.round(r.y), Math.round(r.w), Math.round(r.h), rad, window.innerWidth, window.innerHeight].join(',');
     if (key === S.holeKey) return r;
     S.holeKey = key;
     st.setProperty('--pd-clip', holeClip(r, rad));

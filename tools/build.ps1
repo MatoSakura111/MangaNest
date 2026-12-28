@@ -226,8 +226,8 @@ if ($BundleWeb) {
         $removeTags = New-Object System.Collections.Generic.List[string]
         foreach ($m in $scriptMatches) {
             $rel = $m.Groups[1].Value
-            # veil.js 必须在 #bootVeil 内联脚本之前同步执行，保留原位。
-            if ($rel -eq "veil.js") { continue }
+            # veil.js 必须在 #bootVeil 内联脚本之前同步执行，保留原位；mini-page.js 只由 mini.html 加载，不进主包。
+            if ($rel -eq "veil.js" -or $rel -eq "mini-page.js") { continue }
             $removeTags.Add($m.Value)
             if ($rel -eq "dev-qa-hud.js") { continue }
             $fp = Join-Path $distWeb ($rel.Replace('/', '\'))
@@ -267,6 +267,22 @@ if ($BundleWeb) {
             $fp = Join-Path $distWeb ($rel.Replace('/', '\'))
             if (Test-Path $fp) { Remove-Item -Force $fp }
         }
+        $miniHtmlPath = Join-Path $distWeb "mini.html"
+        if (Test-Path $miniHtmlPath) {
+            $miniHtml = [System.IO.File]::ReadAllText($miniHtmlPath, [System.Text.Encoding]::UTF8)
+            foreach ($sm in [regex]::Matches($miniHtml, '<script[^>]+src="/([^"]+)"')) {
+                $mrel = $sm.Groups[1].Value
+                if ($mrel -eq "__mh_shim.js") { continue }
+                if (-not (Test-Path (Join-Path $distWeb ($mrel.Replace('/', '\'))))) {
+                    throw "-BundleWeb 暂存产物缺少 mini.html 引用的脚本：$mrel"
+                }
+            }
+        }
+        foreach ($lazy in @("Sortable.min.js", "pinyin.js")) {
+            if (-not (Test-Path (Join-Path $distWeb $lazy))) {
+                throw "-BundleWeb 暂存产物缺少懒加载脚本：$lazy"
+            }
+        }
         $hudPath = Join-Path $distWeb "dev-qa-hud.js"
         if (Test-Path $hudPath) { Remove-Item -Force $hudPath }
         Get-ChildItem -Path $distWeb -Directory -Recurse | Sort-Object { $_.FullName.Length } -Descending | ForEach-Object {
@@ -290,11 +306,6 @@ if ($BundleWeb) {
             return $m.Value
         })
         [System.IO.File]::WriteAllText($distStyle, $flatCss, $utf8NoBom)
-    }
-    if (Test-Path $distIndex) {
-        $html = Get-Content $distIndex -Raw -Encoding UTF8
-        $html = $html -replace '<script src="/(Sortable\.min\.js|pinyin\.js)"></script>', '<script defer src="/$1"></script>'
-        [System.IO.File]::WriteAllText($distIndex, $html, $utf8NoBom)
     }
 }
 

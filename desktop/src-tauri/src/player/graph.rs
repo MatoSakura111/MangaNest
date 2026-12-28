@@ -227,7 +227,7 @@ impl Default for Caps {
             gpu_vendor: 0,
             installed_backends: vec![Backend::Ncnn],
 
-            headroom: 0.95,
+            headroom: HEADROOM,
         }
     }
 }
@@ -369,6 +369,29 @@ fn job_ms(work_h: u32, src_h: u32, model: Model, backend: Backend) -> f64 {
 /// 两个 worker 的输出吞吐（fps，已含 1 帧进 2 帧出）。
 fn throughput(work_h: u32, src_h: u32, model: Model, backend: Backend) -> f64 {
     2.0 * 1000.0 / job_ms(work_h, src_h, model, backend).max(1.0)
+}
+
+/// 2× 目标下能接受的吞吐余量（0.95 = 留 5%）。
+pub const HEADROOM: f64 = 0.95;
+
+/// 建议降档：在用户可选档（1080p / 720p）中选低于当前档且
+/// `throughput * headroom >= target_fps` 的最高档；全跑不满返回 0（建议关插帧）。
+pub fn recommend_downgrade_work_h(
+    current_work_h: u32,
+    src_h: u32,
+    model: Model,
+    backend: Backend,
+    target_fps: f64,
+    headroom: f64,
+) -> u32 {
+    for h in [1080u32, 720u32] {
+        if h < current_work_h
+            && throughput(h, src_h, model, backend) * headroom >= target_fps
+        {
+            return h;
+        }
+    }
+    0
 }
 
 /// 工作域宽高（与 `vf_rife.c` 的 `reinit_format` 同口径）：
@@ -975,5 +998,34 @@ mod tests {
         vf（日志 "Creating filter 'rife' failed"），输出掉回源帧率。 */
         assert_eq!(param(&g, "fp16"), Some("yes"));
         assert_eq!(param(&g, "cpu"), Some("no"));
+    }
+
+    #[test]
+    fn downgrade_picks_highest_fitting_tier_below_current() {
+        let m = prof(0).model;
+        // OV 1080p 吞吐约 50fps（含余量 47.5）：目标 40 时 1080 够用。
+        assert_eq!(
+            recommend_downgrade_work_h(1440, 1080, m, Backend::OpenVino, 40.0, HEADROOM),
+            1080
+        );
+        // 目标 48 时 1080 不够、720 够，一次跳到 720。
+        assert_eq!(
+            recommend_downgrade_work_h(1440, 1080, m, Backend::OpenVino, 48.0, HEADROOM),
+            720
+        );
+        // ncnn 1080 只有约 24fps，目标 48 直接建议 720。
+        assert_eq!(
+            recommend_downgrade_work_h(1080, 1080, m, Backend::Ncnn, 48.0, HEADROOM),
+            720
+        );
+        // 当前已是 720 或目标超高：无非零档可跑满，建议关插帧。
+        assert_eq!(
+            recommend_downgrade_work_h(720, 1080, m, Backend::OpenVino, 48.0, HEADROOM),
+            0
+        );
+        assert_eq!(
+            recommend_downgrade_work_h(1440, 1080, m, Backend::OpenVino, 120.0, HEADROOM),
+            0
+        );
     }
 }

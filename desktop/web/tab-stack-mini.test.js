@@ -240,11 +240,11 @@ test('4) 小窗契约：独立小窗页 + player-dock/mini/stage/paint/CSS/index
     'close() 应清理 body 的 pd-open/pd-full/pd-bars-off/pd-vid');
   assert.ok(!dock.includes("'pd-mini'"), 'player-dock.js 不再引用 body.pd-mini');
   assert.ok(!dock.includes("$('pdMini')"), 'close() 不再操作 #pdMini DOM');
-  assert.ok(dock.includes('mh_player_mini_leave'), 'close() 小窗态应先调宿主 mini_leave');
+  assert.ok(dock.includes('C.syncMiniHost()'), 'close() 小窗态应先走 C.syncMiniHost() 串行队列再 detach');
 
   const mini = read('player/mini.js');
   for (const sym of ['shrinkToMini', 'finishRestoreMini', 'restoreMiniToTab', 'onMiniCfgEvt',
-    'syncMiniVisible', '__mhMiniAction', 'mh_player_mini_enter', 'mh_player_mini_leave',
+    'syncMiniVisible', 'syncMiniHost', '__mhMiniAction', 'mh_player_mini_enter', 'mh_player_mini_leave',
     'mh_player_mini_visible']) {
     assert.ok(mini.includes(sym), 'player/mini.js 应含 ' + sym);
   }
@@ -314,7 +314,8 @@ test('4) 小窗契约：独立小窗页 + player-dock/mini/stage/paint/CSS/index
   assert.ok(index.includes('id="pdMiniSw"'), 'index.html 应有 id="pdMiniSw" 复选框');
   assert.ok(!index.includes('id="pdMini"'), 'index.html 不得静态出现 id="pdMini"（小窗页独立在 mini.html）');
   assert.ok(index.includes('/player/mini.js'), 'index.html 应登记 /player/mini.js');
-  assert.equal(index.split('src="/mini-page.js"').length - 1, 1, 'index.html 登记 mini-page.js 一次（主页面守卫 no-op）');
+  assert.equal(index.split('src="/mini-page.js"').length - 1, 0, 'index.html 不再加载小窗脚本（只由 mini.html 加载）');
+  assert.equal(miniHtml.split('src="/mini-page.js"').length - 1, 1, 'mini.html 登记 mini-page.js 一次');
 
   const ps = read('player-settings.js');
   assert.ok(ps.includes("getElementById('pdMiniSw')"), 'player-settings.js 应含 getElementById(\'pdMiniSw\')');
@@ -526,6 +527,7 @@ test('5) player-dock.js 真函数：onTabLeave 缩成小窗(isMini)，onTabEnter
   assert.equal(MHPLAYER.isMini(), true, '切标签离开 anime 应缩成小窗');
   assert.equal(C.S.mini, true, 'S.mini 应为 true');
   assert.equal(C.S.miniTab, 'anime', 'S.miniTab 应记录离开的标签');
+  await new Promise((r) => setImmediate(r));
   assert.ok(hostCalls.some((c) => c[0] === 'mh_player_mini_enter' && c[1] && c[1].w === 320 && c[1].h === 180),
     '缩成小窗应调宿主 mh_player_mini_enter(320×180)');
   assert.equal(body.classList.contains('pd-mini'), false, '主窗不再切 body.pd-mini');
@@ -539,6 +541,7 @@ test('5) player-dock.js 真函数：onTabLeave 缩成小窗(isMini)，onTabEnter
   MHPLAYER.onTabEnter('anime');
   assert.equal(MHPLAYER.isMini(), false, '回到原标签 anime 应还原');
   assert.equal(C.S.mini, false, 'S.mini 应为 false');
+  await new Promise((r) => setImmediate(r));
   assert.ok(hostCalls.some((c) => c[0] === 'mh_player_mini_leave'), '还原应调宿主 mh_player_mini_leave');
   assert.equal(body.classList.contains('pd-mini'), false, '还原后 body 不应有 pd-mini');
   assert.equal(body.classList.contains('pd-vid'), true, '还原后应恢复 body.pd-vid');

@@ -109,7 +109,7 @@
   position:absolute;left:0;right:0;
   display:flex;align-items:center;gap:var(--sp-3);
   opacity:0;pointer-events:none;
-  transition:opacity var(--t-mid) ease;
+  transition:opacity var(--t-mid) var(--ease-out);
   -webkit-backdrop-filter:blur(14px) saturate(1.2);backdrop-filter:blur(14px) saturate(1.2);
 }
 .rwrap:hover .rchrome{opacity:1;pointer-events:auto}
@@ -127,9 +127,9 @@
   min-width:58px;text-align:right;flex:0 0 auto}
 .rblink{
   flex:0 0 auto;min-width:48px;padding:0 8px;text-align:right;
-  border:0;border-radius:10px;corner-shape:squircle;background:transparent;color:var(--rdim);font:inherit;font-size:12.5px;
+  border:0;border-radius:var(--radius-sm);corner-shape:squircle;background:transparent;color:var(--rdim);font:inherit;font-size:12.5px;
   cursor:pointer;font-variant-numeric:tabular-nums;
-  transition:background var(--t-fast) ease,color var(--t-fast) ease;
+  transition:background var(--t-fast) var(--ease-out), color var(--t-fast) var(--ease-out);
 }
 .rblink:hover{background:var(--rhover);color:var(--rfg)}
 .rslider-zoom{flex:0 0 auto;width:150px}
@@ -144,9 +144,9 @@
 .ricon{
   width:36px;height:36px;min-width:36px;padding:0;
   display:inline-flex;align-items:center;justify-content:center;
-  border:0;border-radius:10px;corner-shape:squircle;background:transparent;color:var(--rfg);
+  border:0;border-radius:var(--radius-sm);corner-shape:squircle;background:transparent;color:var(--rfg);
   font-size:15px;line-height:1;cursor:pointer;
-  transition:background var(--t-fast) ease,color var(--t-fast) ease;
+  transition:background var(--t-fast) var(--ease-out), color var(--t-fast) var(--ease-out);
 }
 .ricon svg{stroke-width:1.75}
 .ricon:hover{background:var(--rhover);color:var(--rfg)}
@@ -171,7 +171,7 @@
   background:var(--rfg);box-shadow:0 1px 4px rgba(0,0,0,.28);
   pointer-events:none;transform:translate(-50%,-50%);
   left:calc(var(--p,0) * (100% - 14px) + 7px);
-  transition:transform var(--t-fast) ease;
+  transition:transform var(--t-fast) var(--ease-out);
 }
 .rslider:hover .rslider-thumb,
 .rslider.dragging .rslider-thumb{transform:translate(-50%,-50%) scale(1.16)}
@@ -182,12 +182,13 @@
   border:0;border-radius:50%;
   background:color-mix(in srgb, var(--rbg) 76%, transparent);color:var(--rfg);font-size:20px;line-height:1;
   box-shadow:0 2px 10px rgba(0,0,0,.14);
-  cursor:pointer;opacity:.22;transition:opacity var(--t-mid) ease, background .15s ease, color .15s ease;
+  cursor:pointer;opacity:.22;transition:opacity var(--t-mid) var(--ease-out), background var(--t-mid) var(--ease-out), color var(--t-mid) var(--ease-out);
 }
 .rnav svg{stroke-width:1.75}
 #readerPrev{left:14px}
 #readerNext{right:14px}
 .rnav:hover{opacity:1;background:var(--rhover);color:var(--rfg)}
+.rnav:active:not(:disabled){background:color-mix(in srgb,var(--rfg) 22%,var(--rbg));color:var(--rfg);opacity:1;transition-duration:0s}
 .rnav:disabled{opacity:0;pointer-events:none}
 #readerLayer.rmode-vertical .rnav{display:none}
 
@@ -211,10 +212,10 @@
 #readerMenu .rmode{
   height:30px;padding:0 10px;font:inherit;font-size:12px;font-weight:500;
   display:inline-flex;align-items:center;justify-content:center;
-  border:0;border-radius:10px;corner-shape:squircle;
+  border:0;border-radius:var(--radius-sm);corner-shape:squircle;
   background:color-mix(in srgb, var(--rfg) 8%, transparent);color:var(--rfg);cursor:pointer;
   white-space:nowrap;box-shadow:none;
-  transition:background .15s ease, color .15s ease;
+  transition:background var(--t-mid) var(--ease-out), color var(--t-mid) var(--ease-out);
 }
 #readerMenu .rmode:hover:not(:disabled){
   background:color-mix(in srgb, var(--rfg) 12%, transparent);color:var(--rfg);box-shadow:none;
@@ -232,7 +233,7 @@
 #readerMenu .rmenu-row .rmode{width:100%;padding:0 6px;font-size:12px}
 #readerJump{
   width:100%;min-width:0;height:30px;padding:0 10px;
-  border:0;border-radius:10px;corner-shape:squircle;
+  border:0;border-radius:var(--radius-sm);corner-shape:squircle;
   background:color-mix(in srgb, var(--rfg) 8%, transparent);color:var(--rfg);font:inherit;font-size:12px;
   box-shadow:none;
 }
@@ -264,7 +265,7 @@
   flex:none;
   border:0;
   box-shadow:inset 0 0 0 1px rgba(128,140,155,.38),0 1px 3px rgba(0,0,0,.16);
-  transition:transform var(--t-fast) ease,box-shadow var(--t-fast) ease;
+  transition:transform var(--t-fast) var(--ease-out), box-shadow var(--t-fast) var(--ease-out);
 }
 .rbgdot span{font-size:10.5px;line-height:1.2;color:var(--sub);white-space:nowrap}
 .rbgdot:hover i{transform:scale(1.08)}
@@ -286,7 +287,7 @@ input[type=password]{
   width:100%;height:34px;border-radius:var(--radius-sm);
   border:1px solid var(--line-strong);background:var(--input);color:var(--text);
   font:inherit;font-size:13px;padding:0 12px;
-  transition:border-color var(--t-fast),box-shadow var(--t-fast),background var(--t-fast);
+  transition:border-color var(--t-fast) var(--ease-out), box-shadow var(--t-fast) var(--ease-out), background var(--t-fast) var(--ease-out);
 }
 input[type=password]::placeholder{color:var(--sub);opacity:.95}
 input[type=password]:focus{outline:none;border-color:var(--line-strong);box-shadow:var(--focus-ring)}
@@ -320,6 +321,5 @@ select#archiveMode{height:34px;max-width:100%;padding:0 10px;font:inherit;font-s
 #readerLayer.rzoomanim #readerBody.vertical .rpage,
 #readerLayer.rzoomanim #readerBody.horizontal .rpage,
 #readerLayer.rzoomanim #readerBody.spread .rpair {
-  transition: transform var(--t-slow) cubic-bezier(.22,.61,.36,1),
-              max-width var(--t-slow) ease, max-height var(--t-slow) ease, width var(--t-slow) ease;
+  transition:transform var(--t-slow) var(--ease-out), max-width var(--t-slow) var(--ease-out), max-height var(--t-slow) var(--ease-out), width var(--t-slow) var(--ease-out);
 }

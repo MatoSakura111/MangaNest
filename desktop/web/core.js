@@ -159,16 +159,46 @@ let lastJobRunning = false;      // 用来识别"任务刚结束"这个瞬间，
 let bgImage = '';
 
 /* ============================ 工具 ============================ */
-function toast(msg, ms) {
+function toast(msg, ms, bad) {
   const el = $('toast');
   if (!el) return;
-  el.style.transform = '';
-  el.style.opacity = '';
-  el.classList.remove('mh-toast-dragging', 'mh-toast-flyout');
-  el.textContent = msg;
-  el.classList.add('show');
-  clearTimeout(el._t);
+  var text = String(msg == null ? '' : msg);
   var dur = ms || 2200;
+
+  function makeMsg() {
+    var span = document.createElement('span');
+    span.className = 'mh-toast-msg';
+    span.textContent = text;   // 纯文本写入，防注入；el.textContent 仍等于消息内容
+    return span;
+  }
+
+  if (el.classList.contains('show')) {
+    // 连发：只换新文案节点轻淡入（挂在已有外框内自动播 mhToastMsgIn），免强制回流、不动外框动画
+    var old = el.querySelector ? el.querySelector('.mh-toast-msg') : null;
+    var node = makeMsg();
+    if (old && old.parentNode === el) {
+      if (el.replaceChild) el.replaceChild(node, old);
+      else { el.removeChild(old); el.appendChild(node); }
+    } else {
+      el.textContent = '';
+      el.appendChild(node);
+    }
+    el.classList.toggle('bad', !!bad);
+  } else {
+    // 首次显示：清掉上次可能残留的计时器与内联态，统一 span 结构后亮 .show
+    clearTimeout(el._t);
+    el._t = 0;
+    el.style.transform = '';
+    el.style.opacity = '';
+    el.classList.remove('mh-toast-dragging', 'mh-toast-flyout');
+    el.textContent = '';
+    el.appendChild(makeMsg());
+    el.classList.toggle('bad', !!bad);
+    el.classList.add('show');
+  }
+
+  // 重置隐藏计时器为新时长；确保旧计时器不会把新提示提前隐藏
+  clearTimeout(el._t);
   el._dur = dur;
   el._remaining = dur;
   el._startedAt = Date.now();

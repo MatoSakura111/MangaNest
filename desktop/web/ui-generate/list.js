@@ -367,7 +367,7 @@ async function queueAddFolders(paths, opts) {
     if (typeof addExternalBooks === 'function') addExternalBooks(list);
     if (opts.autoStart) { try { await queueStartRun(list); } catch (e) { } }
     if (typeof pollQueue === 'function') {
-      if (!queueTimer) queueTimer = setInterval(pollQueue, 1200);
+      if (window.ensureQueuePolling) window.ensureQueuePolling();
       pollQueue();
     }
     try { await scan(); } catch (e) { }
@@ -500,7 +500,7 @@ async function pickMultiFolders() {
     toast(res.added ? ('已加入 ' + res.added + ' 本，开始处理…')
                     : '这些文件夹已经在队列里了，这就把队列跑起来…');
     await queueStartRun(paths);
-    if (!queueTimer) queueTimer = setInterval(pollQueue, 1200);
+    if (window.ensureQueuePolling) window.ensureQueuePolling();
     pollQueue();
  /* .10：入队之后再把它们补进书单。**故意不 await** ——
        /api/scan-one 是一本一次请求，选二十个目录要好几秒，

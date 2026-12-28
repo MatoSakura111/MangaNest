@@ -94,12 +94,13 @@ function makeMiniHarness() {
   };
 }
 
-test('shrinkToMini：调 mh_player_mini_enter(320×180)，不搬 S.root、不建 #pdMini DOM', () => {
+test('shrinkToMini：调 mh_player_mini_enter(320×180)，不搬 S.root、不建 #pdMini DOM', async () => {
   const h = makeMiniHarness();
   assert.equal(h.mini.shrinkToMini('anime'), true);
   assert.equal(h.S.mini, true);
   assert.equal(h.S.miniTab, 'anime');
-  assert.equal(h.hostCalls[0][0], 'mh_player_mini_enter', '进入小窗应调宿主 enter');
+  assert.equal(h.hostCalls[0][0], 'mh_player_mini_enter', 'enter 同步首发');
+  await h.mini.syncMiniHost();
   assert.equal(h.hostCalls[0][1].w, 320, '小窗宽 320');
   assert.equal(h.hostCalls[0][1].h, 180, '小窗高 180');
   assert.equal(h.S.root.parentNode, null, 'S.root 不得被搬进小窗 DOM');
@@ -110,17 +111,57 @@ test('shrinkToMini：调 mh_player_mini_enter(320×180)，不搬 S.root、不建
   assert.equal(h.S.pdMiniCfg, true, '小窗开关配置保持');
 });
 
-test('finishRestoreMini：调 mh_player_mini_leave 并恢复主窗层', () => {
+test('finishRestoreMini：调 mh_player_mini_leave 并恢复主窗层', async () => {
   const h = makeMiniHarness();
   h.mini.shrinkToMini('anime');
+  await h.mini.syncMiniHost();
   h.hostCalls.length = 0;
   const syncBefore = h.counts.syncLayer;
   assert.equal(h.mini.finishRestoreMini(), true);
   assert.equal(h.S.mini, false);
-  assert.deepEqual(h.hostCalls, [['mh_player_mini_leave']], '还原应调宿主 leave');
+  await h.mini.syncMiniHost();
+  assert.deepEqual(h.hostCalls, [['mh_player_mini_leave']], '还原应只调宿主 leave');
   assert.equal(h.counts.syncLayer, syncBefore + 1, '还原后刷新主窗层');
   assert.ok(h.counts.settle >= 1, '还原后 settle 重算几何');
   assert.equal(h.mini.finishRestoreMini(), false, '非小窗态重复还原应 no-op');
+});
+
+test('小窗宿主命令串行：快速缩/还原/再缩不会并发或乱序发 enter/leave/visible', async () => {
+  const h = makeMiniHarness();
+  const names = () => h.hostCalls.map((c) => c[0]);
+  let inFlight = 0, maxInFlight = 0, activeMiniHost = false;
+  h.C.host = function (name, arg) {
+    if (name !== 'mh_player_mini_enter' && name !== 'mh_player_mini_leave' && name !== 'mh_player_mini_visible') {
+      return Promise.resolve({ ok: true });
+    }
+    h.hostCalls.push(arg === undefined ? [name] : [name, arg]);
+    inFlight++;
+    maxInFlight = Math.max(maxInFlight, inFlight);
+    return new Promise((r) => setTimeout(() => {
+      inFlight--;
+      if (name === 'mh_player_mini_enter') activeMiniHost = true;
+      if (name === 'mh_player_mini_leave') activeMiniHost = false;
+      r({ ok: true });
+    }, 8));
+  };
+  h.mini.shrinkToMini('anime');
+  h.mini.finishRestoreMini();
+  h.mini.shrinkToMini('anime');
+  h.body.classList.add('shell-full');
+  h.fireBodyClass();
+  await h.mini.syncMiniHost();
+  h.body.classList.remove('shell-full');
+  h.fireBodyClass();
+  await h.mini.syncMiniHost();
+  h.mini.finishRestoreMini();
+  await h.mini.syncMiniHost();
+
+  assert.equal(maxInFlight, 1, '同一时刻最多一个小窗宿主调用在途');
+  assert.equal(inFlight, 0);
+  assert.equal(activeMiniHost, false, '最终离开小窗后 leave 已执行');
+  const seq = names().filter((n) => n.startsWith('mh_player_mini_'));
+  const lastLeave = seq.lastIndexOf('mh_player_mini_leave');
+  assert.equal(lastLeave, seq.length - 1, '收敛到主窗态时最后一个命令必须是 leave');
 });
 
 test('__mhMiniAction：toggle/toggleAuto/restore/close/esc 路由到正确目标', () => {
@@ -149,51 +190,60 @@ test('__mhMiniAction：toggle/toggleAuto/restore/close/esc 路由到正确目标
   assert.equal(h.counts.esc, 1, 'esc 走主窗 MHESC.back');
 });
 
-test('关 pdMini：退出小窗、恢复主窗播放器显示，绝不 gotoTab 改当前主标签', () => {
+test('关 pdMini：退出小窗、恢复主窗播放器显示，绝不 gotoTab 改当前主标签', async () => {
   const h = makeMiniHarness();
   h.mini.shrinkToMini('anime');
+  await h.mini.syncMiniHost();
   h.body.dataset.tab = 'lib';
   h.sandbox.__mhMiniAction('toggleAuto');
   assert.equal(h.S.pdMiniCfg, false);
   assert.equal(h.S.mini, false, '关 pdMini 立即退出小窗');
+  await h.mini.syncMiniHost();
   assert.equal(h.counts.gotoTab.length, 0, '关 pdMini 不切主窗标签');
   assert.ok(h.names().includes('mh_player_mini_leave'));
   assert.equal(h.counts.redock, 1, '跨标签退出小窗把播放器容器移到当前页，不移动路由');
   assert.equal(h.body.dataset.tab, 'lib', 'body.dataset.tab 保持用户当前标签');
 });
 
-test('syncMiniVisible：shell-full 时传 false，退出 shell-full 传 true，仅 S.mini 生效', () => {
+test('syncMiniVisible：shell-full 时传 false，退出 shell-full 传 true，仅小窗期生效', async () => {
   const h = makeMiniHarness();
   h.mini.shrinkToMini('anime');
+  await h.mini.syncMiniHost();
   const vis = () => h.hostCalls.filter((c) => c[0] === 'mh_player_mini_visible');
   assert.equal(vis()[vis().length - 1][1], true);
 
   h.body.classList.add('shell-full');
   h.fireBodyClass();
+  await h.mini.syncMiniHost();
   assert.equal(vis()[vis().length - 1][1], false, 'shell-full 应隐藏小窗');
 
   h.body.classList.remove('shell-full');
   h.fireBodyClass();
+  await h.mini.syncMiniHost();
   assert.equal(vis()[vis().length - 1][1], true, '退出 shell-full 应恢复显示');
 
   h.mini.finishRestoreMini();
+  await h.mini.syncMiniHost();
   const n = h.hostCalls.length;
   h.body.classList.add('shell-full');
   h.fireBodyClass();
+  await h.mini.syncMiniHost();
   assert.equal(h.hostCalls.length, n, '非小窗态 body class 变化不发可见性命令');
 });
 
-test('onTabLeave/onTabEnter：播放中切标签缩成小窗，回原标签还原', () => {
+test('onTabLeave/onTabEnter：播放中切标签缩成小窗，回原标签还原', async () => {
   const h = makeMiniHarness();
   h.mini.onTabLeave('anime', 'lib');
   assert.equal(h.S.mini, true);
   assert.equal(h.S.miniTab, 'anime');
+  await h.mini.syncMiniHost();
   assert.ok(h.names().includes('mh_player_mini_enter'));
 
   h.mini.onTabEnter('lib');
   assert.equal(h.S.mini, true, '进入其它标签不还原');
   h.mini.onTabEnter('anime');
   assert.equal(h.S.mini, false, '回到原标签还原');
+  await h.mini.syncMiniHost();
   assert.ok(h.names().includes('mh_player_mini_leave'));
 });
 
@@ -330,15 +380,15 @@ test('mini-page：pdMini 只渲染主窗状态、点击只发意图，缩放 lat
   assert.deepEqual(h.calls[h.calls.length - 1], ['drag']);
 
   const rs = h.els.pdMiniRs;
-  rs.fire('pointerdown', h.ev({ pointerId: 2, clientX: 320, clientY: 180 }));
-  rs.fire('pointermove', h.ev({ pointerId: 2, clientX: 352, clientY: 198 }));
+  rs.fire('pointerdown', h.ev({ pointerId: 2, screenX: 320, screenY: 180 }));
+  rs.fire('pointermove', h.ev({ pointerId: 2, screenX: 352, screenY: 198 }));
   h.flushRaf();
   await flushMicro();
   const resizes1 = h.calls.filter((c) => c[0] === 'resize');
   assert.equal(resizes1.length, 1, '首个 resize 发出后 inFlight 期间不并发堆积');
   assert.deepEqual(resizes1[0].slice(1, 3), [352, 198]);
-  rs.fire('pointermove', h.ev({ pointerId: 2, clientX: 390, clientY: 220 }));
-  rs.fire('pointermove', h.ev({ pointerId: 2, clientX: 410, clientY: 230 }));
+  rs.fire('pointermove', h.ev({ pointerId: 2, screenX: 390, screenY: 220 }));
+  rs.fire('pointermove', h.ev({ pointerId: 2, screenX: 410, screenY: 230 }));
   h.flushRaf();
   assert.equal(h.calls.filter((c) => c[0] === 'resize').length, 1, '未回包前只更新 pendingLatest');
   h.pendingResize.shift()();

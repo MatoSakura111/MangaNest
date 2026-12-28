@@ -68,24 +68,25 @@ window.MHSETVIEW_DRAWER = function (C) {
        stopPropagation 挡住"拖文件进窗口导入"。换成 Sortable 之后这些全不用管：
        它走指针事件，根本不触发原生 drag 那一套。
        `handle` 限在行首那颗 ⣿ 上，避免"点一行就开始拖"。 */
-    if (window.Sortable) {
-      window.Sortable.create(list, {
-        animation: 150,
-        draggable: '.sdrow',
-        handle: '.sdgrip',
-        ghostClass: 'sddragghost',
-        onEnd: function () {
-          var ks = Array.prototype.map.call(list.querySelectorAll('.sdrow'),
-            function (row) { return row.dataset.key; });
-          if (ks.join('|') === set.keys.join('|')) return;
-          if (LIBSET.setKeys(set.id, ks)) {
-            refreshAll();
-            C.openDrawer(set, opts);          /* 顺序变了，重画抽屉（卷号跟着变） */
+    if (window.MHLOAD && window.MHLOAD.sortable) {
+      window.MHLOAD.sortable().then(function (Sortable) {
+        if (!list.isConnected) return;
+        Sortable.create(list, {
+          animation: 150,
+          draggable: '.sdrow',
+          handle: '.sdgrip',
+          ghostClass: 'sddragghost',
+          onEnd: function () {
+            var ks = Array.prototype.map.call(list.querySelectorAll('.sdrow'),
+              function (row) { return row.dataset.key; });
+            if (ks.join('|') === set.keys.join('|')) return;
+            if (LIBSET.setKeys(set.id, ks)) {
+              refreshAll();
+              C.openDrawer(set, opts);          /* 顺序变了，重画抽屉（卷号跟着变） */
+            }
           }
-        }
-      });
-    } else {
-      console.warn('[sets] 没有 Sortable，卷序暂时不能拖');
+        });
+      }).catch(function () { console.warn('[sets] 排序库加载失败，卷序暂时不能拖'); });
     }
 
     /* 关闭按钮在抽屉头部（PANEL 自带），这里不再绑 .sdclose */
@@ -124,47 +125,20 @@ window.MHSETVIEW_DRAWER = function (C) {
   /* ============================ 4. 两个小对话框 ============================ */
 
   /** 单行文本输入框（自建 DOM，复用 .modal；不用原生 prompt —— 项目禁止原生弹窗） */
- /*卷序拖拽（用 SortableJS，MIT）。
-     之前是手写的原生 draggable —— 能用，但没动画、边界处理糙、触摸端基本不可用。
-     脚本跟着包走（`web/Sortable.min.js`），**不走 CDN**：这软件要能离线跑。
-     下面那段原生实现留作兜底（脚本缺失时不至于完全不能拖）。 */
+ /* 卷序拖拽（SortableJS，MIT）：本地脚本按需加载，不走 CDN；失败保留静态列表，不留第二套手写拖拽。 */
   function bindDragSort(list, onDrop) {
-    if (typeof Sortable !== 'undefined') {
-      try {
-        Sortable.create(list, {
-          animation: 140,
-          draggable: 'li',
-          ghostClass: 'dragging',
-          chosenClass: 'setchosen',
-          dragClass: 'setdrag',
-          onEnd: function () { if (onDrop) onDrop(); }
-        });
-        return;
-      } catch (e) { /* 落到下面的原生实现 */ }
-    }
-    var dragEl = null;
-    list.addEventListener('dragstart', function (e) {
-      var li = e.target.closest ? e.target.closest('li') : null;
-      if (!li || li.parentNode !== list) return;
-      dragEl = li;
-      li.classList.add('dragging');
-      try { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', ''); } catch (x) { }
-    });
-    list.addEventListener('dragover', function (e) {
-      if (!dragEl) return;
-      e.preventDefault();
-      var over = e.target.closest ? e.target.closest('li') : null;
-      if (!over || over === dragEl || over.parentNode !== list) return;
-      var r = over.getBoundingClientRect();
-      var after = (e.clientY - r.top) > r.height / 2;
-      list.insertBefore(dragEl, after ? over.nextSibling : over);
-    });
-    list.addEventListener('dragend', function () {
-      if (dragEl) dragEl.classList.remove('dragging');
-      dragEl = null;
-      if (onDrop) onDrop();
-    });
-    list.addEventListener('drop', function (e) { e.preventDefault(); });
+    if (!window.MHLOAD || !window.MHLOAD.sortable) return;
+    window.MHLOAD.sortable().then(function (Sortable) {
+      if (!list || !list.isConnected) return;
+      Sortable.create(list, {
+        animation: 140,
+        draggable: 'li',
+        ghostClass: 'dragging',
+        chosenClass: 'setchosen',
+        dragClass: 'setdrag',
+        onEnd: function () { if (onDrop) onDrop(); }
+      });
+    }).catch(function () { /* 本地脚本缺失时保留静态列表 */ });
   }
 
   /** 输入框弹窗。`order` 给了就是「带排序的」：返回 `{name, keys}`；否则返回字符串。

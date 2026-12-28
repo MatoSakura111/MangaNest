@@ -232,9 +232,23 @@
     }
     pr = pop.getBoundingClientRect();
     /* 右边溢出 → 往左推（贴边 8px） */
-    if (pr.right > vw - 8) {
+    if (pr.left < 8) {
+      pop.style.left = '8px';
+    } else if (pr.right > vw - 8) {
       pop.style.left = Math.max(8, Math.round(vw - 8 - pr.width)) + 'px';
     }
+    /* 学菜单原点绽放：原点对准触发面靠下（向上翻则靠上）且略偏左的触发位置，clamp 进浮层矩形 */
+    pr = pop.getBoundingClientRect();
+    var isUp = pop.classList.contains('up');
+    var ax = r.left + Math.min(24, r.width * 0.5);
+    var ay = isUp ? r.top : r.bottom;
+    /* 基础态带 scale(.97)，transform-origin 取布局本地坐标（L = offsetLeft/offsetTop，不动点即 L+u） */
+    var lw = pop.offsetWidth || pr.width, lh = pop.offsetHeight || pr.height;
+    var bx = (pop.offsetParent === null) ? pop.offsetLeft : pr.left;
+    var by = (pop.offsetParent === null) ? pop.offsetTop : pr.top;
+    var ox = Math.max(0, Math.min(lw, ax - bx));
+    var oy = Math.max(0, Math.min(lh, ay - by));
+    pop.style.transformOrigin = Math.round(ox) + 'px ' + Math.round(oy) + 'px';
   }
 
   function markAct(i) {
@@ -269,9 +283,11 @@
       s.__csel.face.classList.remove('is-focus');
     }
     p.classList.remove('on');
-    if (instant) { p.remove(); return; }
-    /* 160ms 与 07-flows.css 中 .csel-pop 的位移过渡时长一致 */
-    closing = setTimeout(function () { p.remove(); closing = 0; }, 160);
+    var rm = false;
+    try { rm = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e) { }
+    if (instant || rm) { p.remove(); return; }
+    /* 130ms 略长于 07-flows.css 中 .csel-pop 的 --t-fast（120ms）退场过渡 */
+    closing = setTimeout(function () { p.remove(); closing = 0; }, 130);
   }
 
   function pick(sel, i) {

@@ -2,9 +2,6 @@
 window.MHONLINE_DETAIL = function (O) {
   'use strict';
 
-  var CLOSE_SVG = '<svg class="ico" width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">'
-    + '<path d="M4 4l8 8M12 4l-8 8"/></svg>';
-
   var detailWrap = null;
   var detailEsc = null;
 
@@ -70,7 +67,7 @@ window.MHONLINE_DETAIL = function (O) {
       document.body.appendChild(wrap);
       detailWrap = wrap;
       fresh = true;
-      detailEsc = window.MHESC ? window.MHESC.push(function () { O.backHome(); }, { modal: true }) : null;
+      detailEsc = window.MHESC ? window.MHESC.push(function () { O.backHome(); }, { page: true, el: wrap }) : null;
     }
 
     var factsHtml = facts.length
@@ -144,7 +141,6 @@ window.MHONLINE_DETAIL = function (O) {
 
     wrap.innerHTML = '<div class="modalbox">'
       + '<div class="mhead">'
-      + '<button class="ghost iconbtn" type="button" data-a="close" aria-label="关闭">' + CLOSE_SVG + '</button>'
       + '</div>'
       + '<div class="mbody">'
       + '<aside class="dlleft">'
@@ -174,8 +170,6 @@ window.MHONLINE_DETAIL = function (O) {
     }
 
     wrap.onclick = function (ev) { if (ev.target === wrap) O.backHome(); };
-    var closeBtn = wrap.querySelector('[data-a="close"]');
-    if (closeBtn) closeBtn.onclick = O.backHome;
 
     var dt = wrap.querySelector('#onDescTgl');
     if (dt) dt.onclick = function () { O.S.descOpen = !O.S.descOpen; renderDetail(); };
@@ -508,7 +502,7 @@ window.MHONLINE_DETAIL = function (O) {
     var p = O.pane();
     if (p) {
       p.hidden = false;
-      if (window.ANIM && ANIM.paneIn) ANIM.paneIn(p, { axis: 'y', dir: 1, dist: 10, ms: 210, from: .2 });
+      if (window.ANIM && ANIM.paneIn) ANIM.paneIn(p, { axis: 'y', dir: 1 });
     }
     var nm = document.getElementById('libStoreName');
     if (nm) nm.textContent = '在线源';
@@ -555,7 +549,7 @@ window.MHONLINE_DETAIL = function (O) {
     /* 退回本地库：本地内容区从上方轻落回来（与进入在线源同一条纵向轴）。 */
     var lc = document.getElementById('libContent');
     if (lc && !lc.hidden && window.ANIM && ANIM.paneIn) {
-      ANIM.paneIn(lc, { axis: 'y', dir: -1, dist: 8, ms: 200, from: .25 });
+      ANIM.paneIn(lc, { axis: 'y', dir: -1 });
     }
     if (typeof window.syncStoreBtn === 'function') window.syncStoreBtn();
     if (window.__mhLibDirty && typeof renderLibrary === 'function') {

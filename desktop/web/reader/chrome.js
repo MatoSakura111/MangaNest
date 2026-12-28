@@ -443,7 +443,7 @@ function readerSetMode(m) {
   readerRenderBody();
   /* 模式切换只做透明度轻淡入，绝不碰 transform（缩放/平移写在同一层）。 */
   var rb0 = readerEl("readerBody");
-  if (rb0 && window.ANIM && ANIM.paneIn) ANIM.paneIn(rb0, { axis: 'none', ms: 160, from: .2 });
+  if (rb0 && window.ANIM && ANIM.paneIn) ANIM.paneIn(rb0, { axis: 'none' });
   readerApplyZoom();
   if (!readerIsVertical()) readerGoPage(keepPage, true);
   else readerScrollToCur(false);

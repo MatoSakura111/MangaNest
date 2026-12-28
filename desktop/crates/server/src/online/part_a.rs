@@ -45,7 +45,7 @@ pub fn user_base() -> PathBuf {
     let old = base.join("MangaHaul");
     if !new.is_dir() && old.is_dir() {
         // 迁移失败就用旧的：不能因为换个目录名把用户登录态丢了
-        if std::fs::rename(&old, &new).is_ok() {
+        if mh_core::atomic::atomic_rename(&old, &new).is_ok() {
             return new;
         }
         return old;
@@ -416,7 +416,10 @@ impl Online {
                             if !meta.cls.is_empty() {
                                 o.insert("cls".into(), json!(meta.cls));
                             }
-                            if s_of(o.get("name")) == "x" && !meta.name.is_empty() && meta.name != "x" {
+                            if s_of(o.get("name")) == "x"
+                                && !meta.name.is_empty()
+                                && meta.name != "x"
+                            {
                                 o.insert("name".into(), json!(meta.name));
                             }
                         }
@@ -606,4 +609,3 @@ impl Online {
             .unwrap_or_default()
     }
 }
-

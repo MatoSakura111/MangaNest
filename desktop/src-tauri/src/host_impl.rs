@@ -196,16 +196,7 @@ impl TauriHost {
             "mh_player_selftest" => crate::player::selftest::run(),
 
             // 进度条悬停缩略图：抽取本地视频指定时间点的关键帧 JPEG 到缓存文件。
-            "mh_player_thumb" => {
-                let path = arg_str(args, 0).unwrap_or("");
-                let sec = args.get(1).and_then(Value::as_f64).unwrap_or(0.0);
-                let out = arg_str(args, 2).unwrap_or("");
-                if path.is_empty() || out.is_empty() {
-                    return Err("缺缩略图参数".into());
-                }
-                let p = crate::player::thumb::extract_to_file(path, sec, std::path::Path::new(out))?;
-                Ok(json!({"ok": true, "path": p.to_string_lossy()}))
-            }
+            "mh_player_thumb" => player_thumb(args),
 
             other if other.starts_with("mh_player_mini") => self.mini_call(other, args),
             other => Err(format!("宿主不支持播放器方法 {other}")),
@@ -232,9 +223,9 @@ impl TauriHost {
                 }))
             }
             "mh_player_mini_leave" => {
-                crate::video_surface::set_target(0);
+                /* 先藏小窗再切回主窗目标并恢复背衬：不出现壳亮着而目标已回主窗。 */
                 crate::mini_window::leave()?;
-                /* 回主窗后恢复整窗背衬：切回停靠/全屏的过渡期页面洞下面要有底。 */
+                crate::video_surface::set_target(0);
                 crate::video_surface::show_backdrop();
                 Ok(json!({"ok": true}))
             }
@@ -608,6 +599,18 @@ fn mini_size(v: Option<&Value>) -> (f64, f64) {
 
 /// 页面发来的视频区矩形（CSS px）。缺字段/非正数直接报错 —— 别拿 0 去建窗。
 /// 页面矩形 + 它自己的 devicePixelRatio（宿主只做「原点 + CSS×dpr」）。
+/// 进度条悬停缩略图：抽取本地视频指定时间点的关键帧 JPEG 到缓存文件。
+fn player_thumb(args: &[Value]) -> HostResult {
+    let path = arg_str(args, 0).unwrap_or("");
+    let sec = args.get(1).and_then(Value::as_f64).unwrap_or(0.0);
+    let out = arg_str(args, 2).unwrap_or("");
+    if path.is_empty() || out.is_empty() {
+        return Err("缺缩略图参数".into());
+    }
+    let p = crate::player::thumb::extract_to_file(path, sec, std::path::Path::new(out))?;
+    Ok(json!({"ok": true, "path": p.to_string_lossy()}))
+}
+
 fn rect_of(v: &Value) -> Result<(f64, f64, f64, f64, f64, f64, f64, f64), String> {
     let n = |k: &str| {
         v.get(k)

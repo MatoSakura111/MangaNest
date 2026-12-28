@@ -20,8 +20,8 @@ window.MHFINDER_TOPIC = function (C) {
       }
 
       function afPageIn(el) {
-        if (el && window.ANIM && ANIM.floatIn) {
-          ANIM.floatIn(el, { ms: 240, lift: 14 });
+        if (el && window.ANIM && ANIM.paneIn) {
+          ANIM.paneIn(el, { axis: 'none' });
         }
       }
 
@@ -177,7 +177,7 @@ window.MHFINDER_TOPIC = function (C) {
             + (SEASON.at ? '<em>更新于 ' + esc(SEASON.at) + '</em>' : '');
           bodyEl.innerHTML = cardGrid(d.items, '这一天没有放送记录。');
           if (prevDay !== wheelDay && window.ANIM && ANIM.paneIn) {
-            ANIM.paneIn(bodyEl, { axis: 'x', dir: wheelDay > prevDay ? 1 : -1, dist: 8, ms: 160, from: .3 });
+            ANIM.paneIn(bodyEl, { axis: 'x', dir: wheelDay > prevDay ? 1 : -1 });
           }
         }
 

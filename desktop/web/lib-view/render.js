@@ -76,36 +76,6 @@ function libRow(b) {
 }
 
 /* ---------------- 主渲染 ---------------- */
-/** 分类切换的过场（.7）：
- *  「用切页的动画适当加快即可」。切页那套是 240ms 的横向滑，
- *  这里换成更轻的 110ms 淡出 + 6px 下移，重绘后再 180ms 淡入 —— 网格位置不动，
- *  只是"呼"地换了一批书，不会像整页翻那样打断浏览节奏。
- *  ⚠ 终点用 setTimeout 推，不用 rAF：后台/最小化窗口里 rAF 不触发，
- *    内联的 opacity:0 会一直留着，整块网格就"消失"了（向导里踩过同一个坑）。 */
-function libSwitchAnim(fn) {
-  var box = mustGet('libContent');
-  var ease = 'cubic-bezier(.22,.61,.36,1)';
-  box.style.transition = 'opacity .11s linear, transform .11s linear';
-  box.style.opacity = '0';
-  box.style.transform = 'translateY(6px)';
-  setTimeout(function () {
-    try { fn(); } catch (e) { }
-    box.style.transition = 'none';
-    box.style.opacity = '0';
-    box.style.transform = 'translateY(6px)';
-    setTimeout(function () {
-      box.style.transition = 'opacity .18s ' + ease + ', transform .18s ' + ease;
-      box.style.opacity = '1';
-      box.style.transform = 'none';
-      setTimeout(function () {
-        box.style.transition = '';
-        box.style.opacity = '';
-        box.style.transform = '';
-      }, 260);
-    }, 16);
-  }, 110);
-}
-
 /** 封面地址去重（保持原顺序）。
  *
  *  「不少合集封面统一，同一张图在闪烁而不是换封面」。
@@ -260,7 +230,8 @@ function _decorateLibCard(el) {
   host.appendChild(tag);
 }
 
-function renderLibrary() {
+function renderLibrary(opts) {
+  var o = opts || {};
   if (LIB.cloudMode) { renderCloudList(mustGet('libContent')); return; }
   var box = mustGet('libContent');
   var books = LIB.visible();
@@ -280,7 +251,113 @@ function renderLibrary() {
   var isRows = PREF.libView === 'card';
   var renderOne = isRows ? libRow : thumbCell;
   var hostClass = isRows ? 'librows' : 'thumbgrid';
+
+  /* 原位重排（FLIP 飞行归位）：同视图容器且新视图里过半卡片本就在屏时，
+     按 data-id 复用旧卡节点（不重拉封面、不重置轮播与勾选），只让位置变化的卡纯 transform 滑归位。 */
+  var curHost = null;
+  if (box.children) {
+    for (var hi = 0; hi < box.children.length; hi++) {
+      var hc = box.children[hi];
+      if (hc && hc.nodeType === 1 && hc.classList && hc.classList.contains(hostClass)) { curHost = hc; break; }
+    }
+  }
+  if (curHost && curHost.parentNode === box && o.motion !== 'swap' && !box.style.opacity
+      && books.length <= 2000) {
+    var wantSet = Object.create(null), oldKids = curHost.children || [], overlap = 0, i, id;
+    for (i = 0; i < books.length; i++) wantSet[String(books[i].id)] = 1;
+    for (i = 0; i < oldKids.length; i++) {
+      var ok = oldKids[i];
+      if (!ok || ok.nodeType !== 1 || !ok.getAttribute) continue;
+      var oid = ok.getAttribute('data-id');
+      if (oid != null && wantSet[oid]) overlap++;
+    }
+    if (overlap / books.length >= 0.5) {
+      var noteHtml = ignoredNote();
+      var oldNote = box.querySelector('.libnote.ig');
+      if (noteHtml) {
+        var noteTmp = document.createElement('div');
+        noteTmp.innerHTML = noteHtml;
+        var freshNote = noteTmp.firstElementChild || noteTmp.firstChild;
+        if (oldNote && freshNote && oldNote.getAttribute('data-sig') === freshNote.getAttribute('data-sig')) {
+          wireIgnoredNote(box);
+        } else if (oldNote && oldNote.parentNode) {
+          oldNote.parentNode.replaceChild(freshNote, oldNote);
+          wireIgnoredNote(box);
+        } else {
+          box.insertBefore(freshNote, curHost);
+          wireIgnoredNote(box);
+        }
+      } else if (oldNote && oldNote.parentNode) {
+        oldNote.parentNode.removeChild(oldNote);
+      }
+
+      var mutate = function () {
+        var reuseMap = Object.create(null);
+        var kids = Array.prototype.slice.call(curHost.children || []);
+        for (var k = 0; k < kids.length; k++) {
+          var el = kids[k];
+          var eid = (el && el.getAttribute) ? el.getAttribute('data-id') : null;
+          if (eid != null && wantSet[eid] && !reuseMap[eid]) reuseMap[eid] = el;
+          else if (el.parentNode === curHost) curHost.removeChild(el);
+        }
+        var freshByIdx = new Array(books.length);
+        var CH = 180;
+        for (var s = 0; s < books.length; s += CH) {
+          var buf = [], idxs = [];
+          var end = Math.min(books.length, s + CH);
+          for (var j = s; j < end; j++) {
+            var bid = String(books[j].id);
+            if (reuseMap[bid]) continue;
+            var pri = j < 6 ? 'high' : 'low';
+            buf.push(renderOne(books[j]).replace('<img ', '<img fetchpriority="' + pri + '" '));
+            idxs.push(j);
+          }
+          if (!buf.length) continue;
+          var tmp = document.createElement('div');
+          tmp.innerHTML = buf.join('');
+          var cursor = 0, child = tmp.firstChild;
+          while (child) {
+            var nxt = child.nextSibling;
+            if (child.nodeType === 1) {
+              if (cursor < idxs.length) freshByIdx[idxs[cursor]] = child;
+              cursor++;
+            }
+            child = nxt;
+          }
+        }
+        var frag = document.createDocumentFragment();
+        for (var m = 0; m < books.length; m++) {
+          var key = String(books[m].id);
+          var node = reuseMap[key] || freshByIdx[m];
+          if (!node) continue;
+          if (!reuseMap[key]) _decorateLibCard(node);
+          frag.appendChild(node);
+        }
+        curHost.appendChild(frag);
+      };
+
+      if (window.ANIM && ANIM.flipChildren) {
+        ANIM.flipChildren(curHost, mutate, { ms: 280, enterMax: 36 });
+      } else {
+        mutate();
+      }
+      if (typeof libSyncQTags === 'function') { try { libSyncQTags(); } catch (e) { } }
+      watchSlideVis(box);
+      wireSharedHover(box);
+      startSlide();
+      wireLibMarquee();
+      syncSelUI();
+      syncGenBtn();
+      if (typeof LIBTHUMB !== 'undefined') LIBTHUMB.watch(box);
+      try { window.dispatchEvent(new Event('mh:librender')); } catch (e) { }
+      return;
+    }
+  }
+
   box.innerHTML = ignoredNote() + '<div class="' + hostClass + '"></div>';
+  if (o.motion !== 'none' && o.motion !== 'swap' && !box.style.opacity && window.ANIM && ANIM.paneIn) {
+    ANIM.paneIn(box, { axis: 'none' });
+  }
   if (typeof applyThumbSize === 'function') { try { applyThumbSize(); } catch (e) {} }
   wireIgnoredNote(box);
   var host = box.querySelector('.' + hostClass);
@@ -388,7 +465,7 @@ function bindCloudOps(box) {
       _cloudLib = k;
       var lc0 = mustGet('libContent');
       drawCloud(lc0);   /* 有缓存就不重新拉网络 */
-      if (lc0 && window.ANIM && ANIM.paneIn) ANIM.paneIn(lc0, { axis: 'none', ms: 150, from: .35 });
+      if (lc0 && window.ANIM && ANIM.paneIn) ANIM.paneIn(lc0, { axis: 'none' });
     };
   });
 }
@@ -511,7 +588,7 @@ function syncSelChrome() {
   try { if (typeof window.syncDrawerLock === 'function') window.syncDrawerLock(); } catch (e) { }
   // 批量条在窗底 dock 上另写一份计数（视线离「共 N 本」很远）
   var sc = get('libSelCount');
-  if (sc) sc.textContent = String(SEL.size);
+  if (sc) { if (window.ANIM && ANIM.numRoll) ANIM.numRoll(sc, SEL.size); else sc.textContent = String(SEL.size); }
   /* 勾选路径的共同收口：更改分类引导条的计数与「继续」可用性只在这里更新。 */
   try { if (typeof RECATGUIDE !== 'undefined') RECATGUIDE.sync(); } catch (e) { }
   syncLibViewUI();

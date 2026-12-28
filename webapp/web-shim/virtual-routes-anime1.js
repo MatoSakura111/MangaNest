@@ -17,6 +17,66 @@ window.MHVAPI_ROUTES_G3 = function (C) {
   var resumeIsMovie = function (kind, name) {
     return /movie/i.test(String(kind || '')) || /(?:剧场版|劇場版)/.test(String(name || ''));
   };
+  /* 分辨率误解析判定：仅当标签本身是纯分辨率串（1080P / 1080 等），
+     且不含「第 / 集 / 话 / 季 / EP」等明确集数标记时，才视为 1080P 误解析出的假集号。 */
+  var resolutionEpNums = { '240': 1, '360': 1, '480': 1, '540': 1, '576': 1, '720': 1, '1080': 1, '1440': 1, '2160': 1, '4320': 1 };
+  var looksResolutionEp = function (ep) { return !!resolutionEpNums[String(Number(ep) || 0)]; };
+  var looksResolutionLabel = function (lbl) {
+    var s = String(lbl == null ? '' : lbl).trim();
+    if (!s) return false;
+    if (/第|集|话|話|季|[Ee][Pp]\s*\d/.test(s)) return false;
+    return /^(?:2160|1440|1080|720|576|540|480|360|240)\s*[pP]?$/.test(s);
+  };
+  /* 单集作品（剧场版 / 只有一集的源）判定：电影、count===1，
+     或没有 count 的旧记录只有一集且标签明显是纯分辨率（1080P 误解析）。
+     绝不再用集号 >500 猜测作品总集数——「第 1150 集」「EP 1080」等明确集号一律原样保留。 */
+  var onlineIsSingle = function (rec, far) {
+    if (!rec || typeof rec !== 'object') return false;
+    if (resumeIsMovie(rec.kind, rec.name)) return true;
+    var cnt = Number(rec.count) || 0;
+    if (cnt === 1) return true;
+    if (cnt > 1) return false;
+    var eps = (rec.eps && typeof rec.eps === 'object') ? rec.eps : {};
+    var keys = Object.keys(eps).filter(function (k) { return Number(k) > 0; });
+    return keys.length <= 1 && looksResolutionLabel(rec.rawLabel != null ? rec.rawLabel : rec.label);
+  };
+  /* 旧记录里单集作品可能被存成第 1080 集（1080P 标签误解析）。
+     统一把集号迁回 1，避免续播卡片/进度继续显示 1080 或凭空出现第 2 集。 */
+  var normalizeOnlineRecord = function (rec) {
+    if (!rec || typeof rec !== 'object') return false;
+    var far = animeFurthestOnline(rec);
+    if (!onlineIsSingle(rec, far)) return false;
+    var changed = false;
+    var hasProgress = far.ep > 0 || Number(rec.ep) > 0 || (rec.eps && Object.keys(rec.eps).length > 0);
+    if (hasProgress) {
+      if (Number(rec.ep) !== 1) { rec.ep = 1; changed = true; }
+      if (String(rec.label || '') !== '第 1 集') { rec.label = '第 1 集'; changed = true; }
+    }
+    if (Number(rec.count) !== 1) { rec.count = 1; changed = true; }
+    var eps = rec.eps;
+    if (eps && typeof eps === 'object') {
+      var keys = Object.keys(eps);
+      var extra = keys.filter(function (k) { return String(k) !== '1'; });
+      if (extra.length) {
+        var merged = eps['1'] ? Object.assign({}, eps['1']) : null;
+        extra.forEach(function (k) {
+          var ev = eps[k] || {};
+          if (!merged) {
+            merged = Object.assign({}, ev);
+          } else {
+            merged.pos = Math.max(Number(merged.pos) || 0, Number(ev.pos) || 0);
+            if (Number(ev.duration) > 0) merged.duration = Number(ev.duration);
+            merged.done = !!merged.done || !!ev.done;
+            if (String(ev.at || '') > String(merged.at || '')) merged.at = ev.at;
+          }
+          delete eps[k];
+        });
+        if (merged) eps['1'] = merged;
+        changed = true;
+      }
+    }
+    return changed;
+  };
   return async function (m, pathname, q, rawBody, cfg) {
     if (pathname === '/api/anime/list') {
       await MHWEB.vfs.init();
@@ -28,6 +88,7 @@ window.MHVAPI_ROUTES_G3 = function (C) {
       Object.keys(onlineWatch).forEach(function (okK) {
         var r = onlineWatch[okK];
         if (!r || typeof r !== 'object') return;
+        normalizeOnlineRecord(r);
         var f = animeFurthestOnline(r);
         if (f.ep > 0) {
           r.ep = f.ep; r.label = f.label; r.pos = f.pos; r.duration = f.duration; r.done = f.done;
@@ -169,13 +230,33 @@ window.MHVAPI_ROUTES_G3 = function (C) {
         return jsonResp({ ok: true, path: pPath, pos: finalPos, duration: finalDur, done: finalDone, at: pAt });
       }
       var pName = String(pBody.name || '').trim();
-      var pEp = Number(pBody.ep) || 0;
-      if (pName && pEp > 0) {
+      var pEpIn = Number(pBody.ep) || 0;
+      if (pName && pEpIn > 0) {
         var oKey = pName.toLowerCase().replace(/\s+/g, '');
-        var oLbl = String(pBody.label || '').trim() || ('第 ' + pEp + ' 集');
         var owMap = (await MHWEB.idb.get('kv', 'anime_online_watch')) || {};
         var oRec = owMap[oKey] || { eps: {} };
         oRec.eps = oRec.eps || {};
+        var pInCount = Number(pBody.count) || 0;
+        var pKindIn = String(pBody.kind || '').trim();
+        var pIsMovie = resumeIsMovie(pKindIn || oRec.kind, pName || oRec.name);
+        /* 单集/电影只由本次明确上报决定：电影元数据，或本次 count===1 且集号确为第 1 集/纯分辨率误解析。
+           去掉旧的 Number(oRec.count)===1 自锁：明确第 N 集（ep>1 且非分辨率误解析）不会被 count=1 压回第 1 集。 */
+        var pInSingle = pInCount === 1;
+        var pResMis = looksResolutionEp(pEpIn) || looksResolutionLabel(pBody.label);
+        var pSingle = pIsMovie || (pInSingle && (pEpIn <= 1 || pResMis));
+        var pEp = pEpIn;
+        var oLbl = String(pBody.label || '').trim() || ('第 ' + pEp + ' 集');
+        if (pSingle) {
+          /* 单集作品统一收口到第 1 集，并清掉旧解析留下的 1080 键。 */
+          var prevSingle = oRec.eps[String(pEp)] || oRec.eps['1080'] || oRec.eps['1'] || {};
+          if (pEp !== 1) { pEp = 1; oLbl = '第 1 集'; }
+          Object.keys(oRec.eps).forEach(function (ek) {
+            if (Number(ek) !== 1) delete oRec.eps[ek];
+          });
+          if (!oRec.eps['1'] && prevSingle && Object.keys(prevSingle).length) oRec.eps['1'] = prevSingle;
+          oRec.ep = 1;
+          oRec.label = '第 1 集';
+        }
         var prevEp = oRec.eps[String(pEp)] || {};
         var outDur = pDur > 0 ? pDur : Math.max(0, Number(prevEp.duration) || 0);
         var outPos = Math.max(Math.max(0, Number(prevEp.pos) || 0), pPos);
@@ -191,10 +272,9 @@ window.MHVAPI_ROUTES_G3 = function (C) {
         oRec.duration = far.duration;
         oRec.done = far.done;
         oRec.at = pAt;
-        var pInCount = Number(pBody.count) || 0;
-        var pKindIn = String(pBody.kind || '').trim();
-        var pIsMovie = resumeIsMovie(pKindIn || oRec.kind, pName || oRec.name);
-        if (pInCount > 0) {
+        if (pSingle) {
+          oRec.count = 1;
+        } else if (pInCount > 1) {
           if (pIsMovie && pInCount > 6) pInCount = 1;
           var pOldCount = Number(oRec.count) || 0;
           if (!(pIsMovie && pOldCount > 0 && pOldCount <= 6 && pInCount > 6)) oRec.count = pInCount;
@@ -306,6 +386,7 @@ window.MHVAPI_ROUTES_G3 = function (C) {
       Object.keys(aOnlineWatch).forEach(function (okKey) {
         var rec = aOnlineWatch[okKey];
         if (!rec || !rec.name) return;
+        normalizeOnlineRecord(rec);
         var far = animeFurthestOnline(rec);
         if (!(far.ep > 0) || !far.at) return;
         var isMovie = resumeIsMovie(rec.kind, rec.name);

@@ -172,7 +172,7 @@ window.MHPD_MENU_UI = function (C) {
     }
     /* 抽屉已开着切换类目：只让列表区轻落，不整块重播抽屉入场；同 kind 刷新（如媒体信息轮询）不播。 */
     if (prevKind && kind && prevKind !== kind && box.offsetParent && window.ANIM && ANIM.paneIn) {
-      ANIM.paneIn(scroll, { axis: 'y', dir: 1, dist: 6, ms: 150, from: .3 });
+      ANIM.paneIn(scroll, { axis: 'y', dir: 1 });
     }
     bindDrawerScrollMask(scroll);
   }

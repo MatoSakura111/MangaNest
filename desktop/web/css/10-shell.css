@@ -4,7 +4,7 @@
   display:flex;align-items:center;gap:9px;
   padding:0 0 0 14px;
   background:var(--chrome-bg);
-  transition:background-color 160ms ease;
+  transition:background-color var(--t-mid) var(--ease-out);
   border-bottom:1px solid transparent;
   box-shadow:inset 0 -1px 0 var(--hair);
   -webkit-backdrop-filter:blur(var(--glass-blur,0px));
@@ -34,9 +34,10 @@ body.has-page #shell{background:transparent}
 body.has-bg #shell{border-bottom-color:transparent;box-shadow:inset 0 1px 0 rgba(255,255,255,.05),inset 0 -1px 0 rgba(255,255,255,.10)}
 body.has-bg:not(.dark) #shell{border-bottom-color:transparent;box-shadow:inset 0 1px 0 rgba(255,255,255,.05),inset 0 -1px 0 rgba(15,17,21,.07)}
 
-body.shell-full #shell{transform:translateY(-100%);opacity:0;pointer-events:none;transition:transform var(--t-mid) ease,opacity var(--t-mid) ease}
+body.shell-full #shell{transform:translateY(-100%);opacity:0;pointer-events:none;transition:transform var(--t-mid) var(--ease-out), opacity var(--t-mid) var(--ease-out)}
 body.shell-full .rail{transform:translateY(-100%);opacity:0;pointer-events:none}
 body.shell-full.pd-open .rail,body.shell-full.pd-vid .rail{transform:none;opacity:1;pointer-events:auto}
+body.pd-open.pd-full .rail{transform:translateY(-100%);opacity:0;pointer-events:none;visibility:hidden}
 
 .sh-ico{width:18px;height:18px;border-radius:5px;flex:0 0 auto;display:block}
 .sh-name{font-weight:700;font-size:13px;letter-spacing:-.01em;color:var(--ink);flex:0 0 auto}
@@ -52,7 +53,7 @@ body.shell-full.pd-open .rail,body.shell-full.pd-vid .rail{transform:none;opacit
   border:1px solid var(--line);border-radius:999px;background:var(--surface-1);
   color:var(--ink);font:inherit;font-size:11.5px;font-weight:600;
   cursor:pointer;overflow:hidden;white-space:nowrap;
-  transition:border-color var(--t-fast) ease,background var(--t-fast) ease,box-shadow var(--t-fast) ease;
+  transition:border-color var(--t-fast) var(--ease-out), background var(--t-fast) var(--ease-out), box-shadow var(--t-fast) var(--ease-out);
 }
 body[data-tab="lib"] .sh-store{display:inline-flex}
 body[data-tab="lib"] .sh-store[hidden]{display:none}
@@ -72,7 +73,7 @@ body[data-tab="lib"] .sh-store[hidden]{display:none}
   width:36px;height:30px;padding:0;border:0;border-radius:9px;corner-shape:squircle;
   background:transparent;color:var(--ink-2);box-shadow:none;
   display:grid;place-items:center;cursor:pointer;
-  transition:background .15s ease,color .15s ease;
+  transition:background var(--t-mid) var(--ease-out), color var(--t-mid) var(--ease-out);
 }
 .sh-btn svg{width:12px;height:12px;fill:none;stroke:currentColor;
   stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;display:block}
@@ -82,7 +83,7 @@ body.dark .sh-btn:active{background:rgba(255,255,255,.14)}
 .sh-btn.close:hover{background:#c42b1c;color:#fff}
 .sh-btn.close:active{background:#a52316;color:#fff}
 
-.sh-btn .i-max,.sh-btn .i-restore{grid-area:1/1;transition:opacity var(--t-fast) ease}
+.sh-btn .i-max,.sh-btn .i-restore{grid-area:1/1;transition:opacity var(--t-fast) var(--ease-out)}
 .sh-btn .i-restore{opacity:0}
 .sh-btn.maxed .i-max{opacity:0}
 .sh-btn.maxed .i-restore{opacity:1}
@@ -119,7 +120,7 @@ body.shelled[data-tab="lib"] #libContent{padding-bottom:24px}
   padding:0 24px;margin:0;overflow:visible;
   background:transparent;border:0;border-radius:0;box-shadow:none;
   -webkit-backdrop-filter:none;backdrop-filter:none;
-  transition:background-color .2s ease,box-shadow .2s ease,transform .2s ease,opacity .2s ease;
+  transition:background-color var(--t-mid) var(--ease-out), box-shadow var(--t-mid) var(--ease-out), transform var(--t-mid) var(--ease-out), opacity var(--t-mid) var(--ease-out);
   user-select:none;-webkit-user-select:none;
 }
 .rail.scrolled{
@@ -142,29 +143,37 @@ body.shelled[data-tab="lib"] #libContent{padding-bottom:24px}
 /* 顶栏全局返回键：与品牌共用固定槽位原地切换（visibility 占位，tabs 不横移）。 */
 .railback{
   position:absolute;left:0;top:50%;transform:translateY(-50%);
-  display:inline-flex;align-items:center;gap:5px;height:30px;padding:0 10px 0 8px;border:0;border-radius:9px;
+  display:inline-flex;align-items:center;gap:5px;height:30px;padding:0 10px 0 8px;border:0;border-radius:var(--radius-sm);
   corner-shape:squircle;background:transparent;box-shadow:none;color:var(--ink);opacity:.86;
   font-size:13px;font-weight:500;letter-spacing:.01em;white-space:nowrap;cursor:pointer;
   visibility:hidden;pointer-events:none;
-  transition:background-color .15s ease,color .15s ease,opacity .15s ease;
+  transition:background-color var(--t-mid) var(--ease-out), color var(--t-mid) var(--ease-out), opacity var(--t-mid) var(--ease-out);
 }
 .railback svg{width:16px;height:16px;fill:none;stroke:currentColor}
 .railback:hover{background:rgba(128,140,155,.16);color:var(--ink);opacity:1}
+.railback:active:not(:disabled){background:var(--press-bg);color:var(--ink);opacity:1;transition-duration:0s}
 body.rail-back-on .railback{visibility:visible;pointer-events:auto}
 body.rail-back-on .railbrand-mark,
 body.rail-back-on .railbrand-txt{visibility:hidden}
 
 nav.railtabs{
+  position:relative;
   display:flex;flex-direction:row;flex-wrap:nowrap;align-items:stretch;align-self:stretch;
   gap:2px;margin:0 0 0 10px;padding:0;flex:0 0 auto;overflow:visible;
   background:transparent;border:0;border-radius:0;box-shadow:none;
 }
+.railtabs-ind{
+  position:absolute;left:0;bottom:7px;height:2px;width:0;border-radius:999px;
+  background:var(--accent);pointer-events:none;opacity:0;
+  transition:transform var(--t-mid) var(--ease-out),width var(--t-mid) var(--ease-out),opacity var(--t-fast) var(--ease-out);
+}
+@media (prefers-reduced-motion:reduce){.railtabs-ind{transition:none}}
 .railtabs button{
   position:relative;display:inline-flex;align-items:center;justify-content:center;
   height:auto;min-height:0;width:auto;margin:0;padding:0 12px;border:0;border-radius:0;
   background:transparent;box-shadow:none;color:var(--ink-2);opacity:.78;
   font-size:13px;font-weight:500;letter-spacing:.01em;cursor:pointer;
-  transition:color .15s ease,background-color .15s ease;
+  transition:color var(--t-mid) var(--ease-out), background-color var(--t-mid) var(--ease-out);
 }
 .railtabs button:hover:not(.active){background:transparent;color:var(--ink);opacity:1}
 .railtabs button.active{background:transparent;color:var(--ink);opacity:1;font-weight:600;box-shadow:none}
@@ -173,6 +182,7 @@ nav.railtabs{
   content:"";position:absolute;left:6px;right:6px;bottom:7px;height:2px;
   border-radius:999px;background:var(--accent);
 }
+nav.railtabs.has-ind button.active::after{content:none}
 
 .railsp{flex:1 1 auto;min-width:12px}
 
@@ -186,9 +196,9 @@ nav.railtabs{
 
 .rail .rail-ico{
   position:relative;display:inline-flex;align-items:center;justify-content:center;
-  width:30px;height:30px;min-width:30px;padding:0;border:0;border-radius:9px;
+  width:30px;height:30px;min-width:30px;padding:0;border:0;border-radius:var(--radius-sm);
   corner-shape:squircle;background:transparent;box-shadow:none;color:var(--ink);opacity:.86;
-  cursor:pointer;transition:background-color .15s ease,color .15s ease,opacity .15s ease;
+  cursor:pointer;transition:background-color var(--t-mid) var(--ease-out), color var(--t-mid) var(--ease-out), opacity var(--t-mid) var(--ease-out);
 }
 .rail .rail-ico svg{width:16px;height:16px;fill:none;stroke:currentColor}
 .rail .rail-ico:hover:not(:disabled){background:rgba(128,140,155,.16);color:var(--ink);opacity:1;box-shadow:none}
@@ -197,7 +207,7 @@ nav.railtabs{
 .rail .rail-ico.on{color:var(--accent)}
 
 /* 库工具仅对当前主标签根页可见；body.page-sub 为导航子页投影（不含播放器 pd-split 停靠）。 */
-body.online-mode-on #libCatBtn,body.online-mode-on #topViewBtn,body.online-mode-on #reloadLib,body.online-mode-on #libMoreBtn,body:not([data-tab="lib"]) #libCatBtn,body:not([data-tab="lib"]):not([data-tab="anime"]) #topViewBtn,body:not([data-tab="lib"]):not([data-tab="anime"]) #reloadLib,body:not([data-tab="lib"]):not([data-tab="anime"]) #libMoreBtn,body.page-sub #libCatBtn,body.page-sub #topViewBtn,body.page-sub #reloadLib,body.page-sub #libMoreBtn{visibility:hidden}
+body[data-tab="lib"].online-mode-on #libCatBtn,body[data-tab="lib"].online-mode-on #topViewBtn,body[data-tab="lib"].online-mode-on #reloadLib,body[data-tab="lib"].online-mode-on #libMoreBtn,body:not([data-tab="lib"]) #libCatBtn,body:not([data-tab="lib"]):not([data-tab="anime"]) #topViewBtn,body:not([data-tab="lib"]):not([data-tab="anime"]) #reloadLib,body:not([data-tab="lib"]):not([data-tab="anime"]) #libMoreBtn,body.page-sub #libCatBtn,body.page-sub #topViewBtn,body.page-sub #reloadLib,body.page-sub #libMoreBtn{visibility:hidden}
 
 .rail-win{display:flex;align-items:center;flex:none;flex-shrink:0;margin:0 0 0 4px}
 body:not(.shelled) .rail-win{display:none}

@@ -348,7 +348,7 @@ window.MHANIME_FINDER = function (ctx) {
         var prev = below.length ? below[below.length - 1] : null;
         if (prev) {
           var pbox = prev.querySelector && prev.querySelector('.modalbox');
-          if (pbox && window.ANIM && ANIM.floatIn) ANIM.floatIn(pbox, { ms: 420, lift: 26 });
+          if (pbox && window.ANIM && ANIM.floatIn) ANIM.floatIn(pbox);
           if (wrap.parentNode) wrap.parentNode.removeChild(wrap);
         } else {
           MHMOTION.leave(wrap, function () {
@@ -374,7 +374,7 @@ window.MHANIME_FINDER = function (ctx) {
       document.body.appendChild(wrap);
       if (SEED_LAUNCH) {
         var fbox = wrap.querySelector && wrap.querySelector('.modalbox');
-        if (fbox && window.ANIM && ANIM.floatIn) ANIM.floatIn(fbox, { ms: 240, lift: 0 });
+        if (fbox && window.ANIM && ANIM.floatIn) ANIM.floatIn(fbox);
       }
 
       paintQbt();

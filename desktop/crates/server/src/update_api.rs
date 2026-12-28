@@ -44,7 +44,9 @@ fn parse_slug(raw: &str) -> Option<String> {
     if it.next().is_some() || owner.is_empty() || repo.is_empty() {
         return None;
     }
-    if s.chars().any(|c| c.is_whitespace() || c == '\\' || c == '?') {
+    if s.chars()
+        .any(|c| c.is_whitespace() || c == '\\' || c == '?')
+    {
         return None;
     }
     Some(format!("{owner}/{repo}"))
@@ -432,8 +434,7 @@ pub async fn post_download(
         let slot = job_of(&state);
         let g = slot.lock().unwrap_or_else(|e| e.into_inner());
         if g.phase == "download" {
-            return axum::Json(json!({ "ok": false, "error": "已经在下载了" }))
-                .into_response();
+            return axum::Json(json!({ "ok": false, "error": "已经在下载了" })).into_response();
         }
         // 同版本已经下好就直接复用，不重复拉 70MB。
         if g.phase == "done" && g.version == version && !g.path.is_empty() {
@@ -496,7 +497,7 @@ async fn download_into(
         }
     };
     // 同目录直接 rename（Windows 上 MoveFileExW 原子覆盖，不预删旧文件）。
-    if let Err(e) = std::fs::rename(&part, &final_path) {
+    if let Err(e) = mh_core::atomic::atomic_rename(&part, &final_path) {
         let _ = std::fs::remove_file(&part);
         return Err(format!("改名失败：{e}"));
     }
@@ -545,7 +546,9 @@ async fn download_stream_to_part(
         set_job(state, |j| j.received = got);
     }
     f.flush().await.map_err(|e| format!("落盘失败：{e}"))?;
-    f.sync_all().await.map_err(|e| format!("同步落盘失败：{e}"))?;
+    f.sync_all()
+        .await
+        .map_err(|e| format!("同步落盘失败：{e}"))?;
     drop(f);
 
     if got < 1024 * 1024 {
@@ -565,8 +568,14 @@ mod tests {
 
     #[test]
     fn slug_accepts_owner_repo_only() {
-        assert_eq!(parse_slug("alice/MangaNest").as_deref(), Some("alice/MangaNest"));
-        assert_eq!(parse_slug("  alice/MangaNest  ").as_deref(), Some("alice/MangaNest"));
+        assert_eq!(
+            parse_slug("alice/MangaNest").as_deref(),
+            Some("alice/MangaNest")
+        );
+        assert_eq!(
+            parse_slug("  alice/MangaNest  ").as_deref(),
+            Some("alice/MangaNest")
+        );
         assert!(parse_slug("alice").is_none());
         assert!(parse_slug("alice/MangaNest/extra").is_none());
         assert!(parse_slug("/MangaNest").is_none());

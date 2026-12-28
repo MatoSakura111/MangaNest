@@ -90,7 +90,7 @@ var RECATGUIDE = (function () {
 
 /* 队列跑起来后立刻打开下载整页并刷新一次。 */
 function queueShowRunning() {
-  if (!queueTimer) queueTimer = setInterval(pollQueue, 1200);
+  if (window.ensureQueuePolling) window.ensureQueuePolling();
   pollQueue();
   if (typeof window.MHDLPAGE !== 'undefined') window.MHDLPAGE.open();
 }
@@ -152,6 +152,7 @@ var BATCH = {
       var top = r ? (r.top - h - 8) : (window.innerHeight - h - 80);
       m.style.left = Math.max(6, Math.min(left, window.innerWidth - w - 8)) + 'px';
       m.style.top = Math.max(6, Math.min(top, window.innerHeight - h - 8)) + 'px';
+      m.__menuAnchor = { x: r ? r.left + Math.min(40, r.width) : 40, y: r ? r.top : window.innerHeight - 80 };
       m.querySelectorAll('button[data-setmenu]').forEach(function (b) {
         b.onclick = function () {
           var op = b.getAttribute('data-setmenu');

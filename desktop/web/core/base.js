@@ -8,11 +8,12 @@
    目前效果很好不用改）你自己看看哪些交互点没有做到，注意，很多 esc 的位置你肯定
    会漏掉动画效果。」
 
-   口径（CSS 那边是同一套 keyframes）：
-     · 微（按钮/标签/图标）    90~120ms ease-out，只改背景/边框/颜色，位移 ≤1px
-     · 小（右键菜单）           120ms scale(.98) 淡入 / 90ms 淡出
-     · 中（弹窗/确认框）        170ms 进 translateY(6px)+scale(.985) / 130ms 出 translateY(6px)
-     · 大（五个页面切换）      已有，别动
+   口径（CSS 那边是同一套 keyframes，曲线统一 var(--ease-out) = easeOutQuint 无超调）：
+     · 微（按钮/图标按压）     0s 切 --press-bg 底色、零位移；hover 只换色 120ms
+     · 小（右键菜单）          120ms scale(.965) 淡入 / 120ms scale(.975) 淡出
+     · 中（弹窗/确认框）       180ms 进 translateY(12px)+scale(.975) / 120ms 出 translateY(8px)
+     · 大（主页面/详情子页）   方向性空间滑入（主页面 34~40px 级，.page 浮入 16px），时长 240~280ms
+     · 列表（错峰入场）        armList+listIn 前 30 项 16ms 轻错峰 + 12px 浮起，单项 250ms，延迟封顶 160ms
    ⚠ 所有"关掉一层"的地方统一走这里：Esc / 取消 / 点外面 / 选完都算。
      直接 removeChild 或 hidden=true 就是硬切 —— 明确要求会漏的就是那些 Esc。
    ============================================================================ */
@@ -611,4 +612,43 @@ function openExternal(url) {
     })
     .catch(function (e) { toast('打不开：' + ((e && e.message) || e)); });
 }
+
+/** 同源本地脚本按需加载（唯一实现）：只接受以 / 开头的本地路径，失败可重试。 */
+window.MHLOAD = (function () {
+  var pending = {};
+  function script(src) {
+    var s = String(src || '');
+    if (!/^\/[A-Za-z0-9_\-./]+\.js$/.test(s)) return Promise.reject(new Error('非法脚本路径'));
+    if (pending[s]) return pending[s];
+    var p = new Promise(function (resolve, reject) {
+      var el = document.createElement('script');
+      el.src = s;
+      el.async = true;
+      el.onload = function () { resolve(s); };
+      el.onerror = function () {
+        if (el.parentNode) el.parentNode.removeChild(el);
+        delete pending[s];
+        reject(new Error('加载失败：' + s));
+      };
+      (document.head || document.documentElement).appendChild(el);
+    });
+    pending[s] = p;
+    return p;
+  }
+  function pinyin() {
+    if (window.PY && typeof window.PY.ofText === 'function') return Promise.resolve(window.PY);
+    return script('/pinyin.js').then(function () {
+      if (!window.PY || typeof window.PY.ofText !== 'function') throw new Error('拼音表未就绪');
+      return window.PY;
+    });
+  }
+  function sortable() {
+    if (window.Sortable) return Promise.resolve(window.Sortable);
+    return script('/Sortable.min.js').then(function () {
+      if (!window.Sortable) throw new Error('排序库未就绪');
+      return window.Sortable;
+    });
+  }
+  return { script: script, pinyin: pinyin, sortable: sortable };
+})();
 

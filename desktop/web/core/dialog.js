@@ -334,7 +334,7 @@ function _dirDrawer(on) {
     b.setAttribute('aria-expanded', next ? 'true' : 'false');
   }
   if (next && typeof SEG !== 'undefined' && SEG.sync) SEG.sync(d);
-  if (next && window.ANIM && ANIM.paneIn) ANIM.paneIn(d, { axis: 'y', dir: -1, dist: 5, ms: 140, from: .3 });
+  if (next && window.ANIM && ANIM.paneIn) ANIM.paneIn(d, { axis: 'y', dir: -1 });
 }
 
 /** 把四段抽屉按当前档位画一遍（内容只造一次，之后只改选中态）。 */
@@ -465,7 +465,7 @@ async function loadDir(path) {
   _dirLast = d;
   dirPaint(d);
   const dl0 = $('dirPickList');
-  if (dl0 && window.ANIM && ANIM.paneIn) ANIM.paneIn(dl0, { axis: 'y', dir: 1, dist: 6, ms: 140, from: .35 });
+  if (dl0 && window.ANIM && ANIM.paneIn) ANIM.paneIn(dl0, { axis: 'y', dir: 1 });
   const up = $('dirPickUp');
   up.disabled = !d.parent;
   up.onclick = () => { if (d.parent) loadDir(d.parent); };

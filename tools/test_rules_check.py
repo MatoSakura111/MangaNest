@@ -141,6 +141,21 @@ class TestZ8PartRs(unittest.TestCase):
         self.assertEqual(rc.part_rs_problems(rels, set()), [])
 
 
+class TestKeydownBoundary(unittest.TestCase):
+    def test_outside_module_blocked_including_onkeydown(self):
+        probs = rc.keydown_boundary_problems(["desktop/web/new-mini.js"], {"desktop/web/core/base.js"})
+        self.assertEqual(1, len(probs))
+        self.assertIn("[ESC1]", probs[0])
+
+    def test_allowed_module_and_cleanup_pass(self):
+        allowed = {"desktop/web/core/base.js"}
+        self.assertEqual([], rc.keydown_boundary_problems(["desktop/web/core/base.js"], allowed))
+        self.assertEqual([], rc.keydown_boundary_problems([], allowed))
+
+    def test_real_tree_passes_allowlist(self):
+        self.assertEqual([], rc.keydown_boundary_problems(rc.current_keydown_files(), rc.KEYDOWN_ALLOWED_FILES))
+
+
 class TestBaselineSmoke(unittest.TestCase):
     def test_baseline_has_new_keys_as_lists(self):
         data = json.loads(rc.BASELINE.read_text(encoding="utf-8"))

@@ -3,6 +3,92 @@ window.MHPD_ENH_PROMPT = function (C) {
   'use strict';
   var S = C.S, ICON = C.ICON;
 
+  /* 增强包下载轮询唯一实现：首启弹窗与运行时菜单共用同一任务表与单一定时器。 */
+  var enhSubs = [];
+  var enhTimer = 0;
+  function stopEnhTimer() {
+    if (enhTimer) { clearInterval(enhTimer); enhTimer = 0; }
+  }
+  function wantsEnhTimer() {
+    for (var i = 0; i < enhSubs.length; i++) {
+      if (enhSubs[i].alive && enhSubs[i].wantsTimer) return true;
+    }
+    return false;
+  }
+  function ensureEnhTimer() {
+    if (!enhTimer && wantsEnhTimer()) enhTimer = setInterval(tickEnhJob, 1000);
+  }
+  function tickEnhJob() {
+    if (!wantsEnhTimer()) { stopEnhTimer(); return; }
+    C.getJSON('/api/anime/enhance').then(function (r) {
+      enhSubs.slice().forEach(function (sub) { if (sub.alive) sub.paint(r); });
+      if (!wantsEnhTimer()) stopEnhTimer();
+    }).catch(function () { });
+  }
+  function bindEnhanceJob(opts) {
+    opts = opts || {};
+    var sub = { alive: true, wantsTimer: false, token: 0 };
+    function drop() {
+      if (!sub.alive) return;
+      sub.alive = false;
+      sub.wantsTimer = false;
+      var i = enhSubs.indexOf(sub);
+      if (i >= 0) enhSubs.splice(i, 1);
+      if (!wantsEnhTimer()) stopEnhTimer();
+    }
+    sub.paint = function (r) {
+      if (!sub.alive) return;
+      var j = (r && r.job) || {};
+      if (j.running) {
+        sub.wantsTimer = true;
+        if (opts.onRunning) opts.onRunning(j);
+        ensureEnhTimer();
+      } else if (j.error) {
+        sub.wantsTimer = false;
+        sub.token++;
+        if (opts.onError) opts.onError(j);
+      } else if (opts.onOther && opts.onOther(r, j)) {
+        /* handled */
+      } else if (j.phase === 'done' && r && r.installed) {
+        drop();
+        if (opts.onDone) opts.onDone(r, j);
+      }
+    };
+    function check() {
+      if (!sub.alive) return;
+      var token = ++sub.token;
+      C.getJSON('/api/anime/enhance').then(function (r) {
+        if (!sub.alive || token !== sub.token) return;
+        sub.paint(r);
+        if (!wantsEnhTimer()) stopEnhTimer();
+      }).catch(function () { });
+    }
+    if (opts.btn) {
+      opts.btn.onclick = function () {
+        if (!sub.alive) return;
+        sub.wantsTimer = false;
+        var clickToken = ++sub.token;
+        if (opts.onStart) opts.onStart();
+        C.postJSON('/api/anime/enhance/install', { backend: opts.backend || 'auto' })
+          .then(function (r) {
+            if (!sub.alive || clickToken !== sub.token) return;
+            if (!r || r.ok === false) throw new Error((r && r.error) || '下载没开始');
+            sub.wantsTimer = true;
+            ensureEnhTimer();
+            check();
+          })
+          .catch(function (e) {
+            if (!sub.alive || clickToken !== sub.token) return;
+            if (opts.onStartFail) opts.onStartFail((e && e.message) || e);
+          });
+      };
+    }
+    enhSubs.push(sub);
+    check();
+    return { stop: drop };
+  }
+  window.__mhBindEnhJob = bindEnhanceJob;
+
   /** 初次使用播放器前：提示用户可选定超分 / 插帧模块（已提示过则 0ms 直通，不拖慢冷启动）。 */
   function maybePromptEnhanceOnce() {
     if (window.MHWEB) { S.promptChecked = true; return Promise.resolve(); }
@@ -55,6 +141,16 @@ window.MHPD_ENH_PROMPT = function (C) {
           + '<button class="ghost small" type="button" data-ob="skip">直接播放</button>'
           + '</div></div></div>';
         document.body.appendChild(wrap);
+        var escPop = window.MHESC
+          ? window.MHESC.push(function () { cancel(); }, { modal: true, el: wrap })
+          : null;
+        var popupSubs = [];
+        var intelSub = null;
+        function trackSub(h) { if (h) popupSubs.push(h); return h; }
+        function stopPopupSubs() {
+          popupSubs.forEach(function (h) { try { h.stop(); } catch (e) { } });
+          popupSubs = [];
+        }
 
         var result = wrap.querySelector('[data-ob="result"]');
         var dmsg = wrap.querySelector('[data-ob="dmsg"]');
@@ -81,9 +177,9 @@ window.MHPD_ENH_PROMPT = function (C) {
         }
         /* go=false 表示用户放弃了这次播放：调用方要直接收手，不许继续开播放器。 */
         function finish(go) {
-          if (enhPoll) { clearInterval(enhPoll); enhPoll = 0; }
-          if (packPoll) { clearInterval(packPoll); packPoll = 0; }
-          window.removeEventListener('keydown', onKey, true);
+          stopPopupSubs();
+          if (intelSub) { intelSub.stop(); intelSub = null; }
+          if (escPop) { escPop(); escPop = null; }
           if (wrap.parentNode) wrap.parentNode.removeChild(wrap);
           resolve(go);
         }
@@ -105,16 +201,6 @@ window.MHPD_ENH_PROMPT = function (C) {
         function cancel() {
           finish(false);
         }
-        function onKey(e) {
-          if (e.key === 'Escape' || e.key === 'Esc' || e.key === '27') {
-            /* 这一层在最上面：先吃掉，别让页面栈/播放器先把下面的关掉。
-               window 捕获阶段是所有 DOM 监听里最早的一档。 */
-            e.preventDefault();
-            e.stopImmediatePropagation();
-            cancel();
-          }
-        }
-        window.addEventListener('keydown', onKey, true);
         wrap.querySelector('[data-ob="close"]').onclick = cancel;
         wrap.querySelector('[data-ob="skip"]').onclick = skip;
 
@@ -122,62 +208,11 @@ window.MHPD_ENH_PROMPT = function (C) {
            不是一句"未安装"。装完勾选自动打开，再点「应用并播放」即可生效。 */
         var enhDl = wrap.querySelector('[data-ob="enhdl"]');
         var enhChk = wrap.querySelector('#pdObEnh');
-        var enhPoll = 0;
-        var packPoll = 0;
         var enhHint = wrap.querySelector('.pdobhint');
-        function bindEnhanceJob(opts) {
-          var timer = 0;
-          function stop() {
-            if (timer) { clearInterval(timer); timer = 0; }
-            if (opts.onTimer) opts.onTimer(0);
-          }
-          function paint(r) {
-            var j = (r && r.job) || {};
-            if (j.running) {
-              opts.onRunning(j);
-              if (!timer) {
-                timer = setInterval(check, 1000);
-                if (opts.onTimer) opts.onTimer(timer);
-              }
-            } else if (j.error) {
-              stop();
-              opts.onError(j);
-            } else if (opts.onOther && opts.onOther(r, j)) {
-              /* handled */
-            } else if (j.phase === 'done' && r && r.installed) {
-              stop();
-              opts.onDone(r, j);
-            }
-          }
-          function check() {
-            C.getJSON('/api/anime/enhance').then(paint).catch(function () { });
-          }
-          if (opts.btn) {
-            opts.btn.onclick = function () {
-              opts.onStart();
-              C.postJSON('/api/anime/enhance/install', { backend: opts.backend || 'auto' })
-                .then(function (r) {
-                  if (!r || r.ok === false) throw new Error((r && r.error) || '下载没开始');
-                  if (!timer) {
-                    timer = setInterval(check, 1000);
-                    if (opts.onTimer) opts.onTimer(timer);
-                  }
-                  check();
-                })
-                .catch(function (e) {
-                  opts.onStartFail((e && e.message) || e);
-                });
-            };
-          }
-          check();
-          return check;
-        }
-        window.__mhBindEnhJob = bindEnhanceJob;
         if (enhDl) {
-          bindEnhanceJob({
+          trackSub(bindEnhanceJob({
             btn: enhDl,
             backend: 'auto',
-            onTimer: function (t) { enhPoll = t; },
             onStart: function () { enhDl.disabled = true; enhDl.textContent = '正在开始…'; },
             onStartFail: function (msg) {
               enhDl.disabled = false; enhDl.textContent = '重新下载';
@@ -206,7 +241,7 @@ window.MHPD_ENH_PROMPT = function (C) {
               if (enhHint) enhHint.textContent = '插帧包已安装，将按检测结果启用。';
               refreshPlugins().then(autoDetectIfReady);
             }
-          });
+          }));
         }
 
         /* 装完必须重拉一次插件状态：`pl` 是打开弹层时取的快照，
@@ -240,6 +275,7 @@ window.MHPD_ENH_PROMPT = function (C) {
           result.innerHTML = '';
           var oldPack = wrap.querySelector('[data-ob="intelpack"]');
           if (oldPack) oldPack.remove();
+          if (intelSub) { intelSub.stop(); intelSub = null; }
           if (dmsg) dmsg.textContent = '正在加载引擎并跑合成帧（几秒）…';
           C.host('mh_player_selftest').then(function (r) {
             if (!r || r.ok === false) throw new Error((r && r.error) || '检测失败');
@@ -268,49 +304,48 @@ window.MHPD_ENH_PROMPT = function (C) {
             if (intelDgpu && pl.rifeBackendReason === 'ov-missing') {
               var prev = wrap.querySelector('[data-ob="intelpack"]');
               if (prev) prev.remove();
+              if (intelSub) { intelSub.stop(); intelSub = null; }
               var dl = document.createElement('button');
               dl.type = 'button';
               dl.dataset.ob = 'intelpack';
               dl.className = 'ghost small';
               dl.style.marginRight = 'auto';   /* 推到行首，确定/跳过仍在右侧 */
               dl.textContent = '下载 Intel 加速包';
-              var packPaint = function (r) {
-                var j = (r && r.job) || {};
-                if (j.running) {
-                  dl.disabled = true;
-                  dl.textContent = j.total
-                    ? '下载中 ' + Math.round(j.done / j.total * 100) + '%'
-                    : '下载中 ' + (j.done / 1048576).toFixed(1) + ' MB';
-                } else if (j.error) {
+              var mbText = function (j) {
+                return j.total
+                  ? '下载中 ' + Math.round(j.done / j.total * 100) + '%'
+                  : '下载中 ' + (j.done / 1048576).toFixed(1) + ' MB';
+              };
+              intelSub = bindEnhanceJob({
+                btn: dl,
+                backend: 'ov',
+                onStart: function () { dl.disabled = true; dl.textContent = '正在开始…'; },
+                onStartFail: function (msg) {
                   dl.disabled = false;
                   dl.textContent = '下载 Intel 加速包（重试）';
-                  if (packPoll) { clearInterval(packPoll); packPoll = 0; }
-                } else if (j.phase === 'done') {
+                  note(msg || '下载失败', 'err');
+                },
+                onRunning: function (j) {
+                  dl.disabled = true;
+                  dl.textContent = mbText(j);
+                },
+                onError: function () {
+                  dl.disabled = false;
+                  dl.textContent = '下载 Intel 加速包（重试）';
+                },
+                onOther: function (r, j) {
+                  if (j.phase === 'unzip' || j.phase === 'verify') {
+                    dl.textContent = '正在校验…';
+                    return true;
+                  }
+                  return false;
+                },
+                onDone: function () {
                   dl.disabled = true;
                   dl.textContent = '已安装';
-                  if (packPoll) { clearInterval(packPoll); packPoll = 0; }
                   refreshPlugins().then(autoDetectIfReady);
                 }
-              };
-              dl.onclick = function () {
-                dl.disabled = true;
-                dl.textContent = '正在开始…';
-                C.postJSON('/api/anime/enhance/install', { backend: 'ov' })
-                  .then(function (x) {
-                    if (!x || x.ok === false) throw new Error((x && x.error) || '下载没开始');
-                    if (!packPoll) {
-                      packPoll = setInterval(function () {
-                        C.getJSON('/api/anime/enhance').then(packPaint).catch(function () { });
-                      }, 1000);
-                    }
-                    C.getJSON('/api/anime/enhance').then(packPaint).catch(function () { });
-                  })
-                  .catch(function (e) {
-                    dl.disabled = false;
-                    dl.textContent = '下载 Intel 加速包（重试）';
-                    note((e && e.message) || '下载失败', 'err');
-                  });
-              };
+              });
               var acts = wrap.querySelector('.pdobacts');
               if (acts) acts.insertBefore(dl, acts.firstChild);
               else result.appendChild(dl);

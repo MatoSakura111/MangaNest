@@ -15,7 +15,7 @@
   --cover-glow-h:240deg;
   --cover-glow-tint:color-mix(in oklch, oklch(var(--cover-glow-l) var(--cover-glow-c) var(--cover-glow-h)) var(--cover-glow-a), transparent);
   --cover-glow-edge:color-mix(in oklch, oklch(var(--cover-glow-edge-l) var(--cover-glow-c) var(--cover-glow-h)) calc(var(--cover-glow-a) * 0.8), transparent);
-  transition:--cover-glow-a 220ms ease;
+  transition:--cover-glow-a var(--t-mid) var(--ease-out);
 }
 
 body.dark .modal.anidetail,
@@ -41,7 +41,7 @@ body.dark .modal.infobox[data-cover-glow="1"]{
 .modal.anidetail .modalbox,
 .modal.ondetail-dlg .modalbox,
 .modal.infobox .modalbox{
-  transition:--cover-glow-a 220ms ease, background-color var(--t-mid, 180ms) ease;
+  transition:--cover-glow-a var(--t-mid) var(--ease-out), background-color var(--t-mid) var(--ease-out);
 }
 
 .modal.anidetail[data-cover-glow="1"] .modalbox,

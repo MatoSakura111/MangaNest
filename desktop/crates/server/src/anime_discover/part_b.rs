@@ -562,17 +562,39 @@ pub(super) fn shelf_from_disk(state: &AppState) -> (Option<Value>, Option<Value>
 }
 
 pub(super) fn pick_stale_shelf(backup: Option<Value>, prebaked: Option<Value>) -> Option<Value> {
-    let prebaked_ok = prebaked
-        .filter(|d| d.get("recipe").and_then(Value::as_u64) == Some(SHELF_RECIPE));
     let backup_ok = backup
         .as_ref()
         .and_then(|d| d.get("recipe").and_then(Value::as_u64))
         == Some(SHELF_RECIPE);
     if backup_ok {
-        backup.or(prebaked_ok)
+        backup.or(prebaked)
     } else {
-        prebaked_ok.or(backup)
+        prebaked.or(backup)
     }
+}
+
+fn refresh_shelf_later(state: Arc<AppState>) {
+    if SHELF_BUILDING.swap(true, Ordering::SeqCst) {
+        SHELF_REFRESH_REQUESTED.store(true, Ordering::SeqCst);
+        return;
+    }
+    SHELF_REFRESH_REQUESTED.store(false, Ordering::SeqCst);
+    tokio::spawn(async move {
+        let (doc, _errs) = build_shelf(Arc::clone(&state)).await;
+        let ok = doc.get("ok").and_then(Value::as_bool).unwrap_or(false);
+        let partial = doc.get("partial").and_then(Value::as_bool).unwrap_or(false);
+        if ok && !partial {
+            {
+                let mut g = SHELF.lock().unwrap_or_else(|e| e.into_inner());
+                *g = (now(), Some(doc.clone()));
+            }
+            save_doc(&shelf_path(&state), &doc);
+        }
+        SHELF_BUILDING.store(false, Ordering::SeqCst);
+        if SHELF_REFRESH_REQUESTED.swap(false, Ordering::SeqCst) && (!ok || partial) {
+            refresh_shelf_later(state);
+        }
+    });
 }
 
 pub(super) async fn shelf(state: Arc<AppState>, force: bool, allow_stale: bool) -> Value {
@@ -599,9 +621,18 @@ pub(super) async fn shelf(state: Arc<AppState>, force: bool, allow_stale: bool) 
             if let Some(o) = b.as_object_mut() {
                 o.insert("stale".into(), json!(true));
             }
-            refresh_later(Arc::clone(&state), "shelf");
+            refresh_shelf_later(Arc::clone(&state));
             return b;
         }
+    }
+    if allow_stale && !force {
+        if SHELF_BUILDING.load(Ordering::SeqCst) {
+            SHELF_REFRESH_REQUESTED.store(true, Ordering::SeqCst);
+        } else {
+            refresh_shelf_later(state);
+        }
+        return json!({"ok": true, "partial": true, "pending": true,
+                      "at": "", "groups": {}});
     }
     if SHELF_BUILDING.swap(true, Ordering::SeqCst) {
         return json!({"ok": true, "partial": true, "pending": true,
@@ -634,7 +665,6 @@ pub(super) async fn shelf(state: Arc<AppState>, force: bool, allow_stale: bool) 
         }
     }
 }
-
 /// 这一部**现在**盘上有哪几集（现算，不吃索引快照）。
 pub(super) fn local_eps(dir: &str) -> HashSet<u32> {
     let mut out = HashSet::new();

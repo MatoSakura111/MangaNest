@@ -230,7 +230,7 @@ fn open_log(path: &std::path::Path) -> std::io::Result<std::fs::File> {
     {
         let old = path.with_extension("log.1");
         let _ = std::fs::remove_file(&old);
-        let _ = std::fs::rename(path, &old);
+        let _ = mh_core::atomic::atomic_rename(path, &old);
     }
     std::fs::OpenOptions::new()
         .create(true)
@@ -507,11 +507,12 @@ struct Layer {
     /// 视频表面还没跟上尺寸的那几帧就直通桌面。
     back: IDCompositionVisual,
     back_surf: IDCompositionSurface,
+    back_clip: IDCompositionRectangleClip,
     /// 1×1 表面的放大件：`SetTransform` 只收**变换对象**（矩阵那条重载要
     /// `Foundation_Numerics` feature，这里不为一件事开一个 feature）。
     back_xf: IDCompositionScaleTransform,
-    /// 背衬当前铺开的物理尺寸（客户区）。变了才重写缩放矩阵。
-    back_size: (u32, u32),
+    /// 背衬当前铺开的物理尺寸与圆角位表示（cw, ch, radius_bits）。变了才重写缩放与裁剪。
+    back_size: (u32, u32, u32),
     /// 背衬此刻显不显示（和视频同进同退）
     back_shown: bool,
 
@@ -666,8 +667,13 @@ impl Layer {
             let clip = dcomp
                 .CreateRectangleClip()
                 .map_err(|e| format!("建裁剪失败：{e}"))?;
+            let back_clip = dcomp
+                .CreateRectangleClip()
+                .map_err(|e| format!("建背衬裁剪失败：{e}"))?;
 
             let (back, back_surf, back_xf) = make_back(&dcomp, &device, &ctx)?;
+            back.SetClip(&back_clip)
+                .map_err(|e| format!("装背衬裁剪失败：{e}"))?;
 
             /* 先挂背衬、再挂视频：同一棵视觉树里**先加的在下**，
             所以背衬永远在画面底下（`AddVisual` 的参考为空 = 追加到末尾/顶层）。 */
@@ -715,8 +721,9 @@ impl Layer {
                 visual,
                 back,
                 back_surf,
+                back_clip,
                 back_xf,
-                back_size: (0, 0),
+                back_size: (0, 0, 0),
                 back_shown: false,
                 clip,
                 xf,
@@ -733,9 +740,10 @@ impl Layer {
         }
     }
 
-    /// 背衬铺满整个客户区（物理像素）。返回是否改过（改过才要 Commit）。
-    fn back_cover(&mut self, cw: u32, ch: u32) -> bool {
-        if self.back_size == (cw, ch) {
+    /// 背衬铺满客户区（物理像素）并按目标窗口圆角裁剪。返回是否改过（改过才要 Commit）。
+    fn back_cover(&mut self, cw: u32, ch: u32, radius_px: f32) -> bool {
+        let key = (cw, ch, radius_px.to_bits());
+        if self.back_size == key {
             return false;
         }
         /* 中心默认 (0,0)：把 1×1 的表面按客户区尺寸放大，正好铺满。 */
@@ -745,7 +753,22 @@ impl Layer {
             let _ = self.back.SetOffsetX2(0.0);
             let _ = self.back.SetOffsetY2(0.0);
         }
-        self.back_size = (cw, ch);
+        let (dw, dh, dr) = (cw as f32, ch as f32, radius_px.max(0.0));
+        unsafe {
+            let _ = self.back_clip.SetLeft2(0.0);
+            let _ = self.back_clip.SetTop2(0.0);
+            let _ = self.back_clip.SetRight2(dw);
+            let _ = self.back_clip.SetBottom2(dh);
+            let _ = self.back_clip.SetTopLeftRadiusX2(dr);
+            let _ = self.back_clip.SetTopLeftRadiusY2(dr);
+            let _ = self.back_clip.SetTopRightRadiusX2(dr);
+            let _ = self.back_clip.SetTopRightRadiusY2(dr);
+            let _ = self.back_clip.SetBottomLeftRadiusX2(dr);
+            let _ = self.back_clip.SetBottomLeftRadiusY2(dr);
+            let _ = self.back_clip.SetBottomRightRadiusX2(dr);
+            let _ = self.back_clip.SetBottomRightRadiusY2(dr);
+        }
+        self.back_size = key;
         true
     }
 
@@ -795,8 +818,11 @@ impl Layer {
             self.bound_hwnd = hwnd;
             self.offset = None;
             self.clip_key = (0, 0, 0.0);
-            self.back_size = (0, 0);
+            self.back_size = (0, 0, 0);
             self.scale = dpi_scale(hwnd);
+            /* 切目标首帧就带上背衬（小窗圆角黑底）再 Commit：窗口露出第一拍
+               就不透桌面/主窗内容，不必等下一次渲染循环醒来。 */
+            let _ = backdrop_for(self, hwnd, hwnd != MAIN.load(Ordering::SeqCst));
             let _ = self.dcomp.Commit();
         }
         tracing::info!(hwnd, "视频层合成目标已切换");
@@ -1013,9 +1039,26 @@ fn backdrop(layer: &mut Layer, main: isize) -> bool {
         return layer.back_show(false);
     }
     let (cw, ch) = client_size(main);
-    let mut dirty = layer.back_cover(cw.max(1) as u32, ch.max(1) as u32);
+    let mut dirty = layer.back_cover(cw.max(1) as u32, ch.max(1) as u32, 0.0);
     dirty |= layer.back_show(true);
     dirty
+}
+
+/// 尺寸稳定窗：连续缩放/动画期间保持旧表面拉伸，停稳约 4 帧后才重建清晰表面。
+const SURFACE_SETTLE: Duration = Duration::from_millis(64);
+
+fn surface_settle(has_surface: bool) -> Duration {
+    if has_surface {
+        SURFACE_SETTLE
+    } else {
+        Duration::ZERO
+    }
+}
+
+fn surface_wait(has_surface: bool, elapsed: Duration) -> Duration {
+    surface_settle(has_surface)
+        .saturating_sub(elapsed)
+        .max(Duration::from_millis(1))
 }
 
 /// 目标尺寸变了就准备一张新表面（`pending`），等它画出第一帧再上屏。
@@ -1026,10 +1069,8 @@ fn backdrop(layer: &mut Layer, main: isize) -> bool {
 /// 屏幕上就是纯黑。新顺序：新表面先建好、等它画出第一帧、再原子切过去；
 /// 中间那几十毫秒继续显示旧表面（按新矩形拉伸），一帧都不黑。
 ///
-/// 尺寸稳定 16ms（≈一帧）才真分配：拖窗口 / 过渡动画期间每帧都是新尺寸，
-/// 每帧建一张 4K 表面等于把 GPU 分配器打爆。原来等 40ms —— 用户反馈
-/// 「大小变化时画面糊一下」（旧表面被拉伸顶着的时长太长），压到一帧：
-/// 动画停下后 16~32ms 内就换成清晰表面；连续拖动时仍走拉伸，不会每帧建。
+/// 尺寸稳定一个防抖窗才真分配：拖窗口 / 过渡动画期间每帧都是新尺寸，
+/// 每帧建一张 4K 表面等于把 GPU 分配器打爆。连续拖动时仍走拉伸，不会每帧建。
 /// 第一次（还没有任何表面）不等 —— 那几十毫秒就是白等开局。
 fn ensure_surface(layer: &mut Layer, w: u32, h: u32) {
     let target = (w, h);
@@ -1046,11 +1087,7 @@ fn ensure_surface(layer: &mut Layer, w: u32, h: u32) {
         layer.pending = None; /* 尺寸又变了，之前那张白建 */
         layer.pending_since = Instant::now();
     }
-    let settle = if layer.surf.is_none() {
-        Duration::ZERO
-    } else {
-        Duration::from_millis(16)
-    };
+    let settle = surface_settle(layer.surf.is_some());
     if layer.pending.is_none() && layer.pending_since.elapsed() >= settle {
         match Layer::build(&layer.dcomp, &layer.device, w, h) {
             Ok(s) => {
@@ -1167,6 +1204,15 @@ impl Target {
     }
 }
 
+/// 小窗 CSS→物理缩放：与页面 devicePixelRatio 同源，异常时回落窗口 DPI。
+fn mini_scale(hwnd: isize) -> f64 {
+    let mut scale = css_px_scale();
+    if !(0.5..=4.0).contains(&scale) {
+        scale = dpi_scale(hwnd);
+    }
+    scale
+}
+
 /// 小窗态几何：小窗客户区铺满（0,0 起），圆角 14 逻辑 px。
 /// 返回 (Geom, 客户区物理宽高)；客户区过小（最小化/未建好）返回 None。
 fn mini_geom(hwnd: isize) -> Option<(Geom, (i32, i32))> {
@@ -1174,10 +1220,7 @@ fn mini_geom(hwnd: isize) -> Option<(Geom, (i32, i32))> {
     if cw < 24 || ch < 24 {
         return None;
     }
-    let mut scale = css_px_scale();
-    if !(0.5..=4.0).contains(&scale) {
-        scale = dpi_scale(hwnd);
-    }
+    let scale = mini_scale(hwnd);
     let w = cw as f64 / scale;
     let h = ch as f64 / scale;
     Some((
@@ -1430,12 +1473,21 @@ fn active_geom(active: isize, main: isize) -> Geom {
     }
 }
 
-/// 背衬只属于主窗：小窗态强制隐藏（圆角外不能露方形深色底）。
-fn backdrop_for(layer: &mut Layer, main: isize, is_mini: bool) -> bool {
+/// 小窗背衬：铺满小窗客户区、裁 14 逻辑 px 圆角，垫在视频下面。
+/// 载入中/首帧未到时它就是小窗的黑色底（与主播放器初始 `#07090c` 同源），
+/// 画面出来后继续垫在下方，不再切回主窗背衬或留透明洞。
+fn backdrop_for(layer: &mut Layer, active: isize, is_mini: bool) -> bool {
     if is_mini {
-        layer.back_show(false)
+        let (cw, ch) = client_size(active);
+        if cw <= 0 || ch <= 0 {
+            return layer.back_show(false);
+        }
+        let r = (14.0 * mini_scale(active)) as f32;
+        let mut dirty = layer.back_cover(cw as u32, ch as u32, r);
+        dirty |= layer.back_show(true);
+        dirty
     } else {
-        backdrop(layer, main)
+        backdrop(layer, active)
     }
 }
 
@@ -1476,7 +1528,7 @@ fn render_loop(mut layer: Layer) {
 
         let link = *LINK.lock().unwrap_or_else(|e| e.into_inner());
         let Some(handle) = link else {
-            if backdrop_for(&mut layer, main, is_mini) {
+            if backdrop_for(&mut layer, active, is_mini) {
                 unsafe { layer.dcomp.Commit().ok() };
             }
             wait_render(Duration::from_millis(100));
@@ -1488,7 +1540,7 @@ fn render_loop(mut layer: Layer) {
         let want = WANT.load(Ordering::SeqCst) && g.w >= 24.0 && g.h >= 24.0;
         log_surface_state(&layer, &g, want, is_mini, &mut last_key);
 
-        let mut dirty = backdrop_for(&mut layer, main, is_mini);
+        let mut dirty = backdrop_for(&mut layer, active, is_mini);
         if !want {
             dirty |= layer.show(false);
             // 隐藏时同时移出客户区，防止任何漏发 hide 的路径留下残块。
@@ -1538,10 +1590,10 @@ fn render_loop(mut layer: Layer) {
             unsafe { (api.render_report_swap)(ctx) };
             crate::player::preroll::on_frame_ready();
         }
-        /* pending 表面还在等 16ms 稳定窗时按剩余时间短睡唤醒，不能睡满 100ms
+        /* pending 表面还在等稳定窗时按剩余时间短睡唤醒，不能睡满 100ms
            干等下一次鼠标移动/轮询，否则小窗缩放画面明显滞后于窗口。 */
         let wait = if layer.pending_target.is_some() && layer.pending.is_none() {
-            Duration::from_millis(16)
+            surface_wait(layer.surf.is_some(), layer.pending_since.elapsed())
         } else {
             Duration::from_millis(100)
         };
@@ -1561,7 +1613,7 @@ fn render_loop(mut layer: Layer) {
 
 #[cfg(test)]
 mod tests {
-    use super::pixels_per_css;
+    use super::{pixels_per_css, surface_settle, surface_wait, SURFACE_SETTLE};
 
     #[test]
     fn css_scale_prefers_actual_viewport_ratio() {
@@ -1572,5 +1624,19 @@ mod tests {
     fn css_scale_has_bounded_dpr_fallback() {
         assert_eq!(pixels_per_css(1920, 0.0, 1.5), 1.5);
         assert_eq!(pixels_per_css(1920, 0.0, 9.0), 1.0);
+    }
+
+    #[test]
+    fn first_surface_has_no_settle_wait() {
+        assert_eq!(surface_settle(false), std::time::Duration::ZERO);
+        assert_eq!(surface_settle(true), SURFACE_SETTLE);
+        assert_eq!(SURFACE_SETTLE, std::time::Duration::from_millis(64));
+    }
+
+    #[test]
+    fn pending_wait_uses_remaining_settle_time() {
+        let elapsed = std::time::Duration::from_millis(20);
+        assert_eq!(SURFACE_SETTLE - elapsed, surface_wait(true, elapsed));
+        assert_eq!(std::time::Duration::from_millis(1), surface_wait(true, SURFACE_SETTLE));
     }
 }

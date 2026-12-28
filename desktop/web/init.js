@@ -268,7 +268,7 @@ async function retryMissing() {
                       : '这些已经在队列里了，这就把队列跑起来…', 5000);
       await queueStartRun(paths);
       if (!pollTimer) pollTimer = setInterval(poll, 700);
-      if (!queueTimer) queueTimer = setInterval(pollQueue, 1200);
+      if (window.ensureQueuePolling) window.ensureQueuePolling();
       poll(); pollQueue();
     } catch (e) { toast('补缺失页失败：' + ((e && e.message) || e), 6000); }
     return;
@@ -316,7 +316,7 @@ async function retryFailedInQueue() {
     if (!r.retried) return toast(r.note || '没有失败的记录');
     startClock(Date.now());
     if (!pollTimer) pollTimer = setInterval(poll, 700);
-    if (!queueTimer) queueTimer = setInterval(pollQueue, 1500);
+    if (window.ensureQueuePolling) window.ensureQueuePolling();
     poll(); pollQueue();
     const img = r.images ? ('，其中 ' + r.images + ' 张图登记为失败') : '';
     toast('正在重试 ' + r.retried + ' 本失败的书' + img + '（已传过的会自动跳过）');

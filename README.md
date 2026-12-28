@@ -155,8 +155,9 @@ powershell -ExecutionPolicy Bypass -File tools\installer_smoke.ps1
 ## 测试与只读检查
 
 ```powershell
-python tools\verify.py                # 全量：前端 + Rust + 单测（CI 跑这一条）
-cargo test -p mh-core -p mh-server --lib
+python tools\verify.py --changed      # 日常秒检（裸跑 verify.py 默认即此）：静态红线 + 改动 JS 语法
+python tools\verify.py --milestone    # 里程碑统一批：自上次过门快照以来的改动一次测完
+python tools\verify.py --release      # 发版全量：前端 + Rust 测试 + 本地 E2E（CI 用 --js / --rs）
 python tools\web_manifest_check.py    # 前端清单：每个 .js 在 index.html 恰好一次
 python tools\rs_panic_audit.py        # 非测试 unwrap 只允许启动期那一处
 ```

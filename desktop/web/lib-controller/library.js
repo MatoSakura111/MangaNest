@@ -366,6 +366,7 @@ function showLibCtx(x, y, book) {
     var w = m.offsetWidth, h = m.offsetHeight;
     m.style.left = Math.max(6, Math.min(x, window.innerWidth - w - 8)) + 'px';
     m.style.top = Math.max(6, Math.min(y, window.innerHeight - h - 8)) + 'px';
+    m.__menuAnchor = { x: x, y: y };
   };
   if (window.MHMOTION && MHMOTION.menuRequest) {
     MHMOTION.menuRequest(m, 'lib:' + book.id, openMenu, function () { hideLibCtx(); });

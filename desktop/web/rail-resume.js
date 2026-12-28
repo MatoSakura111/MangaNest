@@ -608,6 +608,7 @@
       var top = Math.min(y, window.innerHeight - h - 8);
       m.style.left = Math.max(6, left) + 'px';
       m.style.top = Math.max(6, top) + 'px';
+      m.__menuAnchor = { x: x, y: y };
       if (rrCtxEscPop) { rrCtxEscPop(); rrCtxEscPop = null; }
       if (typeof escPush === 'function') rrCtxEscPop = escPush(hideRrCtx, { modal: true });
     };

@@ -167,6 +167,8 @@ window.MHQ_MIRROR = function (C) {
 
   function renderDl() {
     if (!dlBox) return;
+    /* 整页隐藏时不重建列表 DOM/按钮绑定；不推进 last.dl，打开时再按新摘要重画。 */
+    if (C.page && C.page.hidden) return;
     var all = dlScoped();
     var ani = aniScoped();
     if (!all.length && !ani.length) {
@@ -176,7 +178,7 @@ window.MHQ_MIRROR = function (C) {
     /* 同一份内容不重画：这块每 700ms 被 tick() 喊一次，重画会打断按钮的按下态。
        摘要变了才动 DOM（标题/状态/第几页/落点都在摘要里）。 */
     var digest = 'all|' + all.map(function (i) {
-      return [i.title, i.status, i.done, i.pages, i.out].join('\u0001');
+      return [i.title, i.status, i.done, i.pages, i.out, i.error, i.format].join('\u0001');
     }).join('\u0002') + '|' + (dlRunning() ? '1' : '0')
       + '|' + ((window.MHDL && window.MHDL.dest) || '')
       + '|bt:' + ani.map(function (t) {
@@ -260,14 +262,14 @@ window.MHQ_MIRROR = function (C) {
 
   function tick() {
     var items = readItems();
-    var total = 0, done = 0, bad = 0, i, it;
+    var total = 0, done = 0, bad = 0, live = 0, i, it;
     for (i = 0; i < items.length; i++) {
       it = items[i] || {};
       total++;
       if (it.status === 'done') done++;
       else if (it.status === 'error') bad++;
+      if (it.status === 'running' || it.status === 'pending') live++;
     }
-    var live = total - done - bad;
     var dl = dlScoped();
     var aniLiveArr = aniScoped();
     var dlLiveN = dl.filter(function (i) { var s = i.status; return s !== 'error' && s !== 'cancelled'; }).length;

@@ -170,7 +170,7 @@ function readerTrackPlace(anim, dir) {
   var track = readerEl("readerTrack");
   if (!track) return;
   if (anim) {
-    track.style.transition = "transform " + READER_ANIM_MS + "ms cubic-bezier(.22,.61,.36,1)";
+    track.style.transition = "transform " + READER_ANIM_MS + "ms var(--ease-out)";
     /* 右→左镜像：往后读（dir>0）时新页从左侧进入，而不是从右侧 */
     track.style.transform = "translateX(" + (-33.3333 + dir * (readerIsReverse() ? 33.3333 : -33.3333)) + "%)";
   } else {

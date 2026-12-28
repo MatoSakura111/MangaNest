@@ -352,6 +352,260 @@ mod tests {
         drop_session(&p);
     }
 
+    #[test]
+    fn segment_types_follow_upstream_media_not_local_aliases() {
+        assert_eq!(
+            segment_content_type("https://cdn/init.mp4?token=x"),
+            "video/mp4"
+        );
+        assert_eq!(segment_content_type("https://cdn/media.M4S#x"), "video/mp4");
+        assert_eq!(
+            segment_content_type("https://cdn/001.ts?token=x"),
+            "video/mp2t"
+        );
+        assert_eq!(segment_content_type("https://cdn/audio.aac"), "audio/aac");
+        assert_eq!(
+            segment_content_type("https://cdn/chunk/001"),
+            "application/octet-stream"
+        );
+    }
+
+    #[tokio::test]
+    async fn serial_lookahead_keeps_filling_and_deduplicates_player_requests() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (stop_tx, mut stop_rx) = tokio::sync::watch::channel(false);
+        let active = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+        let active_server = Arc::clone(&active);
+        let peak_server = Arc::clone(&peak);
+        let server = tokio::spawn(async move {
+            loop {
+                let (mut stream, _) = tokio::select! {
+                    accepted = listener.accept() => accepted.unwrap(),
+                    _ = stop_rx.changed() => break,
+                };
+                let active = Arc::clone(&active_server);
+                let peak = Arc::clone(&peak_server);
+                tokio::spawn(async move {
+                    let now = active.fetch_add(1, Ordering::SeqCst) + 1;
+                    peak.fetch_max(now, Ordering::SeqCst);
+                    let mut buf = [0u8; 2048];
+                    let n = stream.read(&mut buf).await.unwrap();
+                    let request = String::from_utf8_lossy(&buf[..n]);
+                    let seg = request.split_whitespace().nth(1).unwrap_or("/");
+                    let number: usize = seg.trim_start_matches('/').parse().unwrap_or(0);
+                    let playlist = "#EXTM3U\n#EXT-X-MAP:URI=\"0\"\n#EXTINF:4,\n1\n#EXTINF:4,\n2\n#EXTINF:4,\n3\n#EXTINF:4,\n4\n";
+                    let (len, body): (usize, String) = if seg == "/index.m3u8" {
+                        (playlist.len(), playlist.into())
+                    } else {
+                        tokio::time::sleep(Duration::from_millis(30)).await;
+                        (number + 1, "x".repeat(number + 1))
+                    };
+                    stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n{body}").as_bytes()).await.unwrap();
+                    active.fetch_sub(1, Ordering::SeqCst);
+                });
+            }
+        });
+
+        let s = new_session("test", &format!("http://127.0.0.1:{port}/index.m3u8"), "");
+        prepare(&s).await.unwrap();
+        prefetch_head(&s);
+        prefetch_head(&s);
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        let _ = serve(&s.token, "r1").await;
+        let waited = tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                if (0..5).all(|i| s.cache_get(&format!("r{i}")).is_some()) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await;
+        if waited.is_err() {
+            panic!(
+                "单条预读未推进到窗口末端：cached={:?} ahead_from={} inflight={} player_inflight={} warming={} segs={:?}",
+                (0..5).map(|i| s.cache_get(&format!("r{i}")).is_some()).collect::<Vec<_>>(),
+                s.ahead_from.load(Ordering::SeqCst),
+                s.inflight.load(Ordering::SeqCst),
+                s.player_inflight.load(Ordering::SeqCst),
+                *lock(&s.warming),
+                lock(&s.inner).segs
+            );
+        }
+        assert!(
+            peak.load(Ordering::SeqCst) <= 2,
+            "实际 TCP 连接峰值超过播放器与预读两条"
+        );
+        assert!(
+            s.inflight.load(Ordering::SeqCst) <= 2,
+            "播放器与预读仍最多两条上游下载"
+        );
+        drop_session(&s);
+        let _ = stop_tx.send(true);
+        server.abort();
+    }
+
+    struct SegUpstream {
+        url: String,
+        hits: Arc<Mutex<Vec<String>>>,
+        peak: Arc<AtomicUsize>,
+        stop: tokio::task::JoinHandle<()>,
+    }
+
+    async fn start_seg_upstream(nsegs: usize, delay_ms: u64) -> SegUpstream {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let hits = Arc::new(Mutex::new(Vec::<String>::new()));
+        let active = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+        let hits_srv = Arc::clone(&hits);
+        let active_srv = Arc::clone(&active);
+        let peak_srv = Arc::clone(&peak);
+        let stop = tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else { break };
+                let hits = Arc::clone(&hits_srv);
+                let active = Arc::clone(&active_srv);
+                let peak = Arc::clone(&peak_srv);
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 4096];
+                    let n = match stream.read(&mut buf).await {
+                        Ok(n) if n > 0 => n,
+                        _ => return,
+                    };
+                    let path = String::from_utf8_lossy(&buf[..n])
+                        .split_whitespace()
+                        .nth(1)
+                        .unwrap_or("/")
+                        .to_string();
+                    if path == "/index.m3u8" {
+                        let mut pl = String::from("#EXTM3U\n#EXT-X-TARGETDURATION:4\n");
+                        for i in 0..nsegs {
+                            pl.push_str(&format!("#EXTINF:4,\nseg{i}.ts\n"));
+                        }
+                        let resp = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\nContent-Type: application/vnd.apple.mpegurl\r\n\r\n{}",
+                            pl.len(),
+                            pl
+                        );
+                        let _ = stream.write_all(resp.as_bytes()).await;
+                        return;
+                    }
+                    let now = active.fetch_add(1, Ordering::SeqCst) + 1;
+                    peak.fetch_max(now, Ordering::SeqCst);
+                    lock(&hits).push(path.trim_start_matches('/').to_string());
+                    tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+                    let body = vec![b'x'; 512];
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\nContent-Type: video/mp2t\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = stream.write_all(resp.as_bytes()).await;
+                    let _ = stream.write_all(&body).await;
+                    active.fetch_sub(1, Ordering::SeqCst);
+                });
+            }
+        });
+        SegUpstream {
+            url: format!("http://{addr}/index.m3u8"),
+            hits,
+            peak,
+            stop,
+        }
+    }
+
+    fn seg_number(hit: &str) -> Option<usize> {
+        hit.strip_prefix("seg")?
+            .strip_suffix(".ts")?
+            .parse::<usize>()
+            .ok()
+    }
+
+    #[tokio::test]
+    async fn hls_ahead_window_stays_bounded_without_player_requests() {
+        let up = start_seg_upstream(40, 15).await;
+        let s = new_session("bounded", &up.url, "");
+        prepare(&s).await.unwrap();
+        let (code, _, _) = serve(&s.token, "r0").await;
+        assert_eq!(code, 200);
+        tokio::time::sleep(Duration::from_millis(2000)).await;
+        let hits = lock(&up.hits).clone();
+        let max_seg = hits.iter().filter_map(|h| seg_number(h)).max().unwrap_or(0);
+        assert!(
+            max_seg <= LOOKAHEAD,
+            "预读不应超出有界窗口 LOOKAHEAD={LOOKAHEAD}，实际最大段号 {max_seg}，请求={hits:?}"
+        );
+        assert!(
+            hits.len() >= 4 && hits.len() <= 8,
+            "只请求 1 段时应预读窗口内数段但不拉全剧，实际上游分段请求数 {}（{hits:?}）",
+            hits.len()
+        );
+        drop_session(&s);
+        up.stop.abort();
+    }
+
+    #[tokio::test]
+    async fn hls_ahead_retargets_to_seek_position() {
+        let up = start_seg_upstream(100, 100).await;
+        let s = new_session("seek", &up.url, "");
+        prepare(&s).await.unwrap();
+        prefetch_head(&s);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let (code, _, _) = serve(&s.token, "r50").await;
+        assert_eq!(code, 200);
+        lock(&up.hits).clear();
+        let waited = tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                let near = {
+                    let hits = lock(&up.hits);
+                    (51..=55)
+                        .filter(|i| hits.iter().any(|h| h.as_str() == format!("seg{i}.ts")))
+                        .count()
+                };
+                if near >= 3 {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        })
+        .await;
+        if waited.is_err() {
+            let hits = lock(&up.hits).clone();
+            panic!(
+                "跳播后预读未转向 seg51..seg55：hits={hits:?} ahead_from={} inflight={} player_inflight={} warming={} segs={}",
+                s.ahead_from.load(Ordering::SeqCst),
+                s.inflight.load(Ordering::SeqCst),
+                s.player_inflight.load(Ordering::SeqCst),
+                *lock(&s.warming),
+                lock(&s.inner).segs.len()
+            );
+        }
+        drop_session(&s);
+        up.stop.abort();
+    }
+
+    #[tokio::test]
+    async fn hls_player_concurrent_segments_cap_upstream_at_two() {
+        let up = start_seg_upstream(80, 200).await;
+        let s = new_session("cap2", &up.url, "");
+        prepare(&s).await.unwrap();
+        prefetch_head(&s);
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        up.peak.store(0, Ordering::SeqCst);
+        let (a, b) = tokio::join!(serve(&s.token, "r30"), serve(&s.token, "r31"));
+        assert_eq!(a.0, 200);
+        assert_eq!(b.0, 200);
+        let peak = up.peak.load(Ordering::SeqCst);
+        assert!(peak <= 2, "上游同时在途分段请求峰值必须 <=2，实际 {peak}");
+        drop_session(&s);
+        up.stop.abort();
+    }
+
     #[tokio::test]
     async fn direct_file_prepare_is_ok() {
         let s = new_session("girigiri", "https://ana/x/01.mp4", "https://ani/");

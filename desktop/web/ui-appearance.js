@@ -518,7 +518,5 @@ function applyLook() {
   // 明暗变了 → 让宿主的 DWM 深色边框跟着走。shell.js 在启动时自己也会同步一次
   // （applyLook 第一次跑时 SHELL 还没 init），这里只管外观页里的即时改动。
   try { if (window.SHELL && typeof SHELL.theme === 'function') SHELL.theme(); } catch (e) { }
-  // 外观页壁纸实时预览条 + 壁纸状态胶囊：切预设/换壁纸/拖滑条/恢复默认时同步（定义在 look-ui.js）
-  if (typeof window.syncLookPreview === 'function') window.syncLookPreview();
 }
 

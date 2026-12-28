@@ -621,76 +621,68 @@
             <div class="ws-ghead"><span class="ws-gtitle">玻璃预设</span></div>
             <div class="glass-presets" id="glassPresets" role="group" aria-label="玻璃预设"></div>
           </div>
-          <div class="ws-sec">
-            <div class="ws-ghead"><span class="ws-gtitle">玻璃质感</span></div>
-            <div class="ws-group">
-              <div class="ws-row">
-                <span class="ws-row-t">玻璃底色</span>
-                <div class="ws-row-ctl">
-                  <button type="button" id="pickGlassColor" class="ghost small pickdot" aria-label="选择玻璃底色"><i class="dot" id="glassSwatch"></i></button>
+          <div class="lk-duo">
+            <section class="ws-sec">
+              <div class="ws-ghead"><span class="ws-gtitle">玻璃</span></div>
+              <div class="ws-group">
+                <div class="slider-row lk-sliderrow ws-row">
+                  <label>玻璃浓度</label>
+                  <input type="range" id="sldCardAlpha" min="0" max="90" step="1" value="55">
+                  <span class="val" id="valCardAlpha">55%</span>
+                </div>
+                <div class="slider-row lk-sliderrow ws-row">
+                  <label>玻璃暗度</label>
+                  <input type="range" id="sldGlassDim" min="0" max="65" step="1" value="0">
+                  <span class="val" id="valGlassDim">0%</span>
+                </div>
+                <div class="slider-row lk-sliderrow ws-row">
+                  <label>圆角</label>
+                  <input type="range" id="sldRadius" min="0" max="28" step="1" value="16">
+                  <span class="val" id="valRadius">16px</span>
                 </div>
               </div>
-              <div class="ws-row">
-                <span class="ws-row-t">强调色</span>
-                <div class="ws-row-ctl">
-                  <button type="button" id="pickAccent" class="ghost small pickdot" aria-label="选择强调色"><i class="dot" id="accentSwatch"></i></button>
+            </section>
+            <section class="ws-sec">
+              <div class="ws-ghead"><span class="ws-gtitle">配色与字色</span></div>
+              <div class="ws-group">
+                <div class="ws-row">
+                  <span class="ws-row-t">玻璃底色</span>
+                  <div class="ws-row-ctl">
+                    <button type="button" id="pickGlassColor" class="ghost small pickdot" aria-label="选择玻璃底色"><i class="dot" id="glassSwatch"></i></button>
+                  </div>
                 </div>
-              </div>
-              <div class="slider-row lk-sliderrow ws-row">
-                <label>玻璃浓度</label>
-                <input type="range" id="sldCardAlpha" min="0" max="90" step="1" value="55">
-                <span class="val" id="valCardAlpha">55%</span>
-              </div>
-              <div class="slider-row lk-sliderrow ws-row">
-                <label>玻璃暗度</label>
-                <input type="range" id="sldGlassDim" min="0" max="65" step="1" value="0">
-                <span class="val" id="valGlassDim">0%</span>
-              </div>
-              <div class="slider-row lk-sliderrow ws-row">
-                <label>圆角</label>
-                <input type="range" id="sldRadius" min="0" max="28" step="1" value="16">
-                <span class="val" id="valRadius">16px</span>
-              </div>
-            </div>
-          </div>
-          <div class="ws-sec">
-            <div class="ws-ghead"><span class="ws-gtitle">字色与强调</span></div>
-            <div class="ws-group">
-              <div class="inkrow ws-row">
-                <span class="inkrow-l">字色</span>
-                <div class="seg" id="inkMode" role="group" aria-label="字色">
-                  <span class="seg-thumb" aria-hidden="true"></span>
-                  <button type="button" data-tone="auto">自动</button>
-                  <button type="button" data-tone="dark">深底浅字</button>
-                  <button type="button" data-tone="light">浅底深字</button>
+                <div class="ws-row">
+                  <span class="ws-row-t">强调色</span>
+                  <div class="ws-row-ctl">
+                    <button type="button" id="pickAccent" class="ghost small pickdot" aria-label="选择强调色"><i class="dot" id="accentSwatch"></i></button>
+                  </div>
                 </div>
+                <div class="inkrow ws-row">
+                  <span class="inkrow-l">字色</span>
+                  <div class="seg" id="inkMode" role="group" aria-label="字色">
+                    <span class="seg-thumb" aria-hidden="true"></span>
+                    <button type="button" data-tone="auto">自动</button>
+                    <button type="button" data-tone="dark">深底浅字</button>
+                    <button type="button" data-tone="light">浅底深字</button>
+                  </div>
+                </div>
+                <label class="check ws-row lk-checkrow"><input type="checkbox" id="autoAccent" checked><span>强调色随壁纸自动</span></label>
               </div>
-              <label class="check ws-row lk-checkrow"><input type="checkbox" id="autoAccent" checked><span>强调色随壁纸自动</span></label>
-            </div>
+            </section>
           </div>
         </div>
 
         <div class="ws-pane lk-pane" data-lk-pane="wall" role="tabpanel" hidden>
-          <div class="lk-wallprev" id="lookWallPrev">
-            <div class="lk-wallimg" id="lookWallImg"></div>
-            <div class="lk-wallscrim" id="lookWallScrim"></div>
-            <span class="lk-bgstate" id="bgState"></span>
-          </div>
-          <div class="ws-group">
-            <div class="ws-row">
-              <span class="ws-row-t">壁纸来源</span>
-              <div class="ws-row-ctl lk-actions">
-                <div class="actions">
-                  <label class="filebtn" for="bgFile">上传背景图</label>
-                  <button id="pickBgColor" class="ghost small">用纯色</button>
-                  <button id="removeBg" class="danger small">移除</button>
-                  <input type="file" id="bgFile" accept="image/*">
-                </div>
+          <div class="ws-sec">
+            <div class="ws-ghead lk-ghead-split">
+              <span class="ws-gtitle">壁纸与画面</span>
+              <div class="actions lk-wallacts">
+                <label class="filebtn" for="bgFile">上传背景图</label>
+                <button id="pickBgColor" class="ghost small">用纯色</button>
+                <button id="removeBg" class="danger small">移除</button>
+                <input type="file" id="bgFile" accept="image/*">
               </div>
             </div>
-          </div>
-          <div class="ws-sec">
-            <div class="ws-ghead"><span class="ws-gtitle">取景与画面</span></div>
             <div class="ws-group lk-slgrid">
               <div class="slider-row lk-slcell">
                 <label>缩放</label>
@@ -737,42 +729,44 @@
         </div>
 
         <div class="ws-pane lk-pane" data-lk-pane="media" role="tabpanel" hidden>
-          <div class="ws-sec">
-            <div class="ws-ghead"><span class="ws-gtitle">阅读底色（阅读器内按 M 同步）</span></div>
-            <div class="ws-group">
-              <div class="lk-readerbox">
-                <div class="rbgpicker" id="readerBgPick">
-                  <button class="rbgdot" type="button" data-rbgpick="ink"><i></i><span>玄黑</span></button>
-                  <button class="rbgdot" type="button" data-rbgpick="pine"><i></i><span>松墨</span></button>
-                  <button class="rbgdot" type="button" data-rbgpick="navy"><i></i><span>深澜</span></button>
-                  <button class="rbgdot" type="button" data-rbgpick="clay"><i></i><span>暖砂</span></button>
-                  <button class="rbgdot" type="button" data-rbgpick="xuan"><i></i><span>宣纸</span></button>
-                  <button class="rbgdot" type="button" data-rbgpick="snow"><i></i><span>雪白</span></button>
+          <div class="lk-duo">
+            <section class="ws-sec">
+              <div class="ws-ghead"><span class="ws-gtitle">阅读底色</span></div>
+              <div class="ws-group">
+                <div class="lk-readerbox">
+                  <div class="rbgpicker" id="readerBgPick">
+                    <button class="rbgdot" type="button" data-rbgpick="ink"><i></i><span>玄黑</span></button>
+                    <button class="rbgdot" type="button" data-rbgpick="pine"><i></i><span>松墨</span></button>
+                    <button class="rbgdot" type="button" data-rbgpick="navy"><i></i><span>深澜</span></button>
+                    <button class="rbgdot" type="button" data-rbgpick="clay"><i></i><span>暖砂</span></button>
+                    <button class="rbgdot" type="button" data-rbgpick="xuan"><i></i><span>宣纸</span></button>
+                    <button class="rbgdot" type="button" data-rbgpick="snow"><i></i><span>雪白</span></button>
+                  </div>
                 </div>
               </div>
-            </div>
-          </div>
-          <div class="ws-sec">
-            <div class="ws-ghead"><span class="ws-gtitle">播放器</span></div>
-            <div class="ws-group">
-              <div class="inkrow ws-row">
-                <span class="inkrow-l">栏底色</span>
-                <div class="seg" id="pdBarTone" role="group" aria-label="栏底色">
-                  <span class="seg-thumb" aria-hidden="true"></span>
-                  <button type="button" data-tone="auto">跟随主题</button>
-                  <button type="button" data-tone="dark">深色</button>
-                  <button type="button" data-tone="light">浅色</button>
+            </section>
+            <section class="ws-sec">
+              <div class="ws-ghead"><span class="ws-gtitle">播放器</span></div>
+              <div class="ws-group">
+                <div class="inkrow ws-row">
+                  <span class="inkrow-l">栏底色</span>
+                  <div class="seg" id="pdBarTone" role="group" aria-label="栏底色">
+                    <span class="seg-thumb" aria-hidden="true"></span>
+                    <button type="button" data-tone="auto">跟随主题</button>
+                    <button type="button" data-tone="dark">深色</button>
+                    <button type="button" data-tone="light">浅色</button>
+                  </div>
                 </div>
+                <div class="slider-row lk-sliderrow ws-row">
+                  <label for="pdBarAlpha">栏不透明度</label>
+                  <input type="range" id="pdBarAlpha" min="0" max="100" step="1" value="0">
+                  <span class="val" id="valPdBarAlpha">0%</span>
+                </div>
+                <label class="check ws-row lk-checkrow"><input type="checkbox" id="pdNextCard" checked><span>片尾连播卡</span></label>
+                <label class="check ws-row lk-checkrow"><input type="checkbox" id="pdMiniSw" checked><span>切标签最小化为小窗</span></label>
+                <label class="check ws-row lk-checkrow"><input type="checkbox" id="pdPeekSw" checked><span>停靠时左页默认收起</span></label>
               </div>
-              <div class="slider-row lk-sliderrow ws-row">
-                <label for="pdBarAlpha">栏不透明度</label>
-                <input type="range" id="pdBarAlpha" min="0" max="100" step="1" value="0">
-                <span class="val" id="valPdBarAlpha">0%</span>
-              </div>
-              <label class="check ws-row lk-checkrow"><input type="checkbox" id="pdNextCard" checked><span>片尾连播卡</span></label>
-              <label class="check ws-row lk-checkrow"><input type="checkbox" id="pdMiniSw" checked><span>切标签最小化为小窗</span></label>
-              <label class="check ws-row lk-checkrow"><input type="checkbox" id="pdPeekSw" checked><span>停靠时左页默认收起</span></label>
-            </div>
+            </section>
           </div>
         </div>
       </div>

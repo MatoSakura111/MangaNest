@@ -324,13 +324,9 @@ function applyGlassPreset(i) {
 
 /* ============================ 背景状态 ============================ */
 
-/** 统一的背景状态刷新：滑块永远可见，只是提示会变 */
+/** 统一的背景状态刷新：#removeBg 按有无壁纸显隐。 */
 function syncBgUI() {
   const has = !!bgImage;
-  const st = $('bgState');
-  if (st) {
-    st.textContent = has ? '背景图已生效' : '纯色底';
-  }
   const rm = $('removeBg');
   if (rm) rm.style.display = has ? '' : 'none';
 }
@@ -581,7 +577,7 @@ function bindLookNav() {
   if (typeof window !== 'undefined') window.bindLookNav = bindLookNav;
 }
 
-/** 切到指定外观 pane（theme/wall/media）：按钮与 pane 状态单源切换，再重排 seg + 预览。 */
+/** 切到指定外观 pane（theme/wall/media）：按钮与 pane 状态单源切换，再重排 seg。 */
 function switchLookPane(key) {
   const nav = document.getElementById('lookNav');
   const section = document.getElementById('tab-look');
@@ -601,46 +597,9 @@ function switchLookPane(key) {
   }
   try { if (window.SEG && typeof SEG.sync === 'function') SEG.sync(nav); } catch (e) { }
   try { if (window.SEG && typeof SEG.all === 'function') SEG.all(); } catch (e) { }
-  if (typeof syncLookPreview === 'function') syncLookPreview();
 }
 
-/** 壁纸实时预览条：从 #bgLayer 的实时计算样式同步铺展/取景/滤镜，
- *  遮罩层复用 --scrim-rgb/--mask-alpha/--scrim-blur；无壁纸时露 --surface-1 底。 */
-function syncLookPreview() {
-  const img = document.getElementById('lookWallImg');
-  const scrimEl = document.getElementById('lookWallScrim');
-  const layer = document.getElementById('bgLayer');
-  const has = (typeof bgImage !== 'undefined') && !!bgImage;
-  if (img) {
-    if (has && layer && window.getComputedStyle) {
-      let cs = null; try { cs = window.getComputedStyle(layer); } catch (e) { cs = null; }
-      if (cs) {
-        img.style.backgroundImage = cs.backgroundImage;
-        img.style.backgroundSize = cs.backgroundSize;
-        img.style.backgroundPosition = cs.backgroundPosition;
-        img.style.transform = cs.transform;
-        img.style.transformOrigin = cs.transformOrigin;
-        img.style.filter = cs.filter;
-      }
-    } else {
-      const solid = (typeof look !== 'undefined' && look && look.bg) ? look.bg : '';
-      img.style.backgroundImage = 'none';
-      img.style.backgroundColor = solid;
-      img.style.backgroundSize = '';
-      img.style.backgroundPosition = '';
-      img.style.transform = '';
-      img.style.filter = '';
-    }
-  }
-  if (scrimEl) {
-    scrimEl.style.backgroundColor = 'rgba(var(--scrim-rgb,255,255,255), var(--mask-alpha,0))';
-    scrimEl.style.backdropFilter = 'blur(var(--scrim-blur,0px))';
-    if (scrimEl.style.setProperty) scrimEl.style.setProperty('-webkit-backdrop-filter', 'blur(var(--scrim-blur,0px))');
-  }
-  if (typeof syncBgUI === 'function') { try { syncBgUI(); } catch (e) { } }
-}
 if (typeof window !== 'undefined') {
   window.bindLookNav = bindLookNav;
   window.switchLookPane = switchLookPane;
-  window.syncLookPreview = syncLookPreview;
 }

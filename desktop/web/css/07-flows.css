@@ -5,14 +5,14 @@
    控件尺寸/选中态取自 Lucian #289 实时预览色板 + shadcn tabs 选中契约（去皮肤与过冲）。
    DOM 契约：#glassPresets .glasscard[data-i] 与 .on / aria-pressed（手机端不再适配）。
    ============================================================ */
-#tab-look .glass-presets{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;}
-@media (max-width:1100px){
-  #tab-look .glass-presets{grid-template-columns:repeat(2,minmax(0,1fr));}
+#tab-look .glass-presets{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:8px;}
+@media (max-width:1200px){
+  #tab-look .glass-presets{grid-template-columns:repeat(4,minmax(0,1fr));}
 }
 #tab-look .glasscard{
-  display:flex;flex-direction:column;align-items:stretch;gap:8px;
-  min-height:0;height:auto;padding:8px;text-align:left;
-  border-radius:var(--radius);corner-shape:squircle;
+  display:flex;flex-direction:column;align-items:stretch;gap:5px;
+  min-height:0;height:auto;padding:5px;text-align:left;
+  border-radius:var(--radius-sm);corner-shape:squircle;
   background:var(--surface-1);border:1px solid var(--hair);
   box-shadow:none;position:relative;cursor:pointer;
   transition:background var(--t-fast) var(--ease-out),border-color var(--t-fast) var(--ease-out);
@@ -20,47 +20,67 @@
 #tab-look .glasscard:hover{background:var(--row-hover);border-color:var(--line-strong);}
 #tab-look .glasscard.on{border-color:var(--sel-edge);}
 #tab-look .gp-plate{
-  position:relative;display:block;height:64px;flex:none;
+  position:relative;display:block;height:40px;flex:none;
   border-radius:var(--radius-sm);corner-shape:squircle;overflow:hidden;
   background:linear-gradient(135deg, var(--gc-bg) 0%, var(--gc-bg) 58%, color-mix(in srgb,var(--gc-wash) 42%,var(--gc-tint)) 58%, color-mix(in srgb,var(--gc-wash) 42%,var(--gc-tint)) 100%);
   transition:box-shadow var(--t-fast) var(--ease-out);
 }
-/* 右侧细 accent 混色竖块：拉开工位色板冷暖对比（无渐变发光），底 6px 强调带见 .gp-accbar */
+/* 右侧细 accent 混色竖块：拉开工位色板冷暖对比（无渐变发光），底 4px 强调带见 .gp-accbar */
 #tab-look .gp-plate::after{
-  content:"";position:absolute;right:0;bottom:6px;width:12px;height:22px;
+  content:"";position:absolute;right:0;bottom:4px;width:9px;height:16px;
   background:color-mix(in srgb,var(--gc-acc) 55%,var(--gc-tint));
   pointer-events:none;
 }
 #tab-look .glasscard.on .gp-plate{box-shadow:0 0 0 2px var(--sel-edge);}
-#tab-look .gp-accbar{position:absolute;left:0;right:0;bottom:0;height:6px;background:var(--gc-acc);}
+#tab-look .gp-accbar{position:absolute;left:0;right:0;bottom:0;height:4px;background:var(--gc-acc);}
 #tab-look .gp-tick{
-  position:absolute;right:6px;top:6px;width:20px;height:20px;border-radius:999px;
+  position:absolute;right:5px;top:5px;width:16px;height:16px;border-radius:999px;
   background:var(--sel-edge);color:var(--surface-1);
   display:flex;align-items:center;justify-content:center;
   opacity:0;transition:opacity var(--t-fast) var(--ease-out);
 }
 #tab-look .glasscard.on .gp-tick{opacity:1;}
-#tab-look .gp-tick svg{width:12px;height:12px;display:block;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round;}
+#tab-look .gp-tick svg{width:10px;height:10px;display:block;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round;}
 #tab-look .glasscard b{
-  font-size:13px;font-weight:500;line-height:1.2;color:var(--ink);
+  font-size:12px;font-weight:500;line-height:16px;padding:0 2px;color:var(--ink);
   text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
 }
 #tab-look .glasscard.on b{font-weight:600;}
 
 /* ============================================================
-   外观页 · 工作台骨架（复用 05d-chrome 的 .ws-* 零件）
+   外观页 · 工作台骨架（复用 05d-chrome 的 .ws-* 零件，按 #tab-look 紧凑密度覆盖）
    胶囊页签 + 主题/壁纸/阅读与播放三段；分组标题在 .ws-group 卡外。
+   紧凑密度只作用在 #tab-look 作用域，绝不影响 #tab-set。
    ============================================================ */
 #tab-look .lk-topacts{display:inline-flex;align-items:center;gap:8px;margin-left:auto;flex:none;}
 #tab-look .lk-pane[hidden]{display:none;}
 #tab-look .lk-pane>.ws-sec:first-child{margin-top:0;}
 #tab-look .lk-nav{gap:2px;}
-#tab-look .lk-actions{gap:10px;flex-wrap:wrap;}
 
-/* 玻璃底色 / 强调色 取色钮：干净的色板圆角钮（id 选择器保证压过 05c/05-workspace 的按钮底样式） */
+/* —— 紧凑通用密度（#tab-look 作用域）—— */
+#tab-look .lk-shell{gap:10px;padding-bottom:8px;}
+#tab-look .lk-topbar{margin:0;padding:0;min-height:32px;}
+#tab-look .lk-pane{gap:12px;}
+#tab-look .ws-sec{gap:6px;row-gap:6px;}
+#tab-look .ws-ghead{margin:0;min-height:18px;}
+#tab-look .ws-gtitle{font-size:12px;line-height:1.3;}
+#tab-look .ws-row{min-height:36px;padding:6px 14px;gap:12px;}
+#tab-look .ws-group{padding:0;border-radius:var(--radius-sm);}
+/* 有壁纸时给设置组一层走 token 的玻璃底，避免亮部壁纸文字透到数值下；模糊仍随 --glass-blur。 */
+body.has-bg #tab-look .ws-group{background:color-mix(in srgb,var(--surface-1) 82%,transparent);backdrop-filter:blur(var(--glass-blur,0px));}
+/* 组内行分隔线：统一一条规则（排除 .lk-slgrid，避免网格单元被横线切割/双线） */
+#tab-look .ws-group:not(.lk-slgrid) > * + *{border-top:1px solid var(--hair);}
+
+/* 两列并排版式容器（主题「玻璃 / 配色与字色」、阅读与播放「阅读底色 / 播放器」）：两个 section 顶部对齐 */
+#tab-look .lk-duo{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 16px;align-items:start;}
+@media (max-width:1080px){
+  #tab-look .lk-duo{grid-template-columns:1fr;}
+}
+
+/* 玻璃底色 / 强调色 取色钮：精致小色板钮（id 选择器保证压过 05c/05-workspace 的按钮底样式） */
 #tab-look #pickGlassColor,
 #tab-look #pickAccent{
-  width:38px;height:38px;min-width:38px;min-height:38px;padding:0;gap:0;
+  width:30px;height:30px;min-width:30px;min-height:30px;padding:0;gap:0;
   border:1px solid var(--hair);border-radius:var(--radius-sm);corner-shape:squircle;
   background:transparent;color:var(--ink);box-shadow:none;
   display:inline-flex;align-items:center;justify-content:center;flex:none;
@@ -71,41 +91,20 @@
 }
 #tab-look #pickGlassColor .dot,
 #tab-look #pickAccent .dot{
-  display:block;width:26px;height:26px;min-width:26px;margin:0;border:0;border-radius:50%;
+  display:block;width:20px;height:20px;min-width:20px;margin:0;border:0;border-radius:50%;
   box-shadow:inset 0 0 0 1px rgba(0,0,0,.16);
   transition:none;transform:none;
 }
 #tab-look #pickGlassColor:hover .dot,
 #tab-look #pickAccent:hover .dot{transform:none;}
 
-/* 实时壁纸预览条（Lucian #289「被调整页面铺满 + 参数浮层」，不做假窗口） */
-#tab-look .lk-wallprev{
-  position:relative;width:100%;height:84px;flex:none;
-  border-radius:var(--radius);corner-shape:squircle;overflow:hidden;
-  background:var(--surface-1);border:1px solid var(--hair);
-}
-#tab-look .lk-wallimg{
-  position:absolute;inset:0;background-repeat:no-repeat;
-  background-size:cover;background-position:50% 50%;
-}
-#tab-look .lk-wallscrim{position:absolute;inset:0;}
-#tab-look .lk-bgstate{
-  position:absolute;left:10px;bottom:10px;max-width:calc(100% - 20px);
-  padding:5px 12px;border-radius:999px;
-  font-size:12px;font-weight:500;color:var(--ink);
-  background:color-mix(in srgb,var(--surface-1) 78%,transparent);
-  border:1px solid var(--hair);
-  -webkit-backdrop-filter:blur(var(--glass-blur,0px));backdrop-filter:blur(var(--glass-blur,0px));
-}
-#tab-look #bgState:empty{display:none;}
-
-/* 主题页/播放器滑条：左标签 + 固定宽滑轨 + 值，4 根右侧轨道左/右端严格对齐成直线 */
+/* 主题页/播放器滑条：左标签 + 固定宽滑轨 + 值，右端严格对齐成直线 */
 #tab-look .lk-sliderrow{
   display:flex;align-items:center;justify-content:flex-start;gap:16px;margin:0;
 }
-#tab-look .lk-sliderrow>label{flex:none;width:auto;margin:0;font-size:13px;font-weight:600;color:var(--ink);}
-#tab-look .lk-sliderrow>input[type=range]{flex:0 0 240px;width:240px;min-width:120px;margin:0 0 0 auto;}
-#tab-look .lk-sliderrow>.val{flex:0 0 52px;width:52px;min-width:52px;margin:0;text-align:right;font-size:12px;color:var(--ink-2);opacity:1;font-variant-numeric:tabular-nums;}
+#tab-look .lk-sliderrow>label{flex:none;width:auto;margin:0;font-size:12.5px;font-weight:600;color:var(--ink);}
+#tab-look .lk-sliderrow>input[type=range]{flex:0 0 180px;width:180px;min-width:120px;margin:0 0 0 auto;}
+#tab-look .lk-sliderrow>.val{flex:0 0 44px;width:44px;min-width:44px;margin:0;text-align:right;font-size:12px;color:var(--ink-2);opacity:1;font-variant-numeric:tabular-nums;}
 
 /* 字色行 / 开关行（原生开关 34×20 胶囊已在 05c-controls 就位，文字左、开关右） */
 #tab-look .inkrow{display:flex;align-items:center;justify-content:space-between;gap:14px;}
@@ -114,15 +113,19 @@
 #tab-look .lk-checkrow>input[type=checkbox]{flex:none;}
 #tab-look .lk-checkrow>span{font-size:13px;font-weight:500;color:var(--ink);}
 
-/* 壁纸「取景与画面」：8 根滑条 2 列网格，单元内 label+val 一行、滑轨整行满格宽 */
-#tab-look .lk-slgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:24px;row-gap:8px;padding:14px 18px;}
-@media (max-width:980px){
-  #tab-look .lk-slgrid{grid-template-columns:minmax(0,1fr);}
+/* 壁纸「壁纸与画面」：组头一行（标题 + 操作按钮），8 根滑条 4 列 2 行网格 */
+#tab-look .lk-ghead-split{display:flex;align-items:center;justify-content:space-between;gap:12px;}
+#tab-look .lk-wallacts{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-left:auto;}
+#tab-look .lk-wallacts .filebtn,
+#tab-look .lk-wallacts button{height:28px;font-size:12px;padding:0 10px;}
+#tab-look .lk-slgrid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px 22px;padding:12px 14px;}
+@media (max-width:1180px){
+  #tab-look .lk-slgrid{grid-template-columns:repeat(2,minmax(0,1fr));}
 }
 #tab-look .lk-slcell{
   display:grid;grid-template-columns:minmax(0,1fr) auto;
-  column-gap:12px;row-gap:8px;align-items:center;
-  padding:12px 0;margin:0;min-height:0;
+  column-gap:12px;row-gap:6px;align-items:center;
+  padding:0;margin:0;min-height:0;
 }
 #tab-look .lk-slcell>label{grid-column:1;grid-row:1;width:auto;margin:0;font-size:12.5px;font-weight:400;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 #tab-look .lk-slcell>input[type=range]{grid-column:1 / -1;grid-row:2;width:100%;min-width:0;}
@@ -600,22 +603,20 @@ body:not([data-tab="anime"]) #aniNotice{display:none}
   border-radius:var(--radius-xs);background:var(--hover);box-shadow:var(--poster-rim);
 }
 
-/* 外观页「阅读器」底色 6 色板卡：与玻璃预设同语言，放大为色板小卡；
+/* 外观页「阅读底色」6 色板：横向小胶囊行（左 22px 圆色点 + 右 12px 名字），3 列 × 2 行；
    阅读器内嵌菜单的紧凑圆点在 04-reader.css 原位保持小尺寸（选中环统一 --sel-edge）。 */
-#tab-look .lk-readerbox{padding:14px 16px;}
-#tab-look #readerBgPick{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px;}
-@media (max-width:980px){
-  #tab-look #readerBgPick{grid-template-columns:repeat(3,minmax(0,1fr));}
-}
+#tab-look .lk-readerbox{padding:10px 12px;}
+#tab-look #readerBgPick{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;}
 #tab-look #readerBgPick .rbgdot{
   flex:none;max-width:none;min-width:0;width:auto;height:auto;
-  display:flex;flex-direction:column;align-items:center;gap:6px;
-  padding:10px 6px;border-radius:var(--radius-sm);corner-shape:squircle;
+  display:flex;flex-direction:row;align-items:center;gap:8px;
+  padding:6px 10px;border-radius:var(--radius-sm);corner-shape:squircle;
   border:1px solid var(--hair);background:var(--surface-1);
   transition:background var(--t-fast) var(--ease-out),border-color var(--t-fast) var(--ease-out);
 }
 #tab-look #readerBgPick .rbgdot:hover{background:var(--row-hover);border-color:var(--line-strong);}
-#tab-look #readerBgPick .rbgdot i{width:34px;height:34px;}
+#tab-look #readerBgPick .rbgdot i{width:22px;height:22px;flex:none;}
 #tab-look #readerBgPick .rbgdot span{font-size:12px;color:var(--ink);}
 #tab-look #readerBgPick .rbgdot.on{border-color:var(--sel-edge);}
+#tab-look #readerBgPick .rbgdot.on i{box-shadow:0 0 0 2px var(--sel-edge),inset 0 0 0 1px rgba(128,140,155,.38),0 1px 3px rgba(0,0,0,.16);}
 #tab-look #readerBgPick .rbgdot.on span{font-weight:600;}

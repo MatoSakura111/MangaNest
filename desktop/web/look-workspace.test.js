@@ -1,8 +1,8 @@
 'use strict';
 /* 外观页工作台回归：
    1) 直接解析真实 index.html 的 #tab-look 静态结构：11 组主滑条 + pdBarAlpha 的 id/min/max/step、
-      val 文本 id、按钮 id、4 个开关 checkbox、两处 seg 的 data-tone、glassPresets / bgState /
-      readerBgPick，且新面板内无 .hint / .ws-row-d / title 属性。
+      val 文本 id、按钮 id、4 个开关 checkbox、两处 seg 的 data-tone、glassPresets /
+      readerBgPick，且新面板内无 .hint / .ws-row-d / title 属性；预览条 #lookWallPrev/#bgState 已删除。
    2) 用 vm + 轻量 DOM stub 跑真实 bindLookNav / switchLookPane：点 3 个 tab 切 .on /
       aria-selected / hidden，并调用 SEG.sync(nav) 与 SEG.all；绑定幂等。 */
 const test = require('node:test');
@@ -19,7 +19,7 @@ test('1) index.html #tab-look 静态结构：控件契约齐全、无 hint/ws-ro
   const index = read('index.html');
   const start = index.indexOf('<section id="tab-look"');
   assert.ok(start > 0, 'index.html 应保留 <section id="tab-look">');
-  const end = index.indexOf('</section>', start);
+  const end = index.indexOf('<section id="tab-set"', start);
   assert.ok(end > start, '#tab-look 应有闭合');
   const seg = index.slice(start, end);
 
@@ -61,10 +61,23 @@ test('1) index.html #tab-look 静态结构：控件契约齐全、无 hint/ws-ro
 
   // 关键容器
   assert.ok(seg.includes('id="glassPresets"'), '#glassPresets 存在');
-  assert.ok(seg.includes('id="bgState"'), '#bgState 存在（syncBgUI 自动写文案）');
+  // 预览条已彻底删除：#lookWallPrev / #bgState 不得再出现
+  assert.equal(seg.includes('lookWallPrev'), false, '#lookWallPrev 预览条应彻底删除');
+  assert.equal(seg.includes('id="bgState"'), false, '#bgState 应彻底删除');
   assert.ok(seg.includes('id="readerBgPick"'), '#readerBgPick 存在');
   assert.equal((seg.match(/data-rbgpick="/g) || []).length, 6, '6 个阅读底色圆点');
   assert.ok(seg.includes('id="pdNextCard" checked'), '#pdNextCard 复选框仍在 #tab-look 内');
+
+  // 紧凑布局结构：两处 .lk-duo 并排容器（主题 / 阅读与播放）、组标题改为简洁中文
+  assert.equal((seg.match(/class="lk-duo"/g) || []).length, 2, '应有 2 个 .lk-duo 两列并排容器');
+  ['玻璃预设', '玻璃', '配色与字色', '壁纸与画面', '阅读底色', '播放器'].forEach((t) => {
+    assert.ok(seg.includes('>' + t + '</span>'), '组标题缺失：' + t);
+  });
+  assert.equal(seg.includes('阅读底色（阅读器内按 M 同步）'), false, '阅读底色组标题不得带括号说明小字');
+  // 壁纸操作按钮组落在组头 .lk-ghead-split 内（紧邻 #removeBg）
+  assert.ok(seg.includes('class="ws-ghead lk-ghead-split"'), '壁纸组头应带 .lk-ghead-split');
+  assert.ok(/class="ws-ghead lk-ghead-split"[\s\S]{0,420}?id="removeBg"/.test(seg), '壁纸操作按钮应在组头 .lk-ghead-split 内');
+  assert.ok(seg.includes('class="ws-group lk-slgrid"'), '壁纸 8 滑条应在 .lk-slgrid 组内');
 
   // 禁止项：不产生 hint / 行下灰字 / 原生 title 浮签
   assert.equal(/class="hint"/.test(seg), false, '新面板不得有 .hint');
@@ -258,7 +271,7 @@ test('2) bindLookNav：点击 3 个 tab 切 .on/aria-selected/hidden 并调 SEG.
 test('3) 色板无 .gp-sheen、壁纸 8 滑条 class 契约、取色钮只剩色点且无文字/title', () => {
   const index = read('index.html');
   const start = index.indexOf('<section id="tab-look"');
-  const end = index.indexOf('</section>', start);
+  const end = index.indexOf('<section id="tab-set"', start);
   const seg = index.slice(start, end);
 
   // 8 个壁纸滑条单元：class 恰为 slider-row lk-slcell（不带 ws-row，避免 05 ws-row 的 padding/border 命中）
@@ -284,7 +297,19 @@ test('3) 色板无 .gp-sheen、壁纸 8 滑条 class 契约、取色钮只剩色
   assert.ok(flows.includes('#tab-look .gp-plate{'), '.gp-plate 色板规则仍在');
   assert.ok(flows.includes('#tab-look .gp-plate::after'), '.gp-plate 应有右侧 accent 竖块');
   assert.ok(/#tab-look \.lk-slcell>input\[type=range\]\{grid-column:1 \/ -1/.test(flows), '滑轨应整行满格宽');
-  assert.ok(/#tab-look \.lk-sliderrow>input\[type=range\]\{flex:0 0 240px;width:240px;min-width:120px;margin:0 0 0 auto/.test(flows), '单滑条应固定 240px 宽并靠右对齐');
-  assert.ok(/#tab-look \.lk-sliderrow>\.val\{flex:0 0 52px;width:52px;min-width:52px/.test(flows), '滑条值列应固定 52px 宽不受基础 min-width 影响');
+  assert.ok(/#tab-look \.lk-sliderrow>input\[type=range\]\{flex:0 0 180px;width:180px;min-width:120px;margin:0 0 0 auto/.test(flows), '单滑条应固定 180px 宽并靠右对齐');
+  assert.ok(/#tab-look \.lk-sliderrow>\.val\{flex:0 0 44px;width:44px;min-width:44px/.test(flows), '滑条值列应固定 44px 宽不受基础 min-width 影响');
+
+  // 紧凑布局：玻璃预设默认 8 列、壁纸滑条 4 列、两列并排容器规则在位
+  assert.ok(/#tab-look \.glass-presets\{display:grid;grid-template-columns:repeat\(8,minmax\(0,1fr\)\);gap:8px;\}/.test(flows), '玻璃预设应默认一排 8 列');
+  assert.ok(/#tab-look \.lk-slgrid\{display:grid;grid-template-columns:repeat\(4,minmax\(0,1fr\)\)/.test(flows), '壁纸滑条应 4 列 2 行');
+  assert.ok(flows.includes('#tab-look .lk-duo{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))'), '应有 .lk-duo 两列并排规则');
+
+  // 旧预览条彻底删除（07-flows 无相关规则；两个 JS 无 syncLookPreview 残留）
+  ['lk-wallprev', 'lk-wallimg', 'lk-wallscrim', 'bgState'].forEach((dead) => {
+    assert.equal(flows.includes(dead), false, '07-flows 不得再有 ' + dead + ' 规则');
+  });
+  assert.equal(read('appearance/look-ui.js').includes('syncLookPreview'), false, 'look-ui.js 不得再有 syncLookPreview');
+  assert.equal(read('ui-appearance.js').includes('syncLookPreview'), false, 'ui-appearance.js 不得再调 syncLookPreview');
 });
 

@@ -326,7 +326,7 @@ window.MHANIME_EVENTS = function (AC) {
     var n = AC.selCount();
     PANEL.open('animemore', {
       title: '更多',
-      badge: n ? ('已选 ' + n + ' 部') : '动画库',
+      badge: n ? ('已选 ' + n + ' 部') : '',
       html: '<div class="anmlist">'
         + '<div class="anmgt">库</div>'
         + '<button class="anmrow" data-am="update" type="button">'

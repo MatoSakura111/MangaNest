@@ -300,6 +300,7 @@ body.dark .statusbar{background:transparent;}
 
 
 #spBadge{font-size:10.5px;color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+#spBadge:empty{display:none}
 
 #queueBox{flex:0 0 auto;overflow:visible;margin:0;padding:0}
 #queueBox[hidden]{display:none}

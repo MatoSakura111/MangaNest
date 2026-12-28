@@ -446,7 +446,7 @@ function openLibMore() {
   var ic = function (name) { return (window.ICON ? ICON.svg(name, 17) : ''); };
   PANEL.open('libmore', {
     title: '更多',
-    badge: n ? ('已选 ' + n + ' 部') : '还没选书',
+    badge: n ? ('已选 ' + n + ' 部') : '',
  /* 库操作按用途分组为带箭头的紧凑行；只留标题，不挂长说明浮签以免遮挡相邻项。 */
     html: '<div class="anmlist">'
       + '<div class="anmgt">入库</div>'

@@ -33,7 +33,6 @@ function chanTidyOpen() {
     + '</div>';
   PANEL.open('tgtidy', {
     title: '整理 TG 旧仓库',
-    badge: '同 Bot 换新频道',
     html: html,
     onMount: function () {
       const btn = $('tidyGo');

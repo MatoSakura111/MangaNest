@@ -93,11 +93,6 @@
 .setdlg .setorder li.setchosen{opacity:.9}
 .setdlg .setorder li.setdrag{opacity:.95;border-color:var(--accent)}
 
-.dlhead-bt{margin-top:10px;padding-top:8px;border-top:1px solid var(--hair);}
-.dlrow.dl-bt .qbar{margin:2px 0 1px;}
-
-.dlrow.dl-stall .dlrow-s{color:var(--danger)}
-
 .torpick .modalbox,.updpick .modalbox{width:var(--modal-w-lg);height:var(--modal-h-lg);max-height:var(--modal-max-h);}
 
 .torpick .mhead .tpsub{font-weight:500;color:var(--sub);font-size:12.5px}

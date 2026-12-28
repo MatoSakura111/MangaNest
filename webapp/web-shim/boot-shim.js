@@ -379,7 +379,7 @@
   // Only targets resource-download triggers/modals; local browser exports (backup JSON, screenshot PNG) stay intact.
   var WEB_DL_HIDE = [
     '#onDLBtn', '[data-dl]', '[data-mhon-act="dl"]',
-    '#topDlBtn', '#dlpage', '.modal.anifinder .afmodes',
+    '#topDlBtn', '#tab-dl', '.modal.anifinder .afmodes',
     '.tchover button[data-act="download"]',
     '#ctxMenu button[data-libact="download"]',
     '#libBatchActs button[data-libop="batchDownload"]',

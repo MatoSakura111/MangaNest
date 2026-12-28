@@ -1,134 +1,145 @@
-/* 下载整页（#dlpage）与工具栏「更多」抽屉。
-   下载整页走 PAGES + MHESC 导航子页契约：顶栏 #railBack 与 Esc 统一返回，不进 START_TABS。 */
-
+/* 下载与队列一级页面控制器：状态筛选、摘要统计与页内轮询。
+   独立主标签 tab-dl（body.dataset.tab === 'dl'），不进 PAGES/MHESC 子页栈。 */
 'use strict';
 
 (function () {
   if (typeof document === 'undefined' || !document.getElementById) return;
 
   var $ = function (id) { return document.getElementById(id); };
-  var page = $('dlpage');
-  var topBtn = $('topDlBtn');
-  var moreBtn = $('moreOptsBtn');
-  var escPop = null, mirrorApi = null;
+  var FILTERS = ['all', 'live', 'done', 'error'];
+  var curFilter = 'all';
+  var timer = 0, statusInflight = false, lastStatusAt = 0, dlApi = null;
 
-  function isOpen() { return !!(page && !page.hidden); }
-
-  function syncTopBtn() {
-    if (!topBtn) return;
-    topBtn.classList.toggle('is-open', isOpen());
-    topBtn.setAttribute('aria-expanded', isOpen() ? 'true' : 'false');
+  function isOpen() {
+    return !!(document.body && document.body.dataset && document.body.dataset.tab === 'dl');
   }
 
-  function shut() {
-    if (!isOpen()) return;
-    /* 退场完成置 hidden 后再同步 PAGES/MHROUTER 与顶栏；Esc 栈立即弹出防连按重入。 */
-    window.MHMOTION.hide(page, function () {
-      if (window.PAGES && typeof window.PAGES.rescan === 'function') window.PAGES.rescan();
-      if (window.MHROUTER && typeof window.MHROUTER.sync === 'function') window.MHROUTER.sync();
-      syncTopBtn();
-    });
-    if (escPop) { var pop = escPop; escPop = null; pop(); }
+  function hasQueueTimer() {
+    try { return (typeof queueTimer !== 'undefined' && queueTimer) || !!window.queueTimer; } catch (e) { return !!window.queueTimer; }
   }
 
-  function openPage() {
-    if (!page || isOpen()) return;
-    if (typeof PANEL !== 'undefined' && PANEL.isOpen && PANEL.isOpen()) PANEL.close();
-    var tab = (document.body && document.body.dataset && document.body.dataset.tab) || 'lib';
-    page.setAttribute('data-mh-tab', tab);
-    /* 与全站其它 .page 同走 MHMOTION 入场入口（统一 .page 的 modalIn 浮入节奏）。 */
-    window.MHMOTION.enter(page);
-    if (window.MHESC) escPop = window.MHESC.push(shut, { page: true, el: page, tab: tab });
-    if (window.PAGES && typeof window.PAGES.rescan === 'function') window.PAGES.rescan();
-    if (window.MHROUTER && typeof window.MHROUTER.sync === 'function') window.MHROUTER.sync();
-    if (typeof window.pollQueue === 'function') window.pollQueue();
-    if (mirrorApi) mirrorApi.ensureTick();
-    syncTopBtn();
+  function syncFilterUi() {
+    var root = $('tab-dl') || document;
+    var btns = root.querySelectorAll ? root.querySelectorAll('[data-dlf]') : [];
+    for (var i = 0; i < btns.length; i++) {
+      var on = btns[i].getAttribute('data-dlf') === curFilter;
+      btns[i].classList.toggle('on', on);
+      btns[i].setAttribute('aria-pressed', on ? 'true' : 'false');
+    }
+  }
+
+  function setFilter(f) {
+    if (FILTERS.indexOf(f) < 0) f = 'all';
+    curFilter = f;
+    syncFilterUi();
+    if (dlApi) dlApi.render();
+    if (typeof window.redrawQueueNow === 'function') window.redrawQueueNow();
+  }
+
+  function onSummary(s) {
+    var set = function (id, v) {
+      var el = $(id), txt = String(v);
+      if (el && el.textContent !== txt) el.textContent = txt;
+    };
+    set('dlStatLive', s.live || 0);
+    set('dlStatDone', s.done || 0);
+    set('dlStatError', s.error || 0);
+    var parts = [];
+    if (s.live) parts.push(s.live + ' 项进行中');
+    if (s.error) parts.push(s.error + ' 项失败');
+    if (s.done) parts.push(s.done + ' 项已完成');
+    var txt = parts.length ? parts.join(' · ') : '暂无进行中的任务';
+    var sumEl = $('dlSummary');
+    if (sumEl && sumEl.textContent !== txt) sumEl.textContent = txt;
+  }
+
+  function refreshStatus(force) {
+    if (statusInflight || typeof window.api !== 'function') return;
+    var now = Date.now();
+    if (!force && now - lastStatusAt < 1100) return;
+    lastStatusAt = now;
+    statusInflight = true;
+    window.api('/api/status').then(function (st) {
+      statusInflight = false;
+      var d = st && st.download;
+      if (d) {
+        var m = window.MHDL || (window.MHDL = {});
+        m.running = !!d.running;
+        m.items = d.items || [];
+        m.message = d.message || m.message || '';
+        if (d.dest) m.dest = d.dest;
+      }
+      if (dlApi) dlApi.render();
+    }).catch(function () { statusInflight = false; });
+  }
+
+  function kickRemote(force) {
+    if (document.hidden) return;
+    if (window.ANIDL && typeof window.ANIDL.poll === 'function') {
+      if (force) window.ANIDL._at = 0;
+      try { window.ANIDL.poll(); } catch (e) { }
+    }
+    refreshStatus(force);
+    if (force && typeof window.pollQueue === 'function') {
+      try { window.pollQueue(); } catch (e) { }
+    }
+  }
+
+  function tick() {
+    if (document.hidden || !isOpen()) return false;
+    if (dlApi) dlApi.render();
+    kickRemote(false);
+    if (!hasQueueTimer() && typeof window.pollQueue === 'function') {
+      try { window.pollQueue(); } catch (e) { }
+    }
+    return true;
+  }
+
+  function loop() {
+    if (!tick() && timer) { clearInterval(timer); timer = 0; }
+  }
+
+  function ensureTick() {
+    if (document.hidden) return;
+    if (tick() && !timer) timer = setInterval(loop, 1000);
   }
 
   window.MHDLPAGE = {
-    open: openPage,
-    close: shut,
-    toggle: function () { if (isOpen()) shut(); else openPage(); },
-    isOpen: isOpen
+    open: function (opts) { if (typeof window.gotoTab === 'function') window.gotoTab('dl', opts || { animate: true }); },
+    isOpen: isOpen,
+    filter: function () { return curFilter; },
+    setFilter: setFilter,
+    refresh: function () { kickRemote(true); ensureTick(); if (dlApi) dlApi.render(); },
+    ensureTick: ensureTick
   };
-  if (topBtn) topBtn.addEventListener('click', window.MHDLPAGE.toggle);
-  window.addEventListener('mh:tabchange', syncTopBtn);
 
-  /* 「更多」= 通用右侧抽屉（PANEL.spdrawer），与下载整页互不影响。 */
-  function mountMore(host) {
-    host.querySelector('#pickAny').onclick = function () { addAny(); };
-    host.querySelector('#retryMissing').onclick = function () { retryMissing(); };
-    if (!host.querySelector('[data-moreextra="selfcheck"]')) {
-      var grp = document.createElement('div');
-      grp.className = 'spgroup';
-      grp.innerHTML =
-        '<div class="spgt">书库工具</div>'
-        + '<button class="spitem" data-moreextra="selfcheck" data-tipsub type="button">'
-        + '<b>连接自检（机器人 / 网络 / 取图）</b>'
-        + '<span>五项一次跑完：机器人 · 频道 · 网络 · 取图 · 链接</span>'
-        + '</button>'
-        + '<button class="spitem" data-moreextra="health" data-tipsub type="button">'
-        + '<b>书库体检与合集建议</b>'
-        + '<span>离线只读：检查缺页、重复与可合并的合集</span>'
-        + '</button>';
-      host.appendChild(grp);
-    }
-    var sc = host.querySelector('[data-moreextra="selfcheck"]');
-    if (sc) sc.onclick = function () {
-      if (typeof PANEL !== 'undefined' && PANEL.close) PANEL.close();
-      var b = document.getElementById('libSelfCheck');
-      if (b) b.click();
-    };
-    var hb = host.querySelector('[data-moreextra="health"]');
-    if (hb) hb.onclick = function () {
-      if (typeof PANEL !== 'undefined' && PANEL.close) PANEL.close();
-      var b = document.getElementById('libHealthBtn');
-      if (b) b.click();
-    };
-  }
-
-  function openMore() {
-    if (typeof PANEL === 'undefined') return;
-    var tpl = $('tplMore');
-    PANEL.open('more', {
-      title: '更多',
-      badge: '',
-      html: tpl ? tpl.innerHTML : '<p class="hint">（缺少模板 tplMore）</p>',
-      onMount: mountMore,
+  var tabRoot = $('tab-dl');
+  if (tabRoot && tabRoot.addEventListener) {
+    tabRoot.addEventListener('click', function (ev) {
+      var b = ev.target && ev.target.closest ? ev.target.closest('[data-dlf]') : null;
+      if (b) setFilter(b.getAttribute('data-dlf') || 'all');
     });
   }
 
-  function syncMoreBtn() {
-    var on = (typeof PANEL !== 'undefined') && PANEL.isOpen('more');
-    if (!moreBtn) return;
-    moreBtn.setAttribute('aria-expanded', on ? 'true' : 'false');
-    moreBtn.classList.toggle('is-open', on);
-  }
-
-  if (moreBtn) {
-    moreBtn.addEventListener('click', function () {
-      if (typeof PANEL === 'undefined') return;
-      if (PANEL.isOpen('more')) PANEL.close(); else openMore();
-    });
-  }
-  window.addEventListener('spdrawer:change', syncMoreBtn);
-  syncMoreBtn();
-
-  if (document.body && !document.body.dataset.tab && typeof setTabAttr === 'function') setTabAttr('lib');
-
-  document.addEventListener('click', function (e) {
-    var el = e.target;
-    if (!el || !el.closest) return;
-    var btn = el.closest('nav button[data-tab]');
-    if (!btn || !btn.dataset) return;
-    if (typeof PANEL !== 'undefined' && PANEL.isOpen()) PANEL.close();
+  window.addEventListener('mh:tabchange', function () {
+    if (isOpen()) { kickRemote(true); ensureTick(); }
+    else if (timer) { clearInterval(timer); timer = 0; }
   });
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden) ensureTick();
+  });
+  window.addEventListener('mh:queueactive', ensureTick);
 
-  var C = {
-    $: $, page: page,
-    qdCount: $('qdCount'), qdEmpty: $('qdEmpty')
-  };
-  mirrorApi = window.MHQ_MIRROR(C);
-  window.MHQ_ENSURE_TICK = mirrorApi.ensureTick;
+  if (typeof window.MHQ_DOWNLOADS === 'function') {
+    var C = {
+      $: $,
+      root: tabRoot || document,
+      getFilter: function () { return curFilter; },
+      onSummary: onSummary,
+      ensureTick: ensureTick
+    };
+    dlApi = window.MHQ_DOWNLOADS(C);
+  }
+  syncFilterUi();
+  ensureTick();
 })();

@@ -397,16 +397,12 @@ test('接入点 mirror.js：点删除任务走 defer，不立即发请求；撤�
   document.addEventListener = function () { };
   vm.createContext(sandbox);
   vm.runInContext(read('core/undo.js'), sandbox);
-  vm.runInContext(read('queue-ui/mirror.js'), sandbox);
+  vm.runInContext(read('queue-ui/downloads.js'), sandbox);
   const C = {
-    $: (id) => (id === 'dlBox' ? dlBox : null),
-    qballNum: { textContent: '' },
-    qdCount: { textContent: '' },
-    qdEmpty: { style: {} },
-    qrArc: { style: {} },
-    drawer: { classList: { contains: () => false } }
+    $: (id) => (id === 'dlAnimeList' ? dlBox : null),
+    root: dlBox
   };
-  sandbox.MHQ_MIRROR(C);
+  sandbox.MHQ_DOWNLOADS(C);
 
   const btn = {
     disabled: false,

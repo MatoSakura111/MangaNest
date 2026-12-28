@@ -510,7 +510,7 @@ if ($('readingPref') && !['local', 'cloud'].includes($('readingPref').value)) {
 // 保存时还会把它写成空值）。兜回漫画库，也就是要的出厂行为。
 /*：'run' 从白名单里删掉 —— 上传页没了，config 里存着 run 会落到漫画库，
    但下拉框还停在 run 就是"显示的和实际做的不一样"。 */
-if ($('startTab') && !['lib', 'anime', 'look', 'set'].includes($('startTab').value)) {
+if ($('startTab') && !['lib', 'anime', 'look', 'dl', 'set'].includes($('startTab').value)) {
   $('startTab').value = 'lib';
 }
   $('verifyUploads').checked = !!c.verifyUploads;

@@ -1210,9 +1210,9 @@ test('boot-shim hides web download UI and expands player surface to the full sta
     },
   });
   const topDlBtn = mkEl('topDlBtn', '#topDlBtn');
-  const dlpage = mkEl('dlpage', '#dlpage');
+  const tabDl = mkEl('tab-dl', '#tab-dl');
   const afmodes = mkEl('afmodes', '.modal.anifinder .afmodes');
-  const all = [topDlBtn, dlpage, afmodes];
+  const all = [topDlBtn, tabDl, afmodes];
   const stage = { getBoundingClientRect: () => ({ left: 100, top: 50, width: 800, height: 600 }) };
   const listeners = new Map();
   const doc = {
@@ -1252,8 +1252,8 @@ test('boot-shim hides web download UI and expands player surface to the full sta
   // 下载入口（顶栏按钮 / 下载整页）与搜索页「在线看 / 资源下载」分段器在网页版隐藏
   assert.equal(topDlBtn.hidden, true);
   assert.equal(topDlBtn.style.display, 'none');
-  assert.equal(dlpage.hidden, true);
-  assert.equal(dlpage.style.display, 'none');
+  assert.equal(tabDl.hidden, true);
+  assert.equal(tabDl.style.display, 'none');
   assert.equal(afmodes.hidden, true);
   assert.equal(afmodes.style.display, 'none');
 
@@ -1292,7 +1292,7 @@ test('web player surface uses black backdrop above wallpaper layers and web CSS 
   assert.match(surface, /z-index:2/);
   assert.match(surface, /background:#000/);
   assert.equal(css.includes('body.mh-web #topDlBtn'), true);
-  assert.equal(css.includes('body.mh-web #dlpage'), true);
+  assert.equal(css.includes('body.mh-web #tab-dl'), true);
   assert.equal(css.includes('body.mh-web .modal.anifinder .afmodes'), true);
 });
 

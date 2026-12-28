@@ -86,7 +86,7 @@ var SHELL = (function () {
   /* 「动画页的时候上面还是漫画库字样」+「正式把漫画库改名为漫画」。
      原来是 lib/look/set/recycle 四档，动画页不在表里 → 落到兜底「漫画库」，
      所以切到动画页顶栏仍写着漫画库。现在补齐 anime，兜底也改「漫画」。 */
-  var TAB_NAME = { run: '上传', lib: '漫画', anime: '动画', look: '外观', set: '设置', recycle: '回收站' };
+  var TAB_NAME = { run: '上传', lib: '漫画', anime: '动画', dl: '下载', look: '外观', set: '设置', recycle: '回收站' };
   function syncPage() {
     var el = $id('shPage');
     if (!el) return;

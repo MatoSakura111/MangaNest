@@ -1,4 +1,4 @@
-/* badge-glow.js: self-check health strip + queue total progress ring */
+/* badge-glow.js: self-check health strip */
 (function () {
   'use strict';
   if (typeof document === 'undefined') return;
@@ -7,10 +7,8 @@
 
   var HIST_KEY = 'mh_sc_hist';
   var HIST_MAX = 30;
-  var NS = 'http://www.w3.org/2000/svg';
   var lastSig = '';
   var scTimer = 0;
-  var qRaf = 0;
 
   /* ---------------------- self-check history ---------------------- */
 
@@ -90,7 +88,6 @@
       }
       var hist = readHist();
       if (pending) {
-        /* a new run is in progress: reset so the finished state records once */
         lastSig = '';
       } else {
         var sig = vals.join(',');
@@ -114,118 +111,6 @@
     }
   }
 
-  /* ---------------------- queue total progress ring ---------------------- */
-
-  function ensureCard(inEl) {
-    var card = inEl.querySelector('.qd-total-card');
-    if (card) return card;
-    card = document.createElement('div');
-    card.className = 'qd-total-card';
-    card.hidden = true;
-
-    var wrap = document.createElement('div');
-    wrap.className = 'qd-ring-wrap';
-    var svg = document.createElementNS(NS, 'svg');
-    svg.setAttribute('class', 'qd-total-ring');
-    svg.setAttribute('viewBox', '0 0 48 48');
-    svg.setAttribute('aria-hidden', 'true');
-    var t = document.createElementNS(NS, 'circle');
-    t.setAttribute('class', 't');
-    t.setAttribute('cx', '24');
-    t.setAttribute('cy', '24');
-    t.setAttribute('r', '20');
-    var p = document.createElementNS(NS, 'circle');
-    p.setAttribute('class', 'p');
-    p.setAttribute('cx', '24');
-    p.setAttribute('cy', '24');
-    p.setAttribute('r', '20');
-    p.setAttribute('pathLength', '100');
-    svg.appendChild(t);
-    svg.appendChild(p);
-    var num = document.createElement('span');
-    num.className = 'qd-ring-num';
-    num.textContent = '0%';
-    wrap.appendChild(svg);
-    wrap.appendChild(num);
-
-    var txt = document.createElement('div');
-    txt.className = 'qd-total-txt';
-    var tb = document.createElement('b');
-    tb.textContent = '队列总进度';
-    var ti = document.createElement('i');
-    ti.textContent = '正在处理 0 项';
-    txt.appendChild(tb);
-    txt.appendChild(ti);
-
-    var pct = document.createElement('span');
-    pct.className = 'qd-total-pct';
-    pct.textContent = '0%';
-
-    card.appendChild(wrap);
-    card.appendChild(txt);
-    card.appendChild(pct);
-
-    var anchor = inEl.querySelector('#queueBox') || inEl.querySelector('.qd-head');
-    if (anchor && anchor.parentNode === inEl) inEl.insertBefore(card, anchor.nextSibling);
-    else inEl.appendChild(card);
-    return card;
-  }
-
-  function updateQueueCard() {
-    var inEl = document.querySelector('#dlpage .dlqueue-panel');
-    if (!inEl) return;
-    var items = inEl.querySelectorAll('.qitem');
-    var card = inEl.querySelector('.qd-total-card');
-    if (!items.length) {
-      if (card) card.hidden = true;
-      return;
-    }
-    card = ensureCard(inEl);
-    card.hidden = false;
-    var done = 0;
-    var running = 0;
-    var sum = 0;
-    for (var i = 0; i < items.length; i++) {
-      var it = items[i];
-      if (it.classList.contains('qrow-done')) {
-        sum += 1;
-        done++;
-      } else if (it.classList.contains('qrow-running')) {
-        running++;
-        var qp = it.querySelector('.qpct');
-        var n = qp ? parseInt(qp.textContent, 10) : 0;
-        if (!isFinite(n) || n < 0) n = 0;
-        if (n > 100) n = 100;
-        sum += n / 100;
-      }
-    }
-    if (sum === 0 && done === 0 && running === 0) {
-      var m = /(\d+)\s*%/.exec(inEl.textContent || '');
-      if (m) sum = Math.min(100, parseInt(m[1], 10) || 0) / 100;
-    }
-    var p = Math.round(sum / items.length * 100);
-    if (!isFinite(p)) p = 0;
-    if (p < 0) p = 0;
-    if (p > 100) p = 100;
-
-    var ring = card.querySelector('.qd-total-ring');
-    if (ring) ring.style.setProperty('--p', String(p));
-    var num = card.querySelector('.qd-ring-num');
-    if (num) num.textContent = p + '%';
-    var pct = card.querySelector('.qd-total-pct');
-    if (pct) pct.textContent = p + '%';
-    var sub = card.querySelector('.qd-total-txt i');
-    if (sub) sub.textContent = '正在处理 ' + running + ' 项';
-  }
-
-  function scheduleQueue() {
-    if (qRaf) return;
-    qRaf = requestAnimationFrame(function () {
-      qRaf = 0;
-      updateQueueCard();
-    });
-  }
-
   function scheduleSc() {
     if (scTimer) return;
     scTimer = setTimeout(function () {
@@ -235,7 +120,6 @@
   }
 
   var SC_SEL = '.scpanel, .scrow, #selfCheckList, #spdrawer';
-  var Q_SEL = '#dlpage, .dlqueue-panel, .qitem, #queueBox, .qd-head, .qpct, .qstate';
 
   function nodeTouches(n, sel) {
     if (!n || n.nodeType !== 1) return false;
@@ -246,25 +130,18 @@
 
   function onMutations(muts) {
     var needSc = false;
-    var needQ = false;
     for (var i = 0; i < muts.length; i++) {
       var m = muts[i];
       var t = m.target;
       var el = (t && t.nodeType === 1) ? t : (t && t.parentElement);
-      if (el && el.closest) {
-        if (el.closest('.scpanel')) needSc = true;
-        if (el.closest('#dlpage')) needQ = true;
-      }
+      if (el && el.closest && el.closest('.scpanel')) needSc = true;
       if (m.type === 'childList' && m.addedNodes) {
         for (var j = 0; j < m.addedNodes.length; j++) {
-          var an = m.addedNodes[j];
-          if (nodeTouches(an, SC_SEL)) needSc = true;
-          if (nodeTouches(an, Q_SEL)) needQ = true;
+          if (nodeTouches(m.addedNodes[j], SC_SEL)) needSc = true;
         }
       }
     }
     if (needSc) scheduleSc();
-    if (needQ) scheduleQueue();
   }
 
   function init() {
@@ -278,7 +155,6 @@
       });
     } catch (e) { /* ignore */ }
     scheduleSc();
-    scheduleQueue();
   }
 
   if (document.readyState === 'loading') {

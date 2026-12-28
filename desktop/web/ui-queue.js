@@ -18,6 +18,11 @@ function stopQueuePolling() {
 }
 window.ensureQueuePolling = ensureQueuePolling;
 window.stopQueuePolling = stopQueuePolling;
+window.redrawQueueNow = function () {
+  if (typeof document !== 'undefined' && document.hidden) return;
+  if (_lastQueueSnap) renderQueue(_lastQueueSnap);
+  else if (typeof pollQueue === 'function') pollQueue();
+};
 /** 所有队列动作都从这里走。**失败必须说出来** ——
  *  「这俩右边的两个按键按下去啥用也没用」。真相是
  *  `/api/queue/remove` 没注册、`/api/queue/start` 不看 paths，而这里的
@@ -34,6 +39,7 @@ async function queueAction(action, body) {
   if (r && r.queue) {
     renderQueue(r.queue);
     if (typeof window.libApplyQueue === 'function') window.libApplyQueue(r.queue);
+    try { window.dispatchEvent(new CustomEvent('mh:queueactive')); } catch (e) { }
   }
   return r;
 }
@@ -220,16 +226,27 @@ function renderQueue(q) {
   const allItems = (q && q.items) || [];
   const items = allItems.filter(it => !qPendingRemove.has(it.path));
   queueItems = items;      // 右键菜单要判断"是否已在队列"
-  /* 下载整页隐藏时不做全量 innerHTML 重建和行内事件重绑；_lastQueueSig 不动，
-     下次打开整页后 pollQueue 会按最新快照重画。 */
-  const dlPage = document.getElementById('dlpage');
-  if (dlPage && dlPage.hidden) return;
-  if (!q || !items.length) { box.hidden = true; qSel.clear(); _lastQueueSig = ''; return; }
   // 已不在队列里的路径要从勾选集合里剔掉（否则计数虚高、删除时白跑一趟）
   const live = new Set(queueItems.map(i => i.path));
   [...qSel].forEach(p => { if (!live.has(p)) qSel.delete(p); });
+  const flt = (typeof window !== 'undefined' && window.MHDLPAGE && typeof window.MHDLPAGE.filter === 'function') ? window.MHDLPAGE.filter() : 'all';
+  const bucketOf = (st) => (st === 'error' ? 'error' : (st === 'done' || st === 'skipped') ? 'done' : 'live');
+  const viewItems = flt === 'all' ? items : items.filter(it => bucketOf(it.status || 'pending') === flt);
+  const dlUpCount = $('dlUpCount');
+  const dlUpEmpty = $('dlUpEmpty');
+  const dlUpEmptyTitle = $('dlUpEmptyTitle');
+  if (dlUpCount) dlUpCount.textContent = String(items.length);
+  if (!q || !items.length) {
+    box.hidden = true; qSel.clear(); _lastQueueSig = '';
+    if (dlUpEmpty) dlUpEmpty.hidden = false;
+    if (dlUpEmptyTitle) dlUpEmptyTitle.textContent = '上传队列为空';
+    return;
+  }
+  box.hidden = false;
+  if (dlUpEmpty) dlUpEmpty.hidden = (viewItems.length > 0);
+  if (viewItems.length === 0 && dlUpEmptyTitle) dlUpEmptyTitle.textContent = '当前筛选下没有任务';
   const sig = JSON.stringify([
-    !!q.running, !!q.paused, q.error || 0, q.done || 0, qSel.size, [...qSel].sort().join(','),
+    flt, !!q.running, !!q.paused, q.error || 0, q.done || 0, qSel.size, [...qSel].sort().join(','),
     items.map(it => [it.path, it.status, it.uploaded || 0, it.count || 0, (it.pages || []).length, it.note || '', it.error || '']),
   ]);
   if (sig === _lastQueueSig) { box.hidden = false; return; }
@@ -240,7 +257,7 @@ function renderQueue(q) {
     pending: ['pending', '排队中'], running: ['running', '进行中'], done: ['done', '✓ 已完成'],
     error: ['error', '失败'], skipped: ['skipped', '跳过'],
   };
-  const rows = items.map(it => {
+  const rows = viewItems.map(it => {
     const status = it.status || 'pending';
     const st = state[status] || ['?', status];
     const first = queueSafeUrl((it.pages || [])[0] || '');
@@ -332,7 +349,7 @@ function renderQueue(q) {
   });
   if ($('qSelAll')) {
     $('qSelAll').onclick = () => {
-      const pickable = items.slice();
+      const pickable = viewItems.slice();
       const allOn = pickable.length > 0 && pickable.every(i => qSel.has(i.path));
       qSel.clear();
       if (!allOn) pickable.forEach(i => qSel.add(i.path));

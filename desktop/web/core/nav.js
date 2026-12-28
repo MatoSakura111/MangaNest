@@ -20,7 +20,7 @@ document.querySelectorAll('nav button').forEach(b => {
    startTab:'run'（老版本设过），走的是下面那句 startTabOf 的回落，落到漫画。
    保留 'run' 在表里的话，启动会 gotoTab('run') → 那个 section 已经 hidden，
    结果是**整片内容区空白**，比"落到别的页"难查得多。 */
-const START_TABS = ['lib', 'anime', 'look', 'set', 'recycle'];
+const START_TABS = ['lib', 'anime', 'look', 'dl', 'set', 'recycle'];
 
 /** 归一化：认不出来（旧配置没有这个键 / 硬盘上的值被改坏）一律回「漫画库」。 */
 function startTabOf(v) {
@@ -98,7 +98,7 @@ function gotoTab(name, opts) {
   });
 
   const targetScroll = (prev === name && main) ? main.scrollTop : (_tabScroll[name] || 0);
-  const tabOrder = ['lib', 'anime', 'look', 'recycle', 'set']; /* 与顶栏视觉左右次序一致（回收站图标在设置左侧） */
+  const tabOrder = ['lib', 'anime', 'look', 'dl', 'recycle', 'set']; /* 与顶栏视觉左右次序一致（回收站图标在设置左侧） */
   const pi = tabOrder.indexOf(prev), ni = tabOrder.indexOf(name);
   const tabDir = (pi >= 0 && ni >= 0 && ni < pi) ? -1 : 1;
   if (!(window.ANIM && ANIM.switchTab && ANIM.switchTab(sec, { instant: !animate, scrollTop: targetScroll, dir: tabDir }))) {

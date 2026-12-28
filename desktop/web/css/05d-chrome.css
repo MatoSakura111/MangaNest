@@ -271,36 +271,13 @@ button.danger.small{
 button.danger.small:hover:not(:disabled){background: var(--danger); border-color: var(--danger); color: #fff}
 .dock button.danger.small{height: 28px; padding: 0 11px}
 
-/* 下载整页：导航子页（PAGES/MHESC 管理），内部单滚动区汇总上传、漫画下载与 BT。 */
-.modal.dlqueue{padding:0;align-items:stretch;justify-content:stretch}
-.modal.dlqueue > .modalbox{
-  width:100%;height:100%;max-height:none;border:0;border-radius:0;box-shadow:none;
-  background:transparent;overflow:hidden;
-}
-.dlqueue .mhead{padding:16px 32px 12px;width:100%;max-width:1080px;margin:0 auto}
-.dlqueue .mbody{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;padding:0 32px;overflow:hidden;background:transparent}
-.dlqueue-panel{
-  flex:1 1 auto;min-height:0;width:100%;max-width:1080px;margin:0 auto;
-  overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;
-  display:flex;flex-direction:column;gap:12px;padding:4px 2px 20px;
-}
-.dlqueue .qd-empty{margin:auto}
+/* 下载与队列一级页 #tab-dl 的样式统一归属 05-workspace.css。 */
 
 /* 通用右侧抽屉：只服务 PANEL，不再与下载队列共用 qdrawer 类名。 */
 .spdrawer.open{transform:translateX(0);visibility:visible;pointer-events:auto;transition:transform var(--t-slow) var(--ease-out),visibility 0s linear 0s}
 .spdrawer .spdrawer-in{width:var(--qd-w);height:auto;max-height:calc(100vh - 28px - var(--dock-rise,0px));margin:0;display:flex;flex-direction:column;gap:10px;padding:16px 18px;border-radius:var(--radius);corner-shape:squircle;background:var(--surface-3);background-clip:padding-box;box-shadow:var(--shadow-float);border:1px solid var(--line-strong);overflow:hidden;backdrop-filter:blur(var(--glass-blur,0px)) saturate(1.4);-webkit-backdrop-filter:blur(var(--glass-blur,0px)) saturate(1.4)}
 @media (prefers-reduced-motion: reduce){.spdrawer.open{transition:none}}
 .modalbox{background-color:rgba(24,25,29,.88);border:0;border-radius:24px;corner-shape:squircle;box-shadow:inset 0 1px 0 rgba(255,255,255,.12), 0 24px 64px rgba(0,0,0,.45);-webkit-backdrop-filter:blur(var(--glass-blur,0px)) saturate(1.4);backdrop-filter:blur(var(--glass-blur,0px)) saturate(1.4)}
-.qd-head{display: flex; align-items: center; gap: 8px; font-size: 13px; flex: none; min-width: 0; border-bottom: 1px solid var(--hair); box-shadow: none; padding-bottom: 10px}
-.qd-head b{font-size: 14px; font-weight: 650; color: var(--ink); flex: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis}
-
-#qdCount{font-size: 11.5px; color: var(--ink-2); white-space: nowrap; font-variant-numeric: tabular-nums; flex: 0 1 auto; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis}
-.qd-head .ghost.small{flex: none}
-.qd-empty{flex:1 1 auto;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;text-align:center;padding:36px 12px;color:var(--ink-2);font-size:12px;min-height:160px}
-
-.qd-empty-ico{width:52px;height:52px;display:flex;align-items:center;justify-content:center;border-radius:50%;border:0;background:rgba(128,140,155,.08);color:var(--ink-2);opacity:.62}
-.qd-empty b{font-size: 13px; font-weight: 600; color: var(--ink)}
-
 @keyframes mhSpin{from { transform: rotate(0deg); } to { transform: rotate(360deg); }}
 
 @keyframes mhFlash{from { opacity: .4; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); }}
@@ -426,19 +403,6 @@ body:not(.dark) .ws-shell .ws-group{background:rgba(15,23,42,.045);box-shadow:in
   .ws-row-ctl,.ws-ctl-wide{width:100%;flex:none;justify-content:flex-start}
   .ws-paramgrid{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
-
-/* 队列总进度环卡 */
-.dlqueue-panel .qd-total-card{display:flex;align-items:center;gap:12px;flex:none;padding:10px 12px;border-radius:16px;corner-shape:squircle;background:rgba(128,140,155,.08);border:0;box-shadow:none}
-.dlqueue-panel .qd-total-card[hidden]{display:none}
-.dlqueue-panel .qd-ring-wrap{position:relative;flex:none;width:48px;height:48px;display:grid;place-items:center}
-.dlqueue-panel .qd-total-ring{width:48px;height:48px;display:block;transform:rotate(-90deg)}
-.dlqueue-panel .qd-total-ring .t{fill:none;stroke:rgba(128,140,155,.25);stroke-width:3}
-.dlqueue-panel .qd-total-ring .p{fill:none;stroke:var(--accent);stroke-width:3;stroke-linecap:round;transition:stroke-dashoffset var(--t-slow) var(--ease-out)}
-.dlqueue-panel .qd-ring-num{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;color:var(--ink);font-variant-numeric:tabular-nums}
-.dlqueue-panel .qd-total-txt{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:2px}
-.dlqueue-panel .qd-total-txt b{font-size:12.5px;font-weight:600;color:var(--ink)}
-.dlqueue-panel .qd-total-txt i{font-style:normal;font-size:11.5px;color:var(--ink-2)}
-.dlqueue-panel .qd-total-pct{flex:none;font-size:12px;font-weight:700;color:var(--ink-2);font-variant-numeric:tabular-nums}
 
 @media (max-width:1180px){
   #tab-set .ws-tab{padding:0 9px;font-size:12px}

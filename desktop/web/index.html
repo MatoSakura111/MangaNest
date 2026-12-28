@@ -350,7 +350,7 @@
       </div>
       <span class="railsep" aria-hidden="true"></span>
       <nav class="railnav-ico" aria-label="快捷入口">
-        <button class="rail-ico" id="topDlBtn" type="button" aria-expanded="false" title="下载与队列" aria-label="下载与队列">
+        <button class="rail-ico" id="topDlBtn" data-tab="dl" type="button" title="下载与队列" aria-label="下载与队列">
           <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg>
         </button>
         <button class="rail-ico" id="topRecycleBtn" type="button" data-tab="recycle" title="回收站" aria-label="回收站">
@@ -499,6 +499,90 @@
       </div>
       <div class="anibody" id="aniBody"></div>
       </section>
+
+<!-- Tab: 下载与队列（独立一级主标签，同时展示漫画下载、动画 BT 与上传队列） -->
+<section id="tab-dl">
+      <div class="dlh-wrap">
+        <div class="dlh-hero">
+          <div class="dlh-titles">
+            <h2 class="dlh-title">下载与队列</h2>
+            <p class="dlh-sub" id="dlSummary">漫画、动画与上传任务实时汇总</p>
+          </div>
+          <div class="dlh-filter" id="dlFilter" role="group" aria-label="按状态筛选">
+            <button type="button" class="on" data-dlf="all" aria-pressed="true">全部</button>
+            <button type="button" data-dlf="live" aria-pressed="false">进行中</button>
+            <button type="button" data-dlf="done" aria-pressed="false">已完成</button>
+            <button type="button" data-dlf="error" aria-pressed="false">失败</button>
+          </div>
+        </div>
+        <div class="dlh-stats">
+          <button type="button" class="dlh-stat" data-dlf="live" aria-pressed="false">
+            <span class="dlh-stat-ico live"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg></span>
+            <span class="dlh-stat-txt"><b id="dlStatLive">0</b><i>进行中</i></span>
+          </button>
+          <button type="button" class="dlh-stat" data-dlf="done" aria-pressed="false">
+            <span class="dlh-stat-ico done"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg></span>
+            <span class="dlh-stat-txt"><b id="dlStatDone">0</b><i>已完成</i></span>
+          </button>
+          <button type="button" class="dlh-stat" data-dlf="error" aria-pressed="false">
+            <span class="dlh-stat-ico error"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7.5V13"/><path d="M12 16.5h.01"/></svg></span>
+            <span class="dlh-stat-txt"><b id="dlStatError">0</b><i>失败</i></span>
+          </button>
+        </div>
+        <div class="dlh-grid">
+          <section class="dlh-card" id="dlMangaCard" aria-label="漫画下载">
+            <div class="dlh-card-h">
+              <span class="dlh-card-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg></span>
+              <b>漫画下载</b>
+              <span class="dlh-count" id="dlMangaCount">0</span>
+              <span class="dlh-sp"></span>
+              <div class="dlh-card-acts" id="dlMangaActs"></div>
+            </div>
+            <div class="dlh-dest" id="dlMangaDest" hidden>
+              <span class="dlh-dest-lbl">保存位置</span>
+              <span class="dlh-dest-path" id="dlMangaDestPath" title=""></span>
+              <button type="button" class="ghost small" data-dl-act="open-dest">打开目录</button>
+            </div>
+            <div class="dlh-online" id="dlOnlineBox" hidden></div>
+            <div class="dlh-list" id="dlMangaList"></div>
+            <div class="dlh-empty" id="dlMangaEmpty" hidden>
+              <div class="dlh-empty-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg></div>
+              <b id="dlMangaEmptyTitle">暂无漫画下载</b>
+              <p>从书库或在线源发起的漫画下载会集中显示在这里</p>
+            </div>
+          </section>
+          <section class="dlh-card" id="dlAnimeCard" aria-label="动画下载">
+            <div class="dlh-card-h">
+              <span class="dlh-card-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"/></svg></span>
+              <b>动画下载</b>
+              <span class="dlh-count" id="dlAnimeCount">0</span>
+              <span class="dlh-sp"></span>
+              <div class="dlh-card-acts" id="dlAnimeActs"></div>
+            </div>
+            <div class="dlh-list" id="dlAnimeList"></div>
+            <div class="dlh-empty" id="dlAnimeEmpty" hidden>
+              <div class="dlh-empty-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"/></svg></div>
+              <b id="dlAnimeEmptyTitle">暂无动画下载</b>
+              <p>在动画详情或发现页添加的 BT 任务会集中显示在这里</p>
+            </div>
+          </section>
+        </div>
+        <section class="dlh-card dlh-upcard" id="dlUploadCard" aria-label="上传队列">
+          <div class="dlh-card-h">
+            <span class="dlh-card-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M5 20h14"/></svg></span>
+            <b>上传队列</b>
+            <span class="dlh-count" id="dlUpCount">0</span>
+            <span class="dlh-sp"></span>
+          </div>
+          <div id="queueBox" hidden></div>
+          <div class="dlh-empty" id="dlUpEmpty" hidden>
+            <div class="dlh-empty-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M5 20h14"/></svg></div>
+            <b id="dlUpEmptyTitle">上传队列为空</b>
+            <p>把漫画加入上传队列后，传输进度与失败重试会集中显示在这里</p>
+          </div>
+        </section>
+      </div>
+    </section>
 
 <!-- Tab: 回收站 -->
 <section id="tab-recycle">
@@ -780,6 +864,7 @@
                     <select id="startTab">
                       <option value="lib">漫画</option>
                       <option value="anime">动画</option>
+                      <option value="dl">下载</option>
                       <option value="look">外观</option>
                       <option value="set">设置</option>
                     </select>
@@ -1515,41 +1600,7 @@
 
 </div>
 
-<!-- 下载整页：导航子页（PAGES / MHESC 管理），聚合上传队列、漫画下载与动画 BT -->
-<div class="modal page dlqueue" id="dlpage" hidden>
-  <div class="modalbox">
-    <div class="mhead">
-      <b>下载与队列</b>
-      <span class="muted" id="qdCount"></span>
-      <span class="sp"></span>
-    </div>
-    <div class="mbody">
-      <div class="dlqueue-panel">
-        <div id="queueBox" hidden></div>
-        <div id="dlBox" class="dlbox" hidden></div>
-        <div class="qd-empty" id="qdEmpty">
-          <span class="qd-empty-ico" data-icon="download" data-icon-size="34"></span>
-          <b>队列是空的</b>
-        </div>
-      </div>
-    </div>
-  </div>
-</div>
-
-<!-- 全局浮层：模板 / 弹窗 / 提示 -->
-<template id="tplMore">
-  <div class="spgroup">
-    <div class="spgt">添加到队列</div>
-    <button class="spitem" id="pickAny" data-tipsub type="button">
-      <b>批量添加…</b>
-      <span>文件夹 · 压缩包（zip / rar / tar）· PDF</span>
-    </button>
-    <button class="spitem" id="retryMissing" data-tipsub type="button">
-      <b>重新传送失败文件</b>
-      <span>上次没传完、或传失败的重新传一遍；已经传全的自动跳过</span>
-    </button>
-  </div>
-</template>
+<!-- 全局浮层：弹窗 / 提示 -->
 
 <div id="toast"></div>
 <div id="ctxMenu" class="ctxmenu"></div>
@@ -1781,7 +1832,7 @@
 <script src="/ui-generate/list.js"></script>
 <script src="/ui-generate/run.js"></script>
 <script src="/ui-queue.js"></script>
-<script src="/queue-ui/mirror.js"></script>
+<script src="/queue-ui/downloads.js"></script>
 <script src="/queue-ui.js"></script>
 <script src="/rail-tags/cats.js"></script>
 <script src="/rail-tags.js"></script>

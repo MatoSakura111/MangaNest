@@ -159,14 +159,15 @@ test('queue drawer #qdrawer and .qball have mobile-adapted rules', () => {
   assert.doesNotMatch(ball[0].body, /display:\s*none/);
   assert.match(ball[0].body, /var\(--m-nav-h\)/, 'qball 需避让手机底栏');
 
-  // Download queue now lives in the full download page; old floating ball/drawer markup must stay gone.
+  // Download page is now a root main tab <section id="tab-dl">; old modal/drawer markup must stay gone.
   const html = read(path.join(repoRoot, 'desktop', 'web', 'index.html'));
-  assert.ok(html.includes('id="dlpage"'), '缺少下载整页 #dlpage');
-  assert.ok(html.includes('id="queueBox"'), '下载整页应保留 #queueBox');
+  assert.ok(html.includes('id="tab-dl"'), '缺少独立主标签下载页 #tab-dl');
+  assert.ok(!html.includes('id="dlpage"'), '旧弹层子页 #dlpage 已移除');
+  assert.ok(html.includes('id="queueBox"'), '下载页应包含上传队列 #queueBox');
   assert.ok(!html.includes('id="qball"'), '悬浮下载球 #qball 已移除');
   assert.ok(!html.includes('id="qdrawer"'), '旧队列抽屉 #qdrawer 已移除');
   const queueUi = read(path.join(repoRoot, 'desktop', 'web', 'queue-ui.js'));
-  assert.ok(queueUi.includes("$('dlpage')"), 'queue-ui.js 应驱动下载整页 #dlpage');
+  assert.ok(queueUi.includes("dataset.tab === 'dl'") && queueUi.includes('window.MHDLPAGE'), 'queue-ui.js 应驱动主标签 dl 下载页');
 });
 
 test('tagpick modal has full phone layout rules in 04-pages.css', () => {

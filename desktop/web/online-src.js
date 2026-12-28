@@ -317,6 +317,9 @@ var ONLINE = (function () {
     isOn: function () { return S.on; },
     state: S,
     render: renderHome,
+    downloadRun: function () { return O._RUN || null; },
+    cancelDownload: function () { if (typeof O.requestCancel === 'function') O.requestCancel(); },
+    resumeDownload: function () { if (typeof O.resumePendingDownload === 'function') O.resumePendingDownload(); },
     focusSearch: function () { if (typeof O.focusSearch === 'function') O.focusSearch(); },
     /* 只给自检用（backend/onlinecheck.py）：在不拉起整套界面的情况下
        验一次「源能不能实例化、能不能搜出东西」。别在业务代码里用它。 */

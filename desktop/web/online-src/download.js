@@ -60,6 +60,7 @@ window.MHONLINE_DOWNLOAD = function (O) {
     downloadOneChapter: D.downloadOneChapter,
     runChapters: D.runChapters,
     openDownloadDialog: D.openDownloadDialog,
+    requestCancel: D.requestCancel,
     isWebClient: D.isWebClient,
     isConflictError: D.isConflictError,
     normTitle: D.normTitle,

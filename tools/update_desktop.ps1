@@ -6,6 +6,8 @@ param(
     [switch]$ForceBuild,
     [switch]$NoLaunch,
     [switch]$DryRun,
+    # 默认在验证通过后自动优雅关闭运行中的 MangaNest* 再组装/部署/重启；指定 -NoClose 才恢复“运行中报错”旧行为。
+    [switch]$NoClose,
     # 显式声明本次改动范围：frontend 强制不重编 Rust；auto 按未提交 diff 推断。
     [ValidateSet("auto", "frontend", "rust")]
     [string]$Kind = "auto",
@@ -120,6 +122,9 @@ $doFastChangedCheck = (-not $doMilestoneVerify) -and (-not $SkipVerify)
 Write-Host ("  验证批次：{0}" -f $(if ($doMilestoneVerify) { "里程碑统一验证 --milestone（本批次一次）" } elseif ($doFastChangedCheck) { "日常秒检 --changed（无测试套件）" } else { "跳过验证（-SkipVerify）" }))
 Write-Host ("  模式：{0}" -f $(if ($Fast) { "Fast 日常快更（CodeOnly + SkipPrebake + SkipDataStage）" } else { "标准完整交付" }))
 Write-Host ("  构建决策：{0}（{1}）" -f $(if ($needBuild) { "执行 cargo build（" + ($profileArgs -join ' ') + "）" } else { "跳过 build" }), $reason)
+if (-not $NoClose) {
+    Write-Host "  （将自动优雅关闭运行中的 MangaNest* 进程；传 -NoClose 则改为检测到运行即报错）" -ForegroundColor DarkGray
+}
 Write-Host "  1. powershell $($fullBuildArgs -join ' ')"
 if ($updateClean) { Write-Host "  2. powershell $($cleanBuildArgs -join ' ')" }
 Write-Host "  3. powershell $($fullDeployArgs -join ' ')"
@@ -137,12 +142,6 @@ if ($DryRun) {
 
 if ($SkipVerify -and $Milestone) { throw "不能同时指定 -SkipVerify 与 -Milestone。" }
 
-$running = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -like "MangaNest*" })
-if ($running.Count -gt 0) {
-    $names = ($running | ForEach-Object { "$($_.ProcessName)($($_.Id))" }) -join ", "
-    throw "MangaNest 正在运行：$names。请先关闭后再运行 update_desktop.ps1。"
-}
-
 $VerifyScript = Join-Path $PSScriptRoot "verify.py"
 if ($doMilestoneVerify) {
     Write-Host "== 里程碑统一验证（本批次只跑这一次） ==" -ForegroundColor Cyan
@@ -152,6 +151,30 @@ if ($doMilestoneVerify) {
     Write-Host "== 日常秒级静态检查（--changed，不跑测试套件） ==" -ForegroundColor Cyan
     & python $VerifyScript --changed
     if ($LASTEXITCODE -ne 0) { throw "日常静态检查未通过（exit=$LASTEXITCODE），已中止部署。" }
+}
+
+if ($NoClose) {
+    $running = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -like "MangaNest*" })
+    if ($running.Count -gt 0) {
+        $names = ($running | ForEach-Object { "$($_.ProcessName)($($_.Id))" }) -join ", "
+        throw "MangaNest 正在运行：$names。指定 -NoClose 时请先手动关闭后再运行 update_desktop.ps1。"
+    }
+} else {
+    $running = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -like "MangaNest*" })
+    if ($running.Count -gt 0) {
+        $running | ForEach-Object { try { $null = $_.CloseMainWindow() } catch {} }
+        $deadline = (Get-Date).AddSeconds(8)
+        while ((Get-Date) -lt $deadline -and (@(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -like "MangaNest*" }).Count -gt 0)) {
+            Start-Sleep -Milliseconds 400
+        }
+        $still = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -like "MangaNest*" })
+        if ($still.Count -gt 0) {
+            $still | Stop-Process -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Milliseconds 1500
+        }
+        $closed = ($running | ForEach-Object { "$($_.ProcessName)($($_.Id))" }) -join ", "
+        Write-Host ("已自动关闭运行中的 MangaNest 进程：{0}；部署完成后按 -NoLaunch 决定是否重启。" -f $closed) -ForegroundColor Yellow
+    }
 }
 
 Write-Host "== 组装自用版 ==" -ForegroundColor Cyan

@@ -163,6 +163,8 @@
         return;
       }
       if (!(Math.abs(dy) > 0 && Math.abs(dx) < 10)) return;
+      /* 纵轮在横条内一律拦截，到头也不冒泡成页面纵向滚动 */
+      if (typeof e.preventDefault === 'function') e.preventDefault();
       if (Math.abs(dx) > 4) flashX(450);
       var left = Number(sc.scrollLeft) || 0;
       var maxScroll = Math.max(0, (Number(sc.scrollWidth) || 0) - (Number(sc.clientWidth) || 0));
@@ -176,7 +178,6 @@
       } else if (left >= maxScroll - 1 && nextTarget >= maxScroll - 1) {
         return;
       }
-      if (typeof e.preventDefault === 'function') e.preventDefault();
       flashX(450);
       wheelTarget = nextTarget;
       if (typeof requestAnimationFrame !== 'function') {

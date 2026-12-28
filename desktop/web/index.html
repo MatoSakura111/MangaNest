@@ -674,52 +674,55 @@
 
         <div class="ws-pane lk-pane" data-lk-pane="wall" role="tabpanel" hidden>
           <div class="ws-sec">
-            <div class="ws-ghead lk-ghead-split">
+            <div class="ws-ghead">
               <span class="ws-gtitle">壁纸与画面</span>
-              <div class="actions lk-wallacts">
-                <label class="filebtn" for="bgFile">上传背景图</label>
-                <button id="pickBgColor" class="ghost small">用纯色</button>
-                <button id="removeBg" class="danger small">移除</button>
-                <input type="file" id="bgFile" accept="image/*">
-              </div>
             </div>
-            <div class="ws-group lk-slgrid">
-              <div class="slider-row lk-slcell">
+            <div class="ws-group">
+              <div class="ws-row lk-wallrow">
+                <span class="ws-row-t">背景图</span>
+                <div class="actions lk-wallacts">
+                  <label class="filebtn" for="bgFile">上传背景图</label>
+                  <button id="pickBgColor" class="ghost small">用纯色</button>
+                  <button id="removeBg" class="danger small">移除</button>
+                  <input type="file" id="bgFile" accept="image/*">
+                </div>
+              </div>
+              <div class="slider-row lk-sliderrow ws-row">
                 <label>缩放</label>
                 <input type="range" id="sldBgZoom" min="100" max="200" step="5" value="100">
                 <span class="val" id="valBgZoom">铺满</span>
               </div>
-              <div class="slider-row lk-slcell">
+              <div class="slider-row lk-sliderrow ws-row">
                 <label>左右取景</label>
                 <input type="range" id="sldBgPosX" min="0" max="100" step="1" value="50">
                 <span class="val" id="valBgPosX">50%</span>
               </div>
-              <div class="slider-row lk-slcell">
+              <div class="slider-row lk-sliderrow ws-row">
                 <label>上下取景</label>
                 <input type="range" id="sldBgPosY" min="0" max="100" step="1" value="50">
                 <span class="val" id="valBgPosY">50%</span>
               </div>
-              <div class="slider-row lk-slcell">
+              <div class="slider-row lk-sliderrow ws-row">
                 <label>饱和度</label>
                 <input type="range" id="sldSat" min="0" max="200" step="5" value="100">
                 <span class="val" id="valSat">100%</span>
               </div>
-              <div class="slider-row lk-slcell">
+              <div class="slider-row lk-sliderrow ws-row">
                 <label>亮度</label>
                 <input type="range" id="sldBri" min="40" max="160" step="5" value="100">
                 <span class="val" id="valBri">100%</span>
               </div>
-              <div class="slider-row lk-slcell">
+              <div class="slider-row lk-sliderrow ws-row">
                 <label>对比度</label>
                 <input type="range" id="sldCont" min="40" max="200" step="5" value="100">
                 <span class="val" id="valCont">100%</span>
               </div>
-              <div class="slider-row lk-slcell">
+              <div class="slider-row lk-sliderrow ws-row">
                 <label>遮罩暗度</label>
                 <input type="range" id="sldMask" min="0" max="100" step="1" value="40">
                 <span class="val" id="valMask">40%</span>
               </div>
-              <div class="slider-row lk-slcell">
+              <div class="slider-row lk-sliderrow ws-row">
                 <label>遮罩模糊</label>
                 <input type="range" id="sldScrimBlur" min="0" max="40" step="1" value="0">
                 <span class="val" id="valScrimBlur">0px</span>

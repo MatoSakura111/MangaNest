@@ -68,8 +68,8 @@
 #tab-look .ws-group{padding:0;border-radius:var(--radius-sm);}
 /* 有壁纸时给设置组一层走 token 的玻璃底，避免亮部壁纸文字透到数值下；模糊仍随 --glass-blur。 */
 body.has-bg #tab-look .ws-group{background:color-mix(in srgb,var(--surface-1) 82%,transparent);backdrop-filter:blur(var(--glass-blur,0px));}
-/* 组内行分隔线：统一一条规则（排除 .lk-slgrid，避免网格单元被横线切割/双线） */
-#tab-look .ws-group:not(.lk-slgrid) > * + *{border-top:1px solid var(--hair);}
+/* 组内行分隔线 */
+#tab-look .ws-group > * + *{border-top:1px solid var(--hair);}
 
 /* 两列并排版式容器（主题「玻璃 / 配色与字色」、阅读与播放「阅读底色 / 播放器」）：两个 section 顶部对齐 */
 #tab-look .lk-duo{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 16px;align-items:start;}
@@ -104,7 +104,7 @@ body.has-bg #tab-look .ws-group{background:color-mix(in srgb,var(--surface-1) 82
 }
 #tab-look .lk-sliderrow>label{flex:none;width:auto;margin:0;font-size:12.5px;font-weight:600;color:var(--ink);}
 #tab-look .lk-sliderrow>input[type=range]{flex:0 0 180px;width:180px;min-width:120px;margin:0 0 0 auto;}
-#tab-look .lk-sliderrow>.val{flex:0 0 44px;width:44px;min-width:44px;margin:0;text-align:right;font-size:12px;color:var(--ink-2);opacity:1;font-variant-numeric:tabular-nums;}
+#tab-look .lk-sliderrow>.val{flex:0 0 72px;width:72px;min-width:72px;margin:0;text-align:right;font-size:12px;color:var(--ink-2);opacity:1;font-variant-numeric:tabular-nums;white-space:nowrap;}
 
 /* 字色行 / 开关行（原生开关 34×20 胶囊已在 05c-controls 就位，文字左、开关右） */
 #tab-look .inkrow{display:flex;align-items:center;justify-content:space-between;gap:14px;}
@@ -113,23 +113,10 @@ body.has-bg #tab-look .ws-group{background:color-mix(in srgb,var(--surface-1) 82
 #tab-look .lk-checkrow>input[type=checkbox]{flex:none;}
 #tab-look .lk-checkrow>span{font-size:13px;font-weight:500;color:var(--ink);}
 
-/* 壁纸「壁纸与画面」：组头一行（标题 + 操作按钮），8 根滑条 4 列 2 行网格 */
-#tab-look .lk-ghead-split{display:flex;align-items:center;justify-content:space-between;gap:12px;}
-#tab-look .lk-wallacts{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-left:auto;}
+/* 壁纸与画面：与主题/播放器同源的行式布局；第一行放背景图操作按钮，下面 8 行滑条统一 .lk-sliderrow。 */
+#tab-look .lk-wallacts{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 0 auto;}
 #tab-look .lk-wallacts .filebtn,
 #tab-look .lk-wallacts button{height:28px;font-size:12px;padding:0 10px;}
-#tab-look .lk-slgrid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px 22px;padding:12px 14px;}
-@media (max-width:1180px){
-  #tab-look .lk-slgrid{grid-template-columns:repeat(2,minmax(0,1fr));}
-}
-#tab-look .lk-slcell{
-  display:grid;grid-template-columns:minmax(0,1fr) auto;
-  column-gap:12px;row-gap:6px;align-items:center;
-  padding:0;margin:0;min-height:0;
-}
-#tab-look .lk-slcell>label{grid-column:1;grid-row:1;width:auto;margin:0;font-size:12.5px;font-weight:400;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-#tab-look .lk-slcell>input[type=range]{grid-column:1 / -1;grid-row:2;width:100%;min-width:0;}
-#tab-look .lk-slcell>.val{grid-column:2;grid-row:1;text-align:right;justify-self:end;width:auto;min-width:40px;margin:0;font-size:12px;color:var(--ink-2);opacity:1;font-variant-numeric:tabular-nums;}
 
 /* 外观页滑条：shadcn 6px 轨道（16px thumb → margin-top -5px 居中），
    进度填充沿用 --p-num，不改 05-workspace 基础变量口径。 */

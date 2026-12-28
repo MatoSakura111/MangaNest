@@ -74,10 +74,11 @@ test('1) index.html #tab-look 静态结构：控件契约齐全、无 hint/ws-ro
     assert.ok(seg.includes('>' + t + '</span>'), '组标题缺失：' + t);
   });
   assert.equal(seg.includes('阅读底色（阅读器内按 M 同步）'), false, '阅读底色组标题不得带括号说明小字');
-  // 壁纸操作按钮组落在组头 .lk-ghead-split 内（紧邻 #removeBg）
-  assert.ok(seg.includes('class="ws-ghead lk-ghead-split"'), '壁纸组头应带 .lk-ghead-split');
-  assert.ok(/class="ws-ghead lk-ghead-split"[\s\S]{0,420}?id="removeBg"/.test(seg), '壁纸操作按钮应在组头 .lk-ghead-split 内');
-  assert.ok(seg.includes('class="ws-group lk-slgrid"'), '壁纸 8 滑条应在 .lk-slgrid 组内');
+  // 壁纸与主题/播放器同一套行式结构：按钮在第 1 行 .lk-wallrow，8 根滑条为 .lk-sliderrow 行
+  assert.equal(seg.includes('lk-ghead-split'), false, '壁纸组头不再游离放按钮');
+  assert.equal(seg.includes('lk-slgrid'), false, '壁纸不再使用 4 列滑条网格');
+  assert.ok(/class="ws-row lk-wallrow"[\s\S]{0,460}?id="removeBg"/.test(seg), '壁纸操作按钮应在组内第一行 .lk-wallrow 内');
+  assert.ok(/class="ws-row lk-wallrow"[\s\S]{0,900}?id="sldBgZoom"/.test(seg), '壁纸第一行滑条应紧跟背景图行');
 
   // 禁止项：不产生 hint / 行下灰字 / 原生 title 浮签
   assert.equal(/class="hint"/.test(seg), false, '新面板不得有 .hint');
@@ -274,9 +275,9 @@ test('3) 色板无 .gp-sheen、壁纸 8 滑条 class 契约、取色钮只剩色
   const end = index.indexOf('<section id="tab-set"', start);
   const seg = index.slice(start, end);
 
-  // 8 个壁纸滑条单元：class 恰为 slider-row lk-slcell（不带 ws-row，避免 05 ws-row 的 padding/border 命中）
-  assert.equal((seg.match(/class="slider-row lk-slcell"/g) || []).length, 8, '应有 8 个 .lk-slcell 滑条单元');
-  assert.equal(/lk-slcell ws-row|ws-row lk-slcell/.test(seg), false, '.lk-slcell 不得再带 ws-row 类');
+  // 壁纸 8 根滑条与主题/播放器共用同一行类 slider-row lk-sliderrow ws-row（全外观页共 3+8+1=12 行）
+  assert.equal((seg.match(/class="slider-row lk-sliderrow ws-row"/g) || []).length, 12, "主题3+壁纸8+播放器1应共 12 个同源滑条行");
+  assert.equal(seg.includes("lk-slcell"), false, ".lk-slcell 旧网格类已删净");
 
   // 取色钮：只保留色点、无文字节点、无 title、带 aria-label
   const innerOf = (id) => {
@@ -296,13 +297,14 @@ test('3) 色板无 .gp-sheen、壁纸 8 滑条 class 契约、取色钮只剩色
   assert.equal(flows.includes('gp-sheen'), false, '07-flows 不得再有 .gp-sheen 规则');
   assert.ok(flows.includes('#tab-look .gp-plate{'), '.gp-plate 色板规则仍在');
   assert.ok(flows.includes('#tab-look .gp-plate::after'), '.gp-plate 应有右侧 accent 竖块');
-  assert.ok(/#tab-look \.lk-slcell>input\[type=range\]\{grid-column:1 \/ -1/.test(flows), '滑轨应整行满格宽');
+  assert.equal(flows.includes("lk-slcell"), false, "07-flows 不得残留 .lk-slcell 规则");
+  assert.equal(flows.includes("lk-slgrid"), false, "07-flows 不得残留 .lk-slgrid 规则");
   assert.ok(/#tab-look \.lk-sliderrow>input\[type=range\]\{flex:0 0 180px;width:180px;min-width:120px;margin:0 0 0 auto/.test(flows), '单滑条应固定 180px 宽并靠右对齐');
-  assert.ok(/#tab-look \.lk-sliderrow>\.val\{flex:0 0 44px;width:44px;min-width:44px/.test(flows), '滑条值列应固定 44px 宽不受基础 min-width 影响');
+  assert.ok(/#tab-look \.lk-sliderrow>\.val\{flex:0 0 72px;width:72px;min-width:72px/.test(flows), '滑条值列应固定 72px 宽容纳「100% · 铺满」不裁切');
 
-  // 紧凑布局：玻璃预设默认 8 列、壁纸滑条 4 列、两列并排容器规则在位
+  // 紧凑布局：玻璃预设默认 8 列、两列并排容器规则在位
   assert.ok(/#tab-look \.glass-presets\{display:grid;grid-template-columns:repeat\(8,minmax\(0,1fr\)\);gap:8px;\}/.test(flows), '玻璃预设应默认一排 8 列');
-  assert.ok(/#tab-look \.lk-slgrid\{display:grid;grid-template-columns:repeat\(4,minmax\(0,1fr\)\)/.test(flows), '壁纸滑条应 4 列 2 行');
+
   assert.ok(flows.includes('#tab-look .lk-duo{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))'), '应有 .lk-duo 两列并排规则');
 
   // 旧预览条彻底删除（07-flows 无相关规则；两个 JS 无 syncLookPreview 残留）

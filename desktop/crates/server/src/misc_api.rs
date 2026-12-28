@@ -189,14 +189,14 @@ pub async fn get_manga(
     axum::Json(json!({"books": books, "root": root, "rootWarn": warn})).into_response()
 }
 
-/// `GET /api/reading/resume` —— 左栏「继续阅读」（最近在读，最多 10 本）。
+/// `GET /api/reading/resume` —— 左栏「继续阅读」（最近在读，最多 50 本）。
 pub async fn get_reading_resume(State(state): State<Arc<AppState>>) -> Response {
     let pg = state.store.progress();
     let Some(map) = pg.get("progress").and_then(Value::as_object) else {
         return axum::Json(json!({"items": []})).into_response();
     };
-    // 「最近在读」是查询展示概念（固定最多 10 本），与存储层保留多少本书解耦。
-    const RESUME_SIDEBAR_MAX: usize = 10;
+    // 「最近在读」是查询展示概念（固定最多 50 本），与存储层保留多少本书解耦。
+    const RESUME_SIDEBAR_MAX: usize = 50;
     let mut rows: Vec<(f64, String, String, Value)> = map
         .iter()
         .filter_map(|(k, v)| {

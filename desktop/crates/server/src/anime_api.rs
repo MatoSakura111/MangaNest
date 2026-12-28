@@ -105,10 +105,10 @@ pub async fn get_list(State(state): State<Arc<AppState>>) -> Response {
     axum::Json(payload).into_response()
 }
 
-/// `GET /api/anime/resume` —— 左栏「继续观看」。
+/// `GET /api/anime/resume` —— 左栏「继续观看」（最多 50 部）。
 pub async fn get_resume(State(state): State<Arc<AppState>>) -> Response {
     let cfg = state.config();
-    axum::Json(state.anime.resume_items(&cfg, &state.data_dir, 10)).into_response()
+    axum::Json(state.anime.resume_items(&cfg, &state.data_dir, 50)).into_response()
 }
 
 /// `GET /api/anime/frame?path=...&t=...` —— 进度条悬停预览帧（仅限本地动画库内视频）。

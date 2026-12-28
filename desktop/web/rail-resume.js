@@ -7,7 +7,7 @@
   var box = libBox;
   if (!libBox && !aniBox) return;
 
-  var MAX = 20;                 // 横向滚动最多展示 20 张竖版海报
+  var MAX = 50;                 // 横向滚动最多展示 50 张竖版海报
   var seqM = 0;                 // 漫画请求序号（防乱序）
   var seqA = 0;                 // 动画请求序号（防乱序）
   var ANI_ITEMS = [];           // 最近一次渲染的继续观看列表（供在线续播与右键操作回查）
@@ -135,9 +135,10 @@
           sc.style.setProperty('--rr-track', '100%');
           sc.style.setProperty('--rr-pos', pos.toFixed(2) + '%');
         } else {
-          sc.style.setProperty('--rr-pct', '0%');
-          sc.style.setProperty('--rr-w', '0%');
-          sc.style.setProperty('--rr-track', '0%');
+          /* 未铺满也保留一整条贯通底轨，视觉与溢出态同源 */
+          sc.style.setProperty('--rr-pct', '100%');
+          sc.style.setProperty('--rr-w', '100%');
+          sc.style.setProperty('--rr-track', '100%');
           sc.style.setProperty('--rr-pos', '0%');
         }
       } catch (err) { }

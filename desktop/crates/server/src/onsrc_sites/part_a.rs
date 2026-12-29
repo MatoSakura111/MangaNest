@@ -85,6 +85,78 @@ impl Ep {
     }
 }
 
+/// 常见视频分辨率里的数字（源站把清晰度标签当集号时会出现这些值）。
+pub fn is_resolution_number(no: u32) -> bool {
+    matches!(
+        no,
+        240 | 360 | 480 | 540 | 576 | 720 | 1080 | 1440 | 2160 | 4320
+    )
+}
+
+/// 纯清晰度 / 画质标签（`1080P` / `720P` / `2160P` / `4K` / `HD` / `BD` / `蓝光`…）。
+///
+/// 这类标签里的数字**不是集号**：`first_u32("1080P")` 会返回 1080，单集 / 剧场版
+/// 若照单全收，就会显示成「第 1080 集」。带「第 / 集 / 话 / 回 / 期」或 `EPxx`
+/// 的算明确集号，不在此列。
+pub fn looks_resolution_label(lbl: &str) -> bool {
+    let s = lbl.trim();
+    if s.is_empty() {
+        return false;
+    }
+    if s.contains('第')
+        || s.contains('集')
+        || s.contains('话')
+        || s.contains('話')
+        || s.contains('回')
+        || s.contains('期')
+    {
+        return false;
+    }
+    let lower = s.to_lowercase();
+    let bytes = lower.as_bytes();
+    for i in 0..bytes.len().saturating_sub(1) {
+        if bytes[i] == b'e' && bytes[i + 1] == b'p' {
+            let rest = lower[i + 2..].trim_start();
+            if rest.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false) {
+                return false;
+            }
+        }
+    }
+    let core = lower.strip_suffix('p').map(str::trim_end).unwrap_or(lower.as_str());
+    if matches!(
+        core,
+        "2160" | "1440" | "1080" | "720" | "576" | "540" | "480" | "360" | "240" | "4k" | "8k"
+    ) {
+        return true;
+    }
+    matches!(
+        lower.as_str(),
+        "hd" | "fhd" | "uhd" | "hdr" | "bd" | "蓝光" | "藍光" | "超清" | "高清" | "标清" | "正片"
+    )
+}
+
+/// 归一一条线路的集号：
+/// - 纯画质标签里的数字绝不拿来当集号 —— 单集归 1，多集按线路内顺序 `1..n` 兜底；
+/// - 单集线路（单集番 / 剧场版）若集号是 0 或分辨率数，归 1；
+/// - 其它（含 `SP` / `OVA` 这类无数字特殊集）保持原样，不误伤真集号。
+pub fn normalize_line_eps(eps: &mut [Ep]) {
+    let n = eps.len();
+    if n == 0 {
+        return;
+    }
+    for (i, ep) in eps.iter_mut().enumerate() {
+        if looks_resolution_label(&ep.label) {
+            ep.no = if n == 1 { 1 } else { (i + 1) as u32 };
+        }
+    }
+    if n == 1 {
+        let e = &mut eps[0];
+        if e.no == 0 || is_resolution_number(e.no) || looks_resolution_label(&e.label) {
+            e.no = 1;
+        }
+    }
+}
+
 /// 一条线路。
 #[derive(Debug, Clone)]
 pub struct Line {

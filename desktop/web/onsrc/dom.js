@@ -396,7 +396,7 @@ window.MH_ONSRC_DOM = function (OS) {
         }
       }
       var focusLab = focusIdx >= 0
-        ? (st.movie ? '正片' : ('第 ' + st.eps[focusIdx].no + ' 集'))
+        ? epLabelText(st, st.eps[focusIdx])
         : '';
       function renderEp(ep) {
         var own = mine[ep.no];
@@ -441,7 +441,7 @@ window.MH_ONSRC_DOM = function (OS) {
         var nm = _tail || st.title || '在线播放';
         if (!own) nm += ' · 换线';
         return head
-          + '<span class="eplab">' + (st.movie ? '正片' : ('第 ' + ep.no + ' 集')) + '</span>'
+          + '<span class="eplab">' + epLabelText(st, ep) + '</span>'
           + '<span class="epname">' + esc(nm) + '</span>'
           + badge
           + '<span class="epplay" data-ospage="' + escAttr(ep.no) + '" title="播放" aria-label="播放">'
@@ -490,6 +490,24 @@ window.MH_ONSRC_DOM = function (OS) {
       return MOVIE_RE.test(s);
     }
 
+    /** 像分辨率数字的集号（源站把「1080P」误当集号时会写进 no）。
+        注意**不含 4 / 8**：正常番剧第 4、8 集不能被误判。 */
+    function isResolutionNo(n) {
+      n = Number(n) || 0;
+      return n === 240 || n === 360 || n === 480 || n === 540 || n === 576
+        || n === 720 || n === 1080 || n === 1440 || n === 2160 || n === 4320;
+    }
+
+    /** 一集在集列表里的显示名：电影 / 单集 / 分辨率误判 → 「正片」或「第 1 集」；
+        正常多集仍是「第 N 集」。绝不显示「第 1080 集」。 */
+    function epLabelText(st, ep) {
+      var no = Number(ep && ep.no) || 0;
+      if (st && st.movie) return '正片';
+      var single = !!(st && st.eps && st.eps.length === 1);
+      if (single || isResolutionNo(no)) return '第 1 集';
+      return '第 ' + no + ' 集';
+    }
+
   return {
     onsrcTweenScroll: onsrcTweenScroll,
     onsrcScrollToHost: onsrcScrollToHost,
@@ -504,6 +522,8 @@ window.MH_ONSRC_DOM = function (OS) {
     osEpN: osEpN,
     onsrcDom: onsrcDom,
     isMovie: isMovie,
+    isResolutionNo: isResolutionNo,
+    epLabelText: epLabelText,
     rebuildEps: rebuildEps,
     onsrcPaintLines: onsrcPaintLines
   };

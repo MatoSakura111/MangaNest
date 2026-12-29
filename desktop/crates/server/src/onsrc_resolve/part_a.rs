@@ -157,7 +157,7 @@ pub async fn detail(state: Arc<AppState>, sid: &str, source: &str) -> Value {
 }
 
 pub(super) fn decorate_detail(hit: Value, site: &Site, sid: &str, state: &AppState) -> Value {
-    let lines: Vec<Line> = hit
+    let mut lines: Vec<Line> = hit
         .get("lines")
         .and_then(Value::as_array)
         .map(|a| {
@@ -187,6 +187,12 @@ pub(super) fn decorate_detail(hit: Value, site: &Site, sid: &str, state: &AppSta
                 .collect()
         })
         .unwrap_or_default();
+    /* 旧缓存自愈：老的 `anime_onsrc_map.json` 里可能已把 `1080P` 存成 no:1080。
+       读缓存 / 反序列化到这里时统一归一，用户点开即正确，不用手删 data。 */
+    for l in &mut lines {
+        sites::normalize_line_eps(&mut l.eps);
+        l.count = l.eps.len();
+    }
     let ordered = order_lines(state, site, lines);
     json!({
         "ok": true, "source": site.id, "sid": sid,
@@ -221,11 +227,13 @@ pub(super) async fn resolve(
             prefill_gg(&base, sid, &parsed, &doc);
             let line_no = line.parse::<u32>().unwrap_or(0);
             let ep_no = ep.trim().parse::<u32>().unwrap_or(0);
+            /* 单集线路（剧场版一条 `1080P$url`）：归一后 no 可能从 1080 变 1，
+               请求侧若还带着旧号（1080）也要认，只要这条线确实只有 1 集。 */
             let exists = ep_no > 0
-                && parsed
-                    .lines
-                    .iter()
-                    .any(|l| l.line == line_no && l.eps.iter().any(|e| e.no == ep_no));
+                && parsed.lines.iter().any(|l| {
+                    l.line == line_no
+                        && (l.eps.len() == 1 || l.eps.iter().any(|e| e.no == ep_no))
+                });
             if !exists {
                 return Err(NetErr::Other(format!(
                     "EP_MISSING：线路 {line_no} 没有第 {ep} 集"

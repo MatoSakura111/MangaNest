@@ -1,0 +1,101 @@
+'use strict';
+/* 在线源单集/剧场版清晰度误判回归：`no:1080,label:"1080P"` 不能渲染成「第 1080 集」。
+   用真实 dom.js（vm 载入）驱动 onsrcPaintLines，断言集号展示文案。 */
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"]/g, (c) => (
+    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]
+  ));
+}
+function escAttr(s) { return String(s == null ? '' : s).replace(/"/g, '&quot;'); }
+
+function loadDom() {
+  const src = fs.readFileSync(path.join(__dirname, 'dom.js'), 'utf8');
+  const window = {};
+  const sandbox = {
+    window,
+    document: {
+      createElement: () => ({
+        style: {}, classList: { add() {}, remove() {}, contains() { return false; } },
+        querySelector() { return null; }, appendChild() {},
+      }),
+    },
+    console,
+    setTimeout: () => 0,
+    clearTimeout: () => {},
+  };
+  sandbox.ICON = { svg: () => '' };
+  vm.createContext(sandbox);
+  vm.runInContext(src, sandbox);
+  return window.MH_ONSRC_DOM({ esc, escAttr });
+}
+
+function fakeEpEl() {
+  return {
+    innerHTML: '', hidden: false,
+    querySelectorAll: () => [], querySelector: () => null,
+    classList: { add() {}, remove() {}, contains() { return false; }, toggle() {} },
+  };
+}
+
+function paint(dom, st) {
+  const ui = { epEl: fakeEpEl(), emptyEl: null, epN: null, wrap: null, jumpSlot: null };
+  dom.onsrcPaintLines(ui, st, false);
+  return ui.epEl.innerHTML;
+}
+
+function oneLine(eps) {
+  return [{ key: 'chs', label: '简中', line: 1, count: eps.length, eps, vip: false }];
+}
+
+test('单集 1080P 渲染「第 1 集」，绝不出现「第 1080 集」', () => {
+  const dom = loadDom();
+  const ep = { no: 1080, label: '1080P' };
+  const st = {
+    title: '某剧场版', movie: false, cur: 1, last: 0, probe: {}, epCtrl: null,
+    eps: [ep], have: { 1080: [1] }, lines: oneLine([ep]),
+  };
+  const html = paint(dom, st);
+  assert.ok(html.indexOf('第 1 集') >= 0, '应显示第 1 集: ' + html);
+  assert.ok(html.indexOf('第 1080 集') < 0, '绝不能出现第 1080 集: ' + html);
+  assert.equal(dom.epLabelText(st, ep), '第 1 集');
+});
+
+test('正常多集番剧保留真实集号（第 4/8 集不被误判为分辨率）', () => {
+  const dom = loadDom();
+  const eps = [1, 2, 3, 4, 8].map((n) => ({ no: n, label: '第' + n + '集' }));
+  const st = {
+    title: '某番', movie: false, cur: 1, last: 0, probe: {}, epCtrl: null,
+    eps, have: {}, lines: oneLine(eps),
+  };
+  const html = paint(dom, st);
+  assert.ok(html.indexOf('第 1 集') >= 0);
+  assert.ok(html.indexOf('第 4 集') >= 0, '第 4 集不能被误判');
+  assert.ok(html.indexOf('第 8 集') >= 0, '第 8 集不能被误判');
+});
+
+test('电影折叠显示「正片」', () => {
+  const dom = loadDom();
+  const ep = { no: 1, label: '正片' };
+  const st = {
+    title: '某电影', movie: true, cur: 1, last: 0, probe: {}, epCtrl: null,
+    eps: [ep], have: {}, lines: oneLine([ep]),
+  };
+  const html = paint(dom, st);
+  assert.ok(html.indexOf('正片') >= 0);
+  assert.equal(dom.epLabelText(st, ep), '正片');
+});
+
+test('isResolutionNo 不把第 4/8 集当分辨率', () => {
+  const dom = loadDom();
+  assert.equal(dom.isResolutionNo(4), false);
+  assert.equal(dom.isResolutionNo(8), false);
+  assert.equal(dom.isResolutionNo(1080), true);
+  assert.equal(dom.isResolutionNo(720), true);
+  assert.equal(dom.isResolutionNo(2160), true);
+});

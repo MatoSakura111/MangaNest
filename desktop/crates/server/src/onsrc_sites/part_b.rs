@@ -314,8 +314,19 @@ pub fn gg_parse_search(doc: &Value) -> Vec<SearchItem> {
         .collect()
 }
 
-/// `01$url#02$url` 里按集号取 URL；仅当整组标签全无数字时才按顺序回退。
+/// 标签里**真正代表集号**的数字：纯画质标签（`1080P` / `4K`…）返回 `None`，
+/// 避免把「1080P」里的 1080 当成集号。
+pub(super) fn label_ep_no(lab: &str) -> Option<u32> {
+    if looks_resolution_label(lab) {
+        return None;
+    }
+    first_u32(lab)
+}
+
+/// `01$url#02$url` 里按集号取 URL；仅当整组标签全无数字时按顺序回退。
 /// 有数字标签时只做精确匹配，找不到返回空串（宁缺不错，绝不按位置撞到别的集）。
+///
+/// 单集线路（大量剧场版就是一条 `1080P$url`）：只有这一个地址，无论请求几号都给它。
 pub(super) fn gg_pick(group: &str, no: u32) -> String {
     if no == 0 {
         return String::new();
@@ -324,10 +335,13 @@ pub(super) fn gg_pick(group: &str, no: u32) -> String {
         .split('#')
         .filter_map(|p| p.split_once('$').map(|(l, u)| (l.trim(), u.trim())))
         .collect();
-    let any_numbered = parts.iter().any(|(lab, _)| first_u32(lab).is_some());
+    if parts.len() == 1 {
+        return parts[0].1.to_string();
+    }
+    let any_numbered = parts.iter().any(|(lab, _)| label_ep_no(lab).is_some());
     if any_numbered {
         for (lab, url) in &parts {
-            if first_u32(lab) == Some(no) {
+            if label_ep_no(lab) == Some(no) {
                 return (*url).to_string();
             }
         }
@@ -385,6 +399,9 @@ pub fn gg_parse_detail(doc: &Value) -> Detail {
         if eps.is_empty() {
             continue;
         }
+        // 纯画质标签（`1080P` 等）里的数字不是集号：单集归 1、多集按顺序兜底，
+        // 否则剧场版会被解析成「第 1080 集」。
+        normalize_line_eps(&mut eps);
         let key = from.get(i).copied().unwrap_or("");
         let label = match key {
             "chs" => "简中".to_string(),
@@ -592,6 +609,73 @@ mod tests {
         assert_eq!(gg_play_url(&doc, 1, "4"), "");
         assert_eq!(gg_play_url(&doc, 1, "3"), "d");
         assert_eq!(gg_parse_detail(&doc).lines[0].eps.iter().filter(|e| e.no == 0).count(), 1);
+    }
+
+    #[test]
+    fn gg_single_ep_resolution_label_not_episode() {
+        // 剧场版：一条线只有一个 "1080P$url"
+        let doc = serde_json::json!({
+            "info": {
+                "vod_name": "某剧场版",
+                "vod_play_from": "chs",
+                "vod_play_url": "1080P$https://cdn/x.mp4"
+            }
+        });
+        let d = gg_parse_detail(&doc);
+        assert_eq!(d.lines.len(), 1);
+        let eps = &d.lines[0].eps;
+        assert_eq!(eps.len(), 1);
+        assert_eq!(eps[0].no, 1, "1080P 不能解析成第 1080 集");
+        assert_eq!(eps[0].label, "1080P", "画质标签要保留，供前端展示画质");
+        // 归一后单集线路仍能取到唯一地址
+        assert_eq!(gg_play_url(&doc, 1, "1"), "https://cdn/x.mp4");
+        assert_eq!(gg_play_url(&doc, 1, "1080"), "https://cdn/x.mp4", "旧号 1080 也该认单集线路");
+    }
+
+    #[test]
+    fn gg_multi_ep_normal_numbers_still_ok() {
+        let doc = serde_json::json!({
+            "info": {
+                "vod_name": "某番",
+                "vod_play_from": "chs",
+                "vod_play_url": "第1集$a#第2集$b#03$c"
+            }
+        });
+        let d = gg_parse_detail(&doc);
+        let nos: Vec<u32> = d.lines[0].eps.iter().map(|e| e.no).collect();
+        assert_eq!(nos, vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn gg_multi_ep_quality_label_index_fallback() {
+        // 多集里混进纯画质标签（无有效集号数字）：按线路内顺序兜底，且不撞真集号
+        let doc = serde_json::json!({
+            "info": {
+                "vod_name": "某番",
+                "vod_play_from": "chs",
+                "vod_play_url": "1080P$a#720P$b#第3集$c"
+            }
+        });
+        let d = gg_parse_detail(&doc);
+        let nos: Vec<u32> = d.lines[0].eps.iter().map(|e| e.no).collect();
+        assert_eq!(nos, vec![1, 2, 3], "纯画质标签按线路内顺序兜底");
+    }
+
+    #[test]
+    fn normalize_old_cache_resolution_no_to_one() {
+        // 旧缓存自愈：老数据 no:1080 / label:"1080P" 读时归一到 1
+        let mut eps = vec![Ep { no: 1080, label: "1080P".to_string() }];
+        normalize_line_eps(&mut eps);
+        assert_eq!(eps[0].no, 1, "单集分辨率误判归 1，且保留画质标签");
+        assert_eq!(eps[0].label, "1080P");
+        // 正常多集不受影响（尤其第 4/8 集不能被误判成分辨率）
+        let mut eps2 = vec![
+            Ep { no: 1, label: "第1集".to_string() },
+            Ep { no: 2, label: "第2集".to_string() },
+            Ep { no: 4, label: "第4集".to_string() },
+        ];
+        normalize_line_eps(&mut eps2);
+        assert_eq!(eps2.iter().map(|e| e.no).collect::<Vec<_>>(), vec![1, 2, 4]);
     }
 }
 

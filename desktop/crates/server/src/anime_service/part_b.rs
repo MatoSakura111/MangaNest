@@ -142,6 +142,243 @@ pub(super) fn ep_label(ep: &anime::Episode) -> String {
     }
 }
 
+/// 按非 0 `bgmSid` 合并重复卡（纯函数、零 IO，便于单测）：
+/// - 有本地文件的卡（非 online 且 eps 非空）优先作主卡：吸收同 sid 在线卡的
+///   `source`/`sid`/`cover`/元信息，并把在线来源记进 `sites`；不再保留同 sid 的在线重复卡。
+/// - 无本地卡时，多张同 sid 纯在线卡合并成一张主卡（优选有封面/信息全的）。
+/// - `bgmSid` 为 0/空的卡完全不参与 ID 合并（保留原有名字匹配逻辑，不误并）。
+///
+/// 必须在 `scores.attach`（按番名挂 `bgmSid`）之后调用，见 `anime_api::get_list`。
+pub fn merge_series_by_bgm(series: &mut Vec<Value>) {
+    let sid_of = |v: &Value| -> u64 {
+        v.get("bgmSid")
+            .and_then(Value::as_u64)
+            .filter(|&x| x > 0)
+            .unwrap_or(0)
+    };
+    let is_local = |v: &Value| -> bool {
+        let online = v.get("online").and_then(Value::as_bool).unwrap_or(false);
+        let has_eps = v
+            .get("eps")
+            .and_then(Value::as_array)
+            .map(|a| !a.is_empty())
+            .unwrap_or(false);
+        !online && has_eps
+    };
+    let has_cover = |v: &Value| -> bool {
+        v.get("cover")
+            .and_then(Value::as_str)
+            .map(|s| !s.trim().is_empty())
+            .unwrap_or(false)
+    };
+    let mut by_sid: HashMap<u64, Vec<usize>> = HashMap::new();
+    for (i, s) in series.iter().enumerate() {
+        let sid = sid_of(s);
+        if sid > 0 {
+            by_sid.entry(sid).or_default().push(i);
+        }
+    }
+    let mut drop = vec![false; series.len()];
+    for idxs in by_sid.values() {
+        if idxs.len() < 2 {
+            continue;
+        }
+        // 主卡选择：本地卡 > 有封面的在线卡 > 第一张。
+        let primary = idxs
+            .iter()
+            .copied()
+            .find(|&i| is_local(&series[i]))
+            .or_else(|| idxs.iter().copied().find(|&i| has_cover(&series[i])))
+            .unwrap_or(idxs[0]);
+        for &j in idxs {
+            if j == primary {
+                continue;
+            }
+            let donor = series[j].clone();
+            merge_card_into(&mut series[primary], &donor);
+            drop[j] = true;
+        }
+    }
+    let mut i = 0usize;
+    series.retain(|_| {
+        let keep = !drop[i];
+        i += 1;
+        keep
+    });
+}
+
+/// 把 `donor` 卡的信息并入 `dst`：补全缺失的标量字段 + 把来源记进 `sites`（去重）。
+fn merge_card_into(dst: &mut Value, donor: &Value) {
+    let gs = |v: &Value, k: &str| -> String {
+        v.get(k)
+            .and_then(Value::as_str)
+            .map(|x| x.trim().to_string())
+            .unwrap_or_default()
+    };
+    let d_source = gs(donor, "source");
+    let d_sid = gs(donor, "sid");
+    let d_cover = gs(donor, "cover");
+    let d_year = gs(donor, "year");
+    let d_kind = gs(donor, "kind");
+    let d_status = gs(donor, "status");
+    let d_desc = gs(donor, "desc");
+    let d_seen = gs(donor, "seenLabel");
+    let Some(o) = dst.as_object_mut() else { return };
+    let empty = |o: &Map<String, Value>, k: &str| -> bool {
+        o.get(k)
+            .and_then(Value::as_str)
+            .map(|x| x.trim().is_empty())
+            .unwrap_or(true)
+    };
+    let mut fills: Vec<(&str, &str)> = Vec::new();
+    if empty(o, "source") && !d_source.is_empty() {
+        fills.push(("source", &d_source));
+    }
+    if empty(o, "sid") && !d_sid.is_empty() {
+        fills.push(("sid", &d_sid));
+    }
+    if empty(o, "cover") && !d_cover.is_empty() {
+        fills.push(("cover", &d_cover));
+    }
+    if empty(o, "year") && !d_year.is_empty() {
+        fills.push(("year", &d_year));
+    }
+    if empty(o, "kind") && !d_kind.is_empty() {
+        fills.push(("kind", &d_kind));
+    }
+    if empty(o, "status") && !d_status.is_empty() {
+        fills.push(("status", &d_status));
+    }
+    if empty(o, "desc") && !d_desc.is_empty() {
+        fills.push(("desc", &d_desc));
+    }
+    if empty(o, "seenLabel") && !d_seen.is_empty() {
+        fills.push(("seenLabel", &d_seen));
+    }
+    for (k, v) in fills {
+        o.insert(k.to_string(), json!(v));
+    }
+    // sites 保持数组契约：元素 {source, sid}，详情页来源列表据此反映多源。
+    if !o.get("sites").map(|v| v.is_array()).unwrap_or(false) {
+        o.insert("sites".into(), json!([]));
+    }
+    let p_source = o
+        .get("source")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let p_sid = o
+        .get("sid")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let mut entries: Vec<(String, String)> = Vec::new();
+    if !p_source.is_empty() || !p_sid.is_empty() {
+        entries.push((p_source, p_sid));
+    }
+    if !d_source.is_empty() || !d_sid.is_empty() {
+        entries.push((d_source, d_sid));
+    }
+    if let Some(arr) = o.get_mut("sites").and_then(Value::as_array_mut) {
+        for (src, sid) in entries {
+            let dup = arr.iter().any(|e| {
+                e.get("source").and_then(Value::as_str).unwrap_or("") == src
+                    && e.get("sid").and_then(Value::as_str).unwrap_or("") == sid
+            });
+            if !dup {
+                arr.push(json!({"source": src, "sid": sid}));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod merge_bgm_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn eps14() -> Value {
+        Value::Array(
+            (1..=14)
+                .map(|e| json!({"e": e, "s": 0, "path": format!("F:\\AAA\\无职\\ep{}.mkv", e)}))
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn local_card_absorbs_online_card_by_bgm_sid() {
+        let mut series = vec![
+            json!({
+                "name": "无职转生 第三季", "dir": "F:\\AAA动漫集散地\\无职转生 第三季",
+                "online": Value::Null, "count": 14, "cover": Value::Null,
+                "eps": eps14(), "bgmSid": 501963, "sites": []
+            }),
+            json!({
+                "name": "无职转生Ⅲ 到了异世界就拿出真本事",
+                "dir": "D:\\dl\\无职", "online": true, "count": 14,
+                "cover": "https://www.akianime.cc/upload/a.jpg",
+                "eps": [], "bgmSid": 501963, "source": "girigiri", "sid": "27119", "sites": []
+            }),
+        ];
+        merge_series_by_bgm(&mut series);
+        assert_eq!(series.len(), 1, "同 bgmSid 的本地+在线应合并为 1 张");
+        let c = &series[0];
+        assert_eq!(c["bgmSid"].as_u64(), Some(501963));
+        assert_eq!(c["eps"].as_array().unwrap().len(), 14, "本地 14 集必须保留");
+        assert_eq!(
+            c["dir"].as_str(),
+            Some("F:\\AAA动漫集散地\\无职转生 第三季"),
+            "保留本地目录"
+        );
+        assert_eq!(
+            c["cover"].as_str(),
+            Some("https://www.akianime.cc/upload/a.jpg"),
+            "本地空封面用在线封面补上"
+        );
+        assert_eq!(c["source"].as_str(), Some("girigiri"), "在线来源并入");
+        assert_eq!(c["sid"].as_str(), Some("27119"));
+        assert!(!c["sites"].as_array().unwrap().is_empty(), "在线来源记进 sites");
+        assert_ne!(c["online"].as_bool(), Some(true), "仍是本地卡，详情页显示已下载");
+    }
+
+    #[test]
+    fn online_dupes_collapse_but_zero_sid_cards_stay() {
+        let mut series = vec![
+            json!({"name":"a1","online":true,"bgmSid":470660,"source":"modu","sid":"1","cover":"https://www.mdzypic.com/1.jpg","eps":[],"sites":[]}),
+            json!({"name":"a2","online":true,"bgmSid":470660,"source":"anime7","sid":"2","cover":"https://ani7.b-cdn.net/2.jpg","eps":[],"sites":[]}),
+            json!({"name":"a3","online":true,"bgmSid":470660,"source":"x","sid":"3","cover":"","eps":[],"sites":[]}),
+            json!({"name":"no1","online":true,"bgmSid":0,"cover":"","sites":[]}),
+            json!({"name":"no2","online":true,"bgmSid":0,"cover":"","sites":[]}),
+        ];
+        merge_series_by_bgm(&mut series);
+        let n470 = series
+            .iter()
+            .filter(|s| s["bgmSid"].as_u64() == Some(470660))
+            .count();
+        assert_eq!(n470, 1, "3 张同 bgmSid 在线卡应并成 1 张");
+        let zero = series
+            .iter()
+            .filter(|s| s.get("bgmSid").and_then(Value::as_u64).unwrap_or(0) == 0)
+            .count();
+        assert_eq!(zero, 2, "bgmSid=0 的卡不得被错并");
+        assert_eq!(series.len(), 3);
+        let prim = series
+            .iter()
+            .find(|s| s["bgmSid"].as_u64() == Some(470660))
+            .unwrap();
+        assert!(
+            !prim["cover"].as_str().unwrap_or("").is_empty(),
+            "主卡须有可加载封面"
+        );
+        assert!(
+            prim["sites"].as_array().unwrap().len() >= 2,
+            "其余来源并入 sites"
+        );
+    }
+}
+
 pub(super) fn read_anime_doc(data_dir: &Path) -> Value {
     let path = data_dir.join("anime.json");
     let Ok(raw) = std::fs::read(&path) else {

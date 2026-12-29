@@ -55,8 +55,9 @@ window.MHANIME_CARDS = function (AC) {
        （走 /api/anime/pic 代理，和在线看面板同一张图）。没有就还是灰块。 */
     var src = safeImgUrl(s.online
       ? (s.cover ? mhAnimeCoverSrc(s.cover, 240) : '')
-      : ('/api/anime/cover?dir=' + encodeURIComponent(s.dir)
-         + (first ? ('&path=' + encodeURIComponent(first)) : '') + '&w=400'));
+      : (s.cover ? mhAnimeCoverSrc(s.cover, 240)
+         : ('/api/anime/cover?dir=' + encodeURIComponent(s.dir)
+            + (first ? ('&path=' + encodeURIComponent(first)) : '') + '&w=400')));
     if (!src) return '<div class="anicov">' + badge + '</div>';
     /* 图失败了**不要 remove** —— 后台正在一部部补封面（anime.warm_covers），
        隔几秒再试就能拿到。以前一失败就 remove，界面看到的就是永久色块
@@ -175,8 +176,9 @@ window.MHANIME_CARDS = function (AC) {
     var first = s.eps && s.eps[0] ? s.eps[0].path : '';
     var thumbSrc = safeImgUrl(s.online
       ? (s.cover ? mhAnimeCoverSrc(s.cover, 108) : '')
-      : (first ? ('/api/anime/cover?dir=' + encodeURIComponent(s.dir)
-         + '&path=' + encodeURIComponent(first) + '&w=108') : ''));
+      : (s.cover ? mhAnimeCoverSrc(s.cover, 108)
+         : (first ? ('/api/anime/cover?dir=' + encodeURIComponent(s.dir)
+            + '&path=' + encodeURIComponent(first) + '&w=108') : '')));
     var thumb = thumbSrc
       ? '<img class="skel" src="' + escAttr(thumbSrc) + '" data-src="' + escAttr(thumbSrc) + '" width="300" height="400" loading="lazy" decoding="async"'
         + ' onload="this.classList.add(\'skeldone\');this.parentNode.classList.add(\'ok\')"'

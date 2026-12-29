@@ -3,16 +3,25 @@ use super::*;
 use super::*;
 
 #[test]
-fn allowlist_is_scoped_not_a_general_proxy() {
+fn allowlist_allows_public_image_hosts_but_blocks_ssrf() {
+    // 已知白名单快速通过
     assert!(allowed_host("https://lain.bgm.tv/pic/cover/l/a/b.jpg"));
-    assert!(allowed_host(
-        "https://bgmimg.anibt.net/r/200/pic/cover/l/x.jpg"
-    ));
+    assert!(allowed_host("https://bgmimg.anibt.net/r/200/pic/cover/l/x.jpg"));
     assert!(allowed_host("https://gimg2.baidu.com/image_search/x.jpg"));
-    // 通用代理 = SSRF 口子：这些都必须拒绝
+    // 通用公网图床兜底（契约更新：新源换图床域名不再 400；mdzypic 是坏封面根因）
+    assert!(allowed_host("https://www.mdzypic.com/upload/vod/20260101/a.jpg"));
+    assert!(allowed_host("https://www.akianime.cc/upload/a.webp"));
+    assert!(allowed_host("https://example.com/x.jpg"));
+    // SSRF：内网 / 本机 / IP 字面量 / 非 http(s) 一律拒绝
     assert!(!allowed_host("http://127.0.0.1:8791/api/config"));
-    assert!(!allowed_host("https://example.com/x.jpg"));
+    assert!(!allowed_host("http://localhost/x.jpg"));
+    assert!(!allowed_host("http://192.168.1.1/a.jpg"));
+    assert!(!allowed_host("http://10.0.0.5/a.jpg"));
+    assert!(!allowed_host("http://169.254.1.1/a.jpg"));
+    assert!(!allowed_host("http://172.16.0.1/a.jpg"));
+    assert!(!allowed_host("http://intranet/a.jpg"));
     assert!(!allowed_host("file:///C:/Windows/win.ini"));
+    assert!(!allowed_host("ftp://example.com/a.jpg"));
     assert!(!allowed_host(""));
 }
 

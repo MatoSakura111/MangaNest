@@ -7,9 +7,25 @@ use super::*;
 /// 而前端的 onerror 又把 img 隐藏掉 —— 界面看到的是"在线看这边封面全白"。
 /// 所以这里不能再写死一张表，要跟着注册表走。
 pub(super) fn allowed_host(url: &str) -> bool {
-    let Some(host) = host_of(url) else {
+    let u = url.trim();
+    // 只代理 http(s)：file:// / ftp:// / 无 scheme 一律拒绝。
+    if !(u.starts_with("http://") || u.starts_with("https://")) {
+        return false;
+    }
+    let Some(host) = host_of(u) else {
         return false;
     };
+    if is_known_cover_host(&host) {
+        return true;
+    }
+    /* 通用公网图床兜底：新源经常换图床域名（mdzypic.com 等），硬白名单永远追不上。
+       只要 host 是合法**公网域名**（严格拒绝内网/本机/IP 字面量，防 SSRF）就走现有
+       `/api/anime/pic` 代理 + 缓存；绝不变成任意内网代理。 */
+    is_public_image_host(&host) && has_image_path(u)
+}
+
+/// 原有精确白名单（Bangumi / 镜像 / 已注册源的 cover_hosts）：快速通过。
+fn is_known_cover_host(host: &str) -> bool {
     if host == "bgm.tv"
         || host.ends_with(".bgm.tv")
         || host == "anibt.net"
@@ -26,6 +42,80 @@ pub(super) fn allowed_host(url: &str) -> bool {
             host == suf || host.ends_with(&format!(".{suf}"))
         })
     })
+}
+
+/// 需要走云传输（VPN/代理）才能访问的海外图床；其余公网图床可直连拉取。
+pub(super) fn is_cloud_image_host(url: &str) -> bool {
+    match host_of(url) {
+        Some(h) => {
+            h == "bgm.tv"
+                || h.ends_with(".bgm.tv")
+                || h == "anibt.net"
+                || h.ends_with(".anibt.net")
+                || h == "anilist.co"
+                || h.ends_with(".anilist.co")
+        }
+        None => false,
+    }
+}
+
+/// 未注册的通用图床拉取用的同源 Referer（`https://<host>/`）。
+pub(super) fn generic_referer(url: &str) -> Option<String> {
+    host_of(url).map(|h| format!("https://{h}/"))
+}
+
+/// 合法公网域名（严格拒绝内网 / 本机 / IP 字面量，防 SSRF）。
+fn is_public_image_host(host: &str) -> bool {
+    if host.is_empty() {
+        return false;
+    }
+    // 纯 IP 字面量（127.0.0.1 / 192.168.x / 10.x / 169.254.x / ::1 …）一律拒绝。
+    if host.parse::<std::net::IpAddr>().is_ok() {
+        return false;
+    }
+    // 本地 / 内网专用后缀（localhost / *.local / *.internal）。
+    if host == "localhost"
+        || host.ends_with(".localhost")
+        || host.ends_with(".local")
+        || host.ends_with(".internal")
+    {
+        return false;
+    }
+    // 必须带点的公网域名，且 TLD 不能是纯数字（防非点分 IP 变体）。
+    if !host.contains('.') {
+        return false;
+    }
+    if host
+        .rsplit('.')
+        .next()
+        .map(|t| t.chars().all(|c| c.is_ascii_digit()))
+        .unwrap_or(true)
+    {
+        return false;
+    }
+    // 私有网段前缀兜底（解析失败的非标准写法也拦下）。
+    const PRIVATE: [&str; 5] = ["127.", "10.", "192.168.", "169.254.", "0."];
+    if PRIVATE.iter().any(|p| host.starts_with(p)) {
+        return false;
+    }
+    if let Some(rest) = host.strip_prefix("172.") {
+        if let Some(second) = rest.split('.').next() {
+            if let Ok(n) = second.parse::<u8>() {
+                if (16..=31).contains(&n) {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
+/// URL 是否带图片路径（非空 path，且不是裸主机 / 只到根 `/`）。
+fn has_image_path(url: &str) -> bool {
+    let rest = url.split_once("://").map(|(_, r)| r).unwrap_or("");
+    let path = rest.split_once('/').map(|(_, p)| p).unwrap_or("");
+    let path = path.trim();
+    !path.is_empty() && path != "/"
 }
 
 /// 源站图床的 Referer：按 `cover_hosts` 反查是哪一家，用它的站点根。

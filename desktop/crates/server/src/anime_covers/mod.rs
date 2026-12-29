@@ -52,5 +52,7 @@ use model::{
     PIC_RACE_SECS, PIC_TIMEOUT_SECS, POOL_BAD_MAX, POOL_WARM_GAP_MS, POOL_WARM_WORKERS,
     SEARCH_TTL, SRC_IMAGE_TIMEOUT_SECS, WARM_WORKERS,
 };
-use url::{allowed_host, mirror_url, referer_of, url_encode};
+use url::{
+    allowed_host, generic_referer, is_cloud_image_host, mirror_url, referer_of, url_encode,
+};
 use warm::{pool_bad_insert, pool_bad_prune};

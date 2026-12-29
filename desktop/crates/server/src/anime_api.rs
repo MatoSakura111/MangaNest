@@ -88,6 +88,9 @@ pub async fn get_list(State(state): State<Arc<AppState>>) -> Response {
         arr.extend(wd_series);
         crate::onsrc_pick::attach_cached_meta(&state, arr);
         state.scores.attach(&state.data_dir, arr);
+        // bgmSid 到这里才挂上（按番名查本地评分缓存），所以按 ID 去重/合并必须放在其后：
+        // 同 bgmSid 的本地卡+在线卡并成一张（本地优先，保留 eps），纯在线重复卡也各并一张。
+        crate::anime_service::merge_series_by_bgm(arr);
     }
 
     let series = payload

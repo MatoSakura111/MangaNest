@@ -162,6 +162,26 @@ impl CoverService {
             let blob = core_covers::fit_width_jpeg(&body, width, 90).unwrap_or(body);
             return Ok((blob, mime));
         }
+        /* 未注册的通用公网图床（如 mdzypic.com）：直连浏览器 UA + 免校验拉取（不带系统
+           代理），比走云传输更快更稳。海外图床（bgm/anibt/anilist）仍走下面的云传输。 */
+        if !is_cloud_image_host(url) {
+            let refr = generic_referer(url);
+            let body = crate::onsrc_http::net_image(url, refr.as_deref(), SRC_IMAGE_TIMEOUT_SECS)
+                .await
+                .map_err(|e| {
+                    if e.starts_with("HTTP ") {
+                        FetchFail::Content
+                    } else {
+                        FetchFail::Down
+                    }
+                })?;
+            if body.is_empty() || core_covers::is_image(&body).is_empty() {
+                return Err(FetchFail::Content);
+            }
+            let mime = mime_of(&body);
+            let blob = core_covers::fit_width_jpeg(&body, width, 90).unwrap_or(body);
+            return Ok((blob, mime));
+        }
         let cfg = state.config();
         let tr = state.cloud.transport(&cfg, PIC_TIMEOUT_SECS).await;
         let headers = vec![("accept".into(), "image/*".into())];

@@ -53,6 +53,16 @@ pub async fn post_block(State(st): State<Arc<AppState>>, body: Bytes) -> Respons
     match anime_block(&st.store, &st.data_dir, &s_of(b.get("dir")), on) {
         Ok(v) => {
             st.sync.mark_dirty(false);
+            if !on {
+                // 解除屏蔽后补扫一次：索引已 ver=3 非 stale 时也能及时收录新下载/放回的文件。
+                // begin_scan 内部按 running 去重，非阻塞；只在「取消屏蔽」显式触发一次，不会无限重扫。
+                st.anime.start_scan(
+                    st.config(),
+                    st.data_dir.clone(),
+                    None,
+                    "解除屏蔽后补扫",
+                );
+            }
             axum::Json(v).into_response()
         }
         Err(e) => (

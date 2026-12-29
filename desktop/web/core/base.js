@@ -306,8 +306,18 @@ window.MHESC = (function () {
     }
     var pl = window.MHPLAYER;
     var mini = !!(pl && typeof pl.isMini === 'function' && pl.isMini());
-    /* 小窗态且当前标签有子页：先退子页，回根页后再按才关小窗/还原。 */
-    if (pl && pl.isOpen && pl.isOpen() && !(mini && hasSubpage(tab))) {
+    var plOpen = !!(pl && pl.isOpen && pl.isOpen());
+    /* 播放器自己压着的更上层（右键菜单/连播卡/抽屉/全屏）：Esc 弹层优先先收它。 */
+    var plLayer = plOpen && typeof pl.hasLayer === 'function' && pl.hasLayer();
+    /* 非小窗：播放器打开时 Esc 照旧走 pl.escape()（先收弹层→全屏→关播放器），优先于页面栈。 */
+    if (plOpen && !mini) {
+      if (pl.escape) pl.escape();
+      return true;
+    }
+    /* 小窗激活：Esc 绝不直接关小窗 / 停播放（关小窗只能走小窗上的关闭按钮等显式操作）。
+       只有播放器真的压着更上层弹层时才让 pl.escape() 收那一层；其余情况放行给下方
+       页面栈退子页，或干脆不处理（返回 false，Esc 对仅仅可见的小窗零副作用）。 */
+    if (plOpen && mini && plLayer) {
       if (pl.escape) pl.escape();
       return true;
     }
@@ -316,7 +326,7 @@ window.MHESC = (function () {
       top.fn();
       return true;
     }
-    if (pl && pl.isOpen && pl.isOpen()) {
+    if (plOpen && !mini) {
       if (pl.escape) pl.escape();
       return true;
     }

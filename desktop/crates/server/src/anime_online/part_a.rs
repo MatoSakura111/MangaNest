@@ -301,12 +301,25 @@ pub fn online_hide(data_dir: &Path, sid: &str, name: &str, eps: &[Value], on: bo
 /// 判定一定会有漏网的（现版原话：`062024` 一集 8.3MB、`movies` 五集 1.5MB），
 /// 与其等规则改不如给用户一颗按钮。目录记进 `config.animeBlocked`，
 /// 之后扫的时候整棵不进、列表里也当场滤掉（见 `anime_service::blocked_all`）。
-pub fn anime_block(store: &mh_core::store::Store, dir: &str, on: bool) -> Result<Value, String> {
+pub fn anime_block(
+    store: &mh_core::store::Store,
+    data_dir: &Path,
+    dir: &str,
+    on: bool,
+) -> Result<Value, String> {
     let d = dir.trim();
-    if d.is_empty() || !Path::new(d).is_absolute() {
+    // `online:` 前缀是在线源/在线卡的虚拟标识（本来就不落盘）。保持原有支持：
+    // 不做绝对路径 + 磁盘存在校验，直接进入屏蔽表；真实本地目录仍走下面的严格校验。
+    let virtual_online = is_online_virtual(d);
+    if d.is_empty() || (!virtual_online && !Path::new(d).is_absolute()) {
         return Err("需要一个绝对路径目录".to_string());
     }
     let cfg = store.config();
+    // 只在「加屏蔽」时校验落点合法性：拒绝把不存在 / 库外的路径（外部审计脚本、
+    // 手滑、旧残留）写进持久化配置；「取消屏蔽」永远放行，避免死路径删不掉。
+    if on && !virtual_online {
+        validate_block_target(&cfg, data_dir, d)?;
+    }
     let mut cur: Vec<String> = cfg
         .get("animeBlocked")
         .and_then(Value::as_array)
@@ -319,12 +332,14 @@ pub fn anime_block(store: &mh_core::store::Store, dir: &str, on: bool) -> Result
                 .collect()
         })
         .unwrap_or_default();
-    let key = norm_case(d);
-    let have = cur.iter().any(|x| norm_case(x) == key);
+    // 统一走 norm_block_path：斜杠 / 大小写 / 尾斜杠写法不同也算同一目录，
+    // 既不会重复添加，也能被「取消屏蔽」正确移除。
+    let key = norm_block_path(d);
+    let have = cur.iter().any(|x| norm_block_path(x) == key);
     if on && !have {
         cur.push(d.to_string());
     } else if !on && have {
-        cur.retain(|x| norm_case(x) != key);
+        cur.retain(|x| norm_block_path(x) != key);
     }
     let mut patch = Map::new();
     patch.insert("animeBlocked".into(), json!(cur));
@@ -479,32 +494,51 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// 屏蔽目录：绝对路径才收；重复按 Windows 大小写归一；能取消。
+    /// 屏蔽目录：只收「库根内真实存在的目录」；不存在/库外一律拒写；能按规范化取消。
     #[test]
     fn block_validates_and_dedupes() {
         let d = tmp("block");
         let store = mh_core::store::Store::new(&d);
+        // 库根（animeRoot）指向临时目录下的 lib，测试用真实目录。
+        let lib = d.join("lib");
+        std::fs::create_dir_all(lib.join("Bad")).unwrap();
+        let mut patch = Map::new();
+        patch.insert("animeRoot".into(), json!(lib.to_string_lossy()));
+        store.save_config(&patch);
 
-        // 相对路径要拒
-        assert!(anime_block(&store, "relative/dir", true).is_err());
-        assert!(anime_block(&store, "", true).is_err());
+        // 相对路径 / 空 → 拒
+        assert!(anime_block(&store, &d, "relative/dir", true).is_err());
+        assert!(anime_block(&store, &d, "", true).is_err());
 
-        let dir = if cfg!(windows) {
-            "D:\\Anime\\Bad"
-        } else {
-            "/tmp/anime/bad"
-        };
-        let r = anime_block(&store, dir, true).unwrap();
+        // 磁盘上不存在的路径 → 拒（污染防线）
+        let ghost = lib.join("NotThere");
+        assert!(anime_block(&store, &d, &ghost.to_string_lossy(), true).is_err());
+        // 存在但在库根之外 → 拒
+        let outside = d.join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        assert!(anime_block(&store, &d, &outside.to_string_lossy(), true).is_err());
+        // 上述被拒的写入都不许落库
+        assert!(
+            store
+                .config()
+                .get("animeBlocked")
+                .and_then(Value::as_array)
+                .map(|a| a.is_empty())
+                .unwrap_or(true),
+            "被拒的写入不许写进 config"
+        );
+
+        // 库根内真实存在的目录 → 收
+        let dir = lib.join("Bad");
+        let r = anime_block(&store, &d, &dir.to_string_lossy(), true).unwrap();
         assert_eq!(r["count"], 1);
 
-        // 同一个目录换个大小写不该算两条
-        let same = if cfg!(windows) { "d:\\anime\\bad" } else { dir };
-        let r = anime_block(&store, same, true).unwrap();
-        assert_eq!(r["count"], 1, "大小写不同是同一目录：{r}");
-
-        // 取消
-        let r = anime_block(&store, dir, false).unwrap();
-        assert_eq!(r["count"], 0);
+        // 同一目录换个写法（大写盘符 + 正斜杠 + 尾斜杠）不该算两条，且能取消
+        let same = format!("{}/", dir.to_string_lossy().replace('\\', "/")).to_uppercase();
+        let r = anime_block(&store, &d, &same, true).unwrap();
+        assert_eq!(r["count"], 1, "写法不同是同一目录：{r}");
+        let r = anime_block(&store, &d, &same, false).unwrap();
+        assert_eq!(r["count"], 0, "不同写法也必须能取消屏蔽：{r}");
         let _ = std::fs::remove_dir_all(&d);
     }
 

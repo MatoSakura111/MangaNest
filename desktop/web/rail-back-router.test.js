@@ -169,8 +169,10 @@ test('3) MHROUTER.back() 与 Esc 同路径：非 DOM 顺序打开按 Z→Y→X �
     fireEscape(h.listeners);
     assert.deepEqual(escLog, ['page']);
     assert.equal(h.body.classList.contains('rail-back-on'), false, '退掉子页后只剩小窗不亮返回键');
-    h.MHROUTER.back();
-    assert.deepEqual(escLog, ['page', 'player'], 'back 仍走 MHESC.back 同一入口');
+    const handledAgain = h.MHROUTER.back();
+    assert.equal(handledAgain, false, '小窗激活且无子页时返回不处理（不关小窗/不停播放）');
+    assert.deepEqual(escLog, ['page'], '小窗激活时再按返回不调用 player.escape，绝不关小窗/停播放');
+    assert.equal(open, true, '小窗保持可见，未被 Esc 关闭');
     assert.equal(h.btn.onclick !== null, true);
   }
 });

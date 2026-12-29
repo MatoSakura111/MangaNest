@@ -468,15 +468,14 @@ async function rememberFolder(path) {
    **为什么必须是纯函数**：档位 → 像素这条映射是这个功能唯一的逻辑，
    放进 DOM 就没法在 node 沙盒里断言（test_lib_interact.js 为此而写）。
    var 才能被 vm 沙盒读到（见 ui-library.js 里 LIB_TAP_MS 的说明）。 */
-/* 书架网格列数契约：列数 N 写入根变量 --thumb-cols，CSS 用 repeat(N, minmax(0,1fr)) 铺满整行。 */
+/* 书架网格列数契约：列数 N 写入根变量 --thumb-cols，CSS 用 repeat(N, minmax(0,1fr)) 铺满整行。
+   「每行列数」功能已整体删除：列数永远走自动响应式，不再接受任何手动固定值。 */
 var THUMB_COL_IDEAL_W = 198;
 var _autoCols = 0;
 
-/** Wallpaper Engine 式列数：手动指定 5..8 固定不变（<5 落回自动）；自动模式带 0.5*step ± 24px 滞回死区，
- *  最小 5 列最多 10 列，小幅拖窗口列数 N 不变（卡片只随 1fr 轨道平滑微调），只有跨过真实档位边界才换 N。 */
-function _thumbColsFor(width, manual, prev) {
-  const m = Number(manual);
-  if (manual !== null && manual !== '' && isFinite(m) && m >= 5 && m <= 8) return Math.round(m);
+/** 自动列数：width → 5..10 列，每列理想 ~198px。带 0.5*step ± 24px 滞回死区：
+ *  prev 落在死区内时保持旧列数（卡片只随 1fr 轨道平滑微调），跨过真实档位边界才换 N。 */
+function _thumbColsFor(width, prev) {
   const w = Number(width) || 0;
   if (w <= 0) return 6;
   const step = THUMB_COL_IDEAL_W;
@@ -490,30 +489,24 @@ function _thumbColsFor(width, manual, prev) {
 }
 
 /** 按每个网格自己的宽度写入行内变量 --thumb-cols，并把第一个有效网格的结果写到根变量兜底；
- *  1fr 网格轨道负责铺满整行，不再设卡片 max-width 或像素列宽。 */
+ *  1fr 网格轨道负责铺满整行，不再设卡片 max-width 或像素列宽。列数永远是自动响应式。 */
 function applyThumbSize() {
   try {
-    const manual = (typeof PREF !== 'undefined' && PREF && PREF.thumbCols !== undefined && PREF.thumbCols !== null) ? Number(PREF.thumbCols) : 0;
     const d = document.documentElement;
     d.style.removeProperty('--thumb-min');
     d.style.removeProperty('--thumb-max');
-    const isManual = (manual !== null && manual !== '' && isFinite(manual) && manual >= 5 && manual <= 8);
     let refW = 0, refCols = 0;
     const grids = document.querySelectorAll('.thumbgrid');
     for (let i = 0; i < grids.length; i++) {
       const g = grids[i];
       if (!(g.clientWidth > 0)) {
-        /* 隐藏页签里的网格量不到宽度：手动档套用手动值；自动档清掉窄窗时留下的过期行内值，
-           回落到根变量，等它可见（mh:tabchange / resize / 重渲染）时再按真实宽度重算。 */
-        if (isManual) {
-          if (g.style.getPropertyValue('--thumb-cols')) g.style.setProperty('--thumb-cols', String(Math.round(manual)));
-        } else {
-          g.style.removeProperty('--thumb-cols');
-          delete g._mhPrevCols;
-        }
+        /* 隐藏页签里的网格量不到宽度：清掉窄窗时留下的过期行内值，回落到根变量，
+           等它可见（mh:tabchange / resize / 重渲染）时再按真实宽度重算。 */
+        g.style.removeProperty('--thumb-cols');
+        delete g._mhPrevCols;
         continue;
       }
-      const cols = _thumbColsFor(g.clientWidth, manual, g._mhPrevCols);
+      const cols = _thumbColsFor(g.clientWidth, g._mhPrevCols);
       g.style.setProperty('--thumb-cols', String(cols));
       g._mhPrevCols = cols;
       if (!refW) { refW = g.clientWidth; refCols = cols; }
@@ -523,14 +516,15 @@ function applyThumbSize() {
       if (mainEl) refW = mainEl.clientWidth || 0;
     }
     if (!refW) refW = (window.innerWidth || 1163) - 56;
-    const cols = refCols || _thumbColsFor(refW, manual, _autoCols);
-    if (!manual) _autoCols = cols;
+    const cols = refCols || _thumbColsFor(refW, _autoCols);
+    _autoCols = cols;
     d.style.setProperty('--thumb-cols', String(cols));
-    /* 书卡封面的请求宽度：一列实际 CSS 宽（扣 16px 间距）× dpr，夹 160..420。
-       lib-cover.js 读它拼到 /api/thumb|thumbfile|thumbdir 的 ?w= 上，避免 420px 大图被缩到小卡还整张解码。 */
+    /* 书卡封面的请求宽度：一列实际 CSS 宽（扣 16px 间距）× dpr，夹 160..560。
+       lib-cover.js 读它拼到 /api/thumb|thumbfile|thumbdir 的 ?w= 上；上限 560 让 125%/150%
+       系统缩放或大屏下的书卡也够清晰，不再把 420px 图放大显示而发糊。 */
     const dpr = Number(window.devicePixelRatio) || 1;
     const colW = Math.max(0, (refW - (cols - 1) * 16) / cols);
-    window.MH_THUMB_W = Math.max(160, Math.min(420, Math.round(colW * dpr || 300)));
+    window.MH_THUMB_W = Math.max(160, Math.min(560, Math.round(colW * dpr || 300)));
   } catch (e) { }
 }
 

@@ -334,19 +334,34 @@ pub(super) fn is_reparse(_ent: &std::fs::DirEntry) -> bool {
     false
 }
 
-/// 读索引。`ver` 对不上 / 读不了 → 空索引 + `stale = true`（前端看到 age<0 会自动重扫）。
+/// 读索引。
+///
+/// - 文件不存在 / JSON 损坏：返回空索引 + `stale = true`（没有任何可用数据）。
+/// - `ver == RULES_VER`：按原逻辑剔噪音条目后返回，`stale` 保持默认（false）。
+/// - `ver != RULES_VER`（如旧 `ver=2`）：**同样保留原 `files`**（只剔噪音），但强制
+///   `stale = true` —— 旧版兜底数据仍然可用，同时让上层知道它需要重扫升级。
+///   绝不再因为版本号对不上就把整份文件列表清空（那会让「文件还在、卡片全没了」）。
 pub fn load_index(path: &Path) -> AnimeIndex {
-    let raw = std::fs::read(path).ok();
-    if let Some(raw) = raw {
-        if let Ok(mut doc) = serde_json::from_slice::<AnimeIndex>(&raw) {
-            if doc.ver == RULES_VER {
-                /* 旧索引可能是在排除规则生效前建的：读出来先把噪音条目剔掉，
-                   否则界面看到的就是「某番 48MB」那种测试番。磁盘一个字节不动。 */
-                doc.files.retain(|f| !path_skipped(&f.path));
-                return doc;
-            }
-        }
+    let Ok(raw) = std::fs::read(path) else {
+        return empty_index();
+    };
+    let Ok(mut doc) = serde_json::from_slice::<AnimeIndex>(&raw) else {
+        return empty_index();
+    };
+    /* 旧索引可能是在排除规则生效前建的：读出来先把噪音条目剔掉，
+       否则界面看到的就是「某番 48MB」那种测试番。磁盘一个字节不动。 */
+    doc.files.retain(|f| !path_skipped(&f.path));
+    if doc.ver == RULES_VER {
+        return doc;
     }
+    // 旧版索引：保留文件列表当兜底，但标记 stale 让上层触发一次后台重扫升级。
+    // 不伪造 ts / at：保持原值，别让上层以为这是刚扫完的新数据。
+    doc.stale = true;
+    doc
+}
+
+/// 空兜底：文件缺失 / JSON 损坏时用（`stale = true`）。
+fn empty_index() -> AnimeIndex {
     AnimeIndex {
         at: String::new(),
         ts: 0.0,
@@ -354,6 +369,27 @@ pub fn load_index(path: &Path) -> AnimeIndex {
         files: Vec::new(),
         stale: true,
     }
+}
+
+/// 自动重扫节流（秒）：旧版兜底索引最多每这么久自动起一次全量扫描升级。
+pub const AUTO_RESCAN_MIN_SECS: f64 = 60.0;
+
+/// 是否该为旧版兜底索引自动触发一次后台重扫（**纯函数**，便于单测，无 IO / 无墙钟）。
+///
+/// - `stale`：索引是不是旧版/无效兜底（只有旧版兜底才需要自动重扫升级）
+/// - `last_auto_ts`：上次自动重扫触发时刻（0 = 从未触发）
+/// - `now_ts`：当前时刻
+/// - `roots_exist`：配置的扫描根目录是否至少有一个**存在且非空**
+///   （防止配置指错时空扫把兜底保留的好文件列表覆盖成 0 条）
+pub fn should_auto_rescan(stale: bool, last_auto_ts: f64, now_ts: f64, roots_exist: bool) -> bool {
+    if !stale || !roots_exist {
+        return false;
+    }
+    if last_auto_ts <= 0.0 {
+        return true;
+    }
+    // 时钟回拨时 elapsed 为负 → false，安全不触发。
+    now_ts - last_auto_ts >= AUTO_RESCAN_MIN_SECS
 }
 
 /// 写索引（原子替换）。返回写下去的那份文档。

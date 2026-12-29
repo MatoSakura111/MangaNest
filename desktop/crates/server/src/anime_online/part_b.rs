@@ -50,7 +50,7 @@ pub async fn post_block(State(st): State<Arc<AppState>>, body: Bytes) -> Respons
         Err(r) => return r,
     };
     let on = b.get("on").and_then(Value::as_bool).unwrap_or(true);
-    match anime_block(&st.store, &s_of(b.get("dir")), on) {
+    match anime_block(&st.store, &st.data_dir, &s_of(b.get("dir")), on) {
         Ok(v) => {
             st.sync.mark_dirty(false);
             axum::Json(v).into_response()
@@ -357,6 +357,192 @@ pub async fn post_purge(State(st): State<Arc<AppState>>, body: Bytes) -> Respons
             })),
         )
             .into_response(),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 屏蔽表（`config.animeBlocked`）的写入校验与路径规范化。
+//
+// 背景：曾出现外部审计/测试脚本直接对运行中的实例 POST `/api/anime/block`，
+// 把 `D:\DeepSeek\_audit\_probedata\...` 这类临时目录写进了正式 `config.json`；
+// 旧逻辑对 body 路径**零校验**，死路径于是越积越多。这里补两道闸：
+//   1. 写侧：只接受「磁盘上真实存在、且落在动画库扫描根内」的目录；
+//   2. 规范：比较走 `norm_block_path`，斜杠 / 大小写 / 尾斜杠不再导致删不掉。
+// ---------------------------------------------------------------------------
+
+/// 屏蔽表比较用的统一规范化：反斜杠→正斜杠、去尾部斜杠、大小写不敏感。
+///
+/// 纯字符串函数（不碰 I/O），方便单测。block / unblock / under 判断共用同一套，
+/// 避免「存进去一种写法、取消屏蔽用另一种写法匹配不上」导致永远屏蔽。
+pub fn norm_block_path(p: &str) -> String {
+    p.trim()
+        .replace('\\', "/")
+        .trim_end_matches('/')
+        .to_lowercase()
+}
+
+/// 库扫描根：主目录 `animeRoot` + 附加目录 `animeSources`。
+fn library_roots(cfg: &Map<String, Value>, data_dir: &Path) -> Vec<String> {
+    let mut out = vec![mh_core::anime::anime_root(cfg, data_dir)];
+    out.extend(mh_core::anime::anime_sources(cfg));
+    out
+}
+
+/// `path` 是否等于库根之一或落在其下（目录边界，不让 `F:\动画` 命中 `F:\动画2`）。
+fn under_library(path: &str, roots: &[String]) -> bool {
+    let p = norm_block_path(path);
+    !p.is_empty()
+        && roots.iter().any(|r| {
+            let r = norm_block_path(r);
+            !r.is_empty() && (p == r || p.starts_with(&format!("{r}/")))
+        })
+}
+
+/// `online:` 前缀（在线源/在线卡虚拟标识）：不落盘，屏蔽时跳过磁盘校验。
+pub fn is_online_virtual(dir: &str) -> bool {
+    dir.trim().to_ascii_lowercase().starts_with("online:")
+}
+
+/// 「加屏蔽」时的落点校验：绝对路径 + 磁盘存在 + 落在库根内。
+///
+/// 只用于 `on == true`；取消屏蔽永远放行（否则被污染的死人路径永远删不掉）。
+/// `online:` 虚拟标识本来就不落盘，保持原有支持、直接放行。
+pub fn validate_block_target(
+    cfg: &Map<String, Value>,
+    data_dir: &Path,
+    dir: &str,
+) -> Result<(), String> {
+    let d = dir.trim();
+    if is_online_virtual(d) {
+        return Ok(());
+    }
+    if d.is_empty() || !Path::new(d).is_absolute() {
+        return Err("需要一个绝对路径目录".to_string());
+    }
+    let abs = std::path::absolute(d)
+        .map(|b| b.to_string_lossy().to_string())
+        .unwrap_or_else(|_| d.to_string());
+    if !Path::new(&abs).exists() {
+        return Err("目标目录不存在，拒绝写入屏蔽表".to_string());
+    }
+    if !under_library(&abs, &library_roots(cfg, data_dir)) {
+        return Err("目标目录不在动画库扫描根内，拒绝写入屏蔽表".to_string());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod block_guard_tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn tmp(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("mh-blockguard-{}-{}", tag, std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// 斜杠 / 大小写 / 尾斜杠统一。
+    #[test]
+    fn norm_block_path_unifies() {
+        assert_eq!(norm_block_path(r"D:\Anime\Bad\"), "d:/anime/bad");
+        assert_eq!(norm_block_path("D:/Anime/Bad///"), "d:/anime/bad");
+        assert_eq!(norm_block_path("  d:\\anime\\BAD  "), "d:/anime/bad");
+        assert_eq!(norm_block_path(""), "");
+    }
+
+    /// block 拒绝不存在的库外路径，且不写持久化。
+    #[test]
+    fn block_rejects_missing_and_outside() {
+        let d = tmp("reject");
+        let store = mh_core::store::Store::new(&d);
+        let lib = d.join("lib");
+        std::fs::create_dir_all(&lib).unwrap();
+        let mut patch = Map::new();
+        patch.insert("animeRoot".into(), json!(lib.to_string_lossy()));
+        store.save_config(&patch);
+
+        // 不存在的路径 → 拒
+        let ghost = lib.join("ghost");
+        assert!(anime_block(&store, &d, &ghost.to_string_lossy(), true).is_err());
+        // 存在但在库外 → 拒
+        let outside = d.join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        assert!(anime_block(&store, &d, &outside.to_string_lossy(), true).is_err());
+        // 配置没被写脏
+        assert!(store
+            .config()
+            .get("animeBlocked")
+            .and_then(Value::as_array)
+            .map(|a| a.is_empty())
+            .unwrap_or(true));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// 合法库内目录 block→unblock 能加上并移除（不再「加了删不掉」）。
+    #[test]
+    fn block_then_unblock_real_dir() {
+        let d = tmp("roundtrip");
+        let store = mh_core::store::Store::new(&d);
+        let lib = d.join("lib");
+        let show = lib.join("某番");
+        std::fs::create_dir_all(&show).unwrap();
+        let mut patch = Map::new();
+        patch.insert("animeRoot".into(), json!(lib.to_string_lossy()));
+        store.save_config(&patch);
+
+        let r = anime_block(&store, &d, &show.to_string_lossy(), true).unwrap();
+        assert_eq!(r["count"], 1, "{r}");
+        assert_eq!(
+            store
+                .config()
+                .get("animeBlocked")
+                .and_then(Value::as_array)
+                .map(|a| a.len()),
+            Some(1),
+            "应落库一条"
+        );
+
+        // 用不同写法取消（正斜杠 + 尾斜杠 + 大写盘符）
+        let other = format!("{}/", show.to_string_lossy().replace('\\', "/")).to_uppercase();
+        let r = anime_block(&store, &d, &other, false).unwrap();
+        assert_eq!(r["count"], 0, "不同写法必须能取消：{r}");
+        assert_eq!(
+            store
+                .config()
+                .get("animeBlocked")
+                .and_then(Value::as_array)
+                .map(|a| a.len()),
+            Some(0),
+            "取消后应移除"
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// 磁盘上不存在的旧 `animeBlocked` 残留不参与有效过滤，真实存在的仍保留。
+    #[test]
+    fn dead_residual_does_not_filter() {
+        let live = std::env::temp_dir().join(format!("mh-block-live-{}-ok", std::process::id()));
+        let _ = std::fs::remove_dir_all(&live);
+        std::fs::create_dir_all(&live).unwrap();
+        let missing = std::env::temp_dir()
+            .join(format!("mh-block-dead-{}-nope", std::process::id()))
+            .to_string_lossy()
+            .to_string();
+        let mut cfg = Map::new();
+        cfg.insert(
+            "animeBlocked".into(),
+            json!([
+                missing,
+                r"D:\DeepSeek\_audit\_probedata\stream\学生会也有洞！",
+                live.to_string_lossy()
+            ]),
+        );
+        let kept = crate::anime_service::blocked_dirs(&cfg);
+        assert_eq!(kept.len(), 1, "只剩真实存在的一条：{kept:?}");
+        assert!(kept[0].contains("mh-block-live"), "{kept:?}");
+        let _ = std::fs::remove_dir_all(&live);
     }
 }
 

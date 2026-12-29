@@ -21,40 +21,41 @@ use crate::anime_onsrc::{body_obj, s_of};
 use crate::btdl;
 use crate::state::AppState;
 
-/// 缓存根：配置优先；没配就 `<data 的上一层>/cache`（现版 cachepath 的口径：
-/// data 目录不叫 `data` 时加 `-<data 目录名>` 后缀，免得同一层两个实例共用缓存）。
-pub(crate) fn cache_root(state: &AppState) -> PathBuf {
-    let cfg = state.config();
-    let raw = cfg
-        .get("cacheRoot")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .trim();
-    if !raw.is_empty() {
-        return PathBuf::from(raw);
+/// BT 缓存根：与 `btdl` **实际写入**用的是同一个来源（`<data>/bt`，见
+/// `btdl::engine` 里的 `state.data_dir.join("bt")`）。统计与清理都走这里，
+/// 绝不在两处各拼各的路径 —— 否则页面统计去看一个不存在的目录，永远显示 0，
+/// 而真实分片/临时媒体躺在 `data/bt` 里没人数。
+pub(crate) fn bt_cache_root(state: &AppState) -> PathBuf {
+    state.data_dir.join("bt")
+}
+
+/// 种子分片：BT 根目录下的 `.torrent` / `.bitv` 元数据文件。
+fn is_seed_fragment(p: &Path) -> bool {
+    p.is_file()
+        && p.extension()
+            .and_then(|s| s.to_str())
+            .map(|s| s.eq_ignore_ascii_case("torrent") || s.eq_ignore_ascii_case("bitv"))
+            .unwrap_or(false)
+}
+
+/// BT 缓存里**可安全清理**的条目：`downloads/`（临时媒体）+ 根目录的种子分片。
+/// **不含** `session.json`（会话续传态）与 `dht/`（路由表），更不含动画库正片
+/// `animeRoot/download/` —— 清理绝不碰用户动画库，这是安全红线。
+pub(crate) fn bt_cache_paths(state: &AppState) -> Vec<PathBuf> {
+    let root = bt_cache_root(state);
+    let mut paths = vec![root.join("downloads")];
+    let mut frags: Vec<PathBuf> = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(&root) {
+        for e in rd.flatten() {
+            let p = e.path();
+            if is_seed_fragment(&p) {
+                frags.push(p);
+            }
+        }
     }
-    let parent = state
-        .data_dir
-        .parent()
-        .map(Path::to_path_buf)
-        .unwrap_or_else(|| state.data_dir.clone());
-    let name = state
-        .data_dir
-        .file_name()
-        .map(|s| s.to_string_lossy().to_lowercase())
-        .unwrap_or_default();
-    if name == "data" {
-        return parent.join("cache");
-    }
-    let tag: String = name
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
-        .take(20)
-        .collect();
-    parent.join(format!(
-        "cache-{}",
-        if tag.is_empty() { "custom" } else { &tag }
-    ))
+    frags.sort();
+    paths.extend(frags);
+    paths
 }
 
 fn dir_bytes(p: &Path) -> u64 {
@@ -82,9 +83,16 @@ fn dir_bytes(p: &Path) -> u64 {
 /// 补缺集下载的文件直接进动画库、不在缓存里。所以不再编「owned」，
 /// 改成如实报**当前下载任务数**（引擎没启动过就是 0，也不冷启 DHT）。
 pub async fn get_cache(State(state): State<Arc<AppState>>) -> Response {
-    let root = cache_root(&state);
-    let bt = dir_bytes(&root.join("anime").join("bt"));
-    let stream = dir_bytes(&root.join("anime").join("stream"));
+    let root = bt_cache_root(&state);
+    // 临时媒体（downloads/）+ 根目录种子分片（.torrent/.bitv），与清理白名单同一口径。
+    let media = dir_bytes(&root.join("downloads"));
+    let mut frags = 0u64;
+    for p in bt_cache_paths(&state) {
+        if p.is_file() {
+            frags = frags.saturating_add(std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0));
+        }
+    }
+    let total = media.saturating_add(frags);
     let tasks = if btdl::started() {
         let doc = btdl::tasks(&state, 500).await;
         doc.get("items")
@@ -106,33 +114,48 @@ pub async fn get_cache(State(state): State<Arc<AppState>>) -> Response {
         .unwrap_or(20.0);
     axum::Json(json!({
         "ok": true,
-        "totalBytes": bt.saturating_add(stream),
-        "bytes": bt,
-        "streamBytes": stream,
-        "totalLogicalBytes": bt.saturating_add(stream),
+        "totalBytes": total,
+        "bytes": media,
+        "streamBytes": frags,
+        "totalLogicalBytes": total,
         "limitGB": limit,
         "tasks": tasks,
-        "dir": root.join("anime").join("bt").to_string_lossy(),
-        "note": "这里统计历史缓存目录；补缺集下载的文件在动画目录里、不计入，清空不影响下载任务",
+        "dir": root.join("downloads").to_string_lossy(),
+        "note": "统计 data/bt 里的种子分片与已下临时媒体；补缺集下载完成后移入动画库、不在缓存里，清空不影响下载任务与动画库",
     }))
     .into_response()
 }
 
 /// `POST /api/anime/bt/cache/clear` —— 清空 BT 缓存（只动缓存目录，不碰动画库）。
 pub async fn post_cache_clear(State(state): State<Arc<AppState>>) -> Response {
-    let root = cache_root(&state);
+    let root = bt_cache_root(&state);
     let mut freed = 0u64;
     let mut removed = 0u32;
     let mut errors: Vec<String> = Vec::new();
-    for sub in ["bt", "stream"] {
-        let dir = root.join("anime").join(sub);
-        if !dir.is_dir() {
+    for p in bt_cache_paths(&state) {
+        // 守卫：只清 bt 缓存根（<data>/bt）下的东西，绝不动动画库正片。
+        if !p.starts_with(&root) {
+            errors.push(format!("{}：不在缓存根内", p.to_string_lossy()));
             continue;
         }
-        freed = freed.saturating_add(dir_bytes(&dir));
-        match std::fs::remove_dir_all(&dir) {
-            Ok(()) => removed += 1,
-            Err(e) => errors.push(format!("{}：{e}", dir.to_string_lossy())),
+        let size = if p.is_file() {
+            std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0)
+        } else if p.is_dir() {
+            dir_bytes(&p)
+        } else {
+            continue; // 不存在，跳过
+        };
+        let res = if p.is_dir() {
+            std::fs::remove_dir_all(&p)
+        } else {
+            std::fs::remove_file(&p)
+        };
+        match res {
+            Ok(()) => {
+                freed = freed.saturating_add(size);
+                removed += 1;
+            }
+            Err(e) => errors.push(format!("{}：{e}", p.to_string_lossy())),
         }
     }
     axum::Json(json!({
@@ -186,14 +209,23 @@ pub async fn post_scout(State(state): State<Arc<AppState>>, body: Bytes) -> Resp
 mod tests {
     use super::*;
 
-    /// data 目录不叫 `data` 时加后缀，免得同一层两个实例共用缓存。
+    /// 只把 `.torrent` / `.bitv` 当种子分片；session.json / dht / 媒体都不算。
     #[test]
-    fn cache_root_shape_matches_reference() {
-        let a = PathBuf::from("D:/app/data");
-        assert_eq!(
-            a.parent().unwrap().join("cache"),
-            PathBuf::from("D:/app/cache")
+    fn seed_fragment_matches_only_torrent_and_bitv() {
+        let base = std::env::temp_dir().join(format!("mh-bt-frag-{}", std::process::id()));
+        std::fs::create_dir_all(&base).expect("建目录");
+        for name in ["a.torrent", "b.BITV", "c.json", "d.mkv"] {
+            std::fs::write(base.join(name), b"x").expect("写文件");
+        }
+        assert!(is_seed_fragment(&base.join("a.torrent")));
+        assert!(is_seed_fragment(&base.join("b.BITV")));
+        assert!(!is_seed_fragment(&base.join("c.json")));
+        assert!(!is_seed_fragment(&base.join("d.mkv")));
+        assert!(
+            !is_seed_fragment(&base.join("missing.torrent")),
+            "不存在的文件不算"
         );
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

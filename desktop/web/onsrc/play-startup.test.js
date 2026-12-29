@@ -467,3 +467,11 @@ test('⑧ 旧式 autoSwitch（不传 opts.gen）回显 gen:0 正常成功；显�
     assert.equal(hg.st.src, 'src1', 'stale 丢弃不改当前源');
   }
 });
+
+/* 锁死 freevar 修复：生产装配 anime-onsrc.js 的 OS 上下文必须显式声明 PLAY_TIMING 键，
+   否则 play.js 里的 OS.PLAY_TIMING 会被 freevar（方向二：C.xxx 但 C 上没这个键）判违规。
+   play.js 读取 OS.PLAY_TIMING 的行为已由上面的 harness（始终注入 PLAY_TIMING）覆盖。 */
+test('⑨ 生产装配 anime-onsrc.js：OS 上下文显式声明 PLAY_TIMING 键（freevar 方向二不再把 OS.PLAY_TIMING 判为未声明键）', () => {
+  const src = read('anime-onsrc.js');
+  assert.match(src, /PLAY_TIMING\s*:\s*ctx\.PLAY_TIMING/, 'anime-onsrc.js 的 OS 上下文需声明 PLAY_TIMING（从 ctx 透传，缺省走默认值）供 play.js 读取');
+});

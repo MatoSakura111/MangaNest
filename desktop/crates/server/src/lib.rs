@@ -68,6 +68,7 @@ pub mod onsrc_pick;
 pub mod onsrc_player;
 pub mod onsrc_relay;
 pub mod onsrc_resolve;
+pub mod storage_hygiene;
 pub mod onsrc_search;
 pub mod onsrc_series;
 pub mod onsrc_sites;
@@ -493,6 +494,12 @@ pub async fn serve(state: Arc<AppState>, listener: TcpListener) -> std::io::Resu
     // 内存回收线程：开机 20 秒后才开始看，空闲 25 秒且工作集过水位才收
     // （口径见 mh_core::memtrim，过场/阅读器两条闸它自己再判一遍）。
     mh_core::memtrim::start();
+    // 启动存储卫生：清理硬崩溃留下的陈旧 `.tmp-*` 孤儿、本软件旧崩溃转储与
+    // WebView2 Crashpad 旧报告（详见 storage_hygiene）。放后台线程，IO 不阻断启动。
+    {
+        let hy_data = state.data_dir.clone();
+        tokio::task::spawn_blocking(move || storage_hygiene::run_startup(&hy_data));
+    }
     // 必须带 ConnectInfo：认证按 **peer 地址** 判回环（`Host` 头能伪造，
     // 拿它判"是不是本机"等于把门开给任何会改头的人）。
     // 在线看的中继地址要交给**外部播放器**，必须是绝对地址 —— 端口只能在这里回填

@@ -208,12 +208,62 @@ mod tests {
         let back = load_index(&p);
         assert_eq!(back.files.len(), 1);
         assert!(!back.stale);
-        // 判定规则升级过 → 当没有索引，让前端重扫
+        // 判定规则升级过（ver 旧）：不再清空文件列表，保留兜底 + 标 stale 让上层重扫升级
         std::fs::write(&p, br#"{"ver":1,"files":[{"path":"x","name":"x","size":1,"mtime":1}]}"#)
             .unwrap();
         let old = load_index(&p);
-        assert!(old.stale && old.files.is_empty());
+        assert!(old.stale, "旧版索引必须标 stale");
+        assert_eq!(old.files.len(), 1, "旧版索引的文件列表必须保留，不能清空");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// ver=2 合法 JSON（部署目录真实情况）→ 保留全部文件记录并标 stale，绝不再清成 0。
+    #[test]
+    fn old_ver_keeps_files_as_stale_fallback() {
+        let dir = std::env::temp_dir().join(format!("mh-anime-oldver-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("anime_index.json");
+        std::fs::write(
+            &p,
+            r#"{"ver":2,"ts":1700000000.0,"at":"2023-11-14 00:00:00","files":[
+                {"path":"D:/download/番A/第01话.mp4","name":"第01话.mp4","size":1,"mtime":1},
+                {"path":"D:/download/番A/第02话.mp4","name":"第02话.mp4","size":1,"mtime":2},
+                {"path":"F:/AAA/番B/第01话.mp4","name":"第01话.mp4","size":1,"mtime":3}]}"#.as_bytes(),
+        )
+        .unwrap();
+        let got = load_index(&p);
+        assert_eq!(got.files.len(), 3, "ver=2 的 3 条记录必须保留：{:?}", got.files);
+        assert!(got.stale, "旧版索引必须标 stale");
+        assert_eq!(got.ver, 2, "版本号原样保留，不伪造");
+        assert_eq!(got.ts, 1700000000.0, "扫描完成时间原样保留，不伪造");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 文件缺失 / JSON 损坏 → 空文件列表 + stale（与旧空兜底一致）。
+    #[test]
+    fn corrupt_or_missing_index_is_empty_stale() {
+        let dir = std::env::temp_dir().join(format!("mh-anime-corrupt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("anime_index.json");
+        let missing = load_index(&p);
+        assert!(missing.files.is_empty() && missing.stale, "缺文件 → 空 + stale");
+        std::fs::write(&p, b"{not valid json").unwrap();
+        let broken = load_index(&p);
+        assert!(broken.files.is_empty() && broken.stale, "损坏 → 空 + stale");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 自动重扫节流纯函数：冷却期 / 根目录存在性 / 时钟回拨全部覆盖。
+    #[test]
+    fn should_auto_rescan_throttle_and_root_guard() {
+        assert!(should_auto_rescan(true, 0.0, 1000.0, true), "首次应立即触发");
+        assert!(should_auto_rescan(true, 900.0, 1000.0, true), "冷却 100s ≥ 60s 触发");
+        assert!(!should_auto_rescan(true, 980.0, 1000.0, true), "冷却 20s < 60s 不触发");
+        assert!(!should_auto_rescan(true, 0.0, 1000.0, false), "根目录不存在不触发");
+        assert!(!should_auto_rescan(false, 0.0, 1000.0, true), "非 stale 不触发");
+        assert!(!should_auto_rescan(true, 1200.0, 1000.0, true), "时钟回拨不触发");
     }
 
     #[test]

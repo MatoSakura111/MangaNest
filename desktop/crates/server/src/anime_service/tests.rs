@@ -108,7 +108,10 @@ mod tests {
     fn list_is_read_only_and_marks_missing_index() {
         let data = tmp("empty");
         let svc = AnimeService::new();
-        let cfg = Map::new();
+        // 指向不存在的根：确保「旧版兜底自动重扫」不会因默认根恰好存在而被触发，
+        // 本次只验证「看列表不写盘」。
+        let mut cfg = Map::new();
+        cfg.insert("animeRoot".into(), json!(data.join("missing-root").to_string_lossy()));
         let got = svc.list_payload(&cfg, &data);
         assert_eq!(got["ok"], true);
         assert_eq!(got["total"], 0);
@@ -119,7 +122,7 @@ mod tests {
     }
 
     #[test]
-    fn old_rules_index_is_treated_as_missing() {
+    fn old_rules_index_keeps_files_as_stale_fallback() {
         let data = tmp("oldver");
         std::fs::write(
             data.join("anime_index.json"),
@@ -129,8 +132,36 @@ mod tests {
         .unwrap();
         let svc = AnimeService::new();
         let got = svc.list_payload(&Map::new(), &data);
+        // 旧版索引不再清空：文件列表保留（兜底），但仍标 stale（age=-1）以便重扫升级。
         assert_eq!(got["age"], -1);
-        assert_eq!(got["indexed"], 0);
+        assert_eq!(got["indexed"], 1, "旧版索引的文件必须保留，不能变 0：{got}");
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    /// ver=2（部署目录真实情况）落到 list_payload：兜底返回全部文件、标 stale；
+    /// 且配置扫描根目录不存在时不自动重扫、不写盘（防空扫覆盖好索引）。
+    #[test]
+    fn ver2_index_returns_files_and_skips_auto_rescan_without_roots() {
+        let data = tmp("ver2-fallback");
+        std::fs::write(
+            data.join("anime_index.json"),
+            r#"{"ver":2,"ts":1700000000.0,"files":[
+                {"path":"D:/download/番A/第01话.mp4","name":"第01话.mp4","size":1,"mtime":1},
+                {"path":"D:/download/番A/第02话.mp4","name":"第02话.mp4","size":1,"mtime":2},
+                {"path":"F:/AAA/番B/第01话.mp4","name":"第01话.mp4","size":1,"mtime":3}]}"#.as_bytes(),
+        )
+        .unwrap();
+        let svc = AnimeService::new();
+        // 指向一个不存在的扫描根：roots 不存在 → 不自动重扫。
+        let mut cfg = Map::new();
+        cfg.insert("animeRoot".into(), json!(data.join("no-such-root").to_string_lossy()));
+        let got = svc.list_payload(&cfg, &data);
+        assert_eq!(got["indexed"], 3, "ver=2 的 3 条文件必须兜底返回：{got}");
+        assert_eq!(got["age"], -1, "旧版兜底仍是 stale");
+        // 根目录不存在 → 不写盘（原文件保持 ver=2 不被覆盖）
+        let after = anime::load_index(&data.join("anime_index.json"));
+        assert_eq!(after.ver, 2, "没有可用根目录时不得空扫覆盖成 ver3/0 条");
+        assert_eq!(after.files.len(), 3, "兜底文件不能被清空");
         let _ = std::fs::remove_dir_all(&data);
     }
 

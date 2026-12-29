@@ -93,7 +93,6 @@ pub(super) struct CacheRow {
 /// 这一版真实的缓存落点。**六类固定全列**，不因本机有没有生成而增删。
 pub(super) fn cache_rows(state: &AppState) -> Vec<CacheRow> {
     let d = &state.data_dir;
-    let bt_root = crate::anime_bt::cache_root(state);
     vec![
         CacheRow {
             id: "thumbs",
@@ -134,11 +133,9 @@ pub(super) fn cache_rows(state: &AppState) -> Vec<CacheRow> {
             id: "bt",
             label: "动画播放 / BT 缓存",
             hint: "种子分片与临时媒体；清空不影响动画库",
-            paths: vec![
-                bt_root.join("anime").join("bt"),
-                bt_root.join("anime").join("stream"),
-            ],
-            guard: bt_root,
+            // 与 btdl 实际写入同一来源（<data>/bt）：downloads/ + 根目录种子分片。
+            paths: crate::anime_bt::bt_cache_paths(state),
+            guard: crate::anime_bt::bt_cache_root(state),
         },
     ]
 }
@@ -171,6 +168,28 @@ pub(super) fn usage(p: &Path) -> (u64, u64) {
     (bytes, files)
 }
 
+/// 「临时文件」这一行的完整口径：`<data>/tmp` 里的解包/转码中间产物**加上**
+/// `<data>` 根目录下符合 `.tmp-<pid>-<seq>` 规则的陈旧孤儿临时文件
+/// （atomic 硬崩溃残骸；以前页面上看不到、也点清理删不掉）。孤儿判定复用 `storage_hygiene` 同源纯函数。
+fn tmp_row_totals(data: &Path, now_secs: u64) -> (u64, u64) {
+    let mut size = 0u64;
+    let mut files = 0u64;
+    let (b, n) = usage(&data.join("tmp"));
+    size += b;
+    files += n;
+    for p in crate::storage_hygiene::orphan_tmp_files(
+        data,
+        now_secs,
+        crate::storage_hygiene::ORPHAN_TMP_MAX_AGE_SECS,
+    ) {
+        if let Ok(md) = std::fs::metadata(&p) {
+            size += md.len();
+            files += 1;
+        }
+    }
+    (size, files)
+}
+
 /// `GET /api/cache/list`
 pub async fn get_cache_list(State(state): State<Arc<AppState>>) -> Response {
     let rows = cache_rows(&state);
@@ -178,13 +197,18 @@ pub async fn get_cache_list(State(state): State<Arc<AppState>>) -> Response {
     let doc = tokio::task::spawn_blocking(move || {
         let mut items = Vec::new();
         for row in rows {
-            let mut size = 0u64;
-            let mut files = 0u64;
-            for path in &row.paths {
-                let (b, n) = usage(path);
-                size += b;
-                files += n;
-            }
+            let (size, files) = if row.id == "tmp" {
+                tmp_row_totals(&data_dir, crate::storage_hygiene::now_secs())
+            } else {
+                let mut size = 0u64;
+                let mut files = 0u64;
+                for path in &row.paths {
+                    let (b, n) = usage(path);
+                    size += b;
+                    files += n;
+                }
+                (size, files)
+            };
             // 不 continue：没生成的那类也占一行，显示 0 B / 0 个文件。
             items.push(json!({
                 "id": row.id, "label": row.label, "hint": row.hint,
@@ -271,6 +295,31 @@ pub async fn post_cache_purge(
                     }
                 }
             }
+            // 「临时文件」还要清掉 <data> 根目录下陈旧的孤儿 `.tmp-*`（与服务端启动清理同源规则）。
+            // 只删匹配 `.tmp-<pid>-<seq>` 的陈旧残骸：config.json 等正常文件绝不匹配、绝不误删；
+            // 也绝不递归删 data/ 目录本身。
+            if row.id == "tmp" {
+                for p in crate::storage_hygiene::orphan_tmp_files(
+                    &row.guard,
+                    crate::storage_hygiene::now_secs(),
+                    crate::storage_hygiene::ORPHAN_TMP_MAX_AGE_SECS,
+                ) {
+                    if !p.starts_with(&row.guard) {
+                        continue;
+                    }
+                    let len = std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
+                    match std::fs::remove_file(&p) {
+                        Ok(()) => {
+                            freed_row += len;
+                            files_row += 1;
+                        }
+                        Err(e) => {
+                            failed.push(json!({"id": id, "why": format!("删不掉 {}：{e}", p.to_string_lossy())}));
+                            ok = false;
+                        }
+                    }
+                }
+            }
             if ok {
                 freed += freed_row;
                 files += files_row;
@@ -287,8 +336,11 @@ pub async fn post_cache_purge(
     }
 }
 
-/// 删目录里的**内容**，目录留着。
+/// 删目录里的**内容**，目录留着；传进来的是单个文件（如 BT 种子分片）就直接删。
 pub(super) fn clear_dir(dir: &Path) -> Result<(), String> {
+    if dir.is_file() {
+        return std::fs::remove_file(dir).map_err(|e| format!("删不掉 {}：{e}", dir.to_string_lossy()));
+    }
     let rd = std::fs::read_dir(dir).map_err(|e| format!("读不出来：{e}"))?;
     for e in rd.flatten() {
         let p = e.path();
@@ -357,9 +409,9 @@ mod tests {
             assert_eq!(it["size"], 0, "未生成的项也要显示 0 B：{it}");
             assert_eq!(it["files"], 0, "未生成的项也要显示 0 个文件：{it}");
         }
-        // BT 一行覆盖 bt + stream 两个目录
+        // BT 一行 = <data>/bt/downloads + 根目录种子分片；本用例没造 bt，只剩 downloads 一项
         let bt = items.iter().find(|x| x["id"] == "bt").unwrap();
-        assert_eq!(bt["paths"].as_array().unwrap().len(), 2, "{bt}");
+        assert_eq!(bt["paths"].as_array().unwrap().len(), 1, "{bt}");
         // 全选/总计按 6 行求和
         assert_eq!(r["total"], 5, "{r}");
         let _ = std::fs::remove_dir_all(&data);
@@ -390,6 +442,83 @@ mod tests {
         assert_eq!(r["failed"].as_array().unwrap().len(), 1, "野 id 必须被拒绝：{r}");
         assert!(thumbs.is_dir(), "目录本身要留着");
         assert!(keep.is_file(), "不许碰白名单外的东西");
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    /// BT 行必须统计真实落盘目录 `<data>/bt`：downloads/ + 种子分片，
+    /// 但 session.json / dht 是会话态与路由表、不是可再生媒体缓存，不能算进去。
+    #[tokio::test]
+    async fn bt_row_counts_real_bt_dir_not_session_or_dht() {
+        let data = tmp("btrow");
+        let st = state_at(&data);
+        let bt = data.join("bt");
+        std::fs::create_dir_all(bt.join("downloads")).unwrap();
+        std::fs::write(bt.join("downloads").join("ep1.mkv"), vec![1u8; 1000]).unwrap();
+        std::fs::write(bt.join("aaaa.torrent"), vec![2u8; 200]).unwrap();
+        std::fs::write(bt.join("aaaa.bitv"), vec![3u8; 50]).unwrap();
+        std::fs::write(bt.join("session.json"), vec![4u8; 999]).unwrap();
+        std::fs::create_dir_all(bt.join("dht")).unwrap();
+        std::fs::write(bt.join("dht").join("dht.json"), vec![5u8; 777]).unwrap();
+
+        let r = body_of(get_cache_list(State(Arc::clone(&st)))).await;
+        let bt_item = r["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["id"] == "bt")
+            .cloned()
+            .unwrap();
+        assert_eq!(
+            bt_item["size"], 1250,
+            "downloads 1000 + torrent 200 + bitv 50：{bt_item}"
+        );
+        assert_eq!(bt_item["files"], 3, "{bt_item}");
+        let paths: Vec<String> = bt_item["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p.as_str().unwrap().to_string())
+            .collect();
+        assert!(
+            !paths.iter().any(|p| p.ends_with("session.json")),
+            "session.json 不计入：{paths:?}"
+        );
+        assert!(
+            !paths.iter().any(|p| p.contains("dht")),
+            "dht 不计入：{paths:?}"
+        );
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    /// BT 清理只清缓存：清掉 downloads 内容与种子分片，但 session.json 与动画库正片必须留着。
+    #[tokio::test]
+    async fn bt_purge_clears_cache_but_keeps_session_and_library() {
+        let data = tmp("btpurge");
+        let st = state_at(&data);
+        let bt = data.join("bt");
+        std::fs::create_dir_all(bt.join("downloads")).unwrap();
+        std::fs::write(bt.join("downloads").join("ep1.mkv"), vec![1u8; 1000]).unwrap();
+        std::fs::write(bt.join("x.torrent"), vec![2u8; 200]).unwrap();
+        std::fs::write(bt.join("session.json"), b"{}").unwrap();
+        // 模拟动画库正片（animeRoot/download）：清理绝不能碰
+        let lib = data.join("anime_lib");
+        std::fs::create_dir_all(&lib).unwrap();
+        std::fs::write(lib.join("E01.mkv"), vec![9u8; 5000]).unwrap();
+
+        let r = body_of(post_cache_purge(
+            State(Arc::clone(&st)),
+            axum::Json(json!({"ids": ["bt"]}).as_object().cloned().unwrap()),
+        ))
+        .await;
+        assert_eq!(r["freed"], 1200, "1000 + 200：{r}");
+        assert_eq!(r["done"], json!(["bt"]), "{r}");
+        let left = std::fs::read_dir(bt.join("downloads"))
+            .map(|rd| rd.count())
+            .unwrap_or(0);
+        assert_eq!(left, 0, "downloads 内容应清空、目录留着");
+        assert!(!bt.join("x.torrent").exists(), "种子分片应清掉");
+        assert!(bt.join("session.json").is_file(), "会话续传态不能删");
+        assert!(lib.join("E01.mkv").is_file(), "动画库正片绝不能碰");
         let _ = std::fs::remove_dir_all(&data);
     }
 
@@ -482,6 +611,72 @@ mod tests {
         ))
         .await;
         assert_eq!(ok["ok"], true, "{ok}");
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    /// 把文件 mtime 倒推到 `age_secs` 秒前（用标准库 `File::set_times`，不引新依赖）。
+    fn backdate(path: &Path, age_secs: u64) {
+        use std::time::{Duration, SystemTime};
+        let old = SystemTime::now() - Duration::from_secs(age_secs);
+        if let Ok(f) = std::fs::OpenOptions::new().write(true).open(path) {
+            let times = std::fs::FileTimes::new().set_modified(old);
+            let _ = f.set_times(times);
+        }
+    }
+
+    /// 「临时文件」统计口径：`<data>/tmp` 中间产物 + `<data>` 根目录陈旧孤儿 `.tmp-*` 都算，
+    /// 正常 config.json 不算（复用 storage_hygiene 同源孤儿判定）。
+    #[test]
+    fn tmp_row_counts_tmp_dir_plus_stale_orphans_not_config() {
+        let data = tmp("tmpsize");
+        let tmpd = data.join("tmp");
+        std::fs::create_dir_all(&tmpd).unwrap();
+        std::fs::write(tmpd.join("unpack.part"), vec![1u8; 300]).unwrap();
+        std::fs::write(data.join("config.json"), vec![9u8; 999]).unwrap();
+        std::fs::write(data.join("config.json.tmp-10184-4"), vec![2u8; 40]).unwrap();
+        std::fs::write(data.join("sync_state.json.tmp-1632-46"), vec![3u8; 60]).unwrap();
+        // now 推后 2 小时，两个孤儿判为陈旧
+        let now = crate::storage_hygiene::now_secs() + 2 * 3600;
+        let (size, files) = tmp_row_totals(&data, now);
+        assert_eq!(
+            size,
+            300 + 40 + 60,
+            "tmp 300 + 孤儿 40 + 60；config.json 999 不算：{size}"
+        );
+        assert_eq!(files, 3, "1 个中间产物 + 2 个孤儿：{files}");
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    /// 「临时文件」清理：清空 `<data>/tmp` 内容 + 删掉陈旧孤儿 `.tmp-*`，config.json 完好保留。
+    #[tokio::test]
+    async fn tmp_purge_clears_tmp_and_stale_orphans_keeps_config() {
+        let data = tmp("tmppurge");
+        let st = state_at(&data);
+        let tmpd = data.join("tmp");
+        std::fs::create_dir_all(&tmpd).unwrap();
+        std::fs::write(tmpd.join("unpack.part"), vec![1u8; 300]).unwrap();
+        for (name, n) in [
+            ("config.json.tmp-10184-4", 40usize),
+            ("sync_state.json.tmp-1632-46", 60usize),
+        ] {
+            let p = data.join(name);
+            std::fs::write(&p, vec![2u8; n]).unwrap();
+            backdate(&p, 2 * 3600 + 60);
+        }
+
+        let r = body_of(post_cache_purge(
+            State(Arc::clone(&st)),
+            axum::Json(json!({"ids": ["tmp"]}).as_object().cloned().unwrap()),
+        ))
+        .await;
+        assert_eq!(r["done"], json!(["tmp"]), "{r}");
+        assert_eq!(r["freed"], 300 + 40 + 60, "{r}");
+        assert_eq!(r["files"], 3, "{r}");
+        assert!(!tmpd.join("unpack.part").exists(), "tmp 内容应清空");
+        assert!(!data.join("config.json.tmp-10184-4").exists(), "陈旧孤儿应删除");
+        assert!(!data.join("sync_state.json.tmp-1632-46").exists());
+        assert!(data.join("config.json").is_file(), "正常配置必须完好");
+        assert!(tmpd.is_dir(), "tmp 目录本身留着");
         let _ = std::fs::remove_dir_all(&data);
     }
 }

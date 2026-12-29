@@ -7,14 +7,15 @@
 
 /* 书卡封面请求宽度（物理像素）的唯一来源：core/layout.js 的 applyThumbSize()
    按实际卡片宽度 × devicePixelRatio 写进 window.MH_THUMB_W；没有时用 300 兜底。
-   按 180/240/300/360/420 五档向上取整，避免宽度抖动打爆缓存。
-   小于 420 的默认值能把 63 本书卡解码后的位图内存压到原来约一半。 */
+   按 180/240/300/360/420/480/560 七档向上取整，避免宽度抖动打爆缓存。
+   书架在 125%/150% 系统缩放或大屏上会把 MH_THUMB_W 推到 420 以上 —— 档位上限放到 560，
+   免得 280/420px 的图被放大显示，出现"微微发糊"。 */
 var LIB_COVER_W_FALLBACK = 300;
-var LIB_COVER_W_BUCKETS = [180, 240, 300, 360, 420];
+var LIB_COVER_W_BUCKETS = [180, 240, 300, 360, 420, 480, 560];
 
-/* 书架封面缩略图请求宽度：只对同源 /api/thumb* 追加 ?w=（后端 clamp 48..420）。
-   420px 位图面积是书架卡片实际需求的两倍多。列表行与网格卡共用这一份实现，
-   全仓唯一（反补丁 Z4/Z6：不在 render.js / lib-view.js 里各存一份）。 */
+/* 书架封面缩略图请求宽度：只对同源 /api/thumb* 追加 ?w=（后端 clamp 48..560）。
+   这是"没有显式 w"时的兜底默认（280）；书卡走 libCoverThumbWidth() 按 dpr 自动升档到 560。
+   列表行与网格卡共用这一份实现，全仓唯一（反补丁 Z4/Z6：不在 render.js / lib-view.js 里各存一份）。 */
 var COVER_THUMB_W = 280;
 
 /* 统一封面 <img> 工厂 —— 全项目唯一实现（书卡、列表行、云端卡/行、继续阅读/观看）。
@@ -53,14 +54,15 @@ function coverThumbSrc(u, w) {
   return s + (s.indexOf('?') >= 0 ? '&' : '?') + 'w=' + ww;
 }
 
-/** 给服务端缩略图 URL 选固定档位宽度：相邻几像素归到同一档，保证 URL 稳定命中缓存。 */
+/** 给服务端缩略图 URL 选固定档位宽度：相邻几像素归到同一档，保证 URL 稳定命中缓存。
+ *  书架卡片在 125%/150% 系统缩放或大屏上会要求 420px 以上，这里升到 480/560 两档避免发糊。 */
 function libCoverThumbWidth() {
   var w = (typeof window !== 'undefined' && window.MH_THUMB_W) ? Number(window.MH_THUMB_W) : 0;
   if (!(w > 0)) return LIB_COVER_W_FALLBACK;
   for (var i = 0; i < LIB_COVER_W_BUCKETS.length; i++) {
     if (w <= LIB_COVER_W_BUCKETS[i]) return LIB_COVER_W_BUCKETS[i];
   }
-  return 420;
+  return 560;
 }
 
 /** 一本书的封面地址 —— **全项目唯一实现**。
@@ -86,7 +88,7 @@ function libCoverUrl(b, containerBook, width) {
   b = b || {};
   var w = Number(width) || 0;
   var wq = '';
-  if (w > 0) wq = 'w=' + Math.max(48, Math.min(420, Math.round(w)));
+  if (w > 0) wq = 'w=' + Math.max(48, Math.min(560, Math.round(w)));
   var thumbNone = b.thumbSource === 'none';
   var isArchBook = !!(b.archiveFile || b.archiveExt || b.rawArchive || b.archiveKind || b.archiveCount);
   var fileGone = (b.localExists === false);
@@ -126,7 +128,8 @@ function libCoverUrl(b, containerBook, width) {
  *  本地预烤路径直接同源返回；远程才走 `/api/anime/pic` 代理并带宽度。
  *  本地预烤封面按宽度选档（阈值与后端 `prebaked_by_name` 一致：s≤200 / m≤450 / 主档 800），
  *  小缩略图不再下 800px 大图；web-shim 的 prebakedTierPath 对已带档位目录的路径原样放行。
- *  ⚠ 禁止再手拼 `/api/anime/pic?u=`：把本地路径塞进 u 会被后端白名单 400。 */
+ *  ⚠ 禁止再手拼 `/api/anime/pic?u=`：把本地路径塞进 u 会被后端白名单 400。
+ */
 function mhAnimeCoverSrc(u, w) {
   u = String(u == null ? '' : u).trim();
   if (!u) return '';

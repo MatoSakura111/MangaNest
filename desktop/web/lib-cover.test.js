@@ -1,7 +1,8 @@
 'use strict';
 
 /* 书卡封面宽度契约：/api/thumb|thumbfile|thumbdir 都吃 ?w=，
-   书卡按实际列宽 × dpr 请求（默认 300），不再整张解码 420px。 */
+   书卡按实际列宽 × dpr 请求（默认 300，大屏/高 DPI 自动升档到 480/560），
+   不再整张解码 420px 后放大显示而发糊。 */
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -45,10 +46,10 @@ test('libCoverUrl only appends ?w= when a width is supplied', () => {
     '/api/thumbdir?path=' + encodeURIComponent('F:/lib/book') + '&w=300');
 });
 
-test('libCoverUrl clamps width to server range 48..420 and ignores invalid values', () => {
+test('libCoverUrl clamps width to server range 48..560 and ignores invalid values', () => {
   const s = loadCover();
   assert.equal(s.libCoverUrl({ thumbSource: 'local', id: 7 }, false, 10), '/api/thumb/7?w=48');
-  assert.equal(s.libCoverUrl({ thumbSource: 'local', id: 7 }, false, 999), '/api/thumb/7?w=420');
+  assert.equal(s.libCoverUrl({ thumbSource: 'local', id: 7 }, false, 999), '/api/thumb/7?w=560');
   assert.equal(s.libCoverUrl({ thumbSource: 'local', id: 7 }, false, 0), '/api/thumb/7');
   assert.equal(s.libCoverUrl({ thumbSource: 'local', id: 7 }, false, 'abc'), '/api/thumb/7');
   assert.equal(s.libCoverUrl({ thumbSource: 'local', id: 7 }, false, -5), '/api/thumb/7');
@@ -68,12 +69,13 @@ test('cloud / pack / prebaked cover branches are not modified by width', () => {
   assert.equal(s.libCoverUrl({ localExists: false, path: 'F:/gone' }, false, 300), '');
 });
 
-test('libCoverThumbWidth snaps layout-measured width up to 180/240/300/360/420 buckets with 300 fallback', () => {
+test('libCoverThumbWidth snaps layout-measured width up to 180/240/300/360/420/480/560 buckets with 300 fallback', () => {
   assert.equal(loadCover({ mhThumbW: 0 }).libCoverThumbWidth(), 300);
   assert.equal(loadCover().libCoverThumbWidth(), 300);
   assert.equal(loadCover({ mhThumbW: 281 }).libCoverThumbWidth(), 300);
   assert.equal(loadCover({ mhThumbW: 90 }).libCoverThumbWidth(), 180);
-  assert.equal(loadCover({ mhThumbW: 900 }).libCoverThumbWidth(), 420);
+  assert.equal(loadCover({ mhThumbW: 500 }).libCoverThumbWidth(), 560);
+  assert.equal(loadCover({ mhThumbW: 900 }).libCoverThumbWidth(), 560);
 });
 
 test('MH_THUMB_W jitter within a few px yields identical thumb URLs (cache hit)', () => {
@@ -112,6 +114,9 @@ test('libMeta feeds libCoverThumbWidth into the card thumbnail URL', () => {
     '/api/thumbfile?path=' + encodeURIComponent('F:/c.zip') + '&w=300');
   const fallback = loadMeta(0);
   assert.equal(fallback.libMeta({ thumbSource: 'local', id: 5 }).thumb, '/api/thumb/5?w=300');
+  // 大屏 / 150% 缩放：自动升到 560 档，避免放大发糊
+  const big = loadMeta(900);
+  assert.equal(big.libMeta({ thumbSource: 'local', id: 5 }).thumb, '/api/thumb/5?w=560');
 });
 
 test('applyThumbSize records MH_THUMB_W from column width x dpr', () => {
@@ -125,6 +130,7 @@ test('applyThumbSize records MH_THUMB_W from column width x dpr', () => {
     style: { setProperty() {}, removeProperty() {} },
   };
   const ctx = vm.createContext({
+    /* 旧残留 thumbCols=5：已被忽略，全程自动响应式 */
     PREF: { thumbCols: 5 },
     document: {
       documentElement: { style: { setProperty: (k, v) => { vars[k] = v; }, removeProperty: (k) => { delete vars[k]; } } },
@@ -136,11 +142,11 @@ test('applyThumbSize records MH_THUMB_W from column width x dpr', () => {
   vm.runInContext(src.slice(start, end), ctx);
   ctx.applyThumbSize();
   assert.equal(ctx.window.MH_THUMB_W, 281);
-  /* 手动 5 列在超宽网格大屏上也不会超服务端上限 420 */
+  /* 1800px 宽网格自动 9 列（1800/198≈9）→ 列宽 ×2 dpr ≈ 372，不超 560 上限 */
   gridW = 1800;
   ctx.window.devicePixelRatio = 2;
   ctx.applyThumbSize();
-  assert.equal(ctx.window.MH_THUMB_W, 420);
+  assert.equal(ctx.window.MH_THUMB_W, 372);
   /* 旧非法 3 列不再接受：落回自动模式（>=5 列），按 5 列算列宽 */
   gridW = 1000;
   ctx.PREF.thumbCols = 3;

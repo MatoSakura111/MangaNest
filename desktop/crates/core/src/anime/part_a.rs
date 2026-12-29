@@ -146,7 +146,7 @@ pub struct Series {
     pub eps: Vec<Episode>,
 }
 
-/// `anime_index.json`（字段与现版一致；`ver` 对不上就当没有索引）。
+/// `anime_index.json`（字段与现版一致；`ver` 对不上 → 保留文件但标 `stale` 走旧版兜底）。
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct AnimeIndex {
     #[serde(default)]

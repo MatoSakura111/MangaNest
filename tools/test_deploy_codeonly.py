@@ -209,6 +209,31 @@ class DeployCodeOnlyTests(unittest.TestCase):
         self.assertEqual(0, r_rel.returncode, r_rel.stdout + r_rel.stderr)
         self.assertIn("-Clean", r_rel.stdout, "标准模式仍须保持双版更新")
 
+    def test_full_deploy_prev_excludes_prebaked_and_keeps_single_rollback(self) -> None:
+        """完整部署的回滚槽：只保留本次 1 份、先清旧再写入，且不把 342MB prebaked 塞进 _prev-deploy。"""
+        src = make_source(self.tmp / "src", "new")
+        dst = make_target(self.tmp / "dst")
+        # 预置旧的 _prev-deploy 垃圾：验证"先清理旧 _prev-deploy 再干净写入"，绝不 merge 累积
+        write_file(dst, "_prev-deploy/web/old-junk.js", "STALE_FROM_PRIOR_DEPLOY")
+
+        r = self.run_ps(DEPLOY, "-Edition", "full", "-Force", "-Source", str(src), "-Target", str(dst))
+        self.assertEqual(0, r.returncode, r.stdout + r.stderr)
+
+        # 目标已换新（完整部署会带入源 prebaked）
+        self.assertIn("new", (dst / "web" / "index.html").read_text(encoding="utf-8"))
+        self.assertTrue((dst / "web" / "prebaked" / "never-copy.json").exists(), "完整部署应带入源 prebaked")
+
+        prev = dst / "_prev-deploy"
+        self.assertTrue((prev / "web" / "index.html").exists(), "回滚副本应保留旧 web")
+        self.assertEqual("<html>old</html>", (prev / "web" / "index.html").read_text(encoding="utf-8"))
+        self.assertFalse((prev / "web" / "prebaked").exists(), "_prev-deploy 不应包含 prebaked 缓存")
+        # 旧 _prev-deploy 残留必须被清掉（先清理再写入，不累积）
+        self.assertFalse((prev / "web" / "old-junk.js").exists(), "旧 _prev-deploy 残留必须被清理")
+        self.assert_no_leftover_swap_dirs(dst)
+        # data / extras 不动
+        self.assertEqual('{"secret":"keep-me"}', (dst / "data" / "config.json").read_text(encoding="utf-8"))
+        self.assertEqual("REAL_EXTRA_ENGINE", (dst / "extras" / "enhance.bin").read_text(encoding="utf-8"))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

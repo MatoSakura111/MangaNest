@@ -28,7 +28,10 @@ window.MHANIME_ONSRC = function (ctx) {
     esc: esc, escAttr: escAttr,
     api: api, post: post, toast: toast,
     MHMOTION: MHMOTION,
-    escPush: escPush, reloadList: reloadList
+    escPush: escPush, reloadList: reloadList,
+    /* 起播时间参数覆盖（可选）：play.js 允许用 OS.PLAY_TIMING 覆盖内置 TIMING，
+       缺省走默认值。这里从 ctx 透传，便于调参 / 单测显式注入。 */
+    PLAY_TIMING: ctx.PLAY_TIMING
   };
   Object.assign(OS, window.MH_ONSRC_DOM(OS));
   Object.assign(OS, window.MH_ONSRC_PROBE(OS));

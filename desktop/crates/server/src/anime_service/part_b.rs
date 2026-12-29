@@ -18,7 +18,9 @@ pub(super) fn online_cards(cfg: &Map<String, Value>, data_dir: &Path, series: &[
     }
     // 在线卡落到主目录（和真实下载同一个地方），不再读 animeDlPath
     let root = anime::anime_root(cfg, data_dir);
-    let blocked: Vec<String> = blocked_all(cfg, data_dir)
+    // 在线卡目录是虚拟的（不落盘），隐藏判定必须用「原始」屏蔽表，不能用剔除
+    // 不存在路径后的本地过滤列表，否则在线卡隐藏会失效。
+    let blocked: Vec<String> = blocked_all_raw(cfg, data_dir)
         .iter()
         .map(|x| norm_path_cmp(x))
         .collect();

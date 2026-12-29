@@ -37,8 +37,10 @@ impl ScanState {
 }
 
 pub struct AnimeService {
-    pub(super) index: Mutex<Option<AnimeIndex>>,
-    pub(super) scan: Mutex<ScanState>,
+    pub(super) index: Arc<Mutex<Option<AnimeIndex>>>,
+    pub(super) scan: Arc<Mutex<ScanState>>,
+    /// 上次「为旧版兜底索引自动触发重扫」的时刻（epoch 秒，0 = 从未）；用于节流。
+    pub(super) auto_ts: Arc<AtomicU64>,
 }
 
 impl Default for AnimeService {
@@ -50,8 +52,9 @@ impl Default for AnimeService {
 impl AnimeService {
     pub fn new() -> Self {
         Self {
-            index: Mutex::new(None),
-            scan: Mutex::new(ScanState::default()),
+            index: Arc::new(Mutex::new(None)),
+            scan: Arc::new(Mutex::new(ScanState::default())),
+            auto_ts: Arc::new(AtomicU64::new(0)),
         }
     }
     pub(super) fn index_path(data_dir: &Path) -> PathBuf {
@@ -64,9 +67,6 @@ impl AnimeService {
             *g = Some(anime::load_index(&Self::index_path(data_dir)));
         }
         g.clone().unwrap_or_default()
-    }
-    pub(super) fn put_index(&self, idx: AnimeIndex) {
-        *self.index.lock().unwrap_or_else(|e| e.into_inner()) = Some(idx);
     }
     /// 索引文件被外部（如删集/删番）改写后清空内存缓存，下次读取重新从盘加载。
     pub fn invalidate_index(&self) {
@@ -81,6 +81,8 @@ impl AnimeService {
     /// `GET /api/anime/list` 的主体。
     pub fn list_payload(&self, cfg: &Map<String, Value>, data_dir: &Path) -> Value {
         let idx = self.index(data_dir);
+        // 旧版兜底索引（如 ver=2）：后台节流触发一次全量重扫升级，用户无需手动点刷新。
+        self.maybe_auto_rescan(&idx, cfg, data_dir);
         let blocked = blocked_all(cfg, data_dir);
         let loose = loose_dirs(cfg, data_dir);
         let mut series: Vec<Value> = anime::group(&idx.files, &blocked, &loose)
@@ -152,6 +154,44 @@ impl AnimeService {
             // 封面预热是 P4b 的事：给一个"闲着"的形状，前端据此决定重试节奏
             "cover": {"busy": false, "done": 0, "miss": 0, "t0": 0, "last": 0},
         })
+    }
+    /// 旧版兜底索引的自动重扫守卫：只在 stale、冷却期外、且配置扫描根目录至少有一个
+    /// **存在且非空** 时才在后台起一次全量扫描。复用 `begin_scan` 的 `running` 去重。
+    ///
+    /// 为什么需要「存在且非空」：配置若指到空目录/错盘，后台空扫会把兜底保留的好文件
+    /// 列表覆盖成 0 条（用户看到「文件还在、卡片又没了」）。根目录不达标时宁可不自动扫。
+    fn maybe_auto_rescan(&self, idx: &AnimeIndex, cfg: &Map<String, Value>, data_dir: &Path) {
+        if !idx.stale {
+            return;
+        }
+        let roots = anime::anime_scan_roots(cfg, data_dir);
+        let roots_ok = roots.iter().any(|r| {
+            let p = Path::new(r);
+            p.is_dir()
+                && std::fs::read_dir(p)
+                    .map(|mut it| it.next().is_some())
+                    .unwrap_or(false)
+        });
+        let now = now_secs();
+        let last = self.auto_ts.load(Ordering::Relaxed) as f64;
+        if !anime::should_auto_rescan(idx.stale, last, now, roots_ok) {
+            return;
+        }
+        // 已在扫描就不重复起（begin_scan 内部也会再判一次 running）。
+        if self.scan.lock().unwrap_or_else(|e| e.into_inner()).running {
+            return;
+        }
+        // 先记节流时刻再起，避免并发重复触发。
+        self.auto_ts.store(now.max(0.0) as u64, Ordering::Relaxed);
+        tracing::info!(roots = roots.len(), "检测到旧版动画索引，后台自动重扫升级");
+        begin_scan(
+            Arc::clone(&self.index),
+            Arc::clone(&self.scan),
+            cfg.clone(),
+            data_dir.to_path_buf(),
+            None,
+            "自动重扫（旧版索引）",
+        );
     }
     /// `GET /api/anime/resume` —— 左栏「继续观看」：合并本地与在线观看记录，按最近观看倒序。
     /// 始终以最远观看进度为准（不因回看前面集数而回退）；若最远一集已看完且存在下一集，自动推进到下一集（从头播）。
@@ -330,117 +370,140 @@ impl AnimeService {
         roots: Option<Vec<String>>,
         why: &str,
     ) -> Value {
-        {
-            let st = self.scan.lock().unwrap_or_else(|e| e.into_inner());
-            if st.running {
-                return st.to_json();
-            }
-        }
-        // 范围只由配置决定：主目录 + 附加目录，**不再回落到全盘扫**。
-        // 显式给了 roots = 定向扫描（刚下完一部）：只替换这几棵目录的条目。
-        let targeted = roots.as_ref().map(|r| !r.is_empty()).unwrap_or(false);
-        let mut roots: Vec<String> = roots
-            .filter(|r| !r.is_empty())
-            .unwrap_or_else(|| anime::anime_scan_roots(&cfg, &data_dir));
-        roots.retain(|r| Path::new(r).is_dir());
-        if roots.is_empty() {
-            let mut st = self.scan.lock().unwrap_or_else(|e| e.into_inner());
-            st.error = "没有可扫描的目录：设置页「动画主目录」不存在，也没加附加目录".into();
+        begin_scan(
+            Arc::clone(&self.index),
+            Arc::clone(&self.scan),
+            cfg,
+            data_dir,
+            roots,
+            why,
+        )
+    }
+}
+
+/// 起一次后台扫描的共用入口（手动重扫与旧版索引自动重扫都走这里）。
+///
+/// 通过独立的 `Arc<Mutex<..>>` 共享状态（而不是 `Arc<Self>`），这样 `list_payload(&self)`
+/// 也能在后台起扫描：`anime_online` 等处的既有测试用**非 `Arc`** 的 `AnimeService`
+/// 调 `list_payload`，无法把它的接收者改成 `&Arc<Self>`。
+pub(super) fn begin_scan(
+    index: Arc<Mutex<Option<AnimeIndex>>>,
+    scan: Arc<Mutex<ScanState>>,
+    cfg: Map<String, Value>,
+    data_dir: PathBuf,
+    roots: Option<Vec<String>>,
+    why: &str,
+) -> Value {
+    {
+        let st = scan.lock().unwrap_or_else(|e| e.into_inner());
+        if st.running {
             return st.to_json();
         }
-        {
-            let mut st = self.scan.lock().unwrap_or_else(|e| e.into_inner());
-            st.running = true;
-            st.t0 = now_secs();
-            st.dirs = 0;
-            st.found = 0;
-            st.drive.clear();
-            st.drive_i = 0;
-            st.drive_n = roots.len();
-            st.error.clear();
-        }
-        tracing::info!(why, drives = roots.len(), "动画库开始扫描");
+    }
+    // 范围只由配置决定：主目录 + 附加目录，**不再回落到全盘扫**。
+    // 显式给了 roots = 定向扫描（刚下完一部）：只替换这几棵目录的条目。
+    let targeted = roots.as_ref().map(|r| !r.is_empty()).unwrap_or(false);
+    let mut roots: Vec<String> = roots
+        .filter(|r| !r.is_empty())
+        .unwrap_or_else(|| anime::anime_scan_roots(&cfg, &data_dir));
+    roots.retain(|r| Path::new(r).is_dir());
+    if roots.is_empty() {
+        let mut st = scan.lock().unwrap_or_else(|e| e.into_inner());
+        st.error = "没有可扫描的目录：设置页「动画主目录」不存在，也没加附加目录".into();
+        return st.to_json();
+    }
+    {
+        let mut st = scan.lock().unwrap_or_else(|e| e.into_inner());
+        st.running = true;
+        st.t0 = now_secs();
+        st.dirs = 0;
+        st.found = 0;
+        st.drive.clear();
+        st.drive_i = 0;
+        st.drive_n = roots.len();
+        st.error.clear();
+    }
+    tracing::info!(why, drives = roots.len(), "动画库开始扫描");
 
-        let me = Arc::clone(self);
-        std::thread::spawn(move || {
-            let blocked = blocked_all(&cfg, &data_dir);
-            let loose = loose_dirs(&cfg, &data_dir);
-            let found = Arc::new(AtomicUsize::new(0));
-            let dirs = Arc::new(AtomicUsize::new(0));
-            let mut all: Vec<AnimeFile> = Vec::new();
-            let mut err = String::new();
+    let index_path = AnimeService::index_path(&data_dir);
+    let scan_w = Arc::clone(&scan);
+    let index_w = Arc::clone(&index);
+    std::thread::spawn(move || {
+        let blocked = blocked_all(&cfg, &data_dir);
+        let loose = loose_dirs(&cfg, &data_dir);
+        let found = Arc::new(AtomicUsize::new(0));
+        let dirs = Arc::new(AtomicUsize::new(0));
+        let mut all: Vec<AnimeFile> = Vec::new();
+        let mut err = String::new();
 
-            // 一块盘一个线程（最多 4）：多盘机器上是分钟级 → 十秒级的差别。
-            // 分波跑，一波结束就落一次索引 —— 中途关软件不至于全丢。
-            for (wave_no, wave) in roots.chunks(4).enumerate() {
-                {
-                    let mut st = me.scan.lock().unwrap_or_else(|e| e.into_inner());
-                    st.drive = wave.join(" / ");
-                }
-                let got: Vec<Vec<AnimeFile>> = std::thread::scope(|sc| {
-                    let mut handles = Vec::new();
-                    for r in wave {
-                        let blocked = blocked.clone();
-                        let loose = loose.clone();
-                        let found = Arc::clone(&found);
-                        let dirs = Arc::clone(&dirs);
-                        handles.push(sc.spawn(move || {
-                            let mut out = Vec::new();
-                            anime::walk_dir(
-                                Path::new(r),
-                                &blocked,
-                                &loose,
-                                &|| false,
-                                &mut |f| {
-                                    found.fetch_add(1, Ordering::Relaxed);
-                                    out.push(f);
-                                },
-                                &mut || {
-                                    dirs.fetch_add(1, Ordering::Relaxed);
-                                },
-                            );
-                            out
-                        }));
-                    }
-                    handles
-                        .into_iter()
-                        .filter_map(|h| h.join().ok())
-                        .collect()
-                });
-                for one in got {
-                    all.extend(one);
-                }
-                let done = wave_no * 4 + wave.len();
-                {
-                    let mut st = me.scan.lock().unwrap_or_else(|e| e.into_inner());
-                    st.drive_i = done;
-                    st.found = found.load(Ordering::Relaxed);
-                    st.dirs = dirs.load(Ordering::Relaxed);
-                }
-                match save_scan_index(&Self::index_path(&data_dir), &roots, &all, targeted) {
-                    Ok(doc) => me.put_index(AnimeIndex { stale: false, ..doc }),
-                    Err(e) => {
-                        err = format!("索引落盘失败：{e}");
-                        tracing::warn!(error = %e, "动画索引落盘失败");
-                    }
-                }
-            }
-
+        // 一块盘一个线程（最多 4）；分波跑，一波结束就落一次索引（中途关软件不至于全丢）。
+        for (wave_no, wave) in roots.chunks(4).enumerate() {
             {
-                let mut st = me.scan.lock().unwrap_or_else(|e| e.into_inner());
-                st.running = false;
+                let mut st = scan_w.lock().unwrap_or_else(|e| e.into_inner());
+                st.drive = wave.join(" / ");
+            }
+            let got: Vec<Vec<AnimeFile>> = std::thread::scope(|sc| {
+                let mut handles = Vec::new();
+                for r in wave {
+                    let blocked = blocked.clone();
+                    let loose = loose.clone();
+                    let found = Arc::clone(&found);
+                    let dirs = Arc::clone(&dirs);
+                    handles.push(sc.spawn(move || {
+                        let mut out = Vec::new();
+                        anime::walk_dir(
+                            Path::new(r),
+                            &blocked,
+                            &loose,
+                            &|| false,
+                            &mut |f| {
+                                found.fetch_add(1, Ordering::Relaxed);
+                                out.push(f);
+                            },
+                            &mut || {
+                                dirs.fetch_add(1, Ordering::Relaxed);
+                            },
+                        );
+                        out
+                    }));
+                }
+                handles
+                    .into_iter()
+                    .filter_map(|h| h.join().ok())
+                    .collect()
+            });
+            for one in got {
+                all.extend(one);
+            }
+            let done = wave_no * 4 + wave.len();
+            {
+                let mut st = scan_w.lock().unwrap_or_else(|e| e.into_inner());
+                st.drive_i = done;
                 st.found = found.load(Ordering::Relaxed);
                 st.dirs = dirs.load(Ordering::Relaxed);
-                st.error = err;
             }
-            tracing::info!(
-                files = found.load(Ordering::Relaxed),
-                dirs = dirs.load(Ordering::Relaxed),
-                "动画库扫描结束"
-            );
-        });
-        self.status()
-    }
+            match save_scan_index(&index_path, &roots, &all, targeted) {
+                Ok(doc) => {
+                    *index_w.lock().unwrap_or_else(|e| e.into_inner()) =
+                        Some(AnimeIndex { stale: false, ..doc })
+                }
+                Err(e) => {
+                    err = format!("索引落盘失败：{e}");
+                    tracing::warn!(error = %e, "动画索引落盘失败");
+                }
+            }
+        }
+
+        {
+            let mut st = scan_w.lock().unwrap_or_else(|e| e.into_inner());
+            st.running = false;
+            st.found = found.load(Ordering::Relaxed);
+            st.dirs = dirs.load(Ordering::Relaxed);
+            st.error = err;
+        }
+        tracing::info!(files = found.load(Ordering::Relaxed), dirs = dirs.load(Ordering::Relaxed), "动画库扫描结束");
+    });
+    scan.lock().unwrap_or_else(|e| e.into_inner()).to_json()
 }
 
 /// 扫描结果落盘。定向扫描（刚下完一部）只替换**这次范围**里的条目，
@@ -467,13 +530,31 @@ pub(super) fn save_scan_index(
 ///
 /// data 下是我们自己的缓存（在线播放/BT 落点），索引里可能还存着老路径，
 /// 所以列表组装时也要过一遍，不能只靠下次重扫。
+/// 本地文件过滤用：已剔除磁盘上不存在的残留路径（读侧清理，不改写 config）。
 pub fn blocked_all(cfg: &Map<String, Value>, data_dir: &Path) -> Vec<String> {
     let mut out = blocked_dirs(cfg);
     out.push(data_dir.to_string_lossy().to_string());
     out
 }
 
+/// 需要「原始列表」的场景（如在线卡隐藏）：保留不存在的虚拟路径
+/// —— 在线卡目录本来就不落盘，不能按「是否存在」过滤，否则隐藏会失效。
+pub fn blocked_all_raw(cfg: &Map<String, Value>, data_dir: &Path) -> Vec<String> {
+    let mut out = blocked_dirs_raw(cfg);
+    out.push(data_dir.to_string_lossy().to_string());
+    out
+}
+
 pub fn blocked_dirs(cfg: &Map<String, Value>) -> Vec<String> {
+    // 读侧生效清理：磁盘上已不存在的残留路径不再参与本地 under 过滤，被外部脚本
+    // 塞进来的死路径不再干扰；只影响内存过滤集合，**不改写** config.json。
+    blocked_dirs_raw(cfg)
+        .into_iter()
+        .filter(|s| std::path::Path::new(s).exists())
+        .collect()
+}
+
+pub fn blocked_dirs_raw(cfg: &Map<String, Value>) -> Vec<String> {
     cfg.get("animeBlocked")
         .and_then(Value::as_array)
         .map(|a| {

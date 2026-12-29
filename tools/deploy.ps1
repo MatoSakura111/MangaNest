@@ -298,7 +298,16 @@ try {
         }
     }
 
-    # 保留最近一版供人工回滚（不留 .bak，下次部署时轮换覆盖）。
+    # 保留最近一版供人工回滚（不留 .bak）：每次先删旧 _prev-deploy 再干净写入本次副本，
+    # 绝不 merge 累积（旧实现若 merge 会新旧混杂、回滚也不可靠）。
+    # prebaked 是可由预烘焙重建的缓存（约 342MB），不纳入回滚副本，避免每次完整部署都留下
+    # 300MB+ 的 _prev-deploy 死占磁盘；仅当新 prebaked 已在目标就位时才丢弃旧副本，否则保守保留
+    # （宁多占点也绝不丢用户缓存）。
+    $oldPre = Join-Path $old "web\prebaked"
+    $newPre = Join-Path $Target "web\prebaked"
+    if ((Test-Path -LiteralPath $oldPre) -and (Test-Path -LiteralPath $newPre)) {
+        Remove-Item -LiteralPath $oldPre -Recurse -Force -ErrorAction SilentlyContinue
+    }
     $prev = Join-Path $Target "_prev-deploy"
     if (Test-Path $old) {
         if (Test-Path $prev) { [System.IO.Directory]::Delete($prev, $true) }

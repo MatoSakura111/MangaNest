@@ -38,8 +38,10 @@ const DEFAULT_W: f64 = 320.0;
 const DEFAULT_H: f64 = 180.0;
 /// 距主窗客户区右下的逻辑边距。
 const MARGIN: f64 = 20.0;
-/// 缩放最小逻辑宽（16:9 锁定）。
-const MIN_W: f64 = 160.0;
+/// 缩放最小逻辑宽（16:9 锁定）。数值依据见前端 mini-page.js：左上拖动把手
+/// (left 8 + width 44 = 52px) + 右上四按钮(4×26 + 3×4 gap = 116px) + 右内距 8px + 安全间距，
+/// 取 280 保底，确保把手与按钮永不重叠；对应最小高 round(280×9/16)=158。
+const MIN_W: f64 = 280.0;
 
 /// HTTP 实际端口（`main.rs` 起完服务后回填）。
 static PORT: AtomicU16 = AtomicU16::new(0);
@@ -399,20 +401,40 @@ pub fn leave() -> Result<(), String> {
     Ok(())
 }
 
-/// 当前工作区允许的 16:9 上限（CSS px）：屏宽/5 与屏高/5 约束，且不小于默认宽 320。
+/// 小窗缩放的**实时**上限（CSS px）：以**主窗客户区可视尺寸**为基准，面积不超过主窗的
+/// 1/4（「最大缩放到软件窗口大小的四分之一」），16:9 锁比换算：
+///   width×height ≤ appW×appH/4，且 height = width×9/16
+///   ⇒ width² × 9/16 ≤ appW×appH/4 ⇒ width ≤ sqrt(appW×appH×4/9)；
+/// 再受主窗宽/高物理约束：width ≤ appW（不超宽）且 width×9/16 ≤ appH ⇒ width ≤ appH×16/9。
+/// 每次调用都按当前实时主窗客户区重算，绝不把上限在初始化时算死。
+/// 初始 320×180 在常见主窗（≥640×400）下必低于此上限，故初始尺寸不被改变。
 fn max_size_css(hwnd: isize, scale: f64) -> (f64, f64) {
     let scale = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
-    let Some(rc) = work_area(hwnd) else {
+    let main = crate::video_surface::main_hwnd();
+    /* 主窗客户区（物理 px）→ CSS px；拿不到主窗就退回小窗所在显示器工作区兜底。 */
+    let (app_w, app_h) = if main != 0 {
+        let (cw, ch) = client_size(main);
+        (cw as f64 / scale, ch as f64 / scale)
+    } else if let Some(rc) = work_area(hwnd) {
+        (
+            (rc.right - rc.left).max(1) as f64 / scale,
+            (rc.bottom - rc.top).max(1) as f64 / scale,
+        )
+    } else {
         return (DEFAULT_W, DEFAULT_H);
     };
-    let aw_css = (rc.right - rc.left).max(1) as f64 / scale;
-    let ah_css = (rc.bottom - rc.top).max(1) as f64 / scale;
-    let max_w = (aw_css / 5.0)
-        .min(ah_css / 5.0 * 16.0 / 9.0)
-        .round()
-        .max(DEFAULT_W)
-        .min(aw_css.round().max(DEFAULT_W));
-    (max_w, (max_w * 9.0 / 16.0).round())
+    if !(app_w > 0.0 && app_h > 0.0) {
+        return (DEFAULT_W, DEFAULT_H);
+    }
+    const ASPECT: f64 = 9.0 / 16.0;
+    let area_cap = (app_w * app_h / (4.0 * ASPECT)).max(1.0).sqrt();
+    let max_w = area_cap
+        .min(app_w)
+        .min(app_h / ASPECT)
+        .floor()
+        .max(MIN_W)
+        .min(app_w.max(MIN_W));
+    (max_w, (max_w * ASPECT).round())
 }
 
 /// 小窗缩放状态（全部 CSS px）：w/h 实际客户区尺寸、maxW/maxH 上限、x/y 屏幕坐标。
@@ -420,6 +442,19 @@ pub fn resize_state(hwnd: isize) -> serde_json::Value {
     let scale = css_scale(hwnd);
     let (aw, ah) = client_size(hwnd);
     let (max_w, max_h) = max_size_css(hwnd, scale);
+    /* 主窗客户区（CSS px）一并回传前端，让 mini-page 的拖拽 clamp 用同一实时上限换算。 */
+    let (app_w, app_h) = {
+        let main = crate::video_surface::main_hwnd();
+        if main != 0 {
+            let (cw, ch) = client_size(main);
+            (
+                (cw as f64 / scale * 10.0).round() / 10.0,
+                (ch as f64 / scale * 10.0).round() / 10.0,
+            )
+        } else {
+            (0.0, 0.0)
+        }
+    };
     let mut wr = RECT::default();
     let (x, y) = if unsafe { GetWindowRect(HWND(hwnd as *mut _), &mut wr) }.is_ok() {
         (wr.left as f64 / scale, wr.top as f64 / scale)
@@ -434,6 +469,8 @@ pub fn resize_state(hwnd: isize) -> serde_json::Value {
         "h": ((ah as f64 / scale).round()),
         "maxW": max_w,
         "maxH": max_h,
+        "appW": app_w,
+        "appH": app_h,
     })
 }
 
@@ -515,6 +552,28 @@ pub fn on_main_resized() {
     let main = crate::video_surface::main_hwnd();
     let min = main != 0 && unsafe { IsIconic(HWND(main as *mut _)).as_bool() };
     on_main_minimized(min);
+    /* 主窗尺寸一变就按新的实时上限「温和收敛」小窗：只缩不放，主窗变大时不撑大。 */
+    if !min {
+        reclamp_mini_to_limit();
+    }
+}
+
+/// 主窗尺寸变化后把小窗收敛回实时上限内（面积 ≤ 主窗 1/4、且不出屏）。
+/// 只在当前尺寸超过新上限时缩小；主窗变大时上限变高、当前尺寸已在上限内则原样不动。
+fn reclamp_mini_to_limit() {
+    let hwnd = MINI_HWND.load(Ordering::SeqCst);
+    if !is_live(hwnd) || !WANT_VISIBLE.load(Ordering::SeqCst) || !target_is_mini(hwnd) {
+        return;
+    }
+    let scale = css_scale(hwnd);
+    let (max_w, _) = max_size_css(hwnd, scale);
+    let (aw, _ah) = client_size(hwnd);
+    let w_css = aw as f64 / scale;
+    /* 已在上限内（含主窗变大后的旧尺寸）：不动，避免无谓抖动/误缩。 */
+    if w_css <= max_w + 0.5 {
+        return;
+    }
+    let _ = resize(w_css.min(max_w), 0.0, 0);
 }
 
 /// 主窗最小化/还原联动：最小化隐藏小窗；还原按 `WANT_VISIBLE` 恢复（含

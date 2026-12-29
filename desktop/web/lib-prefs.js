@@ -6,26 +6,27 @@
      · `libView` 由 core.js 的 applyPlatform 与 ui-settings.js 的 loadConfig 各写一次
    本层把读写收成一处：外部只能 PREF.get / PREF.set，持久化策略由这里决定。
 
-   注意（用户已定）：**电脑端靠窗口自适应调缩略图大小**，工具条不再有档位控件。
+   注意（用户已定）：**电脑端靠窗口自适应调缩略图大小 / 列数**，工具条不再有档位控件。
    所以这里保留 thumbSize 的读/写能力只为兼容：
      · 服务端 config.json 里已有该字段
      · 外观页那条滑条仍会调用 PREF.setThumbSize
    界面渲染不再依赖它（列宽由 CSS 自适应决定）。
+   「每行列数」功能已整体删除：网格列数永远走自动响应式（core/layout.js 的 applyThumbSize），
+   旧 config 里残留的 thumbCols 字段一律忽略、不读不写。
    ============================================================================ */
 'use strict';
 
 var PREF = (function () {
   var _view = 'thumb';        // card | thumb
  /*：漫画库排序。后端给的顺序是"越新越靠上"，只有这一种 ——
-     用户：「似乎少了很多排序方式，这个功能做到分类的功能内部」。
-     取 time / name / pages / size，存在 /api/config 的 libSort 里。 */
+      用户：「似乎少了很多排序方式，这个功能做到分类的功能内部」。
+      取 time / name / pages / size，存在 /api/config 的 libSort 里。 */
   var _sort = 'time';
- /*：「只看合集 / 只看离线」两个开关（存 config.libOnly）。
-     和排序分开存：排序是"顺序"，这是"范围"，清一个不该影响另一个。 */
+  /*：「只看合集 / 只看离线」两个开关（存 config.libOnly）。
+      和排序分开存：排序是"顺序"，这是"范围"，清一个不该影响另一个。 */
   var _only = { set: false, offline: false };
   var _onlyReset = false;      // 本次启动是否已经复位过（见 load）
   var _thumb = null;          // 旧档位字段（仅兼容 config 读取）
-  var _thumbCols = 0;         // 0 = 自动（按宽度滞回 5..10 列）；5..8 = 手动固定列数
   var _lastFolder = '';
   var _pins = [];             // 分类条上"换上去"的分类（完整分类名，按显示顺序；空 = 自动排）
 
@@ -62,19 +63,8 @@ var PREF = (function () {
       _view = (cfg.libView === 'card' || cfg.libView === 'thumb') ? cfg.libView : _view;
       _thumb = (cfg.thumbSize === undefined || cfg.thumbSize === null)
         ? null : Number(cfg.thumbSize);
-      _thumbCols = (cfg.thumbCols === 0 || (cfg.thumbCols >= 5 && cfg.thumbCols <= 8))
-        ? Math.round(cfg.thumbCols) : 0;
-      // 一次性迁移（本机只做一次）：把老版本菜单存下的 4 列/5 列固定锁定清回「自动」，
-      // 之后用户在「每行列数」菜单里主动选的 5..8 仍正常记住。
-      var _colsMigrated = true;
-      try { _colsMigrated = localStorage.getItem('mh_cols_min5_auto') === '1'; } catch (e) { }
-      if (!_colsMigrated) {
-        _thumbCols = 0;
-        try { localStorage.setItem('mh_cols_min5_auto', '1'); } catch (e) { }
-        if (Number(cfg.thumbCols) !== 0) {
-          try { post('/api/config', { thumbCols: 0 }); } catch (e) { }
-        }
-      }
+      /* 旧 config 里可能残留 thumbCols（每行列数）字段：那项功能已删除，
+         这里直接忽略、不回写 —— 网格列数永远走 applyThumbSize 的自动响应式，不会被旧值锁死。 */
       _lastFolder = cfg.lastFolder || '';
       _sort = (['time', 'timeAsc', 'name', 'pages', 'size'].indexOf(cfg.libSort) >= 0)
         ? cfg.libSort : _sort;
@@ -82,7 +72,7 @@ var PREF = (function () {
          「我的做法是每次重启软件重置有关合集和离线的限定，
          但是上面五个功能不用重置就行。」
          为什么必须复位：这俩存进 config 之后会一直开着，第二天打开就是
- "我的书不见了"（那次 66 部被筛成 10 个合集卡，就是它）。
+         "我的书不见了"（那次 66 部被筛成 10 个合集卡，就是它）。
          只在**第一次** load 复位：设置页保存后还会再 load 一次，那时不能把用户
          当场打开的筛选给抹掉。排序（libSort）不在此列 —— 它是稳定偏好。 */
       var lo = cfg.libOnly || {};
@@ -137,15 +127,6 @@ var PREF = (function () {
       }
     },
     get thumbSize() { return _thumb; },
-    get thumbCols() { return _thumbCols; },
-    setThumbCols: function (v) {
-      var n = Number(v);
-      if (!isFinite(n) || (n !== 0 && (n < 5 || n > 8))) return;
-      n = (n === 0) ? 0 : Math.round(n);
-      _thumbCols = n;
-      try { post('/api/config', { thumbCols: n }); } catch (e) { }
-      try { if (typeof applyThumbSize === 'function') applyThumbSize(); } catch (e2) { }
-    },
     setThumbSize: function (v) {
       var n = Number(v);
       if (!isFinite(n) || n < 0 || n > 5) return;

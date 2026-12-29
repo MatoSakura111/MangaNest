@@ -77,6 +77,10 @@ $exeSuffix = if ($mode -eq "full") { "自用版" } else { "纯净版" }
 $exeName = "MangaNest-$exeSuffix.exe"
 if (-not $PSBoundParameters.ContainsKey("OutDir")) {
     $OutDir = if ($mode -eq "full") { Join-Path $Root "dist-full" } else { Join-Path $Root "dist" }
+} else {
+    # 相对 -OutDir（如 desktop\dist-release-portable）必须在此处（切到 desktop 之前）锚定为绝对路径，
+    # 否则后面 Set-Location $DesktopRoot 会让各路径相对基准漂移，导致 web 目录与写入位置不一致。
+    $OutDir = [System.IO.Path]::GetFullPath($OutDir)
 }
 if (-not $FullData -and $mode -eq "full") {
     # 自用构建的数据源默认是当前用户安装目录（NSIS 安装版的位置）。
@@ -175,6 +179,8 @@ $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
 $distWeb = Join-Path $OutDir "web"
 $distStyle = Join-Path $distWeb "style.css"
 $distIndex = Join-Path $distWeb "index.html"
+# 展平 style.css 会直接 WriteAllText 到 web\ 下的文件；幂等确保目录已存在（robocopy 之外再兜一层）。
+New-Item -ItemType Directory -Force -Path $distWeb | Out-Null
 $webBundleState = "raw"
 if ($BundleWeb) {
     if (-not (Test-Path $EsbuildExe)) {
@@ -550,6 +556,7 @@ Get-ChildItem $OutDir | Select-Object Name, Length | Format-Table -AutoSize
 if ($Zip) {
     $zipName = if ($mode -eq "full") { "MangaNest-$AppVer-win64-full.zip" } else { "MangaNest-$AppVer-win64-portable.zip" }
     $zipPath = Join-Path (Split-Path $OutDir -Parent) $zipName
+    New-Item -ItemType Directory -Force -Path (Split-Path $zipPath -Parent) | Out-Null
     if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
     Write-Host "== 压 ZIP ==" -ForegroundColor Cyan
     $zipSrc = $OutDir

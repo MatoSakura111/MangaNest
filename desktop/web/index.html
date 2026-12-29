@@ -591,10 +591,24 @@
         <span class="rctitle">回收站</span>
         <span class="muted" id="rcCount"></span>
         <span class="sp"></span>
+        <button class="ghost small" id="rcClearLost" type="button" hidden>清理失效</button>
         <button class="ghost small" id="rcSelAll" type="button">全选</button>
         <button class="ghost small" id="rcAll" type="button">全放回</button>
         <button class="primary small" id="rcRestore" type="button" disabled>放回</button>
         <button class="danger small" id="rcPurge" type="button" disabled>彻底删除</button>
+      </div>
+      <div class="rcBar">
+        <label class="rtsearch rcsearch">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M16 16l4 4"/></svg>
+          <input type="search" id="rcSearch" placeholder="搜索标题或路径" autocomplete="off">
+        </label>
+        <div class="rcFilters" id="rcFilters" role="group" aria-label="筛选">
+          <button class="rcf on" type="button" data-rc-filter="all">全部</button>
+          <button class="rcf" type="button" data-rc-filter="anime">动画</button>
+          <button class="rcf" type="button" data-rc-filter="manga">漫画</button>
+          <button class="rcf" type="button" data-rc-filter="online">在线源</button>
+          <button class="rcf" type="button" data-rc-filter="lost">已失效</button>
+        </div>
       </div>
       <p class="hint" id="rcTip">移出书架的漫画与动画会暂存在这里，文件仍保留在磁盘。勾选后可放回书架，或删除到系统回收站。</p>
       <div class="rcList" id="rcList"></div>

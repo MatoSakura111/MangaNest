@@ -1,0 +1,989 @@
+//! 回收站重做 R1：统一存储 `RecycleStore`。
+//!
+//! 所有「删除」入口（动画 block / 在线卡隐藏 / 漫画隐藏）最终都汇到这一份
+//! `<data_dir>/recycle_state.json`，前端 `GET /api/recycle` 只读这一份快照。
+//!
+//! 设计要点（防漂移）：
+//! - **单向并入 + 恢复/彻底删除时两边同时删**：`animeBlocked` 是本地动画回收站的
+//!   成员镜像（`block` 时两边一起写、`restore/purge` 时两边一起删）；外部脚本只写
+//!   Store 的 anime 条目会保留，直到 restore/purge。
+//! - **漫画双向同步**：`hiddenBooks` 是漫画的存活成员源，`MHIDDEN.forget` 直接写
+//!   配置绕过 Store，所以每次同步都把 `hiddenBooks` 并入、把已不在其中的 manga
+//!   条目移除（用户从别的入口恢复漫画后，回收站自动少一条）。
+//! - 落盘一律走 `mh_core::atomic::atomic_json`（原子写），io 失败只留痕不 panic。
+//! - 三个 `pub(crate)` 函数（`trashed_paths` / `record_trashed` /
+//!   `remove_trashed_by_path`）只读写 `recycle_state.json`，**不写配置**，供并行票 R2 调用。
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use axum::body::Bytes;
+use axum::extract::State;
+use axum::response::{IntoResponse, Response};
+use serde_json::{json, Map, Value};
+
+use crate::state::AppState;
+
+/// 落盘文件名（相对 `<data_dir>`）。
+const STATE_FILE: &str = "recycle_state.json";
+
+/// Store 里的一条回收站条目。
+#[derive(Clone, Debug)]
+struct Item {
+    id: String,
+    kind: String, // "anime" | "online" | "manga"
+    title: String,
+    path: String,
+    deleted_at: u64, // Unix 秒
+    reason: String,  // "removed" | "block" | "hidden"
+    cover: String,
+}
+
+impl Item {
+    fn to_json(&self) -> Value {
+        json!({
+            "id": self.id,
+            "kind": self.kind,
+            "title": self.title,
+            "path": self.path,
+            "deletedAt": self.deleted_at,
+            "reason": self.reason,
+            "cover": self.cover,
+        })
+    }
+}
+
+/// 从一条 JSON 还原 Item（字段缺失容错）。
+fn item_from_json(v: &Value) -> Option<Item> {
+    let o = v.as_object()?;
+    let path = o.get("path").and_then(Value::as_str).unwrap_or("").to_string();
+    let title = o.get("title").and_then(Value::as_str).unwrap_or("").to_string();
+    let raw_id = o.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+    if raw_id.is_empty() && path.is_empty() && title.is_empty() {
+        return None;
+    }
+    let id = if raw_id.is_empty() {
+        make_id(&path, &title)
+    } else {
+        raw_id
+    };
+    Some(Item {
+        id,
+        kind: o.get("kind").and_then(Value::as_str).unwrap_or("").to_string(),
+        title,
+        path,
+        deleted_at: o.get("deletedAt").and_then(Value::as_u64).unwrap_or(0),
+        reason: o.get("reason").and_then(Value::as_str).unwrap_or("").to_string(),
+        cover: o.get("cover").and_then(Value::as_str).unwrap_or("").to_string(),
+    })
+}
+
+fn state_file(data_dir: &Path) -> PathBuf {
+    data_dir.join(STATE_FILE)
+}
+
+/// 当前 Unix 秒（禁 unwrap：取不到就 0）。
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// 统一规范化：trim → `\` 换 `/` → 去尾部 `/` → 小写。
+fn norm_path(p: &str) -> String {
+    p.trim()
+        .replace('\\', "/")
+        .trim_end_matches('/')
+        .to_lowercase()
+}
+
+/// `id = "item:" + norm_path(path)`；path 为空用 title 兜底防碰撞。
+fn make_id(path: &str, title: &str) -> String {
+    let p = norm_path(path);
+    if !p.is_empty() {
+        format!("item:{p}")
+    } else {
+        format!("item:title:{}", norm_path(title))
+    }
+}
+
+/// 路径末级文件夹名/文件名（给 title 兜底）。
+fn title_from_path(path: &str) -> String {
+    path.trim()
+        .replace('\\', "/")
+        .trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .unwrap_or("")
+        .to_string()
+}
+
+/// 读配置里的字符串数组（缺省空）。
+fn str_array(cfg: &Map<String, Value>, key: &str) -> Vec<String> {
+    cfg.get(key)
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// 去重且去空（保序）。
+fn dedup(v: Vec<String>) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for x in v {
+        if !x.is_empty() && seen.insert(x.clone()) {
+            out.push(x);
+        }
+    }
+    out
+}
+
+fn is_online_prefix(p: &str) -> bool {
+    p.trim().to_ascii_lowercase().starts_with("online:")
+}
+
+/// 读 Store 文件（读不出来按空）。
+fn load_items(data_dir: &Path) -> Vec<Item> {
+    let (v, _issue) = mh_core::atomic::read_json(
+        &state_file(data_dir),
+        json!({"ver": 1, "items": []}),
+        |x| x.is_object(),
+    );
+    v.get("items")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(item_from_json).collect())
+        .unwrap_or_default()
+}
+
+/// 原子写 Store（失败只留痕）。
+fn save_items(data_dir: &Path, items: &[Item]) {
+    let arr: Vec<Value> = items.iter().map(Item::to_json).collect();
+    let doc = json!({ "ver": 1, "items": arr });
+    if let Err(e) = mh_core::atomic::atomic_json(&state_file(data_dir), &doc, Some(1)) {
+        tracing::warn!(error = %e, "写 recycle_state.json 失败");
+    }
+}
+
+/// 内容指纹（按 id 排序后序列化），用于「无变化不写盘」。
+fn items_signature(items: &[Item]) -> String {
+    let mut arr: Vec<Value> = items.iter().map(Item::to_json).collect();
+    arr.sort_by(|a, b| {
+        a.get("id")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .cmp(b.get("id").and_then(Value::as_str).unwrap_or(""))
+    });
+    serde_json::to_string(&Value::Array(arr)).unwrap_or_default()
+}
+
+/// 幂等并入一条条目。
+///
+/// `refresh == true` 用于 `record_trashed`（刷新 deletedAt/reason）；
+/// `refresh == false` 用于配置同步（只补 title/path，保持时间与 reason 稳定，
+/// 避免每次同步都变指纹 → 反复写盘）。
+fn merge_item(
+    items: &mut Vec<Item>,
+    kind: &str,
+    title: &str,
+    path: &str,
+    reason: &str,
+    refresh: bool,
+) {
+    let id = make_id(path, title);
+    if let Some(it) = items.iter_mut().find(|x| x.id == id) {
+        if !title.is_empty() && it.title != title {
+            it.title = title.to_string();
+        }
+        if !path.is_empty() && it.path != path {
+            it.path = path.to_string();
+        }
+        if it.kind.is_empty() && !kind.is_empty() {
+            it.kind = kind.to_string();
+        }
+        if refresh {
+            it.deleted_at = now_secs();
+            if !reason.is_empty() {
+                it.reason = reason.to_string();
+            }
+        }
+    } else {
+        items.push(Item {
+            id,
+            kind: kind.to_string(),
+            title: title.to_string(),
+            path: path.to_string(),
+            deleted_at: now_secs(),
+            reason: reason.to_string(),
+            cover: String::new(),
+        });
+    }
+}
+
+/// 与当前配置双向/单向同步，返回同步后的条目；**仅有变化时写盘**。
+fn sync_with_config(data_dir: &Path, cfg: &Map<String, Value>) -> Vec<Item> {
+    let mut items = load_items(data_dir);
+    let before = items_signature(&items);
+
+    // 漫画：hiddenBooks 是存活成员源（双向）。
+    let hidden = str_array(cfg, "hiddenBooks");
+    let hidden_keys: std::collections::HashSet<String> =
+        hidden.iter().map(|s| norm_path(s)).filter(|s| !s.is_empty()).collect();
+    for h in &hidden {
+        if norm_path(h).is_empty() {
+            continue;
+        }
+        merge_item(&mut items, "manga", &title_from_path(h), h, "hidden", false);
+    }
+    // 已不在 hiddenBooks 里的 manga 条目移除（用户从别处恢复了漫画）。
+    items.retain(|it| it.kind != "manga" || hidden_keys.contains(&norm_path(&it.path)));
+
+    // 本地动画：animeBlocked 里非 online: 的字符串并入（单向；不删不在其中的 anime）。
+    for b in str_array(cfg, "animeBlocked") {
+        let bt = b.trim().to_string();
+        if bt.is_empty() || is_online_prefix(&bt) {
+            continue;
+        }
+        let key = norm_path(&bt);
+        // 同路径若已是 online 条目，别再叠一条 anime（防重复）。
+        if items
+            .iter()
+            .any(|it| it.kind == "online" && norm_path(&it.path) == key)
+        {
+            continue;
+        }
+        merge_item(&mut items, "anime", &title_from_path(&bt), &bt, "block", false);
+    }
+
+    if items_signature(&items) != before {
+        save_items(data_dir, &items);
+    }
+    items
+}
+
+// ---------------------------------------------------------------------------
+// 供并行票 R2 调用的三个公开函数（只读写 recycle_state.json，不写配置）。
+// ---------------------------------------------------------------------------
+
+/// 当前应隐藏的目录/id 规范化集合：Store 中非 manga 条目的规范化 path
+/// ∪ `cfg.animeBlocked` 规范化字符串（去重、去空）。
+pub(crate) fn trashed_paths(data_dir: &Path, cfg: &Map<String, Value>) -> Vec<String> {
+    let items = load_items(data_dir);
+    let mut out: Vec<String> = items
+        .iter()
+        .filter(|it| it.kind != "manga")
+        .map(|it| norm_path(&it.path))
+        .collect();
+    for b in str_array(cfg, "animeBlocked") {
+        out.push(norm_path(&b));
+    }
+    dedup(out)
+}
+
+/// 幂等记录一条回收站条目（已存在同 id 则更新 title/deletedAt/path，不重复插入）。
+pub(crate) fn record_trashed(
+    data_dir: &Path,
+    cfg: &Map<String, Value>,
+    kind: &str,
+    title: &str,
+    path: &str,
+    reason: &str,
+) {
+    let _ = cfg; // 契约上不写配置，只落 Store
+    let mut items = load_items(data_dir);
+    merge_item(&mut items, kind, title, path, reason, true);
+    save_items(data_dir, &items);
+}
+
+/// 按 path（兼容 `online:` 虚拟 id）移除匹配的 Store 条目（规范化匹配，找不到无副作用）。
+pub(crate) fn remove_trashed_by_path(data_dir: &Path, path: &str) {
+    let key = norm_path(path);
+    if key.is_empty() {
+        return;
+    }
+    let mut items = load_items(data_dir);
+    let before = items.len();
+    let by_id = format!("item:{key}");
+    items.retain(|it| !(norm_path(&it.path) == key || it.id == by_id));
+    if items.len() != before {
+        save_items(data_dir, &items);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 路径 / 卡片富信息辅助。
+// ---------------------------------------------------------------------------
+
+/// `child` 是否落在 `root` 之下（严格子目录，不含 root 本身；规范化前缀组件比较）。
+fn is_under(child: &str, root: &str) -> bool {
+    let c = norm_path(child);
+    let r = norm_path(root);
+    !c.is_empty() && !r.is_empty() && c != r && c.starts_with(&format!("{r}/"))
+}
+
+/// 动画库扫描根：`animeRoot` + `animeSources`。
+fn library_roots(cfg: &Map<String, Value>, data_dir: &Path) -> Vec<String> {
+    let mut out = vec![mh_core::anime::anime_root(cfg, data_dir)];
+    out.extend(mh_core::anime::anime_sources(cfg));
+    out
+}
+
+fn path_under_any(path: &str, roots: &[String]) -> bool {
+    roots.iter().any(|r| is_under(path, r))
+}
+
+/// 文件已不在盘上（在线虚拟卡不算丢失）。
+fn item_lost(it: &Item) -> bool {
+    it.kind != "online" && !Path::new(&it.path).exists()
+}
+
+/// GET 用的 existsOnDisk：online 虚拟卡恒 true；其余看磁盘。
+fn item_exists_on_disk(it: &Item) -> bool {
+    if it.kind == "online" {
+        true
+    } else {
+        Path::new(&it.path).exists()
+    }
+}
+
+/// 在 `list_payload.series` 里找与该 item 目录匹配的卡片（等值优先，其次在其之下）。
+fn series_match<'a>(series: &'a [Value], path: &str) -> Option<&'a Value> {
+    let key = norm_path(path);
+    if key.is_empty() {
+        return None;
+    }
+    for s in series {
+        let dir = s.get("dir").and_then(Value::as_str).unwrap_or("");
+        if norm_path(dir) == key {
+            return Some(s);
+        }
+    }
+    for s in series {
+        let dir = norm_path(s.get("dir").and_then(Value::as_str).unwrap_or(""));
+        if !dir.is_empty() && key.starts_with(&format!("{dir}/")) {
+            return Some(s);
+        }
+    }
+    None
+}
+
+/// 组装前端要的 item 字段（实时补 count/bytes/cover，不写回 Store）。
+fn item_view(it: &Item, series: &[Value]) -> Value {
+    let mut title = it.title.clone();
+    let mut cover = it.cover.clone();
+    let mut count: u64 = 0;
+    let mut bytes: u64 = 0;
+    if let Some(card) = series_match(series, &it.path) {
+        if let Some(n) = card.get("name").and_then(Value::as_str) {
+            if title.is_empty() && !n.is_empty() {
+                title = n.to_string();
+            }
+        }
+        if let Some(cv) = card.get("cover").and_then(Value::as_str) {
+            if cover.is_empty() && !cv.is_empty() {
+                cover = cv.to_string();
+            }
+        }
+        count = card.get("count").and_then(Value::as_u64).unwrap_or(0);
+        bytes = card.get("bytes").and_then(Value::as_u64).unwrap_or(0);
+    }
+    let exists = item_exists_on_disk(it);
+    let lost = item_lost(it);
+    json!({
+        "id": it.id,
+        "kind": it.kind,
+        "title": title,
+        "path": it.path,
+        "deletedAt": it.deleted_at,
+        "reason": it.reason,
+        "cover": cover,
+        "count": count,
+        "bytes": bytes,
+        "existsOnDisk": exists,
+        "lost": lost,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// 配置镜像的维护（恢复/彻底删除时同步清干净，别让死路径残留）。
+// ---------------------------------------------------------------------------
+
+/// 从 `hiddenBooks` 移除一个路径（规范化匹配）；**写完校验确实已移除**。
+/// 供 restore 使用：config 侧失败要让调用方保留 Store 记录，避免两边分叉。
+fn remove_hidden_book(st: &AppState, path: &str) -> Result<(), String> {
+    let key = norm_path(path);
+    if key.is_empty() {
+        return Ok(());
+    }
+    let cfg = st.store.config();
+    let mut hidden = str_array(&cfg, "hiddenBooks");
+    let present = hidden.iter().any(|x| norm_path(x) == key);
+    if !present {
+        return Ok(());
+    }
+    hidden.retain(|x| norm_path(x) != key);
+    let mut patch = Map::new();
+    patch.insert("hiddenBooks".into(), json!(hidden));
+    st.store.save_config(&patch);
+    // 校验落库后确实不再包含该路径。
+    let after = st.store.config();
+    if str_array(&after, "hiddenBooks")
+        .iter()
+        .any(|x| norm_path(x) == key)
+    {
+        return Err("从 hiddenBooks 移除失败".to_string());
+    }
+    Ok(())
+}
+
+/// 解除 `animeBlocked` 屏蔽；**写完校验确实已移除**（unblock 永远放行不存在的路径）。
+/// config 侧失败要让调用方保留 Store 记录。
+fn unblock_checked(st: &AppState, path: &str) -> Result<(), String> {
+    let key = norm_path(path);
+    if key.is_empty() {
+        return Ok(());
+    }
+    let cfg = st.store.config();
+    let present = str_array(&cfg, "animeBlocked")
+        .iter()
+        .any(|x| norm_path(x) == key);
+    if !present {
+        return Ok(());
+    }
+    match crate::anime_online::anime_block(&st.store, &st.data_dir, path, false) {
+        Ok(_) => {
+            let after = st.store.config();
+            if str_array(&after, "animeBlocked")
+                .iter()
+                .any(|x| norm_path(x) == key)
+            {
+                Err("从 animeBlocked 移除失败".to_string())
+            } else {
+                Ok(())
+            }
+        }
+        Err(e) => Err(format!("解除屏蔽失败：{e}")),
+    }
+}
+
+/// 从 `animeBlocked` + `hiddenBooks` 一处/两处移除指定死路径。
+fn cleanup_config_paths(st: &AppState, path: &str) {
+    let key = norm_path(path);
+    if key.is_empty() {
+        return;
+    }
+    let cfg = st.store.config();
+    let mut blocked = str_array(&cfg, "animeBlocked");
+    let mut hidden = str_array(&cfg, "hiddenBooks");
+    let b0 = blocked.len();
+    let h0 = hidden.len();
+    blocked.retain(|x| norm_path(x) != key);
+    hidden.retain(|x| norm_path(x) != key);
+    if blocked.len() != b0 || hidden.len() != h0 {
+        let mut patch = Map::new();
+        patch.insert("animeBlocked".into(), json!(blocked));
+        patch.insert("hiddenBooks".into(), json!(hidden));
+        st.store.save_config(&patch);
+    }
+}
+
+/// 批量清理多条死路径（`clear_lost` 用）。
+fn cleanup_config_multi(st: &AppState, paths: &[String]) {
+    let keys: std::collections::HashSet<String> =
+        paths.iter().map(|p| norm_path(p)).filter(|s| !s.is_empty()).collect();
+    if keys.is_empty() {
+        return;
+    }
+    let cfg = st.store.config();
+    let mut blocked = str_array(&cfg, "animeBlocked");
+    let mut hidden = str_array(&cfg, "hiddenBooks");
+    let b0 = blocked.len();
+    let h0 = hidden.len();
+    blocked.retain(|x| !keys.contains(&norm_path(x)));
+    hidden.retain(|x| !keys.contains(&norm_path(x)));
+    if blocked.len() != b0 || hidden.len() != h0 {
+        let mut patch = Map::new();
+        patch.insert("animeBlocked".into(), json!(blocked));
+        patch.insert("hiddenBooks".into(), json!(hidden));
+        st.store.save_config(&patch);
+    }
+}
+
+/// 清除在线源的匹配 tombstone（保证在线卡能恢复）；有变化才写。写失败返回 Err。
+fn clear_online_tombstone(data_dir: &Path, title: &str, path: &str) -> Result<(), String> {
+    let (items, mut tombstones) = crate::anime_online::read_online_doc(data_dir);
+    if tombstones.is_empty() {
+        return Ok(());
+    }
+    let mut keys: Vec<String> = Vec::new();
+    let nk = mh_core::anime::name_key(title);
+    if !nk.is_empty() {
+        keys.push(nk);
+    }
+    let nk2 = mh_core::anime::name_key(&title_from_path(path));
+    if !nk2.is_empty() && !keys.contains(&nk2) {
+        keys.push(nk2);
+    }
+    let mut changed = false;
+    for k in keys {
+        if tombstones.remove(&k).is_some() {
+            changed = true;
+        }
+    }
+    if changed {
+        crate::anime_online::write_online_doc(data_dir, &items, &tombstones)
+            .map_err(|e| format!("清除在线 tombstone 失败：{e}"))?;
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// 恢复 / 彻底删除 / 清失效：单条逻辑。
+// ---------------------------------------------------------------------------
+
+fn restore_one(st: &AppState, item: &Item) -> Result<(), String> {
+    let path = item.path.trim();
+    let online = item.kind == "online" || is_online_prefix(path);
+
+    // 顺序铁律：**先**把所有外部 config / tombstone 移除做完并校验成功，
+    // 再由上层从 Store 移除记录。任何一步失败都返回 Err（上层保留 Store 条目），
+    // 绝不出现「Store 删了、config 没删」的重启后分叉。
+
+    // ② animeBlocked 镜像：本地动画（非 online:）若在屏蔽表里就一起摘掉并校验。
+    if !online && !path.is_empty() && Path::new(path).is_absolute() {
+        unblock_checked(st, path)?;
+    }
+
+    // ③ 漫画：hiddenBooks 里一起移除并校验。
+    if item.kind == "manga" {
+        remove_hidden_book(st, path)?;
+    }
+
+    // ④ 在线 tombstone：清掉，保证在线卡能回来。
+    if online {
+        clear_online_tombstone(&st.data_dir, &item.title, path)?;
+    }
+    Ok(())
+}
+
+fn purge_one(st: &AppState, item: &Item) -> Result<(), String> {
+    let path = item.path.trim();
+
+    // online 虚拟卡：没有本地文件，只移除记录（属正常清理）。
+    if item.kind == "online" {
+        return Ok(());
+    }
+
+    let exists = !path.is_empty() && Path::new(path).exists();
+    if !exists {
+        // 本地文件已不在：只移除记录 + 顺手清配置死路径，不算失败。
+        cleanup_config_paths(st, path);
+        return Ok(());
+    }
+
+    match item.kind.as_str() {
+        "anime" => {
+            let cfg = st.store.config();
+            let roots = library_roots(&cfg, &st.data_dir);
+            if !path_under_any(path, &roots) {
+                return Err("目录不在动画库根内，拒绝删除".to_string());
+            }
+            let v = crate::anime_online::anime_purge(&st.store, &st.data_dir, path)?;
+            if v.get("ok").and_then(Value::as_bool).unwrap_or(false) != true {
+                let e = v
+                    .get("error")
+                    .and_then(Value::as_str)
+                    .unwrap_or("删除目录失败")
+                    .to_string();
+                return Err(e);
+            }
+            // anime_purge 内部已 `save_index` 剔除该目录下的文件（见 anime_online/part_b.rs
+            // 的 `save_index(&idx_path, &keep)`，按 `key\` 前缀过滤），**磁盘索引是干净的**；
+            // 但 `AnimeService` 还有一份内存索引缓存，必须显式失效，否则紧接着的
+            // `list_payload` 仍拿旧索引把这些文件重新显示成幽灵卡（而回收站记录已移除，
+            // 卡片就"复活"了）。这与 `post_purge` 里 `st.anime.invalidate_index()` 同一口径。
+            st.anime.invalidate_index();
+            // 只有确认文件确实已不在磁盘（进了系统回收站 / 本就不存在）才允许上层移除
+            // 回收站记录；仍在盘上就保留记录，让用户知道没删成。
+            if Path::new(path).exists() {
+                return Err("目录仍在磁盘上（未真正删除），保留回收站记录".to_string());
+            }
+            // 成功清理后确保屏蔽镜像也清干净（anime_purge 已处理，这里幂等兜底）。
+            let _ = crate::anime_online::anime_block(&st.store, &st.data_dir, path, false);
+            Ok(())
+        }
+        "manga" => {
+            mh_core::recycle::send_to_recycle(Path::new(path))?;
+            // 文件已进回收站，best-effort 清 hiddenBooks（失败只留脏配置，不会产生幽灵书）。
+            let _ = remove_hidden_book(st, path);
+            Ok(())
+        }
+        other => Err(format!("未知条目类型：{other}")),
+    }
+}
+
+fn do_restore(st: &AppState, items: &mut Vec<Item>, ids: &[String]) -> Value {
+    let mut done: Vec<Value> = Vec::new();
+    let mut failed: Vec<Value> = Vec::new();
+    let mut removed_any = false;
+    // restore 必须指名 ids；空则什么都不做（避免误恢复整库）。
+    if ids.is_empty() {
+        return json!({
+            "ok": true,
+            "done": Vec::<Value>::new(),
+            "failed": Vec::<Value>::new(),
+            "removedCount": 0,
+        });
+    }
+    let wanted = ids.to_vec();
+    for id in &wanted {
+        let Some(pos) = items.iter().position(|it| &it.id == id) else {
+            failed.push(json!({"id": id, "error": "未找到该条目"}));
+            continue;
+        };
+        let item = items[pos].clone();
+        match restore_one(st, &item) {
+            Ok(()) => {
+                items.remove(pos);
+                done.push(json!(id));
+                removed_any = true;
+            }
+            Err(e) => failed.push(json!({"id": id, "error": e})),
+        }
+    }
+    if removed_any {
+        save_items(&st.data_dir, items.as_slice());
+    }
+    json!({
+        "ok": true,
+        "done": done,
+        "failed": failed,
+        "removedCount": done.len(),
+    })
+}
+
+fn do_purge(st: &AppState, items: &mut Vec<Item>, ids: &[String]) -> Value {
+    let mut done: Vec<Value> = Vec::new();
+    let mut failed: Vec<Value> = Vec::new();
+    // purge 必须指名 ids；空则什么都不做（避免误删全库）。
+    if ids.is_empty() {
+        return json!({
+            "ok": true,
+            "done": Vec::<Value>::new(),
+            "failed": Vec::<Value>::new(),
+            "removedCount": 0,
+        });
+    }
+    let wanted = ids.to_vec();
+    for id in &wanted {
+        let Some(pos) = items.iter().position(|it| &it.id == id) else {
+            failed.push(json!({"id": id, "error": "未找到该条目"}));
+            continue;
+        };
+        let item = items[pos].clone();
+        match purge_one(st, &item) {
+            Ok(()) => {
+                items.remove(pos);
+                done.push(json!(id));
+            }
+            Err(e) => failed.push(json!({"id": id, "error": e})),
+        }
+    }
+    if !done.is_empty() {
+        save_items(&st.data_dir, items.as_slice());
+    }
+    json!({
+        "ok": true,
+        "done": done,
+        "failed": failed,
+        "removedCount": done.len(),
+    })
+}
+
+fn do_clear_lost(st: &AppState, items: &mut Vec<Item>, ids: &[String]) -> Value {
+    let mut done: Vec<Value> = Vec::new();
+    let mut removed_paths: Vec<String> = Vec::new();
+    let mut kept: Vec<Item> = Vec::new();
+    let old = std::mem::take(items);
+    for it in old {
+        let lost = item_lost(&it);
+        let wanted = lost && (ids.is_empty() || ids.iter().any(|x| x == &it.id));
+        if wanted {
+            removed_paths.push(it.path.clone());
+            done.push(json!(it.id));
+        } else {
+            kept.push(it);
+        }
+    }
+    *items = kept;
+    if !done.is_empty() {
+        cleanup_config_multi(st, &removed_paths);
+        save_items(&st.data_dir, items.as_slice());
+    }
+    json!({
+        "ok": true,
+        "done": done,
+        "failed": Vec::<Value>::new(),
+        "removedCount": done.len(),
+    })
+}
+
+// ---------------------------------------------------------------------------
+// HTTP handlers。
+// ---------------------------------------------------------------------------
+
+/// `GET /api/recycle` —— 回收站快照（先同步配置，再补 count/bytes/cover）。
+pub async fn get_recycle(State(st): State<Arc<AppState>>) -> Response {
+    let cfg = st.store.config();
+    let items = sync_with_config(&st.data_dir, &cfg);
+    let payload = st.anime.list_payload(&cfg, &st.data_dir);
+    let series = payload
+        .get("series")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+
+    let mut out: Vec<Value> = Vec::new();
+    let mut n_anime: u64 = 0;
+    let mut n_manga: u64 = 0;
+    let mut n_online: u64 = 0;
+    let mut n_lost: u64 = 0;
+    for it in &items {
+        match it.kind.as_str() {
+            "anime" => n_anime += 1,
+            "manga" => n_manga += 1,
+            "online" => n_online += 1,
+            _ => {}
+        }
+        if item_lost(it) {
+            n_lost += 1;
+        }
+        out.push(item_view(it, &series));
+    }
+
+    axum::Json(json!({
+        "ok": true,
+        "items": out,
+        "counts": {
+            "total": items.len(),
+            "anime": n_anime,
+            "manga": n_manga,
+            "online": n_online,
+            "lost": n_lost,
+        }
+    }))
+    .into_response()
+}
+
+/// `POST /api/recycle` —— `{action: restore|purge|clear_lost, ids: [...]}`。
+pub async fn post_recycle(State(st): State<Arc<AppState>>, body: Bytes) -> Response {
+    let req: Map<String, Value> = match serde_json::from_slice::<Value>(&body) {
+        Ok(Value::Object(m)) => m,
+        _ => Map::new(),
+    };
+    let action = req
+        .get("action")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let ids: Vec<String> = req
+        .get("ids")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let cfg = st.store.config();
+    let mut items = sync_with_config(&st.data_dir, &cfg);
+
+    let result = match action.as_str() {
+        "restore" => do_restore(&st, &mut items, &ids),
+        "purge" => do_purge(&st, &mut items, &ids),
+        "clear_lost" => do_clear_lost(&st, &mut items, &ids),
+        _ => return crate::json_fail("未知 action（应为 restore/purge/clear_lost）"),
+    };
+
+    let removed = result.get("removedCount").and_then(Value::as_u64).unwrap_or(0);
+    if removed > 0 {
+        st.sync.mark_dirty(false);
+    }
+    axum::Json(result).into_response()
+}
+
+// 让文件末尾的测试模块之后无生产代码：`rs_size_check` 的 strip_tests 以第一个
+// `#[cfg(test)]` 为界截断，因此测试模块必须在最底部。
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+
+    fn tmp(tag: &str) -> PathBuf {
+        let n = SEQ.fetch_add(1, Ordering::SeqCst);
+        let d = std::env::temp_dir().join(format!(
+            "mh-recycle-{}-{}-{}",
+            tag,
+            std::process::id(),
+            n
+        ));
+        let _ = std::fs::remove_dir_all(&d);
+        let _ = std::fs::create_dir_all(&d);
+        d
+    }
+
+    fn set_cfg(arrs: &[(&str, Vec<String>)]) -> Map<String, Value> {
+        let mut cfg = Map::new();
+        for (k, v) in arrs {
+            cfg.insert((*k).to_string(), json!(v));
+        }
+        cfg
+    }
+
+    #[test]
+    fn norm_unifies_slashes_case_and_trailing() {
+        assert_eq!(norm_path(r"D:\Anime\Bad\"), "d:/anime/bad");
+        assert_eq!(norm_path("D:/Anime/Bad///"), "d:/anime/bad");
+        assert_eq!(norm_path("  d:\\anime\\BAD  "), "d:/anime/bad");
+        assert_eq!(norm_path(""), "");
+        assert_eq!(make_id(r"D:\A\B\", "x"), "item:d:/a/b");
+        assert_eq!(make_id("", "某番"), "item:title:某番");
+    }
+
+    #[test]
+    fn sync_is_idempotent_and_drops_removed_manga() {
+        let d = tmp("sync");
+        let cfg = set_cfg(&[
+            ("hiddenBooks", vec![r"F:\Comics\A".to_string()]),
+            ("animeBlocked", vec![r"D:\Anime\Bad".to_string(), "online:99".to_string()]),
+        ]);
+        let first = sync_with_config(&d, &cfg);
+        let n_first = first.len();
+        assert_eq!(n_first, 2, "一条 manga + 一条 anime（online: 跳过）：{first:?}");
+        // 跑第二次不得重复。
+        let second = sync_with_config(&d, &cfg);
+        assert_eq!(second.len(), n_first, "同步必须幂等");
+        // hiddenBooks 移除后 manga item 应自动消失。
+        let cfg2 = set_cfg(&[
+            ("hiddenBooks", Vec::new()),
+            ("animeBlocked", vec![r"D:\Anime\Bad".to_string()]),
+        ]);
+        let third = sync_with_config(&d, &cfg2);
+        assert!(
+            third.iter().all(|it| it.kind != "manga"),
+            "hiddenBooks 移除后 manga 应消失：{third:?}"
+        );
+        assert_eq!(third.len(), 1, "只剩那一条 anime");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn trashed_paths_unions_store_and_blocked_without_dupes() {
+        let d = tmp("paths");
+        // 先记录一条本地 anime（不写配置）。
+        record_trashed(&d, &Map::new(), "anime", "Y", r"D:\Anime\Y", "removed");
+        let cfg = set_cfg(&[(
+            "animeBlocked",
+            vec![r"D:\Anime\X".to_string(), r"d:\anime\y".to_string()],
+        )]);
+        let got = trashed_paths(&d, &cfg);
+        assert!(got.contains(&"d:/anime/y".to_string()), "{got:?}");
+        assert!(got.contains(&"d:/anime/x".to_string()), "{got:?}");
+        let mut sorted = got.clone();
+        sorted.sort();
+        sorted.dedup();
+        assert_eq!(sorted.len(), got.len(), "不许有重复：{got:?}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn record_and_remove_persist_to_disk() {
+        let d = tmp("persist");
+        record_trashed(&d, &Map::new(), "anime", "某番", r"D:\Anime\某番", "removed");
+        // 重读持久化。
+        let items = load_items(&d);
+        assert_eq!(items.len(), 1, "应落盘一条");
+        assert_eq!(items[0].kind, "anime");
+        assert_eq!(items[0].path, r"D:\Anime\某番");
+        // 幂等：同 id 再来一次不重复，只刷新。
+        record_trashed(&d, &Map::new(), "anime", "某番2", r"d:\anime\某番\", "removed");
+        let items2 = load_items(&d);
+        assert_eq!(items2.len(), 1, "同 id 不应重复插入");
+        assert_eq!(items2[0].title, "某番2", "应更新 title");
+        // 按路径移除（大小写/斜杠不同也认）。
+        remove_trashed_by_path(&d, r"d:/anime/某番/");
+        assert!(load_items(&d).is_empty(), "移除后应为空");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    fn app(tag: &str) -> (std::sync::Arc<AppState>, PathBuf) {
+        let d = tmp(tag);
+        let st = AppState::new(
+            PathBuf::from("web"),
+            d.clone(),
+            std::sync::Arc::new(crate::host::NullHost),
+        );
+        (st, d)
+    }
+
+    /// restore 顺序：先清 config（hiddenBooks），成功后才移除 Store 记录；两边都清干净。
+    #[test]
+    fn restore_manga_clears_config_before_store() {
+        let (st, d) = app("restore-manga");
+        let p = d.join("Comics").join("A");
+        let mut patch = Map::new();
+        patch.insert(
+            "hiddenBooks".into(),
+            json!([p.to_string_lossy().to_string()]),
+        );
+        st.store.save_config(&patch);
+
+        let cfg = st.store.config();
+        let mut items = sync_with_config(&d, &cfg);
+        let manga_count = items.iter().filter(|it| it.kind == "manga").count();
+        assert_eq!(manga_count, 1, "迁移应产生一条 manga：{items:?}");
+        let id = items
+            .iter()
+            .find(|it| it.kind == "manga")
+            .map(|it| it.id.clone())
+            .unwrap_or_default();
+        assert!(!id.is_empty(), "manga 应有 id");
+
+        let out = do_restore(&st, &mut items, &[id.clone()]);
+        assert_eq!(out["removedCount"], 1, "{out}");
+        // config 侧先清空 hiddenBooks
+        assert!(
+            str_array(&st.store.config(), "hiddenBooks").is_empty(),
+            "hiddenBooks 应清空：{:?}",
+            st.store.config()
+        );
+        // Store 侧再移除该记录
+        assert!(
+            load_items(&d).iter().all(|it| it.id != id),
+            "Store 应移除该记录"
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// 找不到的 id → 进 failed，且不写脏 Store（保持原样，便于上层重试）。
+    #[test]
+    fn restore_unknown_id_keeps_store_and_reports_failure() {
+        let (st, d) = app("restore-missing");
+        let mut items: Vec<Item> = Vec::new();
+        let out = do_restore(&st, &mut items, &["item:nope".to_string()]);
+        assert_eq!(out["removedCount"], 0, "{out}");
+        let failed = out["failed"].as_array().map(|a| a.len()).unwrap_or(0);
+        assert_eq!(failed, 1, "未知 id 应进 failed：{out}");
+        assert!(load_items(&d).is_empty(), "失败不应写脏 Store");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}

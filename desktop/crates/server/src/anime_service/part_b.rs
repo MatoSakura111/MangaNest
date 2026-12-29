@@ -20,10 +20,18 @@ pub(super) fn online_cards(cfg: &Map<String, Value>, data_dir: &Path, series: &[
     let root = anime::anime_root(cfg, data_dir);
     // 在线卡目录是虚拟的（不落盘），隐藏判定必须用「原始」屏蔽表，不能用剔除
     // 不存在路径后的本地过滤列表，否则在线卡隐藏会失效。
-    let blocked: Vec<String> = blocked_all_raw(cfg, data_dir)
+    // 在线卡隐藏集合 = 原始屏蔽表（含 data 目录，保留原隐藏口径）∪ 统一回收站集合。
+    // 两边都过 norm_path_cmp 归一后比较，既保证原来能隐藏的在线卡 100% 仍隐藏，
+    // 又让 Store 里的 online 记录（回收站条目）也能把同名在线卡藏起来。
+    let mut blocked: Vec<String> = blocked_all_raw(cfg, data_dir)
         .iter()
         .map(|x| norm_path_cmp(x))
         .collect();
+    blocked.extend(
+        crate::recycle_store::trashed_paths(data_dir, cfg)
+            .iter()
+            .map(|x| norm_path_cmp(x)),
+    );
     let mut have: Vec<String> = series
         .iter()
         .map(|s| anime::name_key(s.get("name").and_then(Value::as_str).unwrap_or("")))

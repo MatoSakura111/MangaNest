@@ -615,5 +615,107 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&data);
     }
+
+    /// 回收站重做 R2：anime_index.json 收录磁盘全部文件，但 list_payload 用统一回收站集合
+    /// 过滤 —— 回收站里的番不显示；从回收站移除后无需重扫，当场返回该番完整剧集。
+    #[test]
+    fn unified_trash_hides_from_list_but_index_keeps_files() {
+        let data = tmp("r2-unified");
+        let lib = tmp("r2-unified-lib");
+        std::fs::create_dir_all(lib.join("某番")).unwrap();
+        let mut files = Vec::new();
+        for i in 1..=2i64 {
+            let p = lib.join("某番").join(format!("第0{i}话.mp4"));
+            std::fs::write(&p, b"x").unwrap();
+            files.push(AnimeFile {
+                path: p.to_string_lossy().to_string(),
+                name: format!("第0{i}话.mp4"),
+                size: 30 * 1024 * 1024,
+                mtime: 1_700_000_000 + i,
+                tag: "字幕组".into(),
+                series: String::new(),
+            });
+        }
+        anime::save_index(&data.join("anime_index.json"), &files).unwrap();
+        let svc = AnimeService::new();
+        let cfg = Map::new();
+        let lib_dir = lib.join("某番").to_string_lossy().to_string();
+
+        // 无回收站记录：正常返回该番
+        let shown = svc.list_payload(&cfg, &data);
+        assert_eq!(shown["total"], 1, "{shown}");
+        assert_eq!(shown["series"][0]["name"], "某番");
+
+        // 记入统一回收站（模拟 block/回收站）：显示层隐藏，但 index 仍留 2 个文件
+        crate::recycle_store::record_trashed(&data, &cfg, "anime", "某番", &lib_dir, "block");
+        let hidden = svc.list_payload(&cfg, &data);
+        assert_eq!(hidden["total"], 0, "回收站里的番不该显示：{hidden}");
+        assert_eq!(
+            anime::load_index(&data.join("anime_index.json")).files.len(),
+            2,
+            "索引必须保留磁盘文件（放出后才能组出剧集）"
+        );
+
+        // 从回收站移除（模拟 restore）：无需重扫，当场返回完整剧集
+        crate::recycle_store::remove_trashed_by_path(&data, &lib_dir);
+        let restored = svc.list_payload(&cfg, &data);
+        assert_eq!(restored["total"], 1, "放回后应立即出现：{restored}");
+        assert_eq!(restored["series"][0]["count"], 2);
+        let _ = std::fs::remove_dir_all(&data);
+        let _ = std::fs::remove_dir_all(&lib);
+    }
+
+    /// 防幽灵卡：index 里有记录但磁盘文件已不存在时，list_payload 本轮不输出该卡，
+    /// 且不改写索引本体（只是本轮 group 输入过滤）。
+    #[test]
+    fn list_payload_drops_index_records_whose_files_are_gone() {
+        let data = tmp("ghost-index");
+        let lib = tmp("ghost-lib");
+        std::fs::create_dir_all(lib.join("某番")).unwrap();
+        let mut files = Vec::new();
+        for i in 1..=2i64 {
+            let p = lib.join("某番").join(format!("第0{i}话.mp4"));
+            std::fs::write(&p, b"x").unwrap();
+            files.push(AnimeFile {
+                path: p.to_string_lossy().to_string(),
+                name: format!("第0{i}话.mp4"),
+                size: 30 * 1024 * 1024,
+                mtime: 1_700_000_000 + i,
+                tag: "字幕组".into(),
+                series: String::new(),
+            });
+        }
+        // 幽灵：索引里有、磁盘上不存在
+        files.push(AnimeFile {
+            path: "F:/gone/幽灵番/第01话.mp4".into(),
+            name: "第01话.mp4".into(),
+            size: 30 * 1024 * 1024,
+            mtime: 1_700_000_000,
+            tag: "字幕组".into(),
+            series: String::new(),
+        });
+        anime::save_index(&data.join("anime_index.json"), &files).unwrap();
+        let svc = AnimeService::new();
+        let got = svc.list_payload(&Map::new(), &data);
+        let names: Vec<&str> = got["series"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|s| s["name"].as_str())
+            .collect();
+        assert!(names.contains(&"某番"), "真实存在的番应显示：{got}");
+        assert!(
+            !names.iter().any(|n| n.contains("幽灵")),
+            "磁盘已不存在的幽灵卡绝不能显示：{got}"
+        );
+        // 索引本体不被改写（本轮只过滤 group 输入）
+        assert_eq!(
+            anime::load_index(&data.join("anime_index.json")).files.len(),
+            3,
+            "索引本体不应被抹掉"
+        );
+        let _ = std::fs::remove_dir_all(&data);
+        let _ = std::fs::remove_dir_all(&lib);
+    }
 }
 

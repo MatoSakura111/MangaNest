@@ -243,9 +243,13 @@ pub fn anime_purge(
     if let Some(name) = online_name {
         let mut rec = Map::new();
         rec.insert("name".into(), json!(name));
-        let r = online_keep(data_dir, &rec, false);
+        let r = online_keep(store, data_dir, &rec, false);
         online_removed = r.get("ok").and_then(Value::as_bool).unwrap_or(false);
     }
+
+    // 5) 真删（进系统回收站）后，清掉该目录可能残留的「回收站」记录，
+    //    别让已经彻底删掉的番还留在动画页回收站里。
+    crate::recycle_store::remove_trashed_by_path(data_dir, &abs);
 
     Ok(json!({
         "ok": true,
@@ -748,17 +752,18 @@ mod delete_tests {
     #[test]
     fn online_keep_records_and_clears_tombstone() {
         let data = tmp("tomb");
+        let store = mh_core::store::Store::new(&data);
         let rec = json!({"name": "葬送的芙莉莲", "sid": "s1"})
             .as_object()
             .cloned()
             .unwrap();
-        assert_eq!(online_keep(&data, &rec, true)["kept"], true);
-        assert_eq!(online_keep(&data, &rec, false)["kept"], false);
+        assert_eq!(online_keep(&store, &data, &rec, true)["kept"], true);
+        assert_eq!(online_keep(&store, &data, &rec, false)["kept"], false);
         let (items, tombs) = read_online_doc(&data);
         assert!(items.is_empty());
         let k = mh_core::anime::name_key("葬送的芙莉莲");
         assert!(tombs[&k]["deleted_at"].as_f64().unwrap_or(0.0) > 0.0);
-        assert_eq!(online_keep(&data, &rec, true)["kept"], true);
+        assert_eq!(online_keep(&store, &data, &rec, true)["kept"], true);
         let (items2, tombs2) = read_online_doc(&data);
         assert!(items2.contains_key(&k));
         assert!(!tombs2.contains_key(&k));

@@ -362,245 +362,391 @@ function libDeleteFlow(books, opts) {
 var RECYCLE = (function () {
   /* 统一回收站：漫画「移出库」的书 + 动画「从库里移除」的番目录。
      两类都只摘索引、盘上文件不动，所以恢复就是回写索引，不搬文件。 */
-  var items = [];           // {kind:'manga'|'anime', key, title, path}
-  var picked = {};          // kind + '|' + key -> 1
+  var items = [];                         // 全量条目（来自 GET /api/recycle）
+  var counts = { total: 0, anime: 0, manga: 0, online: 0, lost: 0 };
+  var picked = {};                        // id -> 1
+  var state = { q: '', kind: 'all' };     // 搜索词 / 类型筛选
   var bound = false;
-  var animeCount = 0;
+  var flash = '';                         // #rcTip 临时操作反馈
+  var lastAt = 0;                         // 上次 syncBadge 拉取的时间戳（ms）
+  var lastPromise = null;                 // 2 秒节流窗口内复用的 Promise
+
+  var THROTTLE_MS = 2000;
+  var DEFAULT_TIP = '移出书架的漫画与动画会暂存在这里，文件仍保留在磁盘。勾选后可放回书架，或删除到系统回收站。';
 
   function el(id) { return document.getElementById(id); }
   function baseName(p) { return String(p).split(/[\\/]/).filter(Boolean).pop() || String(p); }
-  function kindLabel(k) { return k === 'anime' ? '动画' : '漫画'; }
-  function keyOf(it) { return it.kind + '|' + it.key; }
+  function kindOf(it) { return (it && it.kind) ? it.kind : 'manga'; }
+  function kindLabel(k) { return k === 'anime' ? '动画' : (k === 'online' ? '在线源' : '漫画'); }
+  function kindGlyph(k) { return k === 'anime' ? '番' : (k === 'online' ? '播' : '漫'); }
+  function idOf(it) { return String(it && it.id != null ? it.id : ''); }
+
+  function pad2(n) { return (n < 10 ? '0' : '') + n; }
+
+  /* 字节数说人话；0 或非数字返回空串（不占位）。 */
+  function fmtSize(n) {
+    n = Number(n) || 0;
+    if (n <= 0) return '';
+    if (n >= 1073741824) return (n / 1073741824).toFixed(2) + ' GB';
+    if (n >= 1048576) return (n / 1048576).toFixed(1) + ' MB';
+    if (n >= 1024) return Math.round(n / 1024) + ' KB';
+    return n + ' B';
+  }
+
+  /* deletedAt 是 Unix 秒：同年只给 MM-DD HH:mm，跨年补全 YYYY-MM-DD。 */
+  function fmtTime(sec) {
+    var s = Number(sec) || 0;
+    if (s <= 0) return '';
+    var d = new Date(s * 1000);
+    if (isNaN(d.getTime())) return '';
+    var md = pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+    if (d.getFullYear() === new Date().getFullYear()) {
+      return md + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+    }
+    return d.getFullYear() + '-' + md;
+  }
+
+  function findById(id) {
+    id = String(id);
+    for (var i = 0; i < items.length; i++) { if (idOf(items[i]) === id) return items[i]; }
+    return null;
+  }
+
+  /* 当前搜索 + 类型筛选后的可见列表（纯前端，不重发请求）。 */
+  function visible() {
+    var q = String(state.q || '').trim().toLowerCase();
+    return items.filter(function (it) {
+      if (state.kind === 'lost') { if (!it.lost) return false; }
+      else if (state.kind !== 'all') { if (kindOf(it) !== state.kind) return false; }
+      if (q) {
+        var hay = (String(it.title || '') + ' ' + String(it.path || '')).toLowerCase();
+        if (hay.indexOf(q) < 0) return false;
+      }
+      return true;
+    });
+  }
+
+  function pickedList() {
+    return items.filter(function (it) { return picked[idOf(it)]; });
+  }
 
   function syncSel() {
-    var n = Object.keys(picked).length;
+    var nSel = pickedList().length;
     var b = el('rcRestore');
-    if (b) {
-      b.textContent = n ? ('放回 ' + n) : '放回';
-      b.disabled = !n;
-    }
+    if (b) { b.textContent = nSel ? ('放回 ' + nSel) : '放回'; b.disabled = !nSel; }
     var pg = el('rcPurge');
-    if (pg) {
-      pg.textContent = n ? ('删除 ' + n) : '彻底删除';
-      pg.disabled = !n;
-    }
+    if (pg) { pg.textContent = nSel ? ('彻底删除 ' + nSel) : '彻底删除'; pg.disabled = !nSel; }
+
+    var vis = visible();
+    var total = Number(counts.total) || items.length;
     var c = el('rcCount');
     if (c) {
-      c.textContent = items.length
-        ? (items.length + ' 项' + (n ? (' · 已勾选 ' + n + ' 项') : ''))
-        : '';
+      c.textContent = (state.q || state.kind !== 'all')
+        ? ('筛选 ' + vis.length + ' / 共 ' + total + ' 项')
+        : ('共 ' + total + ' 项');
+    }
+
+    var sa = el('rcSelAll');
+    if (sa) {
+      var allSel = vis.length > 0 && vis.every(function (it) { return picked[idOf(it)]; });
+      sa.textContent = allSel ? '取消全选' : '全选';
+    }
+
+    var cl = el('rcClearLost');
+    if (cl) {
+      var lost = Number(counts.lost) || 0;
+      cl.hidden = lost <= 0;
+      cl.textContent = lost > 0 ? ('清理失效 (' + lost + ')') : '清理失效';
+    }
+
+    var tip = el('rcTip');
+    if (tip) {
+      tip.textContent = flash ? flash
+        : (nSel ? ('已选 ' + nSel + ' 项 · 共 ' + total + ' 项') : DEFAULT_TIP);
+    }
+  }
+
+  function wireCovers(box) {
+    if (!box || typeof box.querySelectorAll !== 'function') return;
+    var imgs = box.querySelectorAll('img.rcCoverImg');
+    if (!imgs || !imgs.length) return;
+    for (var i = 0; i < imgs.length; i++) {
+      (function (img) {
+        if (img && img.addEventListener) {
+          img.addEventListener('error', function () {
+            try { img.style.display = 'none'; } catch (e) { }
+          });
+        }
+      })(imgs[i]);
     }
   }
 
   function paint() {
     var box = el('rcList');
     if (!box) return;
-    box.innerHTML = items.map(function (it, i) {
-      return '<div class="rcRow">'
-        + '<label class="check chk"><input type="checkbox" data-k="' + i + '"'
-        + (picked[keyOf(it)] ? ' checked' : '') + '><span></span></label>'
-        + '<span class="rcTxt"><b>' + esc(it.title || baseName(it.path)) + '</b>'
-        + '<i title="' + esc(it.path) + '">' + esc(it.path) + '</i></span>'
-        + '<em class="rckind">' + kindLabel(it.kind) + '</em>'
-        + '<button class="ghost small" type="button" data-one="' + i + '">放回</button>'
-        + '<button class="ghost small rcdel" type="button" data-del="' + i + '">删除</button>'
+    var vis = visible();
+    var html = vis.map(function (it) {
+      var id = esc(idOf(it));
+      var k = kindOf(it);
+      var title = String(it.title || baseName(it.path) || '未命名');
+      var bits = [];
+      bits.push('<em class="rcKind">' + esc(kindLabel(k)) + '</em>');
+      var cnt = Number(it.count) || 0;
+      if (cnt > 0) bits.push('<span class="rcMetaBit">' + cnt + (k === 'anime' ? ' 集' : ' 项') + '</span>');
+      var sz = fmtSize(it.bytes);
+      if (sz) bits.push('<span class="rcMetaBit">' + esc(sz) + '</span>');
+      var tm = fmtTime(it.deletedAt);
+      if (tm) bits.push('<span class="rcMetaBit">' + esc(tm) + '</span>');
+
+      var badge = it.lost
+        ? '<span class="rcBadge rcBadgeLost">文件已不在原位</span>'
+        : '<span class="rcBadge">' + esc(String(it.reason || '').trim() || '文件保留在原目录') + '</span>';
+
+      var thumb = '<div class="rcThumb">'
+        + (it.cover ? ('<img loading="lazy" class="rcCoverImg" src="' + esc(it.cover) + '" alt="">') : '')
+        + '<span class="rcPh">' + esc(kindGlyph(k)) + '</span></div>';
+
+      var path = String(it.path || '');
+      var on = picked[idOf(it)] ? ' on' : '';
+      return '<div class="rcRow' + on + '" data-rc-id="' + id + '">'
+        + '<label class="check chk"><input type="checkbox" data-rc-pick="' + id + '"'
+        + (picked[idOf(it)] ? ' checked' : '') + '><span></span></label>'
+        + thumb
+        + '<div class="rcTxt">'
+        + '<b class="rcTitle" title="' + esc(title) + '">' + esc(title) + '</b>'
+        + '<div class="rcMeta">' + bits.join('') + '</div>'
+        + badge
+        + '<i class="rcPath" title="' + esc(path) + '">' + esc(path) + '</i>'
+        + '</div>'
+        + '<div class="rcActs">'
+        + '<button class="ghost small" type="button" data-rc-act="restore" data-rc-id="' + id + '">放回</button>'
+        + '<button class="ghost small rcdel" type="button" data-rc-act="purge" data-rc-id="' + id + '">彻底删除</button>'
+        + '</div>'
         + '</div>';
     }).join('');
+    box.innerHTML = html;
+    wireCovers(box);
+
     var empty = el('rcEmpty');
-    if (empty) empty.hidden = items.length > 0;
-    var tip = el('rcTip');
-    if (tip) tip.hidden = items.length === 0;
+    if (empty) {
+      if (!items.length) {
+        empty.hidden = false;
+        empty.textContent = '回收站是空的 —— 漫画「只移出」、动画「从库里移除」的条目会出现在这里。';
+      } else if (!vis.length) {
+        empty.hidden = false;
+        empty.textContent = '没有匹配的条目，换个关键词或筛选条件试试。';
+      } else {
+        empty.hidden = true;
+      }
+    }
     syncSel();
   }
 
+  /* 放回：POST /api/recycle {action:'restore'}。后端已原子同步 Store / animeBlocked，
+     这里只需重拉列表 + 刷新书库与动画列表即可让剧集/封面立即出现。 */
   async function doRestore(list) {
     list = (list || []).filter(Boolean);
     if (!list.length) return toast('没勾选任何一项');
-    var manga = list.filter(function (x) { return x.kind === 'manga'; }).map(function (x) { return x.key; });
-    var anime = list.filter(function (x) { return x.kind === 'anime'; }).map(function (x) { return x.key; });
-    var restoredManga = [], restoredAnime = [];
-    if (manga.length) {
-      try { await MHIDDEN.forget(manga); restoredManga = manga.slice(); } catch (e) { }
-    }
-    for (var i = 0; i < anime.length; i++) {
-      try {
-        var rr = await post('/api/anime/block', { dir: anime[i], on: false });
-        if (!rr || rr.ok !== false) restoredAnime.push(anime[i]);
-      } catch (e) { }
-    }
-    var restoredN = restoredManga.length + restoredAnime.length;
-    if (window.MHUNDO && restoredN) {
-      MHUNDO.push({
-        label: '已放回 ' + restoredN + ' 项',
-        group: 'recycle-restore',
-        count: restoredN,
-        mergeLabel: function (c) { return '已放回 ' + c + ' 项'; },
-        undo: async function () {
-          if (restoredManga.length && typeof MHIDDEN !== 'undefined') {
-            try { await MHIDDEN.add(restoredManga); } catch (e) { }
-          }
-          for (var j = 0; j < restoredAnime.length; j++) {
-            try { await post('/api/anime/block', { dir: restoredAnime[j], on: true }); } catch (e) { }
-          }
-          syncBadge();
-          render();
-          try { loadLibrary(true); } catch (e) { }
-          if (restoredAnime.length && typeof window.ANI_RELOAD === 'function') {
-            try { window.ANI_RELOAD(); } catch (e) { }
-          }
-        }
-      });
-    } else {
-      toast('已放回 ' + list.length + ' 项', 5000);
-    }
-    syncBadge();
-    render();
+    var ids = list.map(idOf).filter(Boolean);
+    if (!ids.length) return toast('没有可放回的项');
+    var res = null;
+    try { res = await post('/api/recycle', { action: 'restore', ids: ids }); }
+    catch (e) { return toast('放回失败：' + ((e && e.message) || e), 5000); }
+    var failed = (res && res.failed) || [];
+    var failedIds = {};
+    failed.forEach(function (f) { if (f && f.id != null) failedIds[String(f.id)] = 1; });
+    ids.forEach(function (id) { if (!failedIds[id]) delete picked[id]; });
+    var okN = ids.length - Object.keys(failedIds).length;
+    flash = '已放回 ' + okN + ' 项'
+      + (failed.length ? (' · 失败 ' + failed.length + ' 项' + (failed[0] && failed[0].error ? ('（' + failed[0].error + '）') : '')) : '');
     try { loadLibrary(true); } catch (e) { }
-    if (anime.length && typeof window.ANI_RELOAD === 'function') {
-      try { window.ANI_RELOAD(); } catch (e) { }
-    }
+    if (typeof window.ANI_RELOAD === 'function') { try { window.ANI_RELOAD(); } catch (e) { } }
+    await refreshAfterOp();
   }
 
-  /** 彻底删除：漫画走宿主 mh_recycle_path；动画走 /api/anime/purge。
-   *
-   *  动画目录不在宿主 mh_recycle_path 的保护白名单（只认 mangaRoot/sources），
-   *  直接套用会被判 protected，所以必须按 kind 分流。
-   */
+  /* 彻底删除：先二次确认，再 POST /api/recycle {action:'purge'}。
+     后端对库内本地文件调 anime_purge 移入 Windows 系统回收站；在线/失效项只删记录。 */
   async function doPurge(list) {
     list = (list || []).filter(Boolean);
     if (!list.length) return toast('没勾选任何一项');
-    var ok = await ask('把勾选的 <b>' + list.length + ' 项</b> 连同文件一起删掉？\n'
-      + '文件会进**系统回收站**（还能从系统里还原），但库里这条记录就没了。');
+    var ok = false;
+    var msg = '彻底删除选中的 ' + list.length + ' 项？\n'
+      + '本地文件将移入 Windows 系统回收站（可找回），在线/失效记录仅移除卡片记录。';
+    try {
+      if (typeof ask === 'function') ok = await ask(msg);
+      else if (typeof appConfirm === 'function') ok = await appConfirm(msg);
+    } catch (e) { ok = false; }
     if (!ok) return;
-    var bridge = (window.manganest && window.manganest.api) ? window.manganest.api : null;
-    var gone = [], denied = [], failed = 0, why = '';
-    for (var i = 0; i < list.length; i++) {
-      var it = list[i];
-      if (it.kind === 'anime') {
-        var ra = null;
-        try { ra = await post('/api/anime/purge', { dir: it.key }); } catch (e) { ra = { error: (e && e.message) || '' }; }
-        if (ra && ra.ok) gone.push(it); else { failed++; why = why || (ra && ra.error) || ''; }
-      } else {
-        if (!bridge || typeof bridge.mh_recycle_path !== 'function') {
-          return toast('删文件要有窗口宿主（当前是浏览器预览，做不到）', 4000);
-        }
-        var p = it.key, r = null;
-        try { r = await bridge.mh_recycle_path(p); } catch (e) { r = null; }
-        if (r && r.ok) gone.push(it);
-        else if (r && (r.reason === 'missing' || r.reason === '路径不存在')) gone.push(it);   /* 幽灵记录，一起清掉 */
-        else if (r && r.reason === 'protected') denied.push(baseName(p));
-        else { failed++; why = why || (r && r.error) || ''; }
-      }
-      if (list.length > 3) toast('正在删除 ' + (i + 1) + '/' + list.length + ' …', 900);
-    }
-    var gm = gone.filter(function (x) { return x.kind === 'manga'; }).map(function (x) { return x.key; });
-    if (gm.length) { try { await MHIDDEN.forget(gm); } catch (e) { } }
-    var msg = gone.length
-      ? '已删除 ' + gone.length + ' 项（在系统回收站里，可还原）'
-      : '没有删除任何项';
-    if (denied.length) msg += ' · ' + denied.slice(0, 2).join('、')
-      + (denied.length > 2 ? ' 等 ' : ' ') + '是库根/分类目录，不能删';
-    if (failed) msg += ' · 失败 ' + failed + ' 项' + (why ? '：' + why : '');
-    toast(msg, 8000);
-    syncBadge();
-    render();
+    var ids = list.map(idOf).filter(Boolean);
+    if (!ids.length) return;
+    var res = null;
+    try { res = await post('/api/recycle', { action: 'purge', ids: ids }); }
+    catch (e) { return toast('删除失败：' + ((e && e.message) || e), 5000); }
+    var failed = (res && res.failed) || [];
+    var failedIds = {};
+    failed.forEach(function (f) { if (f && f.id != null) failedIds[String(f.id)] = 1; });
+    ids.forEach(function (id) { if (!failedIds[id]) delete picked[id]; });
+    var okN = ids.length - Object.keys(failedIds).length;
+    flash = '已处理 ' + okN + ' 项'
+      + (failed.length ? (' · 失败 ' + failed.length + ' 项' + (failed[0] && failed[0].error ? ('（' + failed[0].error + '）') : '')) : '');
     try { loadLibrary(true); } catch (e) { }
-    if (list.some(function (x) { return x.kind === 'anime'; }) && typeof window.ANI_RELOAD === 'function') {
-      try { window.ANI_RELOAD(); } catch (e) { }
-    }
+    if (typeof window.ANI_RELOAD === 'function') { try { window.ANI_RELOAD(); } catch (e) { } }
+    await refreshAfterOp();
+  }
+
+  /* 清理所有 lost 失效记录（无需吓人的二次确认，直接清）。 */
+  async function doClearLost() {
+    var res = null;
+    try { res = await post('/api/recycle', { action: 'clear_lost' }); }
+    catch (e) { return toast('清理失败：' + ((e && e.message) || e), 5000); }
+    var removed = Number(res && res.removedCount) || 0;
+    Object.keys(picked).forEach(function (id) { var it = findById(id); if (it && it.lost) delete picked[id]; });
+    flash = '已清理 ' + removed + ' 项失效记录';
+    try { loadLibrary(true); } catch (e) { }
+    await refreshAfterOp();
   }
 
   function bind() {
     if (bound) return;
     bound = true;
+
     var box = el('rcList');
     if (box) {
+      /* 事件委托：整张列表只绑一次 click/change，按 data-rc-* 分发，不在每行重复 bind。 */
       box.addEventListener('click', function (ev) {
-        var one = ev.target && ev.target.closest && ev.target.closest('[data-one]');
-        if (one) {
-          ev.preventDefault();
-          var it1 = items[Number(one.dataset.one)];
-          if (it1) doRestore([it1]);
-          return;
-        }
-        var del = ev.target && ev.target.closest && ev.target.closest('[data-del]');
-        if (!del) return;
+        var t = ev.target;
+        if (!t || typeof t.closest !== 'function') return;
+        var act = t.closest('[data-rc-act]');
+        if (!act) return;
         ev.preventDefault();
-        var it2 = items[Number(del.dataset.del)];
-        if (it2) doPurge([it2]);
+        if (typeof ev.stopPropagation === 'function') ev.stopPropagation();
+        var item = findById(act.getAttribute('data-rc-id'));
+        if (!item) return;
+        var a = act.getAttribute('data-rc-act');
+        if (a === 'restore') doRestore([item]);
+        else if (a === 'purge') doPurge([item]);
       });
       box.addEventListener('change', function (ev) {
         var t = ev.target;
-        if (!t || !t.dataset || t.dataset.k == null) return;
-        var it = items[Number(t.dataset.k)];
-        if (!it) return;
-        var k = keyOf(it);
-        if (t.checked) picked[k] = 1; else delete picked[k];
+        if (!t || typeof t.getAttribute !== 'function') return;
+        var pid = t.getAttribute('data-rc-pick');
+        if (pid == null) return;
+        if (t.checked) picked[pid] = 1; else delete picked[pid];
+        flash = '';
+        var row = (typeof t.closest === 'function') ? t.closest('.rcRow') : null;
+        if (row && row.classList) row.classList.toggle('on', !!t.checked);
         syncSel();
       });
     }
+
+    var search = el('rcSearch');
+    if (search) {
+      search.addEventListener('input', function () {
+        state.q = String(search.value || '');
+        flash = '';
+        paint();
+      });
+    }
+
+    var filters = el('rcFilters');
+    if (filters) {
+      filters.addEventListener('click', function (ev) {
+        var t = ev.target;
+        if (!t || typeof t.closest !== 'function') return;
+        var btn = t.closest('[data-rc-filter]');
+        if (!btn) return;
+        state.kind = btn.getAttribute('data-rc-filter') || 'all';
+        flash = '';
+        var all = filters.querySelectorAll('[data-rc-filter]');
+        for (var i = 0; i < all.length; i++) {
+          if (all[i].classList) all[i].classList.toggle('on', all[i] === btn);
+        }
+        paint();
+      });
+    }
+
     var sa = el('rcSelAll');
     if (sa) sa.onclick = function () {
-      var all = items.length > 0 && Object.keys(picked).length === items.length;
-      picked = {};
-      if (!all) items.forEach(function (it) { picked[keyOf(it)] = 1; });
+      var vis = visible();
+      var allSel = vis.length > 0 && vis.every(function (it) { return picked[idOf(it)]; });
+      vis.forEach(function (it) { var id = idOf(it); if (allSel) delete picked[id]; else picked[id] = 1; });
+      flash = '';
       paint();
     };
-    var all = el('rcAll');
-    if (all) all.onclick = function () {
+
+    var allBtn = el('rcAll');
+    if (allBtn) allBtn.onclick = function () {
       if (!items.length) return toast('回收站是空的');
       doRestore(items.slice());
     };
+
     var r = el('rcRestore');
-    if (r) r.onclick = function () {
-      doRestore(items.filter(function (it) { return picked[keyOf(it)]; }));
-    };
+    if (r) r.onclick = function () { doRestore(pickedList()); };
+
     var pg = el('rcPurge');
-    if (pg) pg.onclick = function () {
-      doPurge(items.filter(function (it) { return picked[keyOf(it)]; }));
-    };
+    if (pg) pg.onclick = function () { doPurge(pickedList()); };
+
+    var cl = el('rcClearLost');
+    if (cl) cl.onclick = function () { doClearLost(); };
   }
 
-  /** 进到这一页时渲染（core.js 的 nav 点击与 gotoTab 都会调）。 */
+  function recomputeCounts(list) {
+    var c = { total: list.length, anime: 0, manga: 0, online: 0, lost: 0 };
+    list.forEach(function (it) {
+      var k = kindOf(it);
+      if (c[k] != null) c[k]++;
+      if (it.lost) c.lost++;
+    });
+    return c;
+  }
+
+  function applyData(d) {
+    if (!d || !d.items) return;
+    items = d.items.slice();
+    counts = d.counts || recomputeCounts(items);
+    var keep = {};
+    items.forEach(function (it) { var id = idOf(it); if (picked[id]) keep[id] = 1; });
+    picked = keep;
+  }
+
+  function updateBadge() {
+    var n = Number(counts.total) || 0;
+    var num = el('railRecycleN');
+    if (num) { num.textContent = String(n); num.hidden = n <= 0; }
+    var b = document.querySelector('nav button[data-tab="recycle"]');
+    if (b && b.classList) b.classList.toggle('has-any', n > 0);
+  }
+
+  /* 拉取回收站数据。force=true 时忽略 2 秒节流缓存（render / 操作后强制刷新）。 */
+  function load(force) {
+    var now = Date.now();
+    if (!force && lastPromise && (now - lastAt) < THROTTLE_MS) return lastPromise;
+    lastAt = now;
+    lastPromise = api('/api/recycle').then(function (d) {
+      applyData(d);
+      updateBadge();
+      return d;
+    }).catch(function () { return null; });
+    return lastPromise;
+  }
+
+  function refreshAfterOp() {
+    return load(true).then(function () { paint(); });
+  }
+
+  /** 进到这一页时渲染（core.js 的 nav 点击与 gotoTab 都会调）。强制拉最新数据。 */
   function render() {
-    if (typeof MHIDDEN === 'undefined') return;
     var box = el('rcList');
     if (!box) return;
-    var go = function (cfg) {
-      var c = (cfg && cfg.config) || cfg || {};
-      var manga = MHIDDEN.list().map(function (p) {
-        return { kind: 'manga', key: p, title: baseName(p), path: p };
-      });
-      var anime = ((c && c.animeBlocked) || []).map(function (p) {
-        return { kind: 'anime', key: p, title: baseName(p), path: p };
-      });
-      items = manga.concat(anime);
-      animeCount = anime.length;
-      var keep = {};
-      items.forEach(function (it) { if (picked[keyOf(it)]) keep[keyOf(it)] = 1; });
-      picked = keep;
-      bind();
-      paint();
-    };
-    var cfgp = (window.MHCFG ? MHCFG.get() : api('/api/config')).catch(function () { return null; });
-    var mhp = (!MHIDDEN.isLoaded() && MHIDDEN.load) ? MHIDDEN.load().catch(function () { }) : Promise.resolve();
-    Promise.all([cfgp, mhp]).then(function (r) { go(r[0]); }).catch(function () { go(null); });
+    bind();
+    paint();                       // 先画缓存（若有），避免白屏
+    load(true).then(function () { paint(); });
   }
 
-  /** 左栏那颗页签上的数字（漫画隐藏书 + 动画已移出库的番目录）。 */
+  /** 左栏那颗页签上的数字：GET /api/recycle 的 counts.total。
+   *  2 秒内重复调用复用同一 Promise，避免外部频繁轮询打爆接口（无 setInterval）。 */
   function syncBadge() {
-    var n = ((typeof MHIDDEN !== 'undefined' && MHIDDEN.count) ? MHIDDEN.count() : 0) + animeCount;
-    var num = el('railRecycleN');
-    if (num) num.textContent = String(n);
-    var b = document.querySelector('nav button[data-tab="recycle"]');
-    if (b) b.classList.toggle('has-any', n > 0);
-    (window.MHCFG ? MHCFG.get() : api('/api/config')).then(function (d) {
-      var c = (d && d.config) || {};
-      animeCount = ((c && c.animeBlocked) || []).length;
-      var n2 = ((typeof MHIDDEN !== 'undefined' && MHIDDEN.count) ? MHIDDEN.count() : 0) + animeCount;
-      if (num) num.textContent = String(n2);
-      if (b) b.classList.toggle('has-any', n2 > 0);
-    }).catch(function () { });
+    load(false).then(function () { updateBadge(); });
   }
 
   return { render: render, syncBadge: syncBadge };

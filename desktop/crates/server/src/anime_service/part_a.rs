@@ -85,7 +85,16 @@ impl AnimeService {
         self.maybe_auto_rescan(&idx, cfg, data_dir);
         let blocked = blocked_all(cfg, data_dir);
         let loose = loose_dirs(cfg, data_dir);
-        let mut series: Vec<Value> = anime::group(&idx.files, &blocked, &loose)
+        // 防幽灵卡：index 可能残留已被 purge/外部删除、但尚未重扫的文件记录（group 只看
+        // blocked 路径、不检查 exists）。本轮 group 只喂磁盘上仍存在的文件（几百条 exists()
+        // 几毫秒内），不改写索引本体——避免「刚 purge 完还没重扫，旧记录复活成卡」。
+        let live_files: Vec<AnimeFile> = idx
+            .files
+            .iter()
+            .filter(|f| Path::new(&f.path).exists())
+            .cloned()
+            .collect();
+        let mut series: Vec<Value> = anime::group(&live_files, &blocked, &loose)
             .iter()
             .map(|s| {
                 let mut v = serde_json::to_value(s).unwrap_or(Value::Null);
@@ -429,7 +438,8 @@ pub(super) fn begin_scan(
     let scan_w = Arc::clone(&scan);
     let index_w = Arc::clone(&index);
     std::thread::spawn(move || {
-        let blocked = blocked_all(&cfg, &data_dir);
+        // walk_dir 的 blocked 传空切片：index 收录磁盘全部文件（否则回收站目录的文件不进索引，放出后无剧集无封面）。
+        // 显示层仍由 list_payload 的统一回收站集合过滤，回收站里的番照样不显示；loose 原逻辑不动。
         let loose = loose_dirs(&cfg, &data_dir);
         let found = Arc::new(AtomicUsize::new(0));
         let dirs = Arc::new(AtomicUsize::new(0));
@@ -445,7 +455,6 @@ pub(super) fn begin_scan(
             let got: Vec<Vec<AnimeFile>> = std::thread::scope(|sc| {
                 let mut handles = Vec::new();
                 for r in wave {
-                    let blocked = blocked.clone();
                     let loose = loose.clone();
                     let found = Arc::clone(&found);
                     let dirs = Arc::clone(&dirs);
@@ -453,7 +462,7 @@ pub(super) fn begin_scan(
                         let mut out = Vec::new();
                         anime::walk_dir(
                             Path::new(r),
-                            &blocked,
+                            &[] as &[String],
                             &loose,
                             &|| false,
                             &mut |f| {
@@ -532,7 +541,9 @@ pub(super) fn save_scan_index(
 /// 所以列表组装时也要过一遍，不能只靠下次重扫。
 /// 本地文件过滤用：已剔除磁盘上不存在的残留路径（读侧清理，不改写 config）。
 pub fn blocked_all(cfg: &Map<String, Value>, data_dir: &Path) -> Vec<String> {
-    let mut out = blocked_dirs(cfg);
+    // 显示层过滤真相 = 统一回收站集合（Store 非 manga 条目 ∪ cfg.animeBlocked 规范化字符串）。
+    // 再并上程序自己的 data 目录，防止旧索引里 data 下的缓存老路径混进列表。
+    let mut out = crate::recycle_store::trashed_paths(data_dir, cfg);
     out.push(data_dir.to_string_lossy().to_string());
     out
 }

@@ -82,6 +82,7 @@ pub mod queue;
 pub mod queue_api;
 pub mod queue_move;
 pub mod reader_api;
+pub mod recycle_store;
 pub mod relocate_api;
 pub mod selfcheck;
 pub mod security;
@@ -296,6 +297,10 @@ fn routes() -> Router<Arc<AppState>> {
 /// 动画主干、进度管理、弹幕、预览帧、发现与跨端同步路由。
 fn anime_core_routes(r: Router<Arc<AppState>>) -> Router<Arc<AppState>> {
     r.route("/api/anime/list", get(anime_api::get_list))
+        .route(
+            "/api/recycle",
+            get(recycle_store::get_recycle).post(recycle_store::post_recycle),
+        )
         .route("/api/anime/scan", post(anime_api::post_scan))
         .route("/api/anime/player", get(anime_api::get_player))
         .route("/api/anime/open", post(anime_api::post_open))

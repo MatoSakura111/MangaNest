@@ -106,7 +106,12 @@ pub(super) fn write_items(path: &Path, key: &str, items: &Map<String, Value>) ->
 /// **只写 `anime_online.json`，一个字节都不落到动画库目录里**（
 /// "要是只是在线看就是没有本地文件纯纯一张卡"）。下载了才由 qB 建目录，
 /// 两张卡在 `list_payload` 里按 `name_key` 自动并成一张。
-pub fn online_keep(data_dir: &Path, rec: &Map<String, Value>, on: bool) -> Value {
+pub fn online_keep(
+    store: &mh_core::store::Store,
+    data_dir: &Path,
+    rec: &Map<String, Value>,
+    on: bool,
+) -> Value {
     let name = s_of(rec.get("name"));
     if name.is_empty() {
         return json!({"ok": false, "error": "没有番名"});
@@ -115,38 +120,89 @@ pub fn online_keep(data_dir: &Path, rec: &Map<String, Value>, on: bool) -> Value
     if k.is_empty() {
         return json!({"ok": false, "error": "番名不合法"});
     }
-    let _g = lock();
-    let (mut data, mut tombstones) = read_online_doc(data_dir);
-    if on {
-        let mut row = data
-            .get(&k)
-            .and_then(Value::as_object)
-            .cloned()
-            .unwrap_or_default();
-        row.insert("name".into(), json!(name));
-        // 这几个字段"有就存，空就保留旧值" —— 换线路时 sid 会变，不该把 cover / 简介冲掉
-        for f in ["sid", "cover", "year", "kind", "status", "source", "desc"] {
-            let v = s_of(rec.get(f));
-            if !v.is_empty() {
-                row.insert(f.into(), json!(v));
+    let count;
+    {
+        let _g = lock();
+        let (mut data, mut tombstones) = read_online_doc(data_dir);
+        if on {
+            let mut row = data
+                .get(&k)
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default();
+            row.insert("name".into(), json!(name));
+            // 这几个字段"有就存，空就保留旧值" —— 换线路时 sid 会变，不该把 cover / 简介冲掉
+            for f in ["sid", "cover", "year", "kind", "status", "source", "desc"] {
+                let v = s_of(rec.get(f));
+                if !v.is_empty() {
+                    row.insert(f.into(), json!(v));
+                }
             }
-        }
-        if let Some(eps) = rec.get("eps").and_then(Value::as_u64) {
-            if eps > 0 {
-                row.insert("eps".into(), json!(eps));
+            if let Some(eps) = rec.get("eps").and_then(Value::as_u64) {
+                if eps > 0 {
+                    row.insert("eps".into(), json!(eps));
+                }
             }
+            row.entry("at").or_insert(json!(now_label()));
+            row.insert("ts".into(), json!(now_ts()));
+            data.insert(k.clone(), Value::Object(row));
+            tombstones.remove(&k);
+        } else {
+            data.remove(&k);
+            tombstones.insert(k.clone(), json!({"deleted_at": now_ts()}));
         }
-        row.entry("at").or_insert(json!(now_label()));
-        row.insert("ts".into(), json!(now_ts()));
-        data.insert(k.clone(), Value::Object(row));
-        tombstones.remove(&k);
-    } else {
-        data.remove(&k);
-        tombstones.insert(k.clone(), json!({"deleted_at": now_ts()}));
+        count = data.len();
+        if let Err(e) = write_online_doc(data_dir, &data, &tombstones) {
+            return json!({"ok": false, "error": e});
+        }
     }
-    let count = data.len();
-    if let Err(e) = write_online_doc(data_dir, &data, &tombstones) {
-        return json!({"ok": false, "error": e});
+    // ---- 与统一回收站 Store 联动（根治「恢复在线卡但 animeBlocked 没清、回收站还在」）----
+    // 卡片目录：优先用 rec 显式给的 dir/path；恢复(on=true)时若没有，则按「主目录/safe_folder(番名)」
+    // 与 online_cards 同一算法补算。移除(on=false)只用显式 dir，避免把 purge（只传 name）误记进回收站。
+    let cfg_now = store.config();
+    let mut dir = s_of(rec.get("dir"));
+    if dir.is_empty() {
+        dir = s_of(rec.get("path"));
+    }
+    if on && dir.is_empty() {
+        let root = mh_core::anime::anime_root(&cfg_now, data_dir);
+        if !root.is_empty() {
+            let f = mh_core::anime::safe_folder(&name);
+            let folder = if f.is_empty() { name.clone() } else { f };
+            dir = Path::new(&root)
+                .join(&folder)
+                .to_string_lossy()
+                .replace('/', "\\");
+        }
+    }
+    if !dir.is_empty() {
+        if on {
+            // 恢复在线卡：从 Store 移除回收站记录，并把残留的 animeBlocked 屏蔽一并清掉，
+            // 否则 trashed_paths 仍把它当回收站条目、卡片永远藏不住。
+            crate::recycle_store::remove_trashed_by_path(data_dir, &dir);
+            let in_blocked = cfg_now
+                .get("animeBlocked")
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .any(|x| norm_block_path(&s_of(Some(x))) == norm_block_path(&dir))
+                })
+                .unwrap_or(false);
+            if in_blocked && (is_online_virtual(&dir) || Path::new(&dir).is_absolute()) {
+                // anime_block(on=false) 会一并清 animeBlocked 与 Store（幂等）。
+                let _ = anime_block(store, data_dir, &dir, false);
+            }
+        } else {
+            // 移除/不保留在线卡：记入回收站（不强制写 animeBlocked，Store 记录已能被 trashed_paths 读到）。
+            crate::recycle_store::record_trashed(
+                data_dir,
+                &cfg_now,
+                "online",
+                &name,
+                &dir,
+                "online_keep",
+            );
+        }
     }
     json!({"ok": true, "kept": on, "count": count, "name": name})
 }
@@ -343,8 +399,28 @@ pub fn anime_block(
     }
     let mut patch = Map::new();
     patch.insert("animeBlocked".into(), json!(cur));
-    store.save_config(&patch);
+    let after = store.save_config(&patch);
+    // 与统一回收站 Store 双向联动：写入屏蔽 → 记入回收站；取消屏蔽 → 从回收站移除。
+    // R1 的三个 recycle_store 函数只读写 recycle_state.json、不回调 anime_block，无循环递归。
+    if on {
+        let kind = if is_online_virtual(d) { "online" } else { "anime" };
+        let title = block_title(d);
+        crate::recycle_store::record_trashed(data_dir, &after, kind, &title, d, "block");
+    } else {
+        crate::recycle_store::remove_trashed_by_path(data_dir, d);
+    }
     Ok(json!({"ok": true, "blocked": cur, "count": cur.len()}))
+}
+
+/// 「这不是动画」记入回收站时的标题：取目录末段名字（`online:` 虚拟标识取整串）。
+fn block_title(dir: &str) -> String {
+    let norm = dir.trim().replace('\\', "/");
+    let seg = norm.trim_end_matches('/').rsplit('/').next().unwrap_or("").trim();
+    if seg.is_empty() {
+        dir.trim().to_string()
+    } else {
+        seg.to_string()
+    }
 }
 
 /// 归一成可以比大小的形状：绝对化 + 小写（Windows 路径大小写不敏感）。
@@ -398,13 +474,14 @@ mod tests {
     #[test]
     fn online_keep_roundtrip() {
         let d = tmp("keep");
+        let store = mh_core::store::Store::new(&d);
         let mut rec = Map::new();
         rec.insert("name".into(), json!("葬送的芙莉莲"));
         rec.insert("sid".into(), json!("age-123"));
         rec.insert("cover".into(), json!("https://x/c.jpg"));
         rec.insert("eps".into(), json!(28));
 
-        let r = online_keep(&d, &rec, true);
+        let r = online_keep(&store, &d, &rec, true);
         assert_eq!(r["ok"], true, "{r}");
         assert_eq!(r["kept"], true);
         assert_eq!(r["count"], 1);
@@ -420,7 +497,7 @@ mod tests {
         assert!(raw["items"].is_object(), "必须是 items 键：{raw}");
 
         // 取消登记 → 一条不剩，但文件还在（空 items）
-        let r = online_keep(&d, &rec, false);
+        let r = online_keep(&store, &d, &rec, false);
         assert_eq!(r["ok"], true);
         assert_eq!(r["kept"], false);
         assert_eq!(r["count"], 0);
@@ -432,7 +509,8 @@ mod tests {
     #[test]
     fn online_keep_validates_and_merges() {
         let d = tmp("keep2");
-        let empty = online_keep(&d, &Map::new(), true);
+        let store = mh_core::store::Store::new(&d);
+        let empty = online_keep(&store, &d, &Map::new(), true);
         assert_eq!(empty["ok"], false);
         assert!(empty["error"].as_str().unwrap_or("").contains("番名"));
 
@@ -440,13 +518,13 @@ mod tests {
         a.insert("name".into(), json!("某番"));
         a.insert("sid".into(), json!("s1"));
         a.insert("cover".into(), json!("https://x/a.jpg"));
-        online_keep(&d, &a, true);
+        online_keep(&store, &d, &a, true);
 
         // 第二次只给 name + 新 sid（换线路），cover 应保留
         let mut b = Map::new();
         b.insert("name".into(), json!("某番"));
         b.insert("sid".into(), json!("s2"));
-        online_keep(&d, &b, true);
+        online_keep(&store, &d, &b, true);
         let st = online_state(&d, "某番");
         assert_eq!(st["rec"]["sid"], "s2", "新 sid 要覆盖");
         assert_eq!(st["rec"]["cover"], "https://x/a.jpg", "空字段不该冲掉旧值");
@@ -554,6 +632,50 @@ mod tests {
         let label = now_label();
         assert!(label.len() > 10 && label.contains('T'), "{label}");
     }
+
+    /// 回收站重做 R2：online_keep(on:true) 恢复在线卡时，同时清掉 animeBlocked 与 Store 回收站记录。
+    #[test]
+    fn online_keep_restore_clears_blocked_and_store() {
+        let d = tmp("keep-restore");
+        let store = mh_core::store::Store::new(&d);
+        let root = d.join("Anime");
+        std::fs::create_dir_all(root.join("某番")).unwrap();
+        let mut patch = Map::new();
+        patch.insert("animeRoot".into(), json!(root.to_string_lossy()));
+        store.save_config(&patch);
+        let card_dir = root.join("某番").to_string_lossy().replace('/', "\\");
+        let key = crate::anime_online::norm_block_path(&card_dir);
+
+        // block 一份：会同时写入 animeBlocked 和回收站 Store（R2 双向联动）
+        anime_block(&store, &d, &card_dir, true).unwrap();
+        let blocked_now = |c: &Map<String, Value>| {
+            c.get("animeBlocked")
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter().any(|x| {
+                        crate::anime_online::norm_block_path(&s_of(Some(x))) == key
+                    })
+                })
+                .unwrap_or(false)
+        };
+        let trashed_now = |c: &Map<String, Value>| {
+            crate::recycle_store::trashed_paths(&d, c)
+                .iter()
+                .any(|p| crate::anime_online::norm_block_path(p) == key)
+        };
+        assert!(blocked_now(&store.config()), "block 后应在 animeBlocked");
+        assert!(trashed_now(&store.config()), "block 后应进回收站");
+
+        // 通过 online_keep(on:true) 恢复该在线卡（带 dir）→ 两边都要清
+        let mut rec = Map::new();
+        rec.insert("name".into(), json!("某番"));
+        rec.insert("dir".into(), json!(card_dir));
+        let r = online_keep(&store, &d, &rec, true);
+        assert_eq!(r["ok"], true, "{r}");
+        assert!(!blocked_now(&store.config()), "恢复后 animeBlocked 应清空该目录");
+        assert!(!trashed_now(&store.config()), "恢复后回收站记录应删除");
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }
 
 pub(super) fn parse_object(body: &Bytes) -> Result<Map<String, Value>, Response> {
@@ -582,7 +704,7 @@ pub async fn post_online_keep(State(st): State<Arc<AppState>>, body: Bytes) -> R
     };
     // `on` 缺省当 true（前端只在取消时才带 false）
     let on = b.get("on").and_then(Value::as_bool).unwrap_or(true);
-    let out = online_keep(&st.data_dir, &b, on);
+    let out = online_keep(&st.store, &st.data_dir, &b, on);
     // 新加入库的在线卡：空闲时提前把源、详情、季度备好。
     if out.get("ok").and_then(Value::as_bool) == Some(true) {
         if on {

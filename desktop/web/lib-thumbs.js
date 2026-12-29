@@ -23,7 +23,23 @@
         第一次失败自动重试一次（后端偶发 5xx / 连接被占满时能自愈）。
    ⚠ 只处理**视口内**的图：视口外的本来就该由懒加载推迟，一律重试会把 500 本的库
      变成 500 个并发请求。
+   ============================================================================
+   .5 缓存穿透收敛（不牺牲成功率）：
+     · 服务端 200 缩略图带 `Cache-Control: public, max-age=3600`，失败是 404 JSON
+       且**不带** Cache-Control / Last-Modified（不进 WebView2 缓存）。所以 `_r=`
+       必须留着：同一 URL 一小时内的 200 可能是旧图/半成品，不给新 URL 就永远
+       拿缓存里的旧结果。但**不必全局自增**：改成每张图自己的重试序号 1..3，
+       每图最多 3 个 URL（原来一屏 34 张一起重试就是 34 个永不重复的 URL，
+       全部穿透缓存）。
+     · 同一 pass 的重设 src 分批错峰（每批 7 张、批间 160ms，34 张约 640ms），
+       削平瞬时磁盘/网络峰值；stop()/新一轮 watch() 会清掉所有挂起批次的 timer
+       stop()（离开页面）彻底作废挂起批次，频繁重渲染的 watch() 则把没发出的图无损
+        带进新一轮优先发出；「失败」只在 apply() 真正赋 src 时才记，排队没轮到的图
+        绝不因 patience 轮次被换成占位。
+     · `naturalWidth > 0` 的健康图（含 complete）在任何 sweep（含每第 5 轮全量扫）
+       都绝不重设 src；应用到一半时已经自己加载出来的图也会被跳过。
    ============================================================================ */
+
 'use strict';
 
 var LIBTHUMB = (function () {
@@ -35,12 +51,22 @@ var LIBTHUMB = (function () {
      是假话（「启动的时候三分之一出不来」）。压好的 webp 会落盘，
      第二次进书架是纯读文件。 */
   var PASSES = [600, 1600, 3500, 12000, 30000];
-  var timer = null, seq = 0, bound = false, sweepGen = 0;
+  /* 单 pass 突发上限：一屏 34 张同时重设 src 会把 WebView2 磁盘缓存全打穿，
+     服务端集中读图，瞬时 IO 冲上百 MB/s。7 张/批、160ms 间隔 → 34 张约 640ms
+     发完，肉眼无感，峰值削到 1/5。 */
+  var BATCH = 7, GAP = 160, MAX_RETRY = 3;
+  var timer = null, bound = false, sweepGen = 0;
+  var timers = [];        // 所有挂起的分批 timer
+  var pending = [];       // 已入选、还没重设 src 的图（等下一批）
+  var burstGen = 0;       // 每次 stop()/watch() 递增，旧分批链看到就自杀
 
-  /** 加缓存破坏参数：/api/thumb/12 → ?_r=1；/api/thumbfile?path=x → &_r=1。 */
+  /** 加缓存破坏参数：/api/thumb/12 → ?_r=1；/api/thumbfile?path=x → &_r=1。
+      n 是**这张图自己的**重试序号（1..3，有界），不是全局自增；
+      旧 src 上已有的 _r= 先剥掉，避免 &_r=2&_r=3 越堆越长。 */
   function bust(src, n) {
     var u = String(src || '');
     if (!u) return u;
+    u = u.replace(/([?&])_r=\d+/g, '').replace(/[?&]$/, '');
     var sep = u.indexOf('?') >= 0 ? '&' : '?';
     return u + sep + '_r=' + n;
   }
@@ -66,15 +92,64 @@ var LIBTHUMB = (function () {
     if (img.parentNode) img.parentNode.replaceChild(ph, img);
   }
 
+  /** 真正重设 src。出批前再看一眼：排队这会儿已经自己加载出像素的健康图绝不动。 */
+  function apply(img) {
+    if (!img || img.tagName !== 'IMG' || !img.isConnected) return false;
+    if (img.naturalWidth > 0) return false;                 // 健康图零打扰
+    if (!img.getAttribute('src')) return false;
+    /* 只有**真的把请求发出去**（这里赋 src）才记一次重试：排队等泵、还没轮到
+       的图不算失败，绝不能被 sweep 的 patience 判定当成「重试过了还不行」。 */
+    var n = Math.min((img.__mhRetry || 0) + 1, MAX_RETRY);
+    img.__mhRetry = n;
+    img.__mhSent = (img.__mhSent || 0) + 1;
+    img.dataset.hretry = '1';
+    img.loading = 'eager';                                  // 摘掉懒加载：首帧卡住的主因
+    img.src = bust(img.getAttribute('data-src') || img.getAttribute('src'), n);
+    return true;
+  }
+
+  /** 分批泵：首批立即发，其余按 GAP 链式错峰；stop() 后旧链自动作废。 */
+  function pump() {
+    if (!pending.length) return;
+    var myGen = burstGen;
+    var n = 0;
+    while (pending.length && n < BATCH) {
+      n++;
+      var q = pending.shift();
+      if (q) q.__mhQueued = false;                          // 已出批，允许再次入选
+      apply(q);
+    }
+    if (!pending.length) return;
+    timers.push(setTimeout(function () {
+      if (myGen !== burstGen) return;                       // 旧链：新一轮 watch() 已重排
+      pump();
+    }, GAP));
+  }
+
+  /** 收一批待重试的图，交给分批泵。 */
+  function enqueue(list) {
+    var n = 0;
+    for (var i = 0; i < list.length; i++) {
+      var im = list[i];
+      if (!im || im.__mhQueued) continue;                   // 已在队列里等泵，不重复入队
+      im.__mhQueued = true;
+      pending.push(im);
+      n++;
+    }
+    if (n) pump();                                          // 队列没进新图就别再续一条泵链
+    return n;
+  }
+
   /** 一遍扫描。round: 0/1 = 重试，2 = 重试后仍失败就换占位；每 5 轮全量扫描，同图最多重试 3 次。 */
   function sweep(box, round) {
     if (!box || !box.querySelectorAll) return 0;
     var gen = ++sweepGen;
     var full = gen % 5 === 0;
     var imgs = box.querySelectorAll('img[data-act="img"]');
-    var hit = 0;
+    var batch = [], hit = 0;
     for (var i = 0; i < imgs.length; i++) {
       var img = imgs[i];
+      /* 有像素就是健康的：任何 sweep（含 full 全量扫）都不许碰它的 src */
       if (img.naturalWidth > 0) { img.__mhSeen = gen; continue; }
       if (!img.complete) continue;
       if (!full && img.__mhSeen && img.dataset.hretry !== '1') continue;
@@ -82,31 +157,56 @@ var LIBTHUMB = (function () {
       img.__mhSeen = gen;
       /* 云端图（整包封面 / 逐页封面）多给两轮：它们都要先下原图 */
       var patience = /\/api\/cloud\/(thumb|img)/.test(img.getAttribute('src') || '') ? 4 : 2;
+      /* 还在 pending 队列里等泵的图：既不算失败（绝不换占位），也不重复入队。 */
+      if (img.__mhQueued) continue;
+      var sent = img.dataset.hretry === '1' && (img.__mhSent || 0) > 0;
       if (round >= patience) {
-        // 已经强制重试过一轮还是 0 像素 → 认输，换成看得见的占位
-        if (img.dataset.hretry === '1') { placeholder(img); hit++; }
+        // 只有**真的发出过重试请求**还是 0 像素才认输，换成看得见的占位
+        if (sent) { placeholder(img); hit++; }
         continue;
       }
-      if (img.dataset.hretry === '1') continue;
-      if ((img.__mhRetry || 0) >= 3) continue; // 同图最多重试 3 次，避免重复下载与解码
-      img.__mhRetry = (img.__mhRetry || 0) + 1;
-      img.dataset.hretry = '1';
-      img.loading = 'eager';                 // 摘掉懒加载：这是首帧卡住的主要原因
-      img.src = bust(img.getAttribute('data-src') || img.getAttribute('src'), seq++);
+      if (img.dataset.hretry === '1') continue;             // 本 watch 轮已发出，等它自己出像素
+      if ((img.__mhRetry || 0) >= MAX_RETRY) continue;      // 同图最多重试 3 次，避免重复下载与解码
+      batch.push(img);
       hit++;
     }
+    enqueue(batch);
     return hit;
   }
 
-  /** 停掉上一轮（每次重绘都调）。 */
-  function stop() {
+  /** 清掉挂起批次 + 看门狗。
+      collect=false → 真正的 stop()（离开页面/彻底停止）：撤销队列标记并归还预算，
+      不留任何下次复活的可能；collect=true → watch() 重启：没发出的图由调用方带走，
+      仍留在队列里算数（不归还预算，因为它们本来就没发出去过）。 */
+  function clearBurst(collect) {
+    var keep = [];
+    burstGen++;
     if (timer) { clearTimeout(timer); timer = null; }
+    for (var i = 0; i < timers.length; i++) clearTimeout(timers[i]);
+    timers.length = 0;
+    for (var j = 0; j < pending.length; j++) {
+      var q = pending[j];
+      if (!q) continue;
+      if (collect) { keep.push(q); continue; }
+      q.__mhQueued = false;                                 // 没发出去就不算一次重试
+      if (q.dataset) q.dataset.hretry = '';
+    }
+    pending = [];
+    return keep;
   }
+
+  /** 彻底停掉（离开页面 / 卸载）：挂起批次一律作废。 */
+  function stop() { clearBurst(false); }
 
   /** 渲染完调一次：重新排三次检查。box 一般是 #libContent。 */
   function watch(box) {
-    stop();
-    if (!box) return;
+    /* 频繁重渲染（每 200~300ms 一次）时，还没轮到的 pending 不能丢：
+       无损带进新一轮并立刻接上泵（不再白等 600ms），队列尾部的封面照样发得出去。 */
+    var carry = clearBurst(true);
+    if (!box) {
+      for (var c = 0; c < carry.length; c++) if (carry[c]) carry[c].__mhQueued = false;
+      return;
+    }
     if (!bound) {
       bound = true;
       // error 不冒泡，只能在容器上抓到（capture = true）
@@ -114,12 +214,12 @@ var LIBTHUMB = (function () {
         var t = ev.target;
         if (!t || t.tagName !== 'IMG' || t.dataset.herrfixed === '1') return;
         t.dataset.herrfixed = '1';
-        if ((t.__mhRetry || 0) >= 3) return; // 同图最多重试 3 次
-        t.__mhRetry = (t.__mhRetry || 0) + 1;
-        t.loading = 'eager';
-        t.src = bust(t.getAttribute('src'), seq++);
+        if (t.__mhQueued) return;                           // 已排队等泵，不重复入队
+        if ((t.__mhRetry || 0) >= MAX_RETRY) return;        // 同图最多重试 3 次
+        enqueue([t]);                                        // 预算在 apply 真正发出时才记
       }, true);
     }
+    if (carry.length) { pending = carry; pump(); }
     var i = 0;
     (function step() {
       if (i >= PASSES.length) { timer = null; return; }
@@ -131,5 +231,5 @@ var LIBTHUMB = (function () {
     })();
   }
 
-  return { watch: watch, stop: stop, sweep: sweep };
+  return { watch: watch, stop: stop, sweep: sweep, bust: bust };
 })();

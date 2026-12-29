@@ -265,6 +265,69 @@ function watchSlideVis(box) {
   });
 }
 
+/* ---------------- 池化轮播：固定 3 张 img ----------------
+   CSS（css/02-library.css）里 `.tcslide>img` 是 opacity:0 / z-index:0，只有
+   `.prev` 和 `.on` 是 opacity:1 / z-index:1 —— 两张都停在 1，所以**谁压在上面
+   完全由 DOM 顺序决定**：新图必须排在旧图之后，淡入才看得见；而旧图要留 `prev`
+   一整拍（交叠期间两层都不透明，画面才不发灰）。
+   这两条合起来要求「当前 / 上一张(prev) / 待播」三张同时在池里 → 池固定 3 张。
+   换图只做：给待播那张赋 src（上一拍就赋好）+ 把它挪到末尾（此刻 opacity:0，
+   挪动零可见变化）+ 换 class。**不再每拍 createElement / appendChild 新节点**。 */
+var SLIDE_POOL = 3;
+
+/** 取（必要时补足）这个 .tcslide 的 img 池。池里的节点被 lib-thumbs 换成占位图
+   之后 parentNode 不再是 box，这里会重扫 + 补齐，绝不起第二套池。 */
+function slidePool(box) {
+  var imgs = box._slideImgs;
+  if (imgs && imgs.length === SLIDE_POOL) {
+    for (var i = 0; i < SLIDE_POOL; i++) {
+      if (!imgs[i] || imgs[i].parentNode !== box) { imgs = null; break; }
+    }
+    if (imgs) return imgs;
+  }
+  imgs = [];
+  var kids = box.children;
+  for (var j = 0; j < kids.length && imgs.length < SLIDE_POOL; j++) {
+    if (kids[j].tagName === 'IMG') imgs.push(kids[j]);
+  }
+  while (imgs.length < SLIDE_POOL) {
+    var im = document.createElement('img');
+    im.className = 'skel';
+    im.setAttribute('data-act', 'img');
+    /* 老逻辑新增的图就是 eager：池化不许把轮播加载变慢。 */
+    im.setAttribute('loading', 'eager');
+    im.setAttribute('decoding', 'async');
+    im.alt = '';
+    box.appendChild(im);
+    imgs.push(im);
+  }
+  box._slideImgs = imgs;
+  return imgs;
+}
+
+/** 池里此刻**看不见**的那张（既不是当前那张、也不是留作 prev 的那张）。 */
+function slideSpare(imgs, cur, prev) {
+  for (var i = 0; i < imgs.length; i++) {
+    if (imgs[i] !== cur && imgs[i] !== prev) return imgs[i];
+  }
+  return null;
+}
+
+/** 换 src 时顺手清掉**跟着上一张图走**的缓存：imgSig 的 _sig/_sigc 指纹、
+   lib-thumbs 的 hretry/herrfixed 重试台账（不清的话复用节点会拿旧指纹做
+   「同一张图」判断，或者带着已失败标记被提前换成占位图）。 */
+function slideSetSrc(im, url) {
+  if (im.getAttribute('src') === url) return false;
+  im.src = url;
+  im._sig = null;
+  im._sigc = null;
+  im.__mhRetry = 0;
+  im.__mhSeen = 0;
+  if (im.dataset.hretry) delete im.dataset.hretry;
+  if (im.dataset.herrfixed) delete im.dataset.herrfixed;
+  return true;
+}
+
 function slideTick() {
   if (document.hidden) return;
   if (typeof currentTab === 'function' && currentTab() !== 'lib') return;
@@ -283,63 +346,99 @@ function slideTick() {
     var n = Number(box.dataset.n) || 0;
     if (n < 2) continue;
     if (window.IntersectionObserver && box._slideVis === false) continue;
-    if (box.dataset.covers) {
-      /* covers JSON 首次解析后缓存在元素上（box 重建即自然失效），不再每拍重复 JSON.parse。 */
-      if (!box.__mhCovers) {
-        try {
-          var parsed = JSON.parse(box.dataset.covers);
-          box.__mhCovers = Array.isArray(parsed) ? parsed : [];
-        } catch (e) { delete box.dataset.covers; box.__mhCovers = null; }
+    var imgs = slidePool(box);
+    var cur = box._slideCur;
+    if (!cur || imgs.indexOf(cur) < 0) {
+      cur = null;
+      for (var q = 0; q < imgs.length; q++) {
+        if (imgs[q].classList.contains('on')) { cur = imgs[q]; break; }
       }
-      var rest = box.__mhCovers;
-      if (rest && rest.length) {
-        var nextUrl = rest.shift();
-        if (nextUrl) {
-          var newImg = document.createElement('img');
-          newImg.className = 'skel';
-          newImg.setAttribute('data-act', 'img');
-          newImg.setAttribute('loading', 'eager');
-          newImg.setAttribute('decoding', 'async');
-          newImg.alt = '';
-          newImg.src = nextUrl;
-          box.appendChild(newImg);
-        }
-        if (rest.length) box.dataset.covers = JSON.stringify(rest);
-        else { delete box.dataset.covers; box.__mhCovers = null; }
-      } else {
-        delete box.dataset.covers;
-        box.__mhCovers = null;
+      if (!cur) cur = imgs[0];
+      box._slideCur = cur;
+      if (box._slidePrev && imgs.indexOf(box._slidePrev) < 0) box._slidePrev = null;
+    }
+    /* 封面列表：初始仍从 dataset.covers 读（render 写它），此后**只在外部改写时**重读。
+       比较的就是那串字符串本身（O(1) 短路），不再每拍 JSON.parse / JSON.stringify，
+       也绝不 delete 它 —— 外部随时重渲染，轮播游标只活在这几个 JS 属性上。 */
+    var key = box.dataset.covers || '';
+    if (box._slideKey !== key) {
+      box._slideKey = key;
+      var urls = [];
+      if (key) {
+        try { var parsed = JSON.parse(key); if (Array.isArray(parsed)) urls = parsed; } catch (e) { urls = []; }
       }
+      /* 队列**只由 dataset.covers 的新列表构成**：外部重写列表时，旧 cur 若已不在
+         新列表里就让它自然退场（下一拍被新封面换掉），绝不把已移除的旧封面再塞进
+         队列多播一圈。首次读（还没建立过序列）仍是「卡上现显的那张 + 列表」的老顺序；
+         cur 仍在新列表里时，从它后面那张开始 —— 当前画面保持不闪切。 */
+      var seq = [], start = 0;
+      for (var u = 0; u < urls.length; u++) if (urls[u]) seq.push(urls[u]);
+      var src0 = cur.getAttribute('src');
+      var firstRead = !box._slideSeq;
+      if (src0) {
+        var at = seq.indexOf(src0);
+        if (at >= 0) start = (at + 1) % seq.length;          // 当前显的那张也算队列一员
+        else if (firstRead) { seq.unshift(src0); start = 1; } // 首次：与 render 写入的[0] 对齐
+        else start = 0;                                      // 旧 cur 已被移除：不重播，等新封面
+      }
+      box._slideSeq = seq;
+      box._slideCursor = start;
+      box._slideWait = 0;
+      box._slideSkip = 0;
+      box._slideStuck = false;
     }
-    var imgs = box.children;
-    /* 只在**已经有像素**的图里换（「幻灯片播放无法完成」）。
-       云库整包书的封面要后端现取首图（几秒到几十秒），没加载完就切过去 = 一帧空白；
-       404 的卷更是永远空白，切过去只会让整套看起来"根本没有封面"。
-       所以：挑出 naturalWidth > 0 的那几张，本轮只在它们之间轮。 */
-    var ready = [];
-    for (var j = 0; j < imgs.length; j++) {
-      if (imgs[j].tagName === 'IMG' && imgs[j].naturalWidth > 0) ready.push(j);
+    if (box._slideStuck) continue;
+    var seq = box._slideSeq || [];
+    var L = seq.length;
+    if (L < 2) continue;
+    var spare = slideSpare(imgs, cur, box._slidePrev);
+    if (!spare) continue;
+    var nextIdx = box._slideCursor % L;
+    var nextUrl = seq[nextIdx] || '';
+    if (!nextUrl) continue;
+    /* 待显示那张**先赋好 src**（通常上一拍就赋了），再谈切 class：
+       切过去时它必须已经有像素，否则就是一帧空图（老逻辑也只挑 naturalWidth>0 的）。 */
+    if (slideSetSrc(spare, nextUrl)) box._slideWait = 0;
+    var ready = spare.naturalWidth > 0;
+    var wait = ready ? 0 : (box._slideWait || 0) + 1;
+    box._slideWait = wait;
+    /* 这张迟迟没有像素（404 的卷 / 后端还在现取首图）：本拍放过它继续往后找 ——
+       老逻辑里 0 像素的图本来就不会被切到，卡在它身上等于整套不转了。
+       已 complete 还 0 像素 = 请求已经失败，2 拍就放；纯慢给 5 拍（约 14s）。 */
+    if (!ready && (wait > 4 || (wait > 1 && spare.complete))) {
+      box._slideCursor = nextIdx + 1;
+      box._slideWait = 0;
+      continue;
     }
-    if (!ready.length) continue;
-    /* 当前这张 → 往后找第一张**画面不一样**的（「同一张图在闪烁」
-       —— 几卷封面是同一张图时，切过去等于什么都没变）。全都一样就保持不动。 */
-    var curI = Number(box.dataset.i) || 0;
-    var curEl = imgs[curI] || imgs[ready[0]];
-    var at = ready.indexOf(curI);
-    var next = -1;
-    for (var s = 1; s <= ready.length; s++) {
-      var cand = ready[(at + s) % ready.length];
-      if (cand === curI) continue;
-      if (samePic(curEl, imgs[cand])) continue;
-      next = cand;
-      break;
+    if (!ready) continue;
+    /* 「同一张图在闪烁」：几卷封面是同一张图时，切过去等于什么都没变（老逻辑的 samePic 闸门）。
+       整圈都一样就彻底不动，免得每拍白改一次 src。 */
+    if (samePic(cur, spare)) {
+      box._slideSkip = (box._slideSkip || 0) + 1;
+      box._slideCursor = nextIdx + 1;
+      box._slideWait = 0;
+      if (box._slideSkip >= L) box._slideStuck = true;
+      continue;
     }
-    if (next < 0) continue;
-    box.dataset.i = next;
-    for (var j2 = 0; j2 < imgs.length; j2++) {
-      if (imgs[j2].tagName !== 'IMG') continue;
-      imgs[j2].classList.toggle('prev', j2 === curI);
-      imgs[j2].classList.toggle('on', j2 === next);
+    box._slideSkip = 0;
+    /* 挪到末尾：此刻它 opacity:0（看不见），只是重排、不建节点，保证切过去后
+       它排在旧图**之后** —— CSS 里两者 z-index 相同，DOM 顺序决定谁可见。 */
+    if (spare.parentNode !== box || box.lastElementChild !== spare) box.appendChild(spare);
+    spare.classList.add('on');
+    cur.classList.remove('on');
+    cur.classList.add('prev');
+    var stale = box._slidePrev;
+    if (stale && stale !== cur) stale.classList.remove('prev');
+    box._slidePrev = cur;
+    box._slideCur = spare;
+    box._slideCursor = (nextIdx + 1) % L;
+    box.dataset.i = String(box.children.length - 1);
+    /* 立刻把**再下一张**预取进刚空出来的那张：稳态下这 2.8s 正好加载完，
+       于是每拍一张，和「一拍 append 一张」同节奏，不额外变慢。 */
+    var spare2 = slideSpare(imgs, spare, cur);
+    if (spare2) {
+      var pUrl = seq[box._slideCursor % L] || '';
+      if (pUrl) slideSetSrc(spare2, pUrl);
     }
   }
 }

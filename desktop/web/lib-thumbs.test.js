@@ -1,0 +1,176 @@
+'use strict';
+
+/* lib-thumbs 自愈的两条契约（不牺牲成功率，只收敛缓存穿透）：
+   · 有像素的健康图（naturalWidth > 0）任何 sweep（含每第 5 轮全量扫）都不重设 src；
+   · 同一 pass 的重试按 7 张/160ms 分批错峰，34 张不会同一毫秒发出；stop() 清干净；
+   · _r= 是每图有界重试序号 1..3（服务端 200 带 public,max-age=3600，失败 404 不带
+     缓存头，所以 _r= 必须留，但不能全局自增把缓存全打穿）。 */
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+function makeImg(src, opt) {
+  opt = opt || {};
+  const img = {
+    tagName: 'IMG',
+    isConnected: opt.connected !== false,
+    offsetParent: opt.hidden ? null : {},
+    complete: opt.complete !== false,
+    naturalWidth: opt.naturalWidth || 0,
+    loading: 'lazy',
+    dataset: { hretry: '', herrfixed: '' },
+    parentNode: null,
+    _attrs: { src: src, 'data-src': opt.dataSrc },
+    getAttribute(k) { return this._attrs[k] == null ? null : this._attrs[k]; },
+  };
+  Object.defineProperty(img, 'src', {
+    get() { return this._attrs.src; },
+    set(v) { this._attrs.src = v; },
+  });
+  return img;
+}
+
+function makeBox(imgs) {
+  return { querySelectorAll() { return imgs; }, addEventListener() {} };
+}
+
+function load() {
+  const clock = { now: 0, timers: [] };
+  const sandbox = {
+    setTimeout(fn, ms) {
+      const t = { fn: fn, at: clock.now + (ms || 0), dead: false };
+      clock.timers.push(t);
+      return t;
+    },
+    clearTimeout(t) { if (t) t.dead = true; },
+    document: { createElement() { return { className: '', textContent: '', title: '', setAttribute() {} }; } },
+    Math: Math, String: String, Number: Number, Object: Object, Array: Array,
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, 'lib-thumbs.js'), 'utf8'), sandbox);
+  function advance(ms) {
+    const end = clock.now + ms;
+    for (;;) {
+      clock.timers.sort((a, b) => a.at - b.at);
+      const t = clock.timers.find((x) => !x.dead && x.at <= end);
+      if (!t) break;
+      t.dead = true;
+      clock.now = t.at;
+      t.fn();
+    }
+    clock.now = end;
+  }
+  return { LIBTHUMB: sandbox.LIBTHUMB, advance: advance };
+}
+
+const busted = (imgs) => imgs.filter((im) => /_r=/.test(im.src)).length;
+
+test('有像素的健康封面在任何 sweep（含全量扫）都不重设 src', () => {
+  const s = load();
+  const ok = makeImg('/api/thumb/1?w=300', { naturalWidth: 300 });
+  const box = makeBox([ok]);
+  for (let i = 0; i < 10; i++) s.LIBTHUMB.sweep(box, 0); // 第 5、10 轮是 full 全量扫
+  assert.equal(ok.src, '/api/thumb/1?w=300');
+  assert.equal(ok.loading, 'lazy');
+});
+
+test('同一 pass 34 张重试按 7 张/批错峰，不在一瞬间穿透缓存', () => {
+  const s = load();
+  const imgs = [];
+  for (let i = 0; i < 34; i++) {
+    imgs.push(makeImg('/api/thumbfile?path=x' + i, { dataSrc: '/api/thumbfile?path=x' + i }));
+  }
+  const box = makeBox(imgs);
+  s.LIBTHUMB.sweep(box, 0);
+  assert.equal(busted(imgs), 7, '首批只发 7 张');
+  s.advance(100);
+  assert.equal(busted(imgs), 7, '100ms 内不追加');
+  s.advance(700);
+  assert.equal(busted(imgs), 34, '约 640ms 内 34 张全部发完');
+  assert.ok(imgs.every((im) => im.loading === 'eager'));
+  assert.ok(imgs.every((im) => /^\/api\/thumbfile\?path=x\d+&_r=\d+$/.test(im.src)), 'URL 干净只有一层 _r=');
+});
+
+test('stop() 清掉挂起批次并归还重试预算，旧链不泄漏不重复触发', () => {
+  const s = load();
+  const imgs = [];
+  for (let i = 0; i < 20; i++) imgs.push(makeImg('/api/thumb/' + i));
+  const box = makeBox(imgs);
+  s.LIBTHUMB.sweep(box, 0);
+  s.LIBTHUMB.stop();
+  const before = busted(imgs);
+  s.advance(3000);
+  assert.equal(busted(imgs), before, 'stop 之后不再有任何批发出');
+  assert.equal(before, 7);
+  const cancelled = imgs.filter((im) => im.dataset.hretry === '');
+  assert.equal(cancelled.length, 13, '没发出去的图允许下一轮重新入选');
+  assert.ok(cancelled.every((im) => (im.__mhRetry || 0) === 0), '撤销的重试不占预算');
+});
+
+test('_r= 是每图有界重试序号 1..3，不全局自增也不叠加参数', () => {
+  const s = load();
+  const img = makeImg('/api/thumbfile?path=a&_r=2', { dataSrc: '/api/thumbfile?path=a' });
+  const box = makeBox([img]);
+  const vals = new Set();
+  for (let i = 0; i < 20; i++) {
+    s.LIBTHUMB.sweep(box, 0);          // 第 5/10/15/20 轮是 full 全量扫
+    s.advance(300);
+    const m = /_r=(\d+)/.exec(img.src);
+    if (m) vals.add(m[1]);
+    img.dataset.hretry = '';           // 模拟这张图又失败、允许后面再试
+  }
+  assert.deepEqual(Array.from(vals).sort(), ['1', '2', '3']);
+  assert.equal(img.src, '/api/thumbfile?path=a&_r=3');
+  assert.equal((img.src.match(/_r=/g) || []).length, 1);
+});
+
+test('排队没发出的重试图不会因 patience 轮次被换成占位（160 张一屏）', () => {
+  const s = load();
+  const imgs = [];
+  for (let i = 0; i < 160; i++) {
+    const im = makeImg('/api/cloud/thumb?id=q' + i, { dataSrc: '/api/cloud/thumb?id=q' + i });
+    im.parentNode = {
+      replaceChild(ph) { im._replaced = ph; im.isConnected = false; },
+    };
+    imgs.push(im);
+  }
+  const box = makeBox(imgs);
+  s.LIBTHUMB.sweep(box, 0);
+  assert.equal(busted(imgs), 7, '首批只发 7 张，其余排队');
+
+  for (let round = 1; round <= 4; round++) {   // 云端图 patience=4，轮次早已越过它
+    s.advance(200);
+    s.LIBTHUMB.sweep(box, round);
+    const queued = imgs.filter((im) => !/_r=/.test(im.src));
+    assert.ok(queued.length > 100, '第 ' + round + ' 轮仍有大量图排队未发出');
+    assert.equal(
+      queued.filter((im) => im._replaced).length, 0,
+      '排队没发出的图绝不因排队轮次到 patience 被换成占位'
+    );
+  }
+
+  s.advance(10000);
+  assert.equal(busted(imgs), 160, '160 张最终全部发出 _r= 请求');
+  assert.ok(
+    imgs.filter((im) => !im._replaced).every((im) => /_r=/.test(im.src)),
+    '没被占位的图都真的发出过 src'
+  );
+});
+
+test('频繁重渲染（每 200ms watch 一次）不丢排队中的封面', () => {
+  const s = load();
+  const imgs = [];
+  for (let i = 0; i < 40; i++) imgs.push(makeImg('/api/thumb/' + i));
+  const box = makeBox(imgs);
+  s.LIBTHUMB.sweep(box, 0);                     // 40 张入选，泵只发出 7 张
+  assert.equal(busted(imgs), 7);
+  for (let i = 0; i < 5; i++) {
+    s.advance(200);                             // 每 200ms 一次重渲染（watch 重启）
+    s.LIBTHUMB.watch(box);
+  }
+  s.advance(3000);
+  assert.equal(busted(imgs), 40, '反复 watch 之后队列尾部的封面也全部发出');
+});

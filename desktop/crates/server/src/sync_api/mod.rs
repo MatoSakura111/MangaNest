@@ -24,7 +24,7 @@ use crate::cloud::tg::TgDriver;
 use crate::cloud::Driver;
 use crate::state::AppState;
 use crate::sync_snapshot::{
-    apply_snapshot, build_snapshot, merge_snapshots, normalize_incoming_snapshot, semantic_hash,
+    apply_snapshot, apply_snapshot_guarded, build_snapshot, merge_snapshots, normalize_incoming_snapshot, semantic_hash,
 };
 use crate::webdav;
 

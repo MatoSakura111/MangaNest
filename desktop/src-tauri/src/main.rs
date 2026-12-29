@@ -335,7 +335,7 @@ fn make_window(
             tauri::WindowEvent::CloseRequested { .. } => {
                 on_close_requested(&ev_win, &ev_store, &ev_state);
             }
-            /* 焦点变化切 WebView2 内存档（失焦 Low / 回焦 Normal，见 memory_policy）。 */
+            /* 焦点变化 → memory_policy：回焦立即 Normal；失焦须持续防抖且 Private 超水位才降 Low。 */
             tauri::WindowEvent::Focused(f) => crate::memory_policy::on_focus(&ev_win, *f),
             /* 拖边框 / 最大化 / 还原都走这里，700ms 节流（见 win_state）。 */
             tauri::WindowEvent::Resized(_) => {
@@ -438,6 +438,9 @@ fn main() {
        data 跑，而用户自己的实例正开着。 */
     let mut builder = tauri::Builder::default();
     if !multi {
+        /* UPD-04：旧便携（MangaNest-自用版.exe）与安装版同 identifier 时，单实例插件
+           会把新进程聚焦回旧进程"像没更新"；启动前先精确结束 MangaNest* 旧进程并等待。 */
+        crate::update_host::kill_stale_instances();
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
             // 已有实例：把它的窗口提到前面（现版靠端口静默抢占，用户会看到
             // "资源全没了"；这里显式激活，行为可预期）

@@ -81,12 +81,20 @@
 }
 
 #bgLayer{
-  filter:blur(var(--scrim-blur,0px))
-         brightness(var(--bg-bri,100%))
+  filter:brightness(var(--bg-bri,100%))
          contrast(var(--bg-con,100%))
          saturate(var(--bg-sat,100%));
   will-change:transform;
 }
+html[data-glass="on"] #bgLayer{
+  filter:blur(var(--scrim-blur,0px))
+         brightness(var(--bg-bri,100%))
+         contrast(var(--bg-con,100%))
+         saturate(var(--bg-sat,100%));
+}
+html[data-glass="off"] .modalbox,
+html[data-glass="off"] #ctxMenu,
+html[data-glass="off"] #aniCtx{-webkit-backdrop-filter:none;backdrop-filter:none;}
 
 #bgTint{
   background-color:transparent;

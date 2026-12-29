@@ -26,8 +26,14 @@ var MARQUEE = (function () {
     return document.scrollingElement || document.documentElement;
   }
 
+  var activeHandle = null;
+  var activeBox = null;
+
   function attach(box, itemSel, hooks) {
-    if (!box || box.dataset.mq) return;
+    if (!box) return null;
+    if (activeHandle && activeBox === box && box.dataset.mq) return activeHandle;
+    /* FE-18: detach previous instance before re-attaching so window/document listeners do not leak on re-render. */
+    if (activeHandle) { try { activeHandle.detach(); } catch (e) { console.warn('[marquee] detach old instance failed', e); } activeHandle = null; activeBox = null; }
     box.dataset.mq = '1';
     hooks = hooks || {};
 
@@ -218,15 +224,27 @@ var MARQUEE = (function () {
     box.addEventListener('mousedown', onDown);
     window.addEventListener('blur', abort);
     document.addEventListener('visibilitychange', onHidden);
-    return {
+    var handle = {
       detach: function () {
         box.removeEventListener('mousedown', onDown);
         window.removeEventListener('blur', abort);
         document.removeEventListener('visibilitychange', onHidden);
         if (raf) { cancelAnimationFrame(raf); raf = 0; scrollAcc = 0; }
+        if (on) {
+          window.removeEventListener('mousemove', onMove, true);
+          window.removeEventListener('mouseup', onUp, true);
+          document.body.classList.remove('marquee-drag');
+          on = false; moved = false;
+        }
+        base = null; final = null; items = null;
+        anchorEl = null; anchorRect = null; sc = null; scRect = null;
         delete box.dataset.mq;
+        if (activeHandle === handle) { activeHandle = null; activeBox = null; }
       }
     };
+    activeHandle = handle;
+    activeBox = box;
+    return handle;
   }
 
   return { attach: attach };

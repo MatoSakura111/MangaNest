@@ -319,11 +319,14 @@ pub(crate) fn remove_trashed_by_path(data_dir: &Path, path: &str) {
 // 路径 / 卡片富信息辅助。
 // ---------------------------------------------------------------------------
 
-/// `child` 是否落在 `root` 之下（严格子目录，不含 root 本身；规范化前缀组件比较）。
+/// `child` 是否**严格**落在 `root` 之下（不含 root 本身）。
+/// 走 `mh_core::paths::path_under_root_canon_strict`：预拒 `..`、双侧 canonicalize、
+/// 组件级 `Path::starts_with`（`D:\Manga` 不会误判 `D:\Manga2`）。仅用于 purge 路径守卫。
 fn is_under(child: &str, root: &str) -> bool {
-    let c = norm_path(child);
-    let r = norm_path(root);
-    !c.is_empty() && !r.is_empty() && c != r && c.starts_with(&format!("{r}/"))
+    if norm_path(root).is_empty() {
+        return false;
+    }
+    mh_core::paths::path_under_root_canon_strict(Path::new(child), Path::new(root))
 }
 
 /// 动画库扫描根：`animeRoot` + `animeSources`。
@@ -584,8 +587,20 @@ fn cleanup_config_multi(st: &AppState, paths: &[String]) {
 }
 
 /// 清除在线源的匹配 tombstone（保证在线卡能恢复）；有变化才写。写失败返回 Err。
+///
+/// PKG-02 移交项：以前 `read_online_doc`+`write_online_doc` 无锁且非严格读，可能把损坏/
+/// 并发写坏的 `anime_online.json` 当空表覆盖。现改为取 `online_write_guard()` 串行化，
+/// 锁内用 `read_online_doc_strict`，读到 `issue` 直接返回 Err 不写回；只有真变了才写。
 fn clear_online_tombstone(data_dir: &Path, title: &str, path: &str) -> Result<(), String> {
-    let (items, mut tombstones) = crate::anime_online::read_online_doc(data_dir);
+    let _g = crate::anime_online::online_write_guard();
+    let (items, mut tombstones, issue) = crate::anime_online::read_online_doc_strict(data_dir);
+    if let Some(i) = issue {
+        // 读失败/损坏：绝不当空表覆盖（坏文件已由 atomic 隔离保留字节）。
+        return Err(format!(
+            "在线登记读取失败（{}），已保留原文件未覆盖",
+            i.status
+        ));
+    }
     if tombstones.is_empty() {
         return Ok(());
     }
@@ -640,6 +655,102 @@ fn restore_one(st: &AppState, item: &Item) -> Result<(), String> {
     Ok(())
 }
 
+/// 漫画库根集合：主 `mangaRoot`（走 `library_service::root_of` 的归一逻辑）+ `sources` 附加目录。
+fn manga_library_roots(cfg: &Map<String, Value>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    if let Some(r) = crate::library_service::root_of(cfg) {
+        out.push(r.to_string_lossy().to_string());
+    }
+    if out.is_empty() {
+        if let Some(s) = cfg.get("mangaRoot").and_then(Value::as_str) {
+            if !s.trim().is_empty() {
+                out.push(s.trim().to_string());
+            }
+        }
+    }
+    if let Some(rows) = cfg.get("sources").and_then(Value::as_array) {
+        for r in rows {
+            let p = match r {
+                Value::String(x) => x.trim().to_string(),
+                Value::Object(o) => o.get("path").and_then(Value::as_str).unwrap_or("").trim().to_string(),
+                _ => String::new(),
+            };
+            if !p.is_empty() {
+                out.push(p);
+            }
+        }
+    }
+    out
+}
+
+/// 漫画条目彻底删除前的**库根边界**（与 anime 分支同严格度）：目标必须是某个漫画库根的
+/// **后代**，拒库根自身 / 根的上级 / 根外 / 盘根 / data、extras / 含 `..`。
+/// 全部 canonicalize + 组件级 `Path::starts_with`。⚠ 这些「越界」通常只有配置污染
+/// （mangaRoot 被写成盘根 / 家目录 / 库根）时才可达；正常配置下漫画条目恒为库根子路径。
+/// 拒绝必须在 `send_to_recycle` 之前返回 Err。
+fn guard_manga_purge_path(
+    path: &str,
+    cfg: &Map<String, Value>,
+    data_dir: &Path,
+) -> Result<PathBuf, String> {
+    let raw = Path::new(path);
+    if mh_core::paths::has_dotdot(raw) {
+        return Err("路径不能包含 ..".to_string());
+    }
+    let target = mh_core::paths::canonicalize_lenient(raw)
+        .ok_or_else(|| "路径无法解析（不存在或非法）".to_string())?;
+    if target.parent().is_none() {
+        return Err("不能删除盘根目录".to_string());
+    }
+    // 受保护目录（data / extras）：命中或落在其内都拒。
+    let mut protected: Vec<PathBuf> = vec![data_dir.to_path_buf()];
+    if let Some(parent) = data_dir.parent() {
+        protected.push(parent.join("data"));
+        protected.push(parent.join("extras"));
+    }
+    protected.push(data_dir.join("extras"));
+    for p in &protected {
+        if let Some(pc) = mh_core::paths::canonicalize_lenient(p) {
+            if target == pc || (pc.parent().is_some() && target.starts_with(&pc)) {
+                return Err("目标目录在受保护目录（data/extras）内，拒绝删除".to_string());
+            }
+        }
+    }
+    // 用户主目录只做等值拒（temp 目录在 home 下，不能用包含判定）。
+    for k in ["USERPROFILE", "HOME"] {
+        if let Ok(h) = std::env::var(k) {
+            if !h.trim().is_empty() {
+                if let Some(hc) = mh_core::paths::canonicalize_lenient(Path::new(h.trim())) {
+                    if target == hc {
+                        return Err("不能删除用户主目录".to_string());
+                    }
+                }
+            }
+        }
+    }
+    let roots = manga_library_roots(cfg);
+    let mut matched = false;
+    for r in &roots {
+        let rc = match mh_core::paths::canonicalize_lenient(Path::new(r)) {
+            Some(x) => x,
+            None => continue,
+        };
+        if target == rc {
+            return Err("不能删除漫画库根本身".to_string());
+        }
+        if rc.starts_with(&target) {
+            return Err("不能删除漫画库根的上级目录".to_string());
+        }
+        if target.starts_with(&rc) {
+            matched = true;
+        }
+    }
+    if !matched {
+        return Err("目标目录不在漫画库根内，拒绝删除".to_string());
+    }
+    Ok(target)
+}
+
 fn purge_one(st: &AppState, item: &Item) -> Result<(), String> {
     let path = item.path.trim();
 
@@ -687,6 +798,10 @@ fn purge_one(st: &AppState, item: &Item) -> Result<(), String> {
             Ok(())
         }
         "manga" => {
+            // 回收前先过库根边界：拒库根本身 / 祖先 / 根外 / 盘根 / data、extras / 含 `..`。
+            // ⚠ 越界通常只有配置污染时才可达；正常配置下漫画条目恒为库根子路径。
+            let cfg = st.store.config();
+            guard_manga_purge_path(path, &cfg, &st.data_dir)?;
             mh_core::recycle::send_to_recycle(Path::new(path))?;
             // 文件已进回收站，best-effort 清 hiddenBooks（失败只留脏配置，不会产生幽灵书）。
             let _ = remove_hidden_book(st, path);
@@ -891,6 +1006,43 @@ pub async fn post_recycle(State(st): State<Arc<AppState>>, body: Bytes) -> Respo
 }
 
 // 让文件末尾的测试模块之后无生产代码：`rs_size_check` 的 strip_tests 以第一个
+#[cfg(test)]
+mod purge_path_guard_tests {
+    use super::*;
+
+    #[test]
+    fn recycle_manga_purge_rejects_root_and_dotdot() {
+        let base = std::env::temp_dir().join(format!(
+            "mh-mangaguard-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        let lib = base.join("lib");
+        let book = lib.join("book");
+        std::fs::create_dir_all(&book).unwrap();
+        let data = base.join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        let mut cfg = Map::new();
+        cfg.insert("mangaRoot".into(), json!(lib.to_string_lossy()));
+
+        // 库根本身拒绝
+        assert!(guard_manga_purge_path(&lib.to_string_lossy(), &cfg, &data).is_err());
+        // 含 .. 的别名拒绝
+        let alias = format!(
+            "{}/book/../../lib/book",
+            lib.to_string_lossy().replace('\\', "/")
+        );
+        assert!(guard_manga_purge_path(&alias, &cfg, &data).is_err());
+        // 合法子路径通过
+        assert!(guard_manga_purge_path(&book.to_string_lossy(), &cfg, &data).is_ok());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
 // `#[cfg(test)]` 为界截断，因此测试模块必须在最底部。
 #[cfg(test)]
 mod tests {

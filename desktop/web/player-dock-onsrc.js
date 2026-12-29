@@ -100,7 +100,12 @@ window.MHPD_ONSRC = function (deps) {
   }
 
   function setOnsrc(ctx) {
+    var prev = S.onsrc || null;
+    var changed = !ctx || !prev || String(prev.title || '') !== String(ctx.title || '')
+      || String(prev.ep || '') !== String(ctx.ep || '');
     S.onsrc = ctx || null;
+    /* PL-02：换在线源上下文即换媒体 → mediaGen 递增，旧代次的 state/上报全部作废。 */
+    if (changed) S.mediaGen = (Number(S.mediaGen) || 0) + 1;
     if (!ctx) {
       S.onFail = null;
       S.lastErr = '';

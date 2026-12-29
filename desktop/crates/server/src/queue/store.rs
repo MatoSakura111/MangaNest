@@ -6,6 +6,10 @@ pub struct Queue {
     pub(super) current: Mutex<String>,
     pub(super) message: Mutex<String>,
     pub(super) data_dir: PathBuf,
+    /// 落盘序号：每次 `save` 取一个单调号，写盘前比对，丢弃过期快照（DS-21）。
+    save_seq: std::sync::atomic::AtomicU64,
+    /// 写盘闸门：让并发 `save` 的"比对-落盘"串行，杜绝旧快照覆盖新状态。
+    write_gate: Mutex<()>,
 }
 
 impl Queue {
@@ -16,6 +20,8 @@ impl Queue {
             current: Mutex::new(String::new()),
             message: Mutex::new(String::new()),
             data_dir: data_dir.to_path_buf(),
+            save_seq: std::sync::atomic::AtomicU64::new(0),
+            write_gate: Mutex::new(()),
         });
         q.load();
         q
@@ -241,21 +247,36 @@ impl Queue {
 
 impl Queue {
     // ---------------- 落盘 ----------------
+    /// 落盘：锁内取快照 + 序列化 + 取序号，锁外经写盘闸门比对序号再写。
+    /// 旧快照（取号后又被更新的 `save` 超过）写前会被丢弃，杜绝"删掉的项被旧快照复活"。
     pub fn save(&self) {
-        let rows: Vec<Value> = self
-            .lock()
-            .iter()
-            .filter(|i| i.status != "done")
-            .map(Item::to_disk)
-            .collect();
-        let doc = json!({
-            "savedAt": SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map(|d| d.as_secs())
-                .unwrap_or(0),
-            "items": rows,
-        });
-        if let Err(e) = mh_core::atomic::atomic_json(&self.queue_path(), &doc, Some(2)) {
+        let (n, doc) = {
+            let items = self.lock();
+            let rows: Vec<Value> = items
+                .iter()
+                .filter(|i| i.status != "done")
+                .map(Item::to_disk)
+                .collect();
+            let n = self.save_seq.fetch_add(1, Ordering::SeqCst) + 1;
+            let doc = json!({
+                "savedAt": SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0),
+                "items": rows,
+            });
+            (n, doc)
+        };
+        self.commit_if_latest(n, &doc);
+    }
+
+    /// 写盘闸门内：若本序号已是过期快照（期间有更新 save 取号）则丢弃，否则原子落盘。
+    pub(super) fn commit_if_latest(&self, n: u64, doc: &Value) {
+        let _gate = self.write_gate.lock().unwrap_or_else(|e| e.into_inner());
+        if self.save_seq.load(Ordering::SeqCst) != n {
+            return; // 过期快照：更新的 save 会写，不许它覆盖新状态
+        }
+        if let Err(e) = mh_core::atomic::atomic_json(&self.queue_path(), doc, Some(2)) {
             tracing::warn!(error = %e, "队列落盘失败");
         }
     }
@@ -339,5 +360,95 @@ impl Queue {
 impl Queue {
     pub(super) fn paused(&self) -> bool {
         self.flags.paused.load(Ordering::Relaxed)
+    }
+}
+
+/// DS-21：`Queue::save` 锁内快照 + 序号落盘，杜绝旧快照复活已删项。
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Barrier};
+
+    fn tmpdir(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("mh-q-{}-{}", tag, std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn add_paths(q: &Queue, paths: &[String]) {
+        let empty = Map::new();
+        q.add(paths, &empty, "", "", &empty, &empty);
+    }
+
+    #[test]
+    fn queue_save_stale_snapshot_dropped() {
+        let dir = tmpdir("stale");
+        let q = Queue::new(&dir);
+        let paths = vec!["D:/q/x.cbz".to_string(), "D:/q/y.cbz".to_string()];
+        add_paths(&q, &paths);
+        // 抓一份过期快照（含 x、y）
+        let stale_rows: Vec<Value> = q
+            .lock()
+            .iter()
+            .filter(|i| i.status != "done")
+            .map(Item::to_disk)
+            .collect();
+        assert!(stale_rows.len() == 2, "{stale_rows:?}");
+        let stale = json!({"savedAt": 0, "items": stale_rows});
+        // 删掉 x 并正常落盘（新快照只剩 y）
+        q.remove(&["D:/q/x.cbz".to_string()]);
+        // 用过期序号提交旧快照：必须被丢弃，旧快照不得复活 x
+        q.commit_if_latest(1, &stale);
+        let reloaded = Queue::new(&dir);
+        let snap = reloaded.snapshot();
+        let names: Vec<String> = snap["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x["path"].as_str().unwrap_or("").to_string())
+            .collect();
+        assert!(
+            !names.iter().any(|p| p.contains("x.cbz")),
+            "过期快照不得复活已删项：{names:?}"
+        );
+        assert!(
+            names.iter().any(|p| p.contains("y.cbz")),
+            "最新项应保留：{names:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn queue_concurrent_remove_save_no_resurrection() {
+        let dir = tmpdir("concurrent");
+        let q = Queue::new(&dir);
+        let paths: Vec<String> = (0..20).map(|i| format!("D:/q/f{i}.cbz")).collect();
+        add_paths(&q, &paths);
+        let barrier = Arc::new(Barrier::new(2));
+        let mut handles = Vec::new();
+        for t in 0..2usize {
+            let q = Arc::clone(&q);
+            let bar = Arc::clone(&barrier);
+            let paths = paths.clone();
+            handles.push(std::thread::spawn(move || {
+                bar.wait();
+                let mut i = t;
+                while i < paths.len() {
+                    q.remove(&[paths[i].clone()]);
+                    q.save();
+                    i += 2;
+                }
+            }));
+        }
+        for h in handles {
+            h.join().unwrap();
+        }
+        q.save(); // 收尾 flush
+        // 重新从磁盘加载：所有项都应删净，不得复活
+        let reloaded = Queue::new(&dir);
+        let snap = reloaded.snapshot();
+        assert_eq!(snap["total"].as_u64().unwrap_or(1), 0, "删净后不得复活：{snap}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

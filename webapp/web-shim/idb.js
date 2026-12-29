@@ -11,23 +11,111 @@
   var DB_VERSION = 1;
   var STORES = ['kv', 'handles', 'thumbs', 'blobs'];
 
+  var CRITICAL_KV = {
+    progress: 1, anime_watch: 1, anime_online_watch: 1, config: 1,
+    anime_seen: 1, anime_series_done: 1, anime_online: 1, book_meta: 1,
+  };
+
   var dbPromise = null;
   var memKv = Object.create(null);
 
+  var status = { mode: 'unknown', error: '', reason: '', message: '', at: 0 };
+
+  function degradedWarning(reason) {
+    if (reason === 'blocked') return '另一标签页正在升级存储，请关闭其它标签页后刷新';
+    return '浏览器存储不可用（可能无痕模式/站点数据被禁用/空间不足）：当前进度与收藏不会保存，刷新即丢';
+  }
+
+  function showStorageBanner(message) {
+    try {
+      if (typeof document === 'undefined' || !document) return;
+      var el = document.getElementById && document.getElementById('mhStorageBanner');
+      if (!el) {
+        if (!document.body || !document.createElement) return;
+        el = document.createElement('div');
+        el.id = 'mhStorageBanner';
+        el.setAttribute('role', 'alert');
+        el.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:2147483000;padding:8px 14px;'
+          + 'background:#8a1c1c;color:#fff;font-size:13px;line-height:1.4;text-align:center;';
+        document.body.appendChild(el);
+      }
+      if (el.textContent !== message) el.textContent = message;
+      el.hidden = false;
+    } catch (e) { /* DOM 不可用时仅保留 status/事件 */ }
+  }
+
+  function broadcastDegraded() {
+    try {
+      if (!root || typeof root.dispatchEvent !== 'function') return;
+      var ev;
+      if (typeof root.CustomEvent === 'function') {
+        ev = new root.CustomEvent('mh:storage-degraded', { detail: status });
+      } else if (typeof document !== 'undefined' && document && typeof document.createEvent === 'function') {
+        ev = document.createEvent('CustomEvent');
+        ev.initCustomEvent('mh:storage-degraded', false, false, status);
+      } else {
+        ev = { type: 'mh:storage-degraded', detail: status };
+      }
+      root.dispatchEvent(ev);
+    } catch (e) { /* 事件不可用不影响降级状态 */ }
+  }
+
+  function degrade(reason, err) {
+    var msg = degradedWarning(reason);
+    var detail = String((err && err.message) || err || reason || 'storage degraded');
+    var changed = status.mode !== 'memory' || status.reason !== reason;
+    status.mode = 'memory';
+    status.reason = reason || 'error';
+    status.error = detail;
+    status.message = msg;
+    status.at = Date.now();
+    MHWEB.idb.status = status;
+    showStorageBanner(msg);
+    if (changed) broadcastDegraded();
+    var e = new Error(msg + ' (' + detail + ')');
+    e.degraded = true;
+    e.persisted = false;
+    e.reason = status.reason;
+    e.cause = err;
+    return e;
+  }
+
+  function isDegraded() { return status.mode === 'memory'; }
+
+  function ensureStores(db) {
+    for (var i = 0; i < STORES.length; i += 1) {
+      if (!db.objectStoreNames.contains(STORES[i])) {
+        db.createObjectStore(STORES[i]);
+      }
+    }
+  }
+
+  function hasStore(db, store) {
+    try { return !!(db && db.objectStoreNames && db.objectStoreNames.contains(store)); }
+    catch (e) { return false; }
+  }
+
   function openDb() {
     if (dbPromise) return dbPromise;
-    if (typeof indexedDB === 'undefined') {
-      return Promise.resolve(null);
+    if (typeof indexedDB === 'undefined' || !indexedDB || typeof indexedDB.open !== 'function') {
+      dbPromise = null;
+      return Promise.reject(degrade('unavailable', new Error('IndexedDB unavailable')));
     }
     dbPromise = new Promise(function (resolve, reject) {
-      var req = indexedDB.open(DB_NAME, DB_VERSION);
-      req.onupgradeneeded = function () {
+      var req;
+      try {
+        req = indexedDB.open(DB_NAME, DB_VERSION);
+      } catch (e) {
+        dbPromise = null;
+        reject(degrade('open-error', e));
+        return;
+      }
+      req.onupgradeneeded = function (ev) {
         var db = req.result;
-        for (var i = 0; i < STORES.length; i += 1) {
-          if (!db.objectStoreNames.contains(STORES[i])) {
-            db.createObjectStore(STORES[i]);
-          }
-        }
+        var oldVersion = (ev && Number(ev.oldVersion)) || 0;
+        // DS-12: 任何 schema 变更都靠 oldVersion 分支幂等建 store/回填，严禁删库兜底。
+        ensureStores(db);
+        if (oldVersion > 0) status.upgradedFrom = oldVersion;
       };
       req.onsuccess = function () {
         var db = req.result;
@@ -37,73 +125,180 @@
             dbPromise = null;
           };
         }
+        if (status.mode !== 'idb') {
+          status.mode = 'idb';
+          status.error = '';
+          status.reason = '';
+          status.message = '';
+          status.at = Date.now();
+          MHWEB.idb.status = status;
+        }
         resolve(db);
       };
-      req.onerror = function () { dbPromise = null; resolve(null); };
-      req.onblocked = function () { dbPromise = null; resolve(null); };
+      req.onerror = function () {
+        dbPromise = null;
+        var err = req.error || new Error('IndexedDB open failed');
+        reject(degrade('open-error', err));
+      };
+      req.onblocked = function () {
+        dbPromise = null;
+        reject(degrade('blocked', new Error('open blocked by another tab')));
+      };
     });
     return dbPromise;
   }
 
-  function idbGet(store, key) {
+  function withDb(onDb, onMemory) {
     return openDb().then(function (db) {
-      if (!db) return store === 'kv' ? memKv[key] : undefined;
+      if (!db) return onMemory();
+      return onDb(db);
+    }, function (err) {
+      if (err && err.degraded) return onMemory();
+      throw err;
+    });
+  }
+
+  function memoryWrite(store, key, value, del) {
+    if (store === 'kv') {
+      if (del) delete memKv[key];
+      else memKv[key] = value;
+    }
+    return {
+      ok: true, persisted: false, degraded: true, store: store, key: key,
+      warning: degradedWarning(status.reason),
+    };
+  }
+
+  function quotaError(er) {
+    return !!(er && (er.name === 'QuotaExceededError' || Number(er.code) === 22));
+  }
+
+  function idbGet(store, key) {
+    return withDb(function (db) {
+      if (!hasStore(db, store)) return undefined;
       return new Promise(function (resolve, reject) {
-        var tx = db.transaction(store, 'readonly');
-        var req = tx.objectStore(store).get(key);
+        var tx;
+        try {
+          tx = db.transaction(store, 'readonly');
+        } catch (e) {
+          if (e && e.name === 'NotFoundError') { resolve(undefined); return; }
+          reject(e);
+          return;
+        }
+        var req;
+        try {
+          req = tx.objectStore(store).get(key);
+        } catch (e) {
+          if (e && e.name === 'NotFoundError') { resolve(undefined); return; }
+          reject(e);
+          return;
+        }
         req.onsuccess = function () { resolve(req.result); };
-        req.onerror = function () { reject(req.error); };
+        req.onerror = function () { reject(req.error || new Error('IndexedDB read failed')); };
+        tx.onerror = function () { reject(tx.error || new Error('IndexedDB read failed')); };
+        tx.onabort = function () { reject(tx.error || new Error('IndexedDB read aborted')); };
       });
+    }, function () {
+      return store === 'kv' ? memKv[key] : undefined;
     });
   }
 
   function idbSet(store, key, value) {
-    return openDb().then(function (db) {
-      if (!db) {
-        if (store === 'kv') memKv[key] = value;
-        return;
-      }
+    return withDb(function (db) {
+      if (!hasStore(db, store)) return memoryWrite(store, key, value, false);
       return new Promise(function (resolve, reject) {
-        var tx = db.transaction(store, 'readwrite');
-        tx.objectStore(store).put(value, key);
+        var tx;
+        try {
+          tx = db.transaction(store, 'readwrite');
+        } catch (e) {
+          if (quotaError(e)) { reject(degrade('quota', e)); return; }
+          reject(e);
+          return;
+        }
+        var req;
+        try {
+          req = tx.objectStore(store).put(value, key);
+        } catch (e) {
+          if (e && e.name === 'NotFoundError') {
+            resolve(memoryWrite(store, key, value, false));
+            return;
+          }
+          reject(e);
+          return;
+        }
         tx.oncomplete = function () {
           if (store === 'kv') memKv[key] = value;
-          resolve();
+          resolve({ ok: true, persisted: true, store: store, key: key });
         };
-        tx.onerror = function () { reject(tx.error || new Error('IndexedDB write failed')); };
-        tx.onabort = function () { reject(tx.error || new Error('IndexedDB write aborted')); };
+        tx.onerror = function () {
+          var er = tx.error || req.error || new Error('IndexedDB write failed');
+          if (quotaError(er)) { reject(degrade('quota', er)); return; }
+          reject(er);
+        };
+        tx.onabort = function () {
+          var er = tx.error || new Error('IndexedDB write aborted');
+          if (quotaError(er)) { reject(degrade('quota', er)); return; }
+          reject(er);
+        };
       });
+    }, function () {
+      return memoryWrite(store, key, value, false);
     });
   }
 
   function idbDel(store, key) {
-    return openDb().then(function (db) {
-      if (!db) {
-        if (store === 'kv') delete memKv[key];
-        return;
-      }
+    return withDb(function (db) {
+      if (!hasStore(db, store)) return memoryWrite(store, key, undefined, true);
       return new Promise(function (resolve, reject) {
-        var tx = db.transaction(store, 'readwrite');
-        tx.objectStore(store).delete(key);
+        var tx;
+        try {
+          tx = db.transaction(store, 'readwrite');
+        } catch (e) {
+          if (quotaError(e)) { reject(degrade('quota', e)); return; }
+          reject(e);
+          return;
+        }
+        var req;
+        try {
+          req = tx.objectStore(store).delete(key);
+        } catch (e) {
+          if (e && e.name === 'NotFoundError') {
+            resolve(memoryWrite(store, key, undefined, true));
+            return;
+          }
+          reject(e);
+          return;
+        }
         tx.oncomplete = function () {
           if (store === 'kv') delete memKv[key];
-          resolve();
+          resolve({ ok: true, persisted: true, store: store, key: key });
         };
-        tx.onerror = function () { reject(tx.error || new Error('IndexedDB delete failed')); };
-        tx.onabort = function () { reject(tx.error || new Error('IndexedDB delete aborted')); };
+        tx.onerror = function () {
+          var er = tx.error || req.error || new Error('IndexedDB delete failed');
+          if (quotaError(er)) { reject(degrade('quota', er)); return; }
+          reject(er);
+        };
+        tx.onabort = function () {
+          var er = tx.error || new Error('IndexedDB delete aborted');
+          if (quotaError(er)) { reject(degrade('quota', er)); return; }
+          reject(er);
+        };
       });
+    }, function () {
+      return memoryWrite(store, key, undefined, true);
     });
   }
 
   function idbEntries(store) {
-    return openDb().then(function (db) {
-      if (!db) {
-        if (store !== 'kv') return [];
-        return Object.keys(memKv).map(function (k) { return [k, memKv[k]]; });
-      }
+    return withDb(function (db) {
+      if (!hasStore(db, store)) return [];
       return new Promise(function (resolve, reject) {
         var out = [];
-        var tx = db.transaction(store, 'readonly');
+        var tx;
+        try { tx = db.transaction(store, 'readonly'); } catch (e) {
+          if (e && e.name === 'NotFoundError') { resolve([]); return; }
+          reject(e); return;
+        }
         var req = tx.objectStore(store).openCursor();
         req.onsuccess = function () {
           var cur = req.result;
@@ -111,22 +306,27 @@
           out.push([cur.key, cur.value]);
           cur.continue();
         };
-        req.onerror = function () { reject(req.error); };
+        req.onerror = function () { reject(req.error || new Error('IndexedDB cursor failed')); };
+        tx.onerror = function () { reject(tx.error || new Error('IndexedDB read failed')); };
+        tx.onabort = function () { reject(tx.error || new Error('IndexedDB read aborted')); };
       });
+    }, function () {
+      if (store !== 'kv') return [];
+      return Object.keys(memKv).map(function (k) { return [k, memKv[k]]; });
     });
   }
 
   function idbCursorStats(store) {
-    return openDb().then(function (db) {
-      if (!db) {
-        if (store !== 'kv') return { count: 0, bytes: 0 };
-        var keys = Object.keys(memKv);
-        return { count: keys.length, bytes: 0 };
-      }
+    return withDb(function (db) {
+      if (!hasStore(db, store)) return { count: 0, bytes: 0 };
       return new Promise(function (resolve, reject) {
         var count = 0;
         var bytes = 0;
-        var tx = db.transaction(store, 'readonly');
+        var tx;
+        try { tx = db.transaction(store, 'readonly'); } catch (e) {
+          if (e && e.name === 'NotFoundError') { resolve({ count: 0, bytes: 0 }); return; }
+          reject(e); return;
+        }
         var req = tx.objectStore(store).openCursor();
         req.onsuccess = function () {
           var cur = req.result;
@@ -137,16 +337,21 @@
           else if (v && typeof v.size === 'number') bytes += v.size;
           cur.continue();
         };
-        req.onerror = function () { reject(req.error); };
+        req.onerror = function () { reject(req.error || new Error('IndexedDB cursor failed')); };
+        tx.onerror = function () { reject(tx.error || new Error('IndexedDB read failed')); };
+        tx.onabort = function () { reject(tx.error || new Error('IndexedDB read aborted')); };
       });
+    }, function () {
+      if (store !== 'kv') return { count: 0, bytes: 0 };
+      return { count: Object.keys(memKv).length, bytes: 0 };
     });
   }
 
   function idbEvictLRU(store, maxCount, maxBytes) {
     maxCount = Number(maxCount) || 1500;
     maxBytes = Number(maxBytes) || (150 * 1024 * 1024);
-    return openDb().then(function (db) {
-      if (!db) return { evicted: 0 };
+    return withDb(function (db) {
+      if (!hasStore(db, store)) return { evicted: 0 };
       return new Promise(function (resolve, reject) {
         var meta = [];
         var totalBytes = 0;
@@ -184,27 +389,31 @@
           meta.push({ key: cur.key, at: at, size: sz });
           cur.continue();
         };
-        req.onerror = function () { reject(req.error); };
+        req.onerror = function () { reject(req.error || new Error('IndexedDB LRU scan failed')); };
+        tx.onerror = function () { reject(tx.error || new Error('IndexedDB LRU scan failed')); };
       });
-    });
+    }, function () { return { evicted: 0 }; });
   }
 
   function idbClear(store) {
-    return openDb().then(function (db) {
-      if (!db) {
+    return withDb(function (db) {
+      if (!hasStore(db, store)) {
         if (store === 'kv') memKv = Object.create(null);
-        return;
+        return { ok: true, persisted: false, degraded: true, store: store, warning: degradedWarning(status.reason) };
       }
       return new Promise(function (resolve, reject) {
         var tx = db.transaction(store, 'readwrite');
         tx.objectStore(store).clear();
         tx.oncomplete = function () {
           if (store === 'kv') memKv = Object.create(null);
-          resolve();
+          resolve({ ok: true, persisted: true, store: store });
         };
         tx.onerror = function () { reject(tx.error || new Error('IndexedDB clear failed')); };
         tx.onabort = function () { reject(tx.error || new Error('IndexedDB clear aborted')); };
       });
+    }, function () {
+      if (store === 'kv') memKv = Object.create(null);
+      return { ok: true, persisted: false, degraded: true, store: store, warning: degradedWarning(status.reason) };
     });
   }
 
@@ -388,6 +597,9 @@
     evictLRU: idbEvictLRU,
     clear: idbClear,
     nuke: idbNuke,
+    status: status,
+    isDegraded: isDegraded,
+    ensureStores: ensureStores,
   };
   MHWEB.util = {
     naturalCompare: naturalCompare,

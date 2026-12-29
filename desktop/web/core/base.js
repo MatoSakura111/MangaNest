@@ -513,10 +513,30 @@ window.MHUL = {
   }
 };
 
+function apiFail(path, msg, status, body, extra) {
+  const err = new Error(msg);
+  err.path = String(path);
+  err.status = status;
+  err.statusCode = status;
+  err.body = body;
+  err.error = msg;
+  if (extra) Object.keys(extra).forEach(function (k) { err[k] = extra[k]; });
+  mhErr(path, msg);
+  return err;
+}
+
 async function api(path, opts) {
+  opts = opts || {};
+  /* 204 / 空 body / JSON null 仅允许声明为 void 的调用路径放行 null；
+     其余调用方必须拿到真实 JSON，否则拒绝，避免把静默空成功当数据。 */
+  const allowEmpty = !!(opts.void === true || opts.allowNull === true || opts.allowEmpty === true);
+  const fetchOpts = Object.assign({}, opts);
+  delete fetchOpts.void;
+  delete fetchOpts.allowNull;
+  delete fetchOpts.allowEmpty;
   let r;
   try {
-    r = await fetch(path, opts || {});
+    r = await fetch(path, fetchOpts);
   } catch (e) {
     /* 主动中止的请求（快速搜索取消等）不记入错误日志，原样向上抛 */
     if (e && e.name === 'AbortError') throw e;
@@ -525,12 +545,34 @@ async function api(path, opts) {
     throw e;
   }
   const text = await r.text();
-  let data = null;
-  try { data = text ? JSON.parse(text) : null; } catch (e) { data = { error: text }; }
+  const ct = (r.headers && typeof r.headers.get === 'function' && r.headers.get('content-type')) || '';
+  const isHtml = /text\/html|application\/xhtml/i.test(ct) || /^\s*</.test(text || '');
+  if (r.status === 204 || !text || !text.trim()) {
+    if (allowEmpty) return null;
+    throw apiFail(path, 'HTTP ' + r.status + ' 空响应（未声明 void）', r.status, null, { empty: true });
+  }
+  if (isHtml) {
+    throw apiFail(path, 'HTTP ' + r.status + ' 返回 HTML 非 JSON 响应', r.status, text, { contentType: ct, html: true });
+  }
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch (e) {
+    throw apiFail(path, 'HTTP ' + r.status + ' 返回非 JSON 响应', r.status, text, {
+      contentType: ct, parseError: String((e && e.message) || e),
+    });
+  }
   if (!r.ok) {
     const msg = (data && (data.error || data.message)) || ('HTTP ' + r.status);
-    mhErr(path, msg);
-    throw new Error(msg);
+    throw apiFail(path, msg, r.status, data, { ok: false });
+  }
+  if (data && typeof data === 'object' && data.ok === false) {
+    const msg = data.error || data.message || ('HTTP ' + r.status + ' 业务失败（ok:false）');
+    throw apiFail(path, msg, r.status, data, { ok: false });
+  }
+  if (data === null) {
+    if (allowEmpty) return null;
+    throw apiFail(path, 'HTTP ' + r.status + ' 返回 null（未声明 void）', r.status, null, { empty: true });
   }
   return data;
 }
@@ -558,9 +600,9 @@ function hydrateBookFields(list) {
   return list;
 }
 
-const post = (p, b) => api(p, {
+const post = (p, b, opts) => api(p, Object.assign({}, opts || {}, {
   method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b || {}),
-}).then(function (res) {
+})).then(function (res) {
   if (p === '/api/config' && window.MHCFG) {
     window.MHCFG.notify(res);
   }
@@ -612,6 +654,7 @@ window.MHSTATUS = (function () {
 function openExternal(url) {
   var u = String(url || '').trim();
   if (!u) return;
+  if (!/^https?:\/\//i.test(u)) return;
   if (window.MH_WEB) {
     try { window.open(u, '_blank', 'noopener'); } catch (e) { }
     return;

@@ -1,8 +1,8 @@
 use super::*;
 
-/// 季数：`第三季` / `第2部分` / `Season 3` / `S02`。
+/// 季数：`第三季` / `第2部分` / `Season 3` / `S02`（兼容旧调用；主口径走 `mh_core::anime::title`）。
 pub(super) static SEASON_RE: Lazy<Option<Regex>> = Lazy::new(|| {
-    Regex::new(r"(?i)第\s*([0-9]+|[一二三四五六七八九十])\s*(?:季|期|部|作|クール)").ok()
+    Regex::new(r"(?i)第\s*([0-9]+|[一二三四五六七八九十百零〇两]+)\s*(?:季|期|部|作|クール)").ok()
 });
 
 pub(super) static SEASON_EN_RE: Lazy<Option<Regex>> =
@@ -11,19 +11,63 @@ pub(super) static SEASON_EN_RE: Lazy<Option<Regex>> =
 /// 去季号：`第2部分` 必须排在 `第2部` 前面，否则会剩一个孤零零的「分」。
 pub(super) static SEASON_STRIP_RE: Lazy<Option<Regex>> = Lazy::new(|| {
     Regex::new(
-        r"(?i)[\s　]*(?:第\s*[0-9一二三四五六七八九十]+\s*(?:部分|クール)|第\s*[0-9一二三四五六七八九十]+\s*[季期部作]|(?:part|season|\bS)\s*\.?\s*[0-9]+)",
+        r"(?i)[\s　]*(?:第\s*[0-9一二三四五六七八九十百零〇两]+\s*(?:部分|クール)|第\s*[0-9一二三四五六七八九十百零〇两]+\s*[季期部作]|(?:part|season|\bS)\s*\.?\s*[0-9]+)",
+    )
+    .ok()
+});
+
+/// 巴比伦/凯撒无关，仅用于判断标题里是否真的写了季标记。
+static SEASON_MARK_RE: Lazy<Option<Regex>> = Lazy::new(|| {
+    Regex::new(
+        r"(?i)(?:第\s*[0-9一二三四五六七八九十百零〇两]+\s*(?:部分|クール|[季期部作])|(?:season|part|\bS)\s*\.?\s*[0-9]+)",
+    )
+    .ok()
+});
+
+static SPECIAL_TITLE_RE: Lazy<Option<Regex>> = Lazy::new(|| {
+    Regex::new(
+        r"(?i)(?:\b(?:CM|PV|OP|ED|SP|OVA|OAD)\b|预告|总集篇|特別篇|特别篇|剧场版|電影|电影|番外|花絮)",
     )
     .ok()
 });
 
 pub(super) static PAREN_RE: Lazy<Option<Regex>> = Lazy::new(|| Regex::new(r"[（(][^）)]*[）)]").ok());
 
-/// 名字里的季数：`第三季` / `Season 3` / `Ⅲ` / `第2部分`；没写 = 0。
+const ROMAN: [(char, u32); 24] = [
+    ('Ⅰ', 1), ('Ⅱ', 2), ('Ⅲ', 3), ('Ⅳ', 4), ('Ⅴ', 5), ('Ⅵ', 6),
+    ('Ⅶ', 7), ('Ⅷ', 8), ('Ⅸ', 9), ('Ⅹ', 10), ('Ⅺ', 11), ('Ⅻ', 12),
+    ('ⅰ', 1), ('ⅱ', 2), ('ⅲ', 3), ('ⅳ', 4), ('ⅴ', 5), ('ⅵ', 6),
+    ('ⅶ', 7), ('ⅷ', 8), ('ⅸ', 9), ('ⅹ', 10), ('ⅺ', 11), ('ⅻ', 12),
+];
+
+pub(super) fn is_roman_char(c: char) -> bool {
+    ROMAN.iter().any(|(ch, _)| *ch == c)
+}
+
+fn roman_value(c: char) -> Option<u32> {
+    ROMAN.iter().find(|(ch, _)| *ch == c).map(|(_, n)| *n)
+}
+
+/// 标题是否含季标记（即使统一解析器没认出具体季号，也不能当“无季”盲选）。
+pub(super) fn has_season_marker(text: &str) -> bool {
+    let t = text.trim();
+    if t.chars().any(is_roman_char) {
+        return true;
+    }
+    SEASON_MARK_RE
+        .as_ref()
+        .is_some_and(|re| re.is_match(t))
+}
+
+/// 名字里的季数：`第三季` / `Season 3` / `Ⅵ` / `S06` / `第六季` / `第十一季`；没写 = 0。
 ///
-/// 与现版 `anime_meta._season_no` 同一口径。Bangumi 的条目名三种写法都出现过，
-/// 少认一种就会把第三季的搜索判成"没写季"，等于回退到 `list[0]`。
+/// 主口径统一走 PKG-06 的 `mh_core::anime::title::parse_title`，这里只保留旧正则兜底。
 pub(crate) fn season_no(text: &str) -> u32 {
     let t = text.trim();
+    let parsed = mh_core::anime::title::parse_title(t);
+    if let Some(season) = parsed.season {
+        return season as u32;
+    }
     if let Some(re) = SEASON_RE.as_ref() {
         if let Some(c) = re.captures(t) {
             if let Some(m) = c.get(1) {
@@ -31,7 +75,9 @@ pub(crate) fn season_no(text: &str) -> u32 {
                 if let Ok(n) = v.parse::<u32>() {
                     return n;
                 }
-                return cn_digit(v).unwrap_or(0);
+                if let Some(n) = cn_digit(v) {
+                    return n;
+                }
             }
         }
     }
@@ -42,18 +88,7 @@ pub(crate) fn season_no(text: &str) -> u32 {
             }
         }
     }
-    for (ch, n) in [
-        ('Ⅰ', 1),
-        ('Ⅱ', 2),
-        ('Ⅲ', 3),
-        ('Ⅳ', 4),
-        ('Ⅴ', 5),
-        ('Ⅵ', 6),
-        ('Ⅶ', 7),
-        ('Ⅷ', 8),
-        ('Ⅸ', 9),
-        ('Ⅹ', 10),
-    ] {
+    for (ch, n) in ROMAN {
         if t.contains(ch) {
             return n;
         }
@@ -61,36 +96,127 @@ pub(crate) fn season_no(text: &str) -> u32 {
     0
 }
 
+/// 中文数字（含复合十一/二十一/一百以内）→ 数值。
 pub(super) fn cn_digit(s: &str) -> Option<u32> {
-    Some(match s {
-        "一" => 1,
-        "二" => 2,
-        "三" => 3,
-        "四" => 4,
-        "五" => 5,
-        "六" => 6,
-        "七" => 7,
-        "八" => 8,
-        "九" => 9,
-        "十" => 10,
-        _ => return None,
-    })
-}
-
-/// 搜索结果里挑季数对得上的那条；`want=0` 或都不匹配 → 第一条（同现版）。
-pub(crate) fn pick_by_season<'a>(list: &'a [Value], want: u32) -> Option<&'a Value> {
-    let first = list.first()?;
-    if want == 0 {
-        return Some(first);
+    let s = s.trim();
+    if s.is_empty() {
+        return None;
     }
-    for it in list {
-        let cn = it.get("name_cn").and_then(Value::as_str).unwrap_or("");
-        let jp = it.get("name").and_then(Value::as_str).unwrap_or("");
-        if season_no(&format!("{cn} {jp}")) == want {
-            return Some(it);
+    if s.chars().all(|c| c.is_ascii_digit()) {
+        return s.parse::<u32>().ok();
+    }
+    let digit = |c: char| -> Option<u32> {
+        Some(match c {
+            '零' | '〇' => 0,
+            '一' | '壹' => 1,
+            '二' | '两' | '贰' => 2,
+            '三' | '叁' => 3,
+            '四' | '肆' => 4,
+            '五' | '伍' => 5,
+            '六' | '陆' => 6,
+            '七' | '柒' => 7,
+            '八' | '捌' => 8,
+            '九' | '玖' => 9,
+            _ => return None,
+        })
+    };
+    let mut total = 0u32;
+    let mut cur = 0u32;
+    let mut any = false;
+    for ch in s.chars() {
+        if ch == '十' {
+            if cur == 0 {
+                cur = 1;
+            }
+            total = total.saturating_add(cur.saturating_mul(10));
+            cur = 0;
+            any = true;
+        } else if ch == '百' {
+            if cur == 0 {
+                cur = 1;
+            }
+            total = total.saturating_add(cur.saturating_mul(100));
+            cur = 0;
+            any = true;
+        } else {
+            cur = digit(ch)?;
+            any = true;
         }
     }
-    Some(first)
+    if any {
+        Some(total.saturating_add(cur))
+    } else {
+        None
+    }
+}
+
+/// 搜索/映射用的查询签名：保留括号副标题（`作品 (2020)` ≠ `作品 (剧场版)`），只做空白与大小写归一。
+pub(super) fn query_sig(name: &str) -> String {
+    name.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+}
+
+/// 搜索缓存键：版本 + 原文查询签名（不再用剥括号的 clean_name 裸名）。
+pub(super) fn search_cache_key(name: &str) -> String {
+    format!("v{COVER_RECIPE}|{}", query_sig(name))
+}
+
+fn item_title(it: &Value) -> String {
+    let cn = it.get("name_cn").and_then(Value::as_str).unwrap_or("").trim();
+    let jp = it.get("name").and_then(Value::as_str).unwrap_or("").trim();
+    format!("{cn} {jp}")
+}
+
+fn is_special_title(title: &str) -> bool {
+    SPECIAL_TITLE_RE.as_ref().is_some_and(|re| re.is_match(title))
+}
+
+fn pick_main<'a>(cands: &[(&'a Value, String)]) -> Option<&'a Value> {
+    let mut best: Option<(&'a Value, (bool, usize, usize))> = None;
+    for (idx, (it, t)) in cands.iter().enumerate() {
+        let key = (is_special_title(t), t.chars().count(), idx);
+        if best.as_ref().map(|(_, k)| key < *k).unwrap_or(true) {
+            best = Some((*it, key));
+        }
+    }
+    best.map(|(it, _)| it)
+}
+
+/// 搜索结果里挑季数对得上的那条。
+///
+/// - `want > 0`：必须精确匹配季号；没有就 `None`（绝不回落 first，防跨季污染绑定/合并键）。
+/// - `want == 0`：候选任何一条含季标记 → 拒绝盲选；全无季标记时按主条目规则挑（不单靠列表序）。
+/// - 同季多条：优先非 CM/PV/总集篇等正片条目，再按标题长度/稳定序号。
+pub(crate) fn pick_by_season<'a>(list: &'a [Value], want: u32) -> Option<&'a Value> {
+    if list.is_empty() {
+        return None;
+    }
+    if want == 0 {
+        let all: Vec<(&Value, String)> = list.iter().map(|it| (it, item_title(it))).collect();
+        if all
+            .iter()
+            .any(|(_, t)| has_season_marker(t) || season_no(t) > 0)
+        {
+            tracing::warn!(want = 0, "候选含季标记但查询未识别季号，拒绝盲选 first");
+            return None;
+        }
+        return pick_main(&all);
+    }
+    let exact: Vec<(&Value, String)> = list
+        .iter()
+        .filter_map(|it| {
+            let t = item_title(it);
+            if season_no(&t) == want {
+                Some((it, t))
+            } else {
+                None
+            }
+        })
+        .collect();
+    if exact.is_empty() {
+        tracing::warn!(want, "未找到精确匹配季号的候选，拒绝回落 first");
+        return None;
+    }
+    pick_main(&exact)
 }
 
 /// 一个番名的几种叫法：整名 → 罗马数字前的主名 → 去季号 → 分隔符前的主名。
@@ -102,10 +228,7 @@ pub(crate) fn series_variants(name: &str) -> Vec<String> {
         return Vec::new();
     }
     let mut out = vec![name.to_string()];
-    let base: String = name
-        .chars()
-        .take_while(|c| !"ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ".contains(*c))
-        .collect();
+    let base: String = name.chars().take_while(|c| !is_roman_char(*c)).collect();
     push_variant(&mut out, &base);
 
     let mut s = name.to_string();
@@ -135,8 +258,8 @@ pub(super) fn push_variant(out: &mut Vec<String>, raw: &str) {
 
 /// 从 `anime_bgm_series.json` 里找这部番的封面地址。
 ///
-/// 两种键：`id:<bgm-id>`（目录名带 `[bgm-554779]` 时最准）与 `q:<name_key>`。
-/// 这只是**离线兜底**：映射没有的番仍然走搜索。
+/// 两种键：`id:<bgm-id>`（目录名带 `[bgm-554779]` 时最准）与新查询签名 `q:<query_sig>`；
+/// 旧 `q:<name_key>` 仅在查询本身未被清理改写时兼容读取，避免 `作品 (2020)`/`作品 (剧场版)` 共键。
 pub(super) fn mapped_cover(state: &AppState, name: &str, dir: &str) -> Option<String> {
     let raw = std::fs::read(state.data_dir.join("anime_bgm_series.json")).ok()?;
     let doc: Value = serde_json::from_slice(&raw).ok()?;
@@ -152,27 +275,29 @@ pub(super) fn mapped_cover(state: &AppState, name: &str, dir: &str) -> Option<St
             keys.push(format!("id:{id}"));
         }
     }
-    keys.push(format!("q:{}", mh_core::anime::name_key(name)));
+    let sig = query_sig(name);
+    keys.push(format!("q:{sig}"));
+    let nk = mh_core::anime::name_key(name);
+    if sig == nk {
+        keys.push(format!("q:{nk}"));
+    }
     for k in keys {
         let Some(row) = doc.get(&k) else { continue };
         let Some(items) = row.get("items").and_then(Value::as_array) else {
             continue;
         };
         // ★ 不能闭眼拿 items[0]：`id:554779` 的第一条是「学生会也有洞！动画CM」，
-        //   正片排在第二条。优先取 id == root（或目录里那个 `[bgm-N]`）的那条。
+        //   正片排在第二条。只认 id == root（或目录里那个 `[bgm-N]`）；root 缺失时不回落首条。
         let want: Vec<u64> = [row.get("root").and_then(Value::as_u64), key_id(&k)]
             .into_iter()
             .flatten()
             .collect();
-        let pick = items
-            .iter()
-            .find(|it| {
-                it.get("id")
-                    .and_then(Value::as_u64)
-                    .map(|id| want.contains(&id))
-                    .unwrap_or(false)
-            })
-            .or_else(|| items.first());
+        let pick = items.iter().find(|it| {
+            it.get("id")
+                .and_then(Value::as_u64)
+                .map(|id| want.contains(&id))
+                .unwrap_or(false)
+        });
         if let Some(u) = pick
             .and_then(|it| it.get("cover"))
             .and_then(Value::as_str)
@@ -194,13 +319,21 @@ pub(super) fn search_cache_path(state: &AppState) -> PathBuf {
     state.data_dir.join("anime_cover_search.json")
 }
 
+/// 封面搜索结果负缓存 TTL：3 天（network_fail 不写它，走 down_until 120s）。
+pub(super) const SEARCH_NOTFOUND_TTL: f64 = 3.0 * 24.0 * 3600.0;
+
 pub(super) fn read_search_cache(state: &AppState, name: &str) -> Option<Map<String, Value>> {
     let raw = std::fs::read(search_cache_path(state)).ok()?;
     let doc: Value = serde_json::from_slice(&raw).ok()?;
     let row = doc.get("items")?.get(name)?;
     let at = row.get("at").and_then(Value::as_f64).unwrap_or(0.0);
-    if now() - at > SEARCH_TTL {
+    let notfound = row.get("state").and_then(Value::as_str) == Some("notfound");
+    let ttl = if notfound { SEARCH_NOTFOUND_TTL } else { SEARCH_TTL };
+    if at <= 0.0 || now() - at >= ttl {
         return None;
+    }
+    if notfound {
+        return Some(Map::new());
     }
     row.get("images").and_then(Value::as_object).cloned()
 }
@@ -219,5 +352,82 @@ pub(super) fn write_search_cache(state: &AppState, name: &str, images: &Map<Stri
     }
     if let Err(e) = mh_core::atomic::atomic_json(&path, &doc, None) {
         tracing::warn!(path = %path.display(), error = %e, "写封面搜索缓存失败");
+    }
+}
+
+pub(super) fn write_search_notfound(state: &AppState, name: &str) {
+    let path = search_cache_path(state);
+    let mut doc: Value = std::fs::read(&path)
+        .ok()
+        .and_then(|r| serde_json::from_slice(&r).ok())
+        .unwrap_or_else(|| json!({"items": {}}));
+    if !doc.get("items").map(Value::is_object).unwrap_or(false) {
+        doc = json!({"items": {}});
+    }
+    if let Some(items) = doc.get_mut("items").and_then(Value::as_object_mut) {
+        items.insert(
+            name.to_string(),
+            json!({"at": now(), "images": {}, "state": "notfound"}),
+        );
+    }
+    if let Err(e) = mh_core::atomic::atomic_json(&path, &doc, None) {
+        tracing::warn!(path = %path.display(), error = %e, "写封面搜索负缓存失败");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(id: u64, cn: &str, jp: &str) -> Value {
+        json!({"id": id, "name_cn": cn, "name": jp, "images": {"large": format!("https://x/{id}.jpg")}})
+    }
+
+    #[test]
+    fn season_no_supports_cn_roman_and_s_en() {
+        assert_eq!(season_no("某番 第六季"), 6);
+        assert_eq!(season_no("某番 第十一季"), 11);
+        assert_eq!(season_no("某番 Ⅵ"), 6);
+        assert_eq!(season_no("Mushoku Tensei Ⅺ"), 11);
+        assert_eq!(season_no("Season 6"), 6);
+        assert_eq!(season_no("某番 S06"), 6);
+        assert_eq!(season_no("某番"), 0);
+    }
+
+    #[test]
+    fn pick_by_season_sixth_is_not_first_and_missing_is_none() {
+        let list = vec![
+            entry(1, "某番", "某番 第一季"),
+            entry(6, "某番 第六季", "某番 Season 6"),
+        ];
+        let hit = pick_by_season(&list, 6).expect("第六季应命中");
+        assert_eq!(hit.get("id").and_then(Value::as_u64), Some(6));
+        assert!(pick_by_season(&list, 3).is_none(), "无 S3 不得回落 first");
+        let only_s1 = vec![entry(1, "某番", "某番")];
+        assert!(pick_by_season(&only_s1, 11).is_none());
+        let s1_s2 = vec![entry(1, "某番", "某番 第一季"), entry(2, "某番", "某番 第二季")];
+        assert!(pick_by_season(&s1_s2, 0).is_none(), "未知季不得盲取多季候选");
+        assert_eq!(
+            pick_by_season(&only_s1, 0).and_then(|v| v.get("id")).and_then(Value::as_u64),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn pick_by_season_prefers_main_entry_over_cm() {
+        let list = vec![
+            entry(10, "某番 第二季", "某番 第二季 CM"),
+            entry(20, "某番 第二季", "某番 第二季"),
+        ];
+        let hit = pick_by_season(&list, 2).expect("第二季");
+        assert_eq!(hit.get("id").and_then(Value::as_u64), Some(20));
+    }
+
+    #[test]
+    fn series_variants_handle_extended_roman_and_cache_key_keeps_parens() {
+        let v = series_variants("Mushoku Tensei Ⅺ");
+        assert!(v.iter().any(|x| x == "Mushoku Tensei"), "{v:?}");
+        assert_ne!(search_cache_key("作品 (2020)"), search_cache_key("作品 (剧场版)"));
+        assert!(series_variants("某番 第六季").iter().any(|x| x == "某番"));
     }
 }

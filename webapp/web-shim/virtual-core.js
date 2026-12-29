@@ -2,6 +2,16 @@
 window.MHVAPI_CORE = function (C) {
   'use strict';
   var root = C.root, MHWEB = C.MHWEB, DEFAULT_CONFIG = C.DEFAULT_CONFIG, APP_VERSION = C.APP_VERSION, onlineJsCache = C.onlineJsCache;
+  /* 同一 localStorage/IDB 键的读改写串行队列：防并发保存丢更新；失败仍向调用方 reject。 */
+  var kvChains = Object.create(null);
+  function kvLock(key, fn) {
+    var k = String(key || '');
+    var prev = kvChains[k] || Promise.resolve();
+    var run = prev.then(function () { return fn(); }, function () { return fn(); });
+    kvChains[k] = run.then(function () { }, function () { });
+    return run;
+  }
+  if (MHWEB) MHWEB.kvLock = kvLock;
   function fetchSiteDefaults() {
     if (C.siteDefaultsPromise) return C.siteDefaultsPromise;
     if ('MH_SITE_DEFAULTS' in root) {
@@ -125,17 +135,19 @@ window.MHVAPI_CORE = function (C) {
   }
 
   async function saveConfig(patch) {
-    var cur = await getConfig();
-    var next = Object.assign({}, cur, patch || {});
-    C.cfgCache = next;
-    await MHWEB.idb.set('kv', 'config', next);
-    if (patch && patch.look) {
-      try {
-        localStorage.setItem('mh_web_look', JSON.stringify(next.look));
-        localStorage.setItem('look', JSON.stringify(next.look));
-      } catch (e) { }
-    }
-    return next;
+    return kvLock('config', async function () {
+      var cur = await getConfig();
+      var next = Object.assign({}, cur, patch || {});
+      var res = await MHWEB.idb.set('kv', 'config', next);
+      C.cfgCache = next;
+      if (patch && patch.look) {
+        try {
+          localStorage.setItem('mh_web_look', JSON.stringify(next.look));
+          localStorage.setItem('look', JSON.stringify(next.look));
+        } catch (e) { }
+      }
+      return next;
+    });
   }
 
   async function getProgress() {
@@ -145,31 +157,39 @@ window.MHVAPI_CORE = function (C) {
   }
 
   async function saveProgress(patch) {
-    var cur = await getProgress();
-    var next = {
-      progress: Object.assign({}, cur.progress || {}),
-      readerMode: cur.readerMode || 'scroll',
-    };
-    if (patch && typeof patch.readerMode === 'string') next.readerMode = patch.readerMode;
-    if (patch && patch.bookId !== undefined) {
-      next.progress[String(patch.bookId)] = Object.assign(
-        {},
-        next.progress[String(patch.bookId)] || {},
-        patch,
-        { ts: Date.now() },
-      );
-    } else if (patch && patch.id !== undefined) {
-      next.progress[String(patch.id)] = Object.assign(
-        {},
-        next.progress[String(patch.id)] || {},
-        patch,
-        { ts: Date.now() },
-      );
-    } else if (patch && typeof patch.progress === 'object') {
-      next.progress = Object.assign(next.progress, patch.progress);
-    }
-    await MHWEB.idb.set('kv', 'progress', next);
-    return true;
+    return kvLock('progress', async function () {
+      var cur = await getProgress();
+      var next = {
+        progress: Object.assign({}, cur.progress || {}),
+        readerMode: cur.readerMode || 'scroll',
+      };
+      if (patch && typeof patch.readerMode === 'string') next.readerMode = patch.readerMode;
+      if (patch && patch.bookId !== undefined) {
+        next.progress[String(patch.bookId)] = Object.assign(
+          {},
+          next.progress[String(patch.bookId)] || {},
+          patch,
+          { ts: Date.now() },
+        );
+      } else if (patch && patch.id !== undefined) {
+        next.progress[String(patch.id)] = Object.assign(
+          {},
+          next.progress[String(patch.id)] || {},
+          patch,
+          { ts: Date.now() },
+        );
+      } else if (patch && typeof patch.progress === 'object') {
+        next.progress = Object.assign(next.progress, patch.progress);
+      }
+      var res = await MHWEB.idb.set('kv', 'progress', next);
+      if (res && res.persisted === false) {
+        return {
+          ok: true, persisted: false, degraded: true,
+          warning: res.warning || '浏览器存储不可用：进度仅在本次会话内存暂存，刷新即丢',
+        };
+      }
+      return true;
+    });
   }
 
   async function getBookMetaMap() {

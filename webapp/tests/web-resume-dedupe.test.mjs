@@ -69,7 +69,7 @@ function makeEnv(store, series) {
   return { db, call };
 }
 
-test('resume dedupes local series with 剧场版 online record and clamps 1080 to local count', async () => {
+test('resume keeps 剧场版 movie online record separate from TV local series and clamps 1080 to count 1', async () => {
   const localEp = '/anime/链锯人 蕾塞篇/ep01.mkv';
   const atLocal = '2026-12-25T10:00:00.000Z';
   const atOnline = '2026-12-25T09:00:00.000Z';
@@ -96,8 +96,13 @@ test('resume dedupes local series with 剧场版 online record and clamps 1080 t
   const text = await resp.text();
   const data = JSON.parse(text);
   assert.equal(data.ok, true);
-  assert.equal(data.items.length, 1, 'local and online cards must merge into one bucket');
-  assert.equal(data.items[0].count, 1, 'merged card must not carry 1080');
+  assert.equal(data.items.length, 2, 'movie edition and TV must not merge into one card');
+  const onlineItem = data.items.find((it) => it.online);
+  const localItem = data.items.find((it) => !it.online);
+  assert.ok(onlineItem && localItem);
+  assert.equal(onlineItem.key.startsWith('title:movie:'), true);
+  assert.equal(onlineItem.count, 1, 'movie card must not carry 1080');
+  assert.equal(localItem.count, 1);
   assert.equal(text.includes('1080'), false, 'response JSON must not leak 1080');
 });
 
@@ -163,7 +168,8 @@ test('resume still honors hidden entries stored under legacy non-normalized key'
   const resp = await env.call('GET', '/api/anime/resume');
   const data = await resp.json();
   assert.equal(data.ok, true);
-  assert.equal(data.items.length, 0, 'legacy hidden key must hide merged item');
+  assert.equal(data.items.length, 1, 'legacy hidden key hides the online movie card but not the distinct TV card');
+  assert.equal(data.items[0].online, false, 'remaining visible item is the local TV series');
 });
 
 test('legacy single-episode online record (1080) normalizes to episode 1 in list/resume/progress', async () => {

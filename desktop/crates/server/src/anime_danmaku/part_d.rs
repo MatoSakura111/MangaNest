@@ -1,9 +1,71 @@
 use super::*;
+use super::part_c::ep_field_of;
 
 /// 随包发布的预烤弹幕（`web/prebaked/danmaku`，与网页版同一份文件）。
 ///
 /// 命中就立刻返回，不联网、不走匹配；没命中返回 `None`，调用方按原流程联网抓取。
 /// 只读本地文件，不改动现有图片/缩略图与网络弹幕链路，纯增量加速。
+/// DM-02：预烤别名必须按季校验；有季号时绝不回落裸基名（防 S1 文件冒充 S2/S6）。
+/// 支持旧 `alias: {norm_title: file}` 与新 `alias: {base: {season: file}}`。
+pub(super) fn prebaked_alias_file(
+    alias: &serde_json::Map<String, Value>,
+    title: &str,
+) -> Option<String> {
+    let season = mh_core::anime::title::season_normalize(title);
+    let full = norm_key(title);
+    let base = norm_key(&strip_season_words(title));
+    let file_of = |v: &Value, want: Option<u8>| -> Option<String> {
+        if let Some(s) = v.as_str() {
+            let s = s.trim();
+            return (!s.is_empty()).then(|| s.to_string());
+        }
+        let obj = v.as_object()?;
+        match want {
+            Some(n) => obj
+                .get(&n.to_string())
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            None => obj
+                .get("1")
+                .or_else(|| obj.get("default"))
+                .and_then(Value::as_str)
+                .map(str::to_string),
+        }
+    };
+    match season {
+        None => {
+            let v = alias.get(&full).or_else(|| alias.get(&base))?;
+            file_of(v, None)
+        }
+        Some(n) => {
+            if let Some(v) = alias.get(&full) {
+                if mh_core::anime::title::season_normalize(&full).is_some() || v.is_object() {
+                    if let Some(f) = file_of(v, Some(n)) {
+                        return Some(f);
+                    }
+                }
+            }
+            for (k, v) in alias {
+                if mh_core::anime::title::season_normalize(k) == Some(n)
+                    && norm_key(&strip_season_words(k)) == base
+                {
+                    if let Some(f) = file_of(v, Some(n)) {
+                        return Some(f);
+                    }
+                }
+            }
+            if let Some(v) = alias.get(&base) {
+                if v.is_object() {
+                    if let Some(f) = file_of(v, Some(n)) {
+                        return Some(f);
+                    }
+                }
+            }
+            None
+        }
+    }
+}
+
 pub(super) fn local_prebaked_danmaku(
     web_root: &Path,
     title: &str,
@@ -14,12 +76,7 @@ pub(super) fn local_prebaked_danmaku(
     let idx_raw = std::fs::read(dir.join("index.json")).ok()?;
     let idx: Value = serde_json::from_slice(&idx_raw).ok()?;
     let alias = idx.get("alias")?.as_object()?;
-    let full = norm_key(title);
-    let base = norm_key(&strip_season_words(title));
-    let file = alias
-        .get(&full)
-        .and_then(Value::as_str)
-        .or_else(|| alias.get(&base).and_then(Value::as_str))?;
+    let file = prebaked_alias_file(alias, title)?;
     let doc_raw = std::fs::read(dir.join(file)).ok()?;
     let doc: Value = serde_json::from_slice(&doc_raw).ok()?;
     let pref = prefer.trim().to_lowercase();
@@ -138,6 +195,52 @@ pub(super) fn pick_dandan_anime<'a>(animes: &'a [Value], query: &str) -> Option<
     animes.first()
 }
 
+/// SRC-02：过滤 PV 后按真实集号精确匹配（`ep`/`episodeTitle`），越界/特别篇偏移不回落首集。
+pub(super) fn pick_dandan_mirror_episode(eps: &[Value], ep: u32) -> Option<i64> {
+    if ep == 0 {
+        return None;
+    }
+    let is_pv = |e: &Value| {
+        let t = e.get("episodeTitle").and_then(Value::as_str).unwrap_or("");
+        t.contains("PV") || t.contains("预告") || t.contains("預告")
+    };
+    let main: Vec<&Value> = eps.iter().filter(|e| !is_pv(e)).collect();
+    if main.is_empty() {
+        return None;
+    }
+    for e in &main {
+        if ep_field_of(e) == Some(ep) {
+            return e.get("episodeId").and_then(Value::as_i64);
+        }
+    }
+    for e in &main {
+        if ep_field_of(e).is_none() {
+            if let Some(n) = e
+                .get("episodeTitle")
+                .and_then(Value::as_str)
+                .and_then(ep_num_from_title)
+            {
+                if n == ep {
+                    return e.get("episodeId").and_then(Value::as_i64);
+                }
+            }
+        }
+    }
+    let has_any_num = main.iter().any(|e| {
+        ep_field_of(e).is_some()
+            || e.get("episodeTitle")
+                .and_then(Value::as_str)
+                .and_then(ep_num_from_title)
+                .is_some()
+    });
+    if has_any_num || main.len() != eps.len() || main.iter().any(|e| ep_looks_special(e)) {
+        return None;
+    }
+    let idx = pick_episode_index(ep, main.len())?;
+    main.get(idx)
+        .and_then(|e| e.get("episodeId").and_then(Value::as_i64))
+}
+
 /// 弹弹play 公开镜像（danmaku-anywhere）：按标题搜番 → 剧集 → 合并弹幕池。
 pub(super) async fn fetch_dandan_mirror(
     client: &reqwest::Client,
@@ -162,16 +265,7 @@ pub(super) async fn fetch_dandan_mirror(
     let Some(eps) = v2.pointer("/bangumi/episodes").and_then(Value::as_array) else {
         return Vec::new();
     };
-    let main: Vec<&Value> = eps
-        .iter()
-        .filter(|e| {
-            let t = e.get("episodeTitle").and_then(Value::as_str).unwrap_or("");
-            !(t.contains("PV") || t.contains("预告") || t.contains("預告"))
-        })
-        .collect();
-    let idx = (ep.max(1) as usize).saturating_sub(1);
-    let Some(ep_obj) = main.get(idx).or_else(|| main.first()) else { return Vec::new() };
-    let Some(eid) = ep_obj.get("episodeId").and_then(Value::as_i64) else { return Vec::new() };
+    let Some(eid) = pick_dandan_mirror_episode(eps, ep) else { return Vec::new() };
     let url3 = format!(
         "{mirror}{}",
         enc(&format!("/v2/comment/{eid}?from=0&withRelated=true&chConvert=0"))
@@ -179,6 +273,63 @@ pub(super) async fn fetch_dandan_mirror(
     let Ok(r3) = client.get(&url3).send().await else { return Vec::new() };
     let Some(v3) = resp_json(r3).await else { return Vec::new() };
     parse_dandan_json(&v3)
+}
+
+/// SRC-02：Animeko 仅 MAIN 列表按 `episodeSort`/`episodeId` 精确匹配，无匹配/越界不回落首集。
+pub(super) fn pick_animeko_episode_id(eps: &[Value], ep: u32) -> Option<i64> {
+    if ep == 0 {
+        return None;
+    }
+    let main: Vec<&Value> = eps
+        .iter()
+        .filter(|e| {
+            e.get("type")
+                .and_then(Value::as_str)
+                .map(|t| t == "MAIN")
+                .unwrap_or(true)
+        })
+        .collect();
+    if main.is_empty() {
+        return None;
+    }
+    /* 部分服务端 episodeSort 从 0 连续编号：整表确为 0..len-1 时按 sort==ep-1 精确匹配。 */
+    let sort_zero = !main.is_empty()
+        && main
+            .iter()
+            .enumerate()
+            .all(|(i, e)| e.get("episodeSort").and_then(Value::as_i64) == Some(i as i64));
+    if sort_zero {
+        let idx = pick_episode_index(ep, main.len())?;
+        return main
+            .get(idx)
+            .and_then(|e| e.get("episodeId").and_then(Value::as_i64));
+    }
+    let has_explicit = main.iter().any(|e| ep_field_of(e).is_some());
+    if has_explicit {
+        for e in &main {
+            if ep_field_of(e) == Some(ep) {
+                return e.get("episodeId").and_then(Value::as_i64);
+            }
+        }
+        return None;
+    }
+    for e in &main {
+        let t = e
+            .get("title")
+            .and_then(Value::as_str)
+            .or_else(|| e.get("name").and_then(Value::as_str))
+            .or_else(|| e.get("episodeTitle").and_then(Value::as_str))
+            .unwrap_or("");
+        if ep_num_from_title(t) == Some(ep) {
+            return e.get("episodeId").and_then(Value::as_i64);
+        }
+    }
+    if main.len() != eps.len() || main.iter().any(|e| ep_looks_special(e)) {
+        return None;
+    }
+    let idx = pick_episode_index(ep, main.len())?;
+    main.get(idx)
+        .and_then(|e| e.get("episodeId").and_then(Value::as_i64))
 }
 
 /// Animeko 公益弹幕服务器：Bangumi 条目 id 直取（V2 详情 + V1 弹幕）。
@@ -201,18 +352,7 @@ pub(super) async fn fetch_animeko(
         let Ok(r1) = client.get(format!("{host}/v2/subjects/{id}")).send().await else { continue };
         let Some(v1) = resp_json(r1).await else { continue };
         let Some(eps) = v1.get("episodes").and_then(Value::as_array) else { continue };
-        let main: Vec<&Value> = eps
-            .iter()
-            .filter(|e| {
-                e.get("type")
-                    .and_then(Value::as_str)
-                    .map(|t| t == "MAIN")
-                    .unwrap_or(true)
-            })
-            .collect();
-        let idx = (ep.max(1) as usize).saturating_sub(1);
-        let Some(ep_obj) = main.get(idx).or_else(|| main.first()) else { continue };
-        let Some(eid) = ep_obj.get("episodeId").and_then(Value::as_i64) else { continue };
+        let Some(eid) = pick_animeko_episode_id(eps, ep) else { continue };
         let Ok(r2) = client.get(format!("{host}/v1/danmaku/{eid}")).send().await else { continue };
         let Some(v2) = resp_json(r2).await else { continue };
         let mut out = Vec::new();
@@ -421,5 +561,72 @@ mod tests {
         // 该番没有 bili 池 → 交给网络流程，不能拿合并池冒充
         assert!(local_prebaked_danmaku(&dir, "芙莉莲", 1, "bili").is_none());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dm02_local_prebaked_validates_alias_season() {
+        let dir = std::env::temp_dir().join(format!("mh-dm-season-{}", std::process::id()));
+        let dm = dir.join("prebaked").join("danmaku");
+        let _ = std::fs::create_dir_all(&dm);
+        std::fs::write(
+            dm.join("index.json"),
+            serde_json::to_vec(&json!({
+                "v": 1,
+                "alias": { "某番": "s1.json", "某番第二季": "s2.json" }
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        for (file, text) in [("s1.json", "S1"), ("s2.json", "S2")] {
+            std::fs::write(
+                dm.join(file),
+                serde_json::to_vec(&json!({
+                    "v": 1, "title": "某番", "src": "bili", "sid": "1",
+                    "eps": { "1": [[1.0, 1, 16777215, text]] }
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+        }
+        for title in ["某番 S02", "某番 Season 2", "某番 第二季"] {
+            let hit = local_prebaked_danmaku(&dir, title, 1, "").expect("应命中第二季");
+            assert_eq!(hit.0[0][3].as_str(), Some("S2"), "{title}");
+        }
+        assert!(local_prebaked_danmaku(&dir, "某番 第三季", 1, "").is_none());
+        assert!(local_prebaked_danmaku(&dir, "某番 Ⅳ", 1, "").is_none());
+        let bare = local_prebaked_danmaku(&dir, "某番", 1, "").expect("未写季命中 S1");
+        assert_eq!(bare.0[0][3].as_str(), Some("S1"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn src02_mirror_and_animeko_exact_episode_no_first_fallback() {
+        let eps = vec![
+            json!({"episodeTitle":"PV","episodeId":1}),
+            json!({"episodeTitle":"EP1","episodeId":11}),
+            json!({"episodeTitle":"EP2","episodeId":12}),
+            json!({"episodeTitle":"EP12","episodeId":22}),
+        ];
+        assert_eq!(pick_dandan_mirror_episode(&eps, 1), Some(11));
+        assert_eq!(pick_dandan_mirror_episode(&eps, 12), Some(22));
+        assert_eq!(pick_dandan_mirror_episode(&eps, 13), None);
+        assert_eq!(pick_dandan_mirror_episode(&eps, 0), None);
+
+        let ak = vec![
+            json!({"type":"SP","episodeSort":1,"episodeId":99}),
+            json!({"type":"MAIN","episodeSort":1,"episodeId":101}),
+            json!({"type":"MAIN","episodeSort":2,"episodeId":102}),
+        ];
+        assert_eq!(pick_animeko_episode_id(&ak, 1), Some(101));
+        assert_eq!(pick_animeko_episode_id(&ak, 2), Some(102));
+        assert_eq!(pick_animeko_episode_id(&ak, 3), None);
+        assert_eq!(pick_animeko_episode_id(&[], 1), None);
+
+        let zero = vec![
+            json!({"type":"MAIN","episodeSort":0,"episodeId":201}),
+            json!({"type":"MAIN","episodeSort":1,"episodeId":202}),
+        ];
+        assert_eq!(pick_animeko_episode_id(&zero, 1), Some(201));
+        assert_eq!(pick_animeko_episode_id(&zero, 2), Some(202));
     }
 }

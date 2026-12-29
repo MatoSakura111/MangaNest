@@ -156,8 +156,11 @@ pub(super) async fn upload_with_merge(
                 if let Some((bytes, tag)) = backend.fetch_snapshot().await? {
                     let parsed = serde_json::from_slice::<Value>(&bytes).unwrap_or_else(|_| json!({}));
                     let norm = normalize_incoming_snapshot(&parsed);
-                    let rep = apply_snapshot(state, &merge_snapshots(&build_snapshot(state, Some(backend.secret())), &norm), Some(backend.secret()));
-                    let _ = rep;
+                    let candidate = merge_snapshots(&build_snapshot(state, Some(backend.secret())), &norm);
+                    let last_rev = state.sync.snapshot_state().last_applied_rev;
+                    if apply_snapshot_guarded(state, &candidate, Some(backend.secret()), last_rev).is_some() {
+                        state.sync.mark_applied(candidate.get("rev").and_then(Value::as_u64).unwrap_or(0));
+                    }
                     expected_etag = Some(tag);
                     prev_remote_bytes = bytes;
                     remote_val = Some(norm);
@@ -171,126 +174,107 @@ pub(super) async fn upload_with_merge(
     Err("云端快照并发冲突重试次数耗尽，稍后自动重试".to_string())
 }
 
+fn sync_error_json(state: &Arc<AppState>, backend: &str, err: String) -> Value {
+    let p = state.sync.snapshot_state();
+    json!({
+        "ok": false,
+        "error": err,
+        "backend": backend,
+        "authInvalid": p.auth_invalid,
+        "status": if p.auth_invalid { "auth_invalid" } else { "error" },
+        "failCount": p.fail_count,
+        "nextRetryAt": p.next_retry_at,
+    })
+}
+
 /// 唯一云端探测与同步执行入口（向导完成 / 设置页保存测试 / 启动与焦点校验 / 自动防抖上传共用）。
 pub async fn sync_cloud_core(state: &Arc<AppState>, want_target: &str, mode: SyncMode) -> Value {
     let _guard = state.sync.sync_lock.lock().await;
     let cfg = state.config();
+    let manual = !want_target.trim().is_empty();
+    if manual { state.sync.clear_auth_invalid(); }
     let persist = state.sync.snapshot_state();
     let Some(target) = pick_target(&cfg, want_target, &persist.target_id) else {
-        return json!({
-            "ok": false,
-            "unconfigured": true,
-            "error": "尚未配置 R2 / S3 / Telegram 或 WebDAV 云端仓库",
-        });
+        return json!({"ok": false, "unconfigured": true, "error": "尚未配置 R2 / S3 / Telegram 或 WebDAV 云端仓库"});
     };
     let target_id = target.id();
     let target_label = target.label();
+    if auto_retry_blocked(&persist) && !manual {
+        return json!({"ok": false, "backend": target_label, "authInvalid": true, "status": "auth_invalid",
+            "error": "云端凭据失效（401/403），已停止自动重试；请重新登录或更新配置后再手动同步"});
+    }
     let backend = match connect_backend(state, &cfg, &target).await {
         Ok(b) => b,
-        Err(e) => {
-            if persist.dirty {
-                state.sync.mark_failed(&e);
-            }
-            return json!({"ok": false, "error": e, "backend": target_label});
-        }
+        Err(e) => { state.sync.mark_failed(&e); return sync_error_json(state, &target_label, e); }
     };
-
     if mode == SyncMode::Check && !persist.dirty && persist.target_id == target_id && !persist.last_etag.is_empty() {
         match backend.head_etag().await {
             Ok(Some(tag)) if tag == persist.last_etag => {
                 state.sync.mark_checked(&target_id);
-                return json!({
-                    "ok": true,
-                    "backend": target_label,
-                    "target": target_id,
-                    "changed": false,
-                    "skipped": true,
-                });
+                return json!({"ok": true, "backend": target_label, "target": target_id, "changed": false, "skipped": true});
             }
             Ok(_) => {}
-            Err(e) => {
-                return json!({"ok": false, "error": e, "backend": target_label});
-            }
+            Err(e) => { state.sync.mark_failed(&e); return sync_error_json(state, &target_label, e); }
         }
     }
-
     let fetched = match backend.fetch_snapshot().await {
         Ok(v) => v,
-        Err(e) => {
-            if persist.dirty {
-                state.sync.mark_failed(&e);
-            }
-            return json!({"ok": false, "error": e, "backend": target_label});
-        }
+        Err(e) => { state.sync.mark_failed(&e); return sync_error_json(state, &target_label, e); }
     };
-
-    let (created, changed_domains, merged_doc, remote_pack, etag_out, uploaded) = match fetched {
-        None => {
-            match upload_with_merge(state, &backend, &target_id, None, Vec::new(), None).await {
-                Ok((doc, tag, up)) => (true, Vec::new(), doc, None, tag, up),
-                Err(e) => {
-                    state.sync.mark_failed(&e);
-                    return json!({"ok": false, "error": e, "backend": target_label});
-                }
-            }
-        }
-        Some((bytes, r_etag)) => {
-            let parsed = serde_json::from_slice::<Value>(&bytes).unwrap_or_else(|_| json!({}));
-            let remote_norm = normalize_incoming_snapshot(&parsed);
-            let local_doc = build_snapshot(state, Some(backend.secret()));
-            let merged = merge_snapshots(&local_doc, &remote_norm);
-            let rep = apply_snapshot(state, &merged, Some(backend.secret()));
-            let r_pack = remote_norm.get("tgCoverPack").cloned();
-            let remote_hash = semantic_hash(&remote_norm);
-            let prev_hash = persist.last_hash.clone();
-            let changed = if r_etag != persist.last_etag || remote_hash != prev_hash {
-                rep.changed_domains
-            } else {
-                Vec::new()
-            };
-            match upload_with_merge(
-                state,
-                &backend,
-                &target_id,
-                Some(r_etag),
-                bytes,
-                Some(remote_norm),
-            )
-            .await
-            {
-                Ok((doc, tag, up)) => (false, changed, doc, r_pack, tag, up),
-                Err(e) => {
-                    state.sync.mark_failed(&e);
-                    return json!({"ok": false, "error": e, "backend": target_label});
-                }
-            }
-        }
-    };
-
+    let (created, changed, changed_domains_json, merged_doc, remote_pack, etag_out, uploaded) =
+        match sync_fetched_remote(state, &backend, &target_id, &persist, fetched).await {
+            Ok(v) => v,
+            Err(e) => { state.sync.mark_failed(&e); return sync_error_json(state, &target_label, e); }
+        };
     if let SyncTarget::Telegram(row) = &target {
         schedule_tg_cover_sync(Arc::clone(state), row.clone(), remote_pack);
     }
-
     let mut patch = Map::new();
     patch.insert("lastCloudSyncAt".into(), json!(now_ms()));
     state.store.save_config(&patch);
-
     let (manga_n, anime_n) = count_summary(&merged_doc);
     json!({
-        "ok": true,
-        "backend": target_label,
-        "target": target_id,
-        "kind": target.kind(),
-        "created": created,
-        "pulled": !created,
-        "uploaded": uploaded,
-        "changed": !changed_domains.is_empty(),
-        "changedDomains": changed_domains,
-        "etag": etag_out,
-        "updatedAt": now_ms(),
-        "mangaCount": manga_n,
-        "animeCount": anime_n,
+        "ok": true, "backend": target_label, "target": target_id, "kind": target.kind(),
+        "created": created, "pulled": !created, "uploaded": uploaded,
+        "changed": changed, "changedDomains": changed_domains_json,
+        "etag": etag_out, "updatedAt": now_ms(), "mangaCount": manga_n, "animeCount": anime_n,
     })
+}
+
+async fn sync_fetched_remote(
+    state: &Arc<AppState>,
+    backend: &RemoteBackend,
+    target_id: &str,
+    persist: &SyncPersist,
+    fetched: Option<(Vec<u8>, String)>,
+) -> Result<(bool, bool, Value, Value, Option<Value>, String, bool), String> {
+    match fetched {
+        None => match upload_with_merge(state, backend, target_id, None, Vec::new(), None).await {
+            Ok((doc, tag, up)) => Ok((true, false, json!([]), doc, None, tag, up)),
+            Err(e) => Err(e),
+        },
+        Some((bytes, r_etag)) => {
+            let parsed = serde_json::from_slice::<Value>(&bytes).unwrap_or_else(|_| json!({}));
+            let remote_norm = normalize_incoming_snapshot(&parsed);
+            let merged = merge_snapshots(&build_snapshot(state, Some(backend.secret())), &remote_norm);
+            let applied = apply_snapshot_guarded(state, &merged, Some(backend.secret()), persist.last_applied_rev);
+            let r_pack = remote_norm.get("tgCoverPack").cloned();
+            let changed_domains = match applied {
+                Some(rep) => {
+                    state.sync.mark_applied(merged.get("rev").and_then(Value::as_u64).unwrap_or(0));
+                    if r_etag != persist.last_etag || semantic_hash(&remote_norm) != persist.last_hash { rep.changed_domains } else { Vec::new() }
+                }
+                None => Vec::new(),
+            };
+            match upload_with_merge(state, backend, target_id, Some(r_etag), bytes, Some(remote_norm)).await {
+                Ok((doc, tag, up)) => {
+                    let changed = !changed_domains.is_empty();
+                    Ok((false, changed, json!(changed_domains), doc, r_pack, tag, up))
+                }
+                Err(e) => Err(e),
+            }
+        }
+    }
 }
 
 /// 启动后台自动落库与指数退避重试循环。
@@ -298,6 +282,10 @@ pub fn spawn_sync_loop(state: Arc<AppState>) {
     tokio::spawn(async move {
         loop {
             let p = state.sync.snapshot_state();
+            if auto_retry_blocked(&p) {
+                state.sync.notify.notified().await;
+                continue;
+            }
             if p.dirty {
                 let due = p.debounce_until_ms.max(p.next_retry_at);
                 let now = now_ms();
@@ -359,6 +347,11 @@ pub async fn get_status(State(state): State<Arc<AppState>>) -> Response {
         "dirty": persist.dirty,
         "lastError": persist.last_error,
         "etag": persist.last_etag,
+        "authInvalid": persist.auth_invalid,
+        "status": if persist.auth_invalid { "auth_invalid" } else if persist.last_error.is_empty() { "ok" } else { "error" },
+        "failCount": persist.fail_count,
+        "nextRetryAt": persist.next_retry_at,
+        "lastAppliedRev": persist.last_applied_rev,
     }))
     .into_response()
 }
@@ -535,6 +528,54 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&d1);
         let _ = std::fs::remove_dir_all(&d2);
+    }
+
+    fn fresh_sync_runtime(tag: &str) -> (SyncRuntime, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("mh-sync-rt-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        (SyncRuntime::new(&dir), dir)
+    }
+
+    #[test]
+    fn check_mode_head_error_sets_backoff() {
+        let (rt, dir) = fresh_sync_runtime("head");
+        let b1 = rt.mark_failed("HEAD https://example/r2 500 Internal Server Error");
+        let p1 = rt.snapshot_state();
+        assert_eq!(p1.fail_count, 1, "HEAD 失败也必须计退避");
+        assert!(b1 >= BASE_RETRY_MS);
+        let b2 = rt.mark_failed("HEAD https://example/r2 500 Internal Server Error");
+        let p2 = rt.snapshot_state();
+        assert_eq!(p2.fail_count, 2);
+        assert!(b2 > b1, "连续失败退避递增 b1={b1} b2={b2}");
+        assert!(p2.next_retry_at >= p1.next_retry_at);
+        assert!(!p2.last_error.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn auth_401_stops_auto_retry() {
+        let (rt, dir) = fresh_sync_runtime("auth");
+        rt.mark_failed("HTTP 401 Unauthorized");
+        let p = rt.snapshot_state();
+        assert!(p.auth_invalid, "401 应进入凭据失效终态");
+        assert!(auto_retry_blocked(&p));
+        rt.mark_dirty(true);
+        assert!(auto_retry_blocked(&rt.snapshot_state()), "dirty 不应解除 401 终态");
+        rt.clear_auth_invalid();
+        assert!(!auto_retry_blocked(&rt.snapshot_state()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rate_429_respects_retry_after() {
+        let (rt, dir) = fresh_sync_runtime("rate");
+        let b = rt.mark_failed("HTTP 429 Too Many Requests; Retry-After: 120");
+        let p = rt.snapshot_state();
+        assert!(b >= 120_000, "应遵守 Retry-After 而不是固定 30s backoff={b}");
+        assert!(p.next_retry_at >= now_ms().saturating_add(120_000));
+        assert!(!p.auth_invalid);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

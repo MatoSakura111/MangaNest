@@ -11,6 +11,17 @@ pub(super) fn is_meta_doc(v: &Value) -> bool {
     v.get("books").map(Value::is_object).unwrap_or(false)
 }
 
+/// 软删除墓碑：`deletedAt` 不早于最后编辑时间时，条目视为已删除。
+fn meta_entry_tombstoned(m: &Map<String, Value>) -> bool {
+    let Some(del) = m.get("deletedAt") else { return false };
+    let d = clock::parse_time_ms(del);
+    if d <= 0.0 {
+        return false;
+    }
+    let at = m.get("at").map(clock::parse_time_ms).unwrap_or(0.0);
+    d >= at
+}
+
 impl Meta {
     pub fn new(data_dir: &Path) -> Self {
         Self {
@@ -49,6 +60,7 @@ impl Meta {
             .and_then(|b| b.get(&key))
             .and_then(Value::as_object)
             .cloned()
+            .map(|m| if meta_entry_tombstoned(&m) { Map::new() } else { m })
             .unwrap_or_default()
     }
 
@@ -66,9 +78,10 @@ impl Meta {
             return json!({"ok": false, "error": "meta.json 结构不对（books 不是对象）"});
         };
         if clean.is_empty() {
+            // 全清空：整条记录删掉，不留空对象（与 put_many 的删除口径一致）。
             books.remove(&key);
         } else {
-            clean.insert("at".into(), json!(clock::ymd_hms()));
+            clean.insert("at".into(), json!(clock::iso_now_utc_ms()));
             books.insert(key, Value::Object(clean.clone()));
             clean.remove("at");
         }
@@ -161,7 +174,7 @@ impl Meta {
             }
 
             if changed {
-                cur.insert("at".into(), json!(clock::ymd_hms()));
+                cur.insert("at".into(), json!(clock::iso_now_utc_ms()));
                 let keep = ["author", "tags", "summary"]
                     .iter()
                     .any(|k| cur.get(*k).map(|v| !is_empty(v)).unwrap_or(false));
@@ -489,3 +502,38 @@ pub(super) fn unescape(s: &str) -> String {
         .replace("&amp;", "&")
 }
 
+#[cfg(test)]
+mod pkg20_tests {
+    use super::*;
+
+    #[test]
+    fn bookmeta_at_is_utc_with_z() {
+        let dir = std::env::temp_dir().join(format!("mh-meta-pkg20-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let meta = Meta::new(&dir);
+        let mut fields = Map::new();
+        fields.insert("author".into(), json!("tester"));
+        let r = meta.put("D:/tmp/book.cbz", &fields);
+        assert_eq!(r["ok"], json!(true), "{r}");
+        let raw = std::fs::read(dir.join("meta.json")).unwrap();
+        let doc: Value = serde_json::from_slice(&raw).unwrap();
+        let at = doc["books"]
+            .as_object()
+            .and_then(|m| m.values().next())
+            .and_then(|v| v.get("at"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        assert!(at.ends_with('Z'), "at={at}");
+        let parsed = clock::parse_time_ms(&json!(&at));
+        let now_ms = clock::now_secs() as f64 * 1000.0;
+        assert!((parsed - now_ms).abs() < 2000.0, "parsed={parsed} now={now_ms}");
+
+        let empty = Map::new();
+        let del = meta.put("D:/tmp/book.cbz", &empty);
+        assert_eq!(del["ok"], json!(true), "{del}");
+        assert!(meta.saved("D:/tmp/book.cbz").is_empty(), "墓碑条目不得当活元数据返回");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

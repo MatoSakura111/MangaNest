@@ -427,13 +427,15 @@ var BATCH = {
     try {
       var r = await post('/api/library/claim', { ids: sel.map(function (b) { return b.id; }) });
       var items = (r && r.items) || [];
+      var okN = 0, failN = 0;
       items.forEach(function (it, i) {
+        if (it.ok === false) failN++; else okN++;
         toast((it.title || ('第 ' + (i + 1) + ' 本')) + '：'
-          + (it.ok === false ? ('失败' + (it.reason ? '（' + it.reason + '）' : ''))
+          + (it.ok === false ? ('失败' + (it.reason ? '（' + (it.reason) + '）' : ''))
             : '认领 ' + (it.claimed || 0) + ' 张'), 3500);
       });
-      toast('认领完成：' + items.length + ' 本', 3000);
-      SEL.clear();
+      toast('认领完成：成功 ' + okN + ' 本' + (failN ? ('，失败 ' + failN + ' 本') : ''), 3000);
+      if (!failN) SEL.clear();
       loadLibrary();
     } catch (e) { toast('认领失败：' + ((e && e.message) || e), 5000); }
   }

@@ -32,8 +32,6 @@ pub const SNAPSHOT_CONFIG_KEYS: &[&str] = &[
 
 pub(super) const MAX_SNAPSHOT_BYTES: usize = 1_900_000;
 
-pub(super) const TOMBSTONE_MAX_ENTRIES: usize = 500;
-
 #[derive(Debug, Default)]
 pub struct ApplyReport {
     pub config_keys: usize,
@@ -53,16 +51,58 @@ pub(crate) fn ts_of(v: &Value) -> f64 {
         return mh_core::clock::parse_time_ms(v);
     }
     if let Some(o) = v.as_object() {
-        for k in ["ts", "updatedAt", "deleted_at", "at"] {
-            if let Some(val) = o.get(k) {
-                let t = mh_core::clock::parse_time_ms(val);
-                if t > 0.0 {
-                    return t;
-                }
+        return live_ts_of(v).max(
+            o.get("deletedAt")
+                .map(mh_core::clock::parse_time_ms)
+                .unwrap_or(0.0),
+        );
+    }
+    0.0
+}
+
+/// 条目活时间（不含 `deletedAt`）：取 ts/updatedAt/deleted_at/at 的最大值。
+pub(super) fn live_ts_of(v: &Value) -> f64 {
+    let Some(o) = v.as_object() else { return 0.0 };
+    let mut best = 0.0f64;
+    for k in ["ts", "updatedAt", "deleted_at", "at"] {
+        if let Some(val) = o.get(k) {
+            let t = mh_core::clock::parse_time_ms(val);
+            if t > best {
+                best = t;
             }
         }
     }
-    0.0
+    best
+}
+
+/// 软删除墓碑 `{deletedAt}`：`deletedAt >= max(updatedAt, ts, at)` 时判死。
+pub(super) fn is_soft_deleted(v: &Value) -> bool {
+    let Some(o) = v.as_object() else { return false };
+    let Some(del) = o.get("deletedAt") else { return false };
+    let d = mh_core::clock::parse_time_ms(del);
+    d > 0.0 && d >= live_ts_of(v)
+}
+
+/// 时间值归一写规范 UTC `...mmmZ`（旧本地墙钟/无毫秒 ISO 仅读兼容）。
+pub(super) fn norm_time_val(v: &Value) -> Value {
+    if let Some(txt) = v.as_str() {
+        let ms = mh_core::clock::parse_time_ms(&json!(txt));
+        if ms > 0.0 {
+            return json!(mh_core::clock::iso_utc_ms(ms.round() as u64));
+        }
+    }
+    v.clone()
+}
+
+pub(super) fn norm_entry_at(v: &Value) -> Value {
+    let Some(o) = v.as_object() else { return v.clone() };
+    let Some(at) = o.get("at") else { return v.clone() };
+    if !at.is_string() {
+        return v.clone();
+    }
+    let mut m = o.clone();
+    m.insert("at".into(), norm_time_val(at));
+    Value::Object(m)
 }
 
 /// 与键插入顺序无关的规范化序列化：用作同时间戳时的确定性平局裁决。
@@ -115,7 +155,8 @@ pub(super) fn time_later(a: &Value, b: &Value) -> bool {
 }
 
 pub(super) fn is_ep_done(pos: f64, dur: f64, done: bool) -> bool {
-    done || (dur > 60.0 && ((pos / dur) >= 0.90 || (dur - pos) <= 90.0))
+    // 统一 PL-12 完播阈值：短片同样可判完，pi 0/负值/非有限时长不误判。
+    crate::anime_service::is_ep_done(pos, dur, done)
 }
 
 /// 生成相对路径键（剥掉盘符与根目录前缀），便于跨盘符匹配同一本漫画。
@@ -424,6 +465,7 @@ pub fn build_snapshot(state: &AppState, seal_secret: Option<&str>) -> Value {
         "version": 2,
         "schemaVersion": 2,
         "app": "manganest",
+        "rev": state.sync.snapshot_state().last_applied_rev,
         "exportedAt": now_ms,
         "updatedAt": now_ms,
         "config": portable_cfg,
@@ -470,6 +512,9 @@ pub(super) fn merge_keyed_obj_by_ts(local: &Map<String, Value>, remote: &Map<Str
                 out.insert(k.clone(), rv.clone());
             }
         }
+    }
+    for v in out.values_mut() {
+        *v = norm_entry_at(v);
     }
     out
 }
@@ -551,12 +596,7 @@ pub(super) fn merge_with_tombstones(
             (None, None) => {}
         }
     }
-    if out_tombs.len() > TOMBSTONE_MAX_ENTRIES {
-        let mut pairs: Vec<(String, Value)> = out_tombs.into_iter().collect();
-        pairs.sort_by(|a, b| ts_of(&b.1).total_cmp(&ts_of(&a.1)).then_with(|| a.0.cmp(&b.0)));
-        pairs.truncate(TOMBSTONE_MAX_ENTRIES);
-        out_tombs = pairs.into_iter().collect();
-    }
+    // 墓碑不按 500 条硬截断：老删除被裁会导致远端旧条目复活，全部保留随快照传播。
     (out_items, out_tombs)
 }
 

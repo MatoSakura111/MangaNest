@@ -6,6 +6,19 @@ window.MHONLINE_DL_PANEL = function (O, D) {
   var RUN, chapterLabel, chapterListOf, cloneChap, defaultCheckedIndexes, findSub, isBatchRunning, isChapterDownloaded, isWebClient, loadSubsDoc, pickChapters, realDeps, recordManualDownload, reduceRemainingChapters, refreshShelf, requestCancel, runChapters, setStatusBar, syncDownloadedSets;
 
   var SESSION_PENDING_KEY = 'mhOnlineDlPending';
+  /* FE-14: single visibilitychange handler + timer owned at module level, cleaned on close. */
+  var panelTimer = null;
+  var visHandler = null;
+  function stopPanelTimer() {
+    if (panelTimer) { clearInterval(panelTimer); panelTimer = null; }
+  }
+  function unbindPanelVis() {
+    if (visHandler) {
+      try { document.removeEventListener('visibilitychange', visHandler); } catch (e) { console.warn('[download-panel] remove visibilitychange failed', e); }
+      visHandler = null;
+    }
+    stopPanelTimer();
+  }
 
   /* ---------------- 待续任务会话持久化 ---------------- */
   function savePendingSession(batch) {
@@ -36,6 +49,7 @@ window.MHONLINE_DL_PANEL = function (O, D) {
   }
 
   function clearPendingSession() {
+    unbindPanelVis();
     try {
       if (typeof window !== 'undefined' && window.sessionStorage) window.sessionStorage.removeItem(SESSION_PENDING_KEY);
     } catch (e) { }
@@ -268,7 +282,6 @@ window.MHONLINE_DL_PANEL = function (O, D) {
         var prog = document.getElementById('ondlProg');
         var dirEl = document.getElementById('ondlDir');
         var pickEl = document.getElementById('ondlPickN');
-        var timer = null;
 
         function renderRows() {
           if (!listBox) return;
@@ -307,9 +320,9 @@ window.MHONLINE_DL_PANEL = function (O, D) {
         }
 
         function syncFromRun() {
-          if (!prog || !document.body.contains(prog)) { if (timer) { clearInterval(timer); timer = null; } return; }
+          if (!prog || !document.body.contains(prog)) { unbindPanelVis(); return; }
           if (typeof PANEL !== 'undefined' && PANEL && typeof PANEL.isOpen === 'function' && !PANEL.isOpen('ondl')) {
-            if (timer) { clearInterval(timer); timer = null; }
+            unbindPanelVis();
             return;
           }
           var running = isBatchRunning();
@@ -319,12 +332,16 @@ window.MHONLINE_DL_PANEL = function (O, D) {
         }
 
         /* 页面隐藏即暂停弹层同步轮询；恢复可见即续上，弹层已关仍由 syncFromRun 内部收口 */
+        unbindPanelVis();
+        visHandler = function () {
+          if (document.hidden) { stopPanelTimer(); }
+          else if (!panelTimer) panelTimer = setInterval(syncFromRun, 300);
+        };
         try {
-          document.addEventListener('visibilitychange', function () {
-            if (document.hidden) { if (timer) { clearInterval(timer); timer = null; } }
-            else if (!timer) timer = setInterval(syncFromRun, 300);
-          });
-        } catch (e) { }
+          document.addEventListener('visibilitychange', visHandler);
+        } catch (e) {
+          console.warn('[download-panel] bind visibilitychange failed', e);
+        }
 
         function setCheckedFn(fn) {
           list.forEach(function (c) {
@@ -385,7 +402,8 @@ window.MHONLINE_DL_PANEL = function (O, D) {
           if (t0) setProg(t0);
           if (isBatchRunning()) syncButtons(true);
         }
-        timer = setInterval(syncFromRun, 300);
+        stopPanelTimer();
+        panelTimer = setInterval(syncFromRun, 300);
       },
     });
   }

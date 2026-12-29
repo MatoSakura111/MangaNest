@@ -135,7 +135,7 @@ window.MHPD_DANMAKU_UI = function (C) {
     var query = String(customQuery || currentAnimeQuery() || '').trim();
     var path = String(s.media || s.path || '').trim();
     if (!query && !path) return;
-    var ep = currentEpisodeNo();
+    var ep = Math.max(1, Number(currentEpisodeNo()) || 1);
     /* 缓存键要带默认弹幕源偏好：切源后同一番同一集要重新取对应源的池。 */
     var prefKey = (S.dm && S.dm.cfg && S.dm.cfg.sourcePref) || 'auto';
     var key = query + '#' + ep + '#' + (s.kind === 'url' ? 'url' : path) + '#' + prefKey;
@@ -171,18 +171,36 @@ window.MHPD_DANMAKU_UI = function (C) {
       if (seq !== S.dmReqSeq) return;
       S.dmLoading = false;
       if (!S.open || !S.dm) return;
-      if (r && r.ok !== false && Array.isArray(r.items)) {
-        S.dm.setData(r.items, r.source || '', { title: r.title || query, ep: r.ep || ep });
-        if (sentSid && !r.items.length) forgetDmSid();
-        if (customQuery && r.items.length) {
+      var hasMatchedEp = !!(r && Object.prototype.hasOwnProperty.call(r, 'matchedEp'));
+      var matchedEp = (hasMatchedEp && r.matchedEp !== null && r.matchedEp !== undefined)
+        ? (Number(r.matchedEp) || 0) : 0;
+      /* SRC-02/SRC-05：后端返回 matchedEp 与请求集号不一致/为空时绝不显示别集弹幕，
+         也不把失败或空结果留成已加载缓存（清空 S.dmKey 以免后续重试被跳过）。 */
+      var epMismatch = hasMatchedEp && (matchedEp <= 0 || matchedEp !== ep);
+      if (r && r.ok !== false && epMismatch) {
+        S.dmKey = '';
+        S.dm.clearData();
+        S.dmErr = '该集未匹配到弹幕（弹幕源集号不一致）';
+        if (sentSid) forgetDmSid();
+        C.say('该集未匹配到弹幕，未显示其他集的弹幕', 3200);
+      } else if (r && r.ok !== false && Array.isArray(r.items)) {
+        S.dm.setData(r.items, r.source || '', {
+          title: r.title || query,
+          ep: matchedEp > 0 ? matchedEp : (Number(r.ep) || ep)
+        });
+        if (!r.items.length) {
+          S.dmKey = '';
+          S.dmErr = '该集未匹配到弹幕/暂无弹幕';
+          if (sentSid) forgetDmSid();
+          C.say('该集未匹配到弹幕/暂无弹幕，可在弹幕面板手动搜番或加载本地 XML', 3200);
+        } else if (customQuery) {
           rememberDmMatch(query, r);
           C.say('已记住本番的弹幕匹配', 2200);
-        } else if (r.items.length) {
-          C.say('已加载弹幕 ' + r.items.length + ' 条（' + (r.source || '') + '）', 2600);
         } else {
-          C.say('暂未匹配到弹幕，可在弹幕面板手动搜番或加载本地 XML', 3200);
+          C.say('已加载弹幕 ' + r.items.length + ' 条（' + (r.source || '') + '）', 2600);
         }
       } else {
+        S.dmKey = '';
         S.dm.clearData();
         S.dmErr = (r && r.error) || '弹幕拉取失败';
         if (sentSid) forgetDmSid();
@@ -196,6 +214,7 @@ window.MHPD_DANMAKU_UI = function (C) {
       clearTimeout(timeoutId);
       if (seq !== S.dmReqSeq) return;
       S.dmLoading = false;
+      S.dmKey = '';
       S.dmErr = String((err && err.message) || err || '弹幕拉取失败');
       if (sentSid) forgetDmSid();
       paintDmChip();

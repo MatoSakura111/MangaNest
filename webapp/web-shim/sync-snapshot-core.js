@@ -18,8 +18,6 @@
     'animeOnsrcBaseMx', 'animeOnsrcBase',
     'animeBlocked', 'hiddenBooks', 'libSets', 'channelRules', 'webdavMounts',
   ];
-  var TOMBSTONE_MAX_ENTRIES = 500;
-
   function isObj(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }
 
   function canonVal(v) {
@@ -37,6 +35,11 @@
   function normalizeEpochMs(n) {
     if (typeof n !== 'number' || !isFinite(n) || n <= 0) return 0;
     return n < 1e11 ? n * 1000 : n;
+  }
+
+  function isoUtcFromMs(ms) {
+    if (!isFinite(ms) || ms <= 0) return null;
+    try { return new Date(Math.round(ms)).toISOString(); } catch (e) { return null; }
   }
 
   function parseTimeMs(v) {
@@ -66,19 +69,52 @@
     return base;
   }
 
+  function liveTsOf(v) {
+    if (!isObj(v)) return 0;
+    var keys = ['ts', 'updatedAt', 'deleted_at', 'at'];
+    var best = 0;
+    for (var i = 0; i < keys.length; i += 1) {
+      var k = keys[i];
+      if (Object.prototype.hasOwnProperty.call(v, k)) {
+        var t = parseTimeMs(v[k]);
+        if (t > best) best = t;
+      }
+    }
+    return best;
+  }
+
   function tsOf(v) {
     if (typeof v === 'number' || typeof v === 'string') return parseTimeMs(v);
     if (isObj(v)) {
-      var keys = ['ts', 'updatedAt', 'deleted_at', 'at'];
-      for (var i = 0; i < keys.length; i += 1) {
-        var k = keys[i];
-        if (Object.prototype.hasOwnProperty.call(v, k)) {
-          var t = parseTimeMs(v[k]);
-          if (t > 0) return t;
-        }
-      }
+      var live = liveTsOf(v);
+      var del = Object.prototype.hasOwnProperty.call(v, 'deletedAt') ? parseTimeMs(v.deletedAt) : 0;
+      return Math.max(live, del);
     }
     return 0;
+  }
+
+  function isSoftDeleted(v) {
+    if (!isObj(v) || !Object.prototype.hasOwnProperty.call(v, 'deletedAt')) return false;
+    var d = parseTimeMs(v.deletedAt);
+    return d > 0 && d >= liveTsOf(v);
+  }
+
+  function normTimeVal(v) {
+    if (typeof v === 'string') {
+      var ms = parseTimeMs(v);
+      if (ms > 0) {
+        var iso = isoUtcFromMs(ms);
+        if (iso) return iso;
+      }
+    }
+    return v;
+  }
+
+  function normEntryAt(v) {
+    if (!isObj(v) || typeof v.at !== 'string') return v;
+    var copy = Object.assign({}, v);
+    copy.at = normTimeVal(v.at);
+    return copy;
   }
 
   function timeLater(a, b) {
@@ -102,6 +138,7 @@
       if (Object.prototype.hasOwnProperty.call(out, k) && !timeLater(r[k], out[k])) return;
       out[k] = r[k];
     });
+    Object.keys(out).forEach(function (k) { out[k] = normEntryAt(out[k]); });
     return out;
   }
 
@@ -148,17 +185,6 @@
         outTombs[k] = bestTomb;
       }
     });
-    var tKeys = Object.keys(outTombs);
-    if (tKeys.length > TOMBSTONE_MAX_ENTRIES) {
-      tKeys.sort(function (a, b) {
-        var d = tsOf(outTombs[b]) - tsOf(outTombs[a]);
-        return d !== 0 ? d : (a < b ? -1 : a > b ? 1 : 0);
-      });
-      var keep = tKeys.slice(0, TOMBSTONE_MAX_ENTRIES);
-      var nextTombs = {};
-      keep.sort().forEach(function (k) { nextTombs[k] = outTombs[k]; });
-      outTombs = nextTombs;
-    }
     return { items: outItems, tombstones: outTombs };
   }
 
@@ -180,6 +206,7 @@
       if (ao.portable !== undefined) out.portable = ao.portable;
       else if (bo.portable !== undefined) out.portable = bo.portable;
     }
+    if (typeof out.at === 'string') out.at = normTimeVal(out.at);
     return out;
   }
 
@@ -215,7 +242,7 @@
       if ('done' in ao || 'done' in bo) out.done = isEpDone(posM2, durM2, !!ao.done || !!bo.done);
     }
     var atSrc = timeLater(ao, bo) ? ao : bo;
-    if (atSrc.at !== undefined) out.at = atSrc.at;
+    if (atSrc.at !== undefined) out.at = normTimeVal(atSrc.at);
     if (!Object.prototype.hasOwnProperty.call(out, 'portable')) {
       if (ao.portable !== undefined) out.portable = ao.portable;
       else if (bo.portable !== undefined) out.portable = bo.portable;
@@ -232,9 +259,25 @@
     return out;
   }
 
+  function normAnimeAt(v) {
+    if (!isObj(v)) return v;
+    var out = Object.assign({}, v);
+    ['watch', 'onlineWatch'].forEach(function (key) {
+      if (!isObj(v[key])) return;
+      var m = {};
+      Object.keys(v[key]).forEach(function (k) {
+        var e = v[key][k];
+        if (isObj(e) && typeof e.at === 'string') { e = Object.assign({}, e); e.at = normTimeVal(e.at); }
+        m[k] = e;
+      });
+      out[key] = m;
+    });
+    return out;
+  }
+
   function mergeAnimeSection(local, remote) {
-    if (!isObj(local)) return remote;
-    if (!isObj(remote)) return local;
+    if (!isObj(local)) return normAnimeAt(remote);
+    if (!isObj(remote)) return normAnimeAt(local);
     var keys = {};
     Object.keys(local).concat(Object.keys(remote)).forEach(function (k) { keys[k] = true; });
     var out = {};
@@ -255,7 +298,7 @@
     ['seriesDone', 'resumePinned', 'resumeHidden'].forEach(function (k) {
       if ((k in local) || (k in remote)) out[k] = mergeKeyedObjByTs(local[k], remote[k]);
     });
-    return out;
+    return normAnimeAt(out);
   }
 
   function mergeWebdavMounts(base, top) {
@@ -270,12 +313,24 @@
     return Object.keys(map).sort().map(function (k) { return map[k]; });
   }
 
+  function mergeHiddenBooks(a, b) {
+    var set = {};
+    [a, b].forEach(function (arr) {
+      (Array.isArray(arr) ? arr : []).forEach(function (x) {
+        if (typeof x === 'string' && x) set[x] = true;
+      });
+    });
+    return Object.keys(set).sort();
+  }
+
   function mergeConfigSection(local, remote, lTs, rTs) {
     var l = isObj(local) ? local : {}, r = isObj(remote) ? remote : {};
     var out = {};
     SNAPSHOT_CONFIG_KEYS.forEach(function (k) {
       if (l[k] !== undefined && r[k] !== undefined) {
-        if (k === 'webdavMounts') {
+        if (k === 'hiddenBooks' && Array.isArray(l[k]) && Array.isArray(r[k])) {
+          out[k] = mergeHiddenBooks(l[k], r[k]);
+        } else if (k === 'webdavMounts') {
           out[k] = mergeWebdavMounts(l[k], r[k]);
         } else {
           out[k] = pickPrefVal(l[k], r[k], lTs, rTs);
@@ -298,12 +353,14 @@
     var byRel = {};
     Object.keys(merged).forEach(function (bid) {
       var val = merged[bid];
+      if (isSoftDeleted(val)) return;
       var rk = isObj(val) && val.relKey != null ? String(val.relKey) : '';
       if (!rk) return;
       if (!byRel[rk] || timeLater(val, byRel[rk].val)) byRel[rk] = { bid: bid, val: val };
     });
     Object.keys(merged).forEach(function (bid) {
       var val = merged[bid];
+      if (isSoftDeleted(val)) return;
       var rk = isObj(val) && val.relKey != null ? String(val.relKey) : '';
       if (rk && byRel[rk]) merged[bid] = byRel[rk].val;
     });
@@ -372,6 +429,15 @@
     return out;
   }
 
+  function mergeBookMetaSection(local, remote) {
+    if (isObj(local) && isObj(remote) && isObj(local.books) && isObj(remote.books)) {
+      var out = Object.assign({}, local);
+      out.books = mergeKeyedObjByTs(local.books, remote.books);
+      return out;
+    }
+    return mergeKeyedObjByTs(local, remote);
+  }
+
   function mergeSnapshots(localSnap, remoteSnap) {
     var local = isObj(localSnap) ? localSnap : {};
     var remote = isObj(remoteSnap) ? remoteSnap : {};
@@ -396,7 +462,7 @@
     if (has('anime')) out.anime = mergeAnimeSection(local.anime, remote.anime);
     if (has('animeOnline')) out.animeOnline = { items: ao.items, tombstones: ao.tombstones };
     if (has('online')) out.online = mergeOnlineSection(local.online, remote.online);
-    if (has('bookMeta')) out.bookMeta = mergeKeyedObjByTs(local.bookMeta, remote.bookMeta);
+    if (has('bookMeta')) out.bookMeta = mergeBookMetaSection(local.bookMeta, remote.bookMeta);
     if (has('bookIndex')) out.bookIndex = mergeBookIndexSection(local.bookIndex, remote.bookIndex);
     var pack = remote.tgCoverPack !== undefined ? remote.tgCoverPack : local.tgCoverPack;
     if (pack !== undefined && pack !== null) out.tgCoverPack = pack;
@@ -438,6 +504,8 @@
     semanticCanonical: semanticCanonical,
     parseTimeMs: parseTimeMs,
     tsOf: tsOf,
+    isSoftDeleted: isSoftDeleted,
+    normTimeVal: normTimeVal,
     mergeSnapshots: mergeSnapshots,
     normalizeIncomingSnapshot: normalizeIncomingSnapshot,
   };

@@ -199,6 +199,25 @@ window.MHANIME_DETAIL_FILL = function (D) {
        以前只有一个 3 秒的 setInterval：第一拍就要等 3 秒，而且读的是列表快照，
        所以「退出卡再进来」那一行先是 0 速。 */
     var listAt = 0;
+    /* FE-11: debounce/in-flight guard for full-card refreshDetail from polling. */
+    var lastRefreshAt = 0;
+    var refreshInFlight = false;
+    function requestRefresh() {
+      if (refreshInFlight) return;
+      var now = Date.now();
+      if (now - lastRefreshAt < 15000) return;
+      lastRefreshAt = now;
+      refreshInFlight = true;
+      var done = function () { refreshInFlight = false; };
+      try {
+        var p = D.refreshDetail();
+        if (p && typeof p.then === 'function') p.then(done, done);
+        else done();
+      } catch (e) {
+        done();
+        console.warn('[detail/fill] refreshDetail failed', e);
+      }
+    }
     function liveTick() {
       if (K.isClosed() || document.hidden || !K.isInLib()) return;
       /* 纯在线卡没有本地目录，也就不可能有下载任务 —— 那半截轮询直接跳过
@@ -220,8 +239,8 @@ window.MHANIME_DETAIL_FILL = function (D) {
         var bytesEl = wrap.querySelector('[data-bytes-fact]');
         if (bytesEl && !ns.online) bytesEl.textContent = fmtBytes(ns.bytes);
         if (ns.pending) { paintPending(ns.pending); }
-        else if (pendRow()) { D.refreshDetail(); return; }   // 下完 → 重开显示剧集
-        if (ns.count !== s.count) D.refreshDetail();
+        else if (pendRow()) { requestRefresh(); return; }   // 下完 → 重开显示剧集
+        if (ns.count !== s.count) requestRefresh();
       }).catch(function () { /* 轮询失败不打扰 */ });
     }
 

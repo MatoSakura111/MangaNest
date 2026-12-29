@@ -331,15 +331,30 @@ var SEL = (function () {
       sync();
     },
     clear: function () { ids = new Set(); anchor = null; sync(); },
-    /** 选中的书（按 LIB.books 原顺序）。 */
+    /** 选中的书（按 LIB.books 原顺序；合集展开后只保留当前可见成员）。 */
     selectedBooks: function () {
       var picked = LIB.books.filter(function (b) { return ids.has(LIBPURE.libKey(b.id)); });
  /* .9 合集：库里一张合集卡代表整卷一套，但 SEL 里只有**第一卷**那个 id。
          批量动作（复制链接 / 加入队列 / 下载 / 删除）必须先摊成每一卷，
          否则"勾这套→批量删除"只删第一卷，剩三卷孤零零留在库里（很危险）。
-         不是合集的条目原样返回，行为不变。 */
-      return (typeof SETVIEW !== 'undefined' && SETVIEW.expandBooks)
-        ? SETVIEW.expandBooks(picked) : picked;
+         摊开后再按 LIB.visible() 过滤：筛选下不可见的成员卷不得进入批量动作。 */
+      var canExpand = (typeof SETVIEW !== 'undefined' && SETVIEW && typeof SETVIEW.expandBooks === 'function');
+      var out = canExpand ? SETVIEW.expandBooks(picked) : picked;
+      if (canExpand && typeof LIB.visible === 'function') {
+        var vis = LIB.visible() || [];
+        var ok = Object.create(null);
+        vis.forEach(function (v) {
+          if (!v) return;
+          if (v.id != null) ok[String(LIBPURE.libKey(v.id))] = 1;
+          if (v._setMembers && v._setMembers.length) {
+            v._setMembers.forEach(function (m) {
+              if (m && m.id != null) ok[String(LIBPURE.libKey(m.id))] = 1;
+            });
+          }
+        });
+        out = out.filter(function (b) { return b && b.id != null && ok[String(LIBPURE.libKey(b.id))]; });
+      }
+      return out;
     }
   };
 })();
@@ -364,9 +379,47 @@ var SEL = (function () {
 var MHIDDEN = (function () {
   var keys = [];                 // 规范化后的路径
   var loaded = false, job = null;
+  var SYNC_KEY = 'mh:hiddenBooksSync';
 
   function norm(p) {
     try { return LIBPURE.normPath(p); } catch (e) { return String(p || '').toLowerCase(); }
+  }
+
+  function applyList(raw) {
+    keys = (Array.isArray(raw) ? raw : []).map(norm).filter(Boolean);
+    loaded = true;
+  }
+
+  function broadcast() {
+    try {
+      if (typeof localStorage !== 'undefined' && localStorage) {
+        localStorage.setItem(SYNC_KEY, JSON.stringify({ keys: keys, t: Date.now() }));
+      }
+    } catch (e) { /* 隐私模式/沙盒没有 localStorage：仅本页生效 */ }
+  }
+
+  /** 配置广播（本页 POST /api/config 或跨标签 storage）→ 同步最新 hiddenBooks。 */
+  function onConfigChange(ev) {
+    job = null;
+    var detail = ev && ev.detail;
+    var cfg = detail && (detail.config || detail);
+    if (cfg && Array.isArray(cfg.hiddenBooks)) {
+      applyList(cfg.hiddenBooks);
+      return;
+    }
+    loaded = false;
+    load();
+  }
+
+  function onStorage(ev) {
+    if (!ev || ev.key !== SYNC_KEY || !ev.newValue) return;
+    try {
+      var d = JSON.parse(ev.newValue);
+      if (d && Array.isArray(d.keys)) {
+        job = null;
+        applyList(d.keys);
+      }
+    } catch (e) { /* 脏广播忽略，下次 load 会重读配置 */ }
   }
 
   /** 读一次配置（多次调用共用同一个请求）。必须在过滤书单之前 await 过。 */
@@ -376,7 +429,7 @@ var MHIDDEN = (function () {
       try {
         var d = await (window.MHCFG ? MHCFG.get() : api('/api/config'));
         var c = (d && d.config) || {};
-        keys = ((c && c.hiddenBooks) || []).map(norm).filter(Boolean);
+        applyList((c && c.hiddenBooks) || []);
       } catch (e) { /* 读不到就当没藏过：宁可多显示，也别把用户的库变空 */ }
       loaded = true;
       return keys;
@@ -387,8 +440,17 @@ var MHIDDEN = (function () {
   async function save(next) {
     keys = (next || []).map(norm).filter(Boolean);
     loaded = true;
-    try { await post('/api/config', { hiddenBooks: keys }); } catch (e) { /* 只在本次会话生效 */ }
+    try {
+      await post('/api/config', { hiddenBooks: keys });
+      broadcast();
+    } catch (e) { /* 只在本次会话生效 */ }
     return keys;
+  }
+
+  /* 配置变更/跨标签事件订阅：MHIDDEN 单例加载后挂一次监听。 */
+  if (typeof window !== 'undefined' && window && typeof window.addEventListener === 'function') {
+    window.addEventListener('mh:configchange', onConfigChange);
+    window.addEventListener('storage', onStorage);
   }
 
   return {
@@ -396,7 +458,16 @@ var MHIDDEN = (function () {
     isLoaded: function () { return loaded; },
     list: function () { return keys.slice(); },
     count: function () { return keys.length; },
-    has: function (p) { var k = norm(p); return !!k && keys.indexOf(k) >= 0; },
+    /** 精确匹配 → 目录级前缀匹配（`d + '/'` 边界，避免 cat 误伤 cat2）。 */
+    has: function (p) {
+      var k = norm(p);
+      if (!k) return false;
+      for (var i = 0; i < keys.length; i++) {
+        var d = keys[i];
+        if (k === d || k.indexOf(d + '/') === 0) return true;
+      }
+      return false;
+    },
     /** 加一批路径进忽略名单，返回"现在一共藏了几本"。 */
     add: async function (paths) {
       var set = keys.slice();

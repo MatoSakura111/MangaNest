@@ -1,10 +1,16 @@
 use super::*;
 
-/// 写这些账本要串行（都是"读整份 → 改 → 写回"）。
-pub(super) static LOCK: Mutex<()> = Mutex::new(());
+/// 每个账本各自一把串行写锁：只串行化"读整份→改→写回"的写者；
+/// 读者（online_state / hidden_for）不取写锁，写盘（含 fsync）不阻塞它们。
+static ONLINE_WRITE: Mutex<()> = Mutex::new(());
+static HIDE_WRITE: Mutex<()> = Mutex::new(());
 
-pub(super) fn lock() -> std::sync::MutexGuard<'static, ()> {
-    LOCK.lock().unwrap_or_else(|e| e.into_inner())
+pub(crate) fn online_write_guard() -> std::sync::MutexGuard<'static, ()> {
+    ONLINE_WRITE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub(crate) fn hide_write_guard() -> std::sync::MutexGuard<'static, ()> {
+    HIDE_WRITE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 pub(super) fn now_ts() -> f64 {
@@ -77,6 +83,29 @@ pub(crate) fn read_online_doc(data_dir: &Path) -> (Map<String, Value>, Map<Strin
     (items, tombstones)
 }
 
+/// 三态严格读：读/解析失败（`io` 或 `corrupt`）时把 `Issue` 一并返回，
+/// 调用方据此**拒绝写回**，绝不把坏文件当空表覆盖；损坏由 `atomic` 隔离并保留字节。
+pub(crate) fn read_online_doc_strict(
+    data_dir: &Path,
+) -> (Map<String, Value>, Map<String, Value>, Option<mh_core::atomic::Issue>) {
+    let (v, issue) = mh_core::atomic::read_json(
+        &data_dir.join(ONLINE_FILE),
+        json!({}),
+        |x| x.is_object(),
+    );
+    let items = v
+        .get("items")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let tombstones = v
+        .get("tombstones")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    (items, tombstones, issue)
+}
+
 pub(crate) fn write_online_doc(
     data_dir: &Path,
     items: &Map<String, Value>,
@@ -101,6 +130,43 @@ pub(super) fn write_items(path: &Path, key: &str, items: &Map<String, Value>) ->
     mh_core::atomic::atomic_json(path, &doc, Some(1)).map_err(|e| format!("写不进去：{e}"))
 }
 
+/// SEC-11：在线卡目录名的防御性净化。`safe_folder` 非空时行为不变；
+/// 仅当其返回空（纯标点/不可用字符）时不再回落到原始 `name`，而是净化成
+/// 单级安全目录名（剥非法字符/控制符/首尾点空格、避开 Windows 保留名）。
+fn safe_online_folder(name: &str) -> String {
+    let mut f: String = mh_core::anime::safe_folder(name)
+        .chars()
+        .map(|c| if c.is_control() { '_' } else { c })
+        .collect();
+    if f.is_empty() {
+        f = name
+            .chars()
+            .map(|c| match c {
+                '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
+                c if c.is_control() => '_',
+                c => c,
+            })
+            .collect::<String>()
+            .trim_matches(|c: char| c == ' ' || c == '.')
+            .chars()
+            .take(120)
+            .collect();
+        if f.is_empty() || f.chars().all(|c| c == '.') {
+            f = "_".to_string();
+        }
+    }
+    let upper = f.to_ascii_uppercase();
+    let stem = upper.split('.').next().unwrap_or("");
+    let reserved = matches!(stem, "CON" | "PRN" | "AUX" | "NUL")
+        || (stem.len() == 4
+            && (stem.starts_with("COM") || stem.starts_with("LPT"))
+            && matches!(stem.as_bytes()[3], b'1'..=b'9'));
+    if reserved {
+        f.insert(0, '_');
+    }
+    f
+}
+
 /// `POST /api/anime/online/keep` —— 登记 / 取消「只在线上看」的番。
 ///
 /// **只写 `anime_online.json`，一个字节都不落到动画库目录里**（
@@ -122,8 +188,15 @@ pub fn online_keep(
     }
     let count;
     {
-        let _g = lock();
-        let (mut data, mut tombstones) = read_online_doc(data_dir);
+        let _g = online_write_guard();
+        let (mut data, mut tombstones, issue) = read_online_doc_strict(data_dir);
+        if let Some(i) = issue {
+            // 读失败/损坏：绝不当空表覆盖（坏文件已由 atomic 隔离保留字节）。
+            return json!({
+                "ok": false,
+                "error": format!("在线登记读取失败（{}），已保留原文件未覆盖", i.status)
+            });
+        }
         if on {
             let mut row = data
                 .get(&k)
@@ -167,8 +240,7 @@ pub fn online_keep(
     if on && dir.is_empty() {
         let root = mh_core::anime::anime_root(&cfg_now, data_dir);
         if !root.is_empty() {
-            let f = mh_core::anime::safe_folder(&name);
-            let folder = if f.is_empty() { name.clone() } else { f };
+            let folder = safe_online_folder(&name);
             dir = Path::new(&root)
                 .join(&folder)
                 .to_string_lossy()
@@ -223,8 +295,7 @@ pub fn online_name_for_dir(data_dir: &Path, cfg: &Map<String, Value>, dir: &str)
         if name.is_empty() {
             continue;
         }
-        let f = mh_core::anime::safe_folder(&name);
-        let folder = if f.is_empty() { name.clone() } else { f };
+        let folder = safe_online_folder(&name);
         let card_dir = Path::new(&root)
             .join(&folder)
             .to_string_lossy()
@@ -239,7 +310,6 @@ pub fn online_name_for_dir(data_dir: &Path, cfg: &Map<String, Value>, dir: &str)
 /// `POST /api/anime/online/state` —— 这一部有没有登记（开关的初始状态）。
 pub fn online_state(data_dir: &Path, name: &str) -> Value {
     let k = mh_core::anime::name_key(name);
-    let _g = lock();
     let data = online_all(data_dir);
     let rec = data.get(&k).cloned().unwrap_or_else(|| json!({}));
     json!({"ok": true, "kept": !rec.as_object().map(|o| o.is_empty()).unwrap_or(true), "rec": rec})
@@ -259,12 +329,27 @@ pub(super) fn hide_key(sid: &str, name: &str) -> String {
     }
 }
 
+/// 三态严格读隐藏账本：读/解析失败（`io` 或 `corrupt`）时把 `Issue` 一并返回，
+/// 调用方据此**拒绝写回**，绝不把坏文件当空表覆盖；损坏由 `atomic` 隔离并保留字节。
+pub(super) fn hide_all_strict(
+    data_dir: &Path,
+) -> (Map<String, Value>, Option<mh_core::atomic::Issue>) {
+    let (v, issue) = mh_core::atomic::read_json(
+        &data_dir.join(HIDE_FILE),
+        json!({}),
+        |x| x.is_object(),
+    );
+    let by = v
+        .get("by")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    (by, issue)
+}
+
 pub(super) fn hide_all(data_dir: &Path) -> Map<String, Value> {
-    std::fs::read(data_dir.join(HIDE_FILE))
-        .ok()
-        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-        .and_then(|v| v.get("by").and_then(Value::as_object).cloned())
-        .unwrap_or_default()
+    // 只读路径：读失败/损坏返回空表（不写回，损坏由 atomic 隔离保留字节）。
+    hide_all_strict(data_dir).0
 }
 
 /// `GET /api/anime/online/hidden?sid=&name=` —— 被隐藏的集号（升序）。
@@ -273,7 +358,6 @@ pub fn online_hidden(data_dir: &Path, sid: &str, name: &str) -> Vec<u64> {
     if k.is_empty() {
         return Vec::new();
     }
-    let _g = lock();
     let out = hide_all(data_dir)
         .get(&k)
         .and_then(Value::as_object)
@@ -311,8 +395,15 @@ pub fn online_hide(data_dir: &Path, sid: &str, name: &str, eps: &[Value], on: bo
         return json!({"ok": true, "eps": online_hidden(data_dir, sid, name)});
     }
 
-    let _g = lock();
-    let mut data = hide_all(data_dir);
+    let _g = hide_write_guard();
+    let (mut data, issue) = hide_all_strict(data_dir);
+    if let Some(i) = issue {
+        // 读失败/损坏：绝不当空表覆盖（坏文件已由 atomic 隔离并保留字节）。
+        return json!({
+            "ok": false,
+            "error": format!("隐藏账本读取失败（{}），已保留原文件未覆盖", i.status)
+        });
+    }
     let mut row: Map<String, Value> = data
         .get(&k)
         .and_then(Value::as_object)
@@ -432,7 +523,6 @@ pub(super) fn norm_case(p: &str) -> String {
 
 /// 给列表组装用：`(键, 隐藏集号集合)`。空表示没有隐藏。
 pub fn hidden_for(data_dir: &Path, sid: &str, name: &str) -> BTreeMap<u64, ()> {
-    let _g = lock();
     online_hidden_unlocked(data_dir, sid, name)
 }
 
@@ -505,6 +595,41 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    /// SEC-11：在线标题 → 目录名始终是单级安全组件（路径穿越/非法字符/保留名兜底）。
+    #[test]
+    fn online_folder_sanitizes_traversal_and_reserved_names() {
+        let bad = ["../../evil", "C:\\x", "a:b*c?", "CON", "..", "...", "a\u{0001}b"];
+        for name in bad {
+            let f = safe_online_folder(name);
+            assert!(!f.is_empty(), "空目录名：{name}");
+            assert!(f != "." && f != "..", "不得为相对目录：{name} -> {f}");
+            assert!(!f.contains('/') && !f.contains('\\'), "不得含路径分隔符：{name} -> {f}");
+            assert!(
+                !f.chars().any(|c| c.is_control() || matches!(c, ':' | '*' | '?' | '"' | '<' | '>' | '|')),
+                "非法字符：{name} -> {f}"
+            );
+            assert!(!f.starts_with('.') && !f.ends_with('.'), "首尾点：{name} -> {f}");
+            let up = f.to_ascii_uppercase();
+            let stem = up.split('.').next().unwrap_or("");
+            assert!(!matches!(stem, "CON" | "PRN" | "AUX" | "NUL"), "Windows 保留名：{name} -> {f}");
+            let mut comps = Path::new(&f).components();
+            assert!(matches!(comps.next(), Some(std::path::Component::Normal(_))), "{name} -> {f}");
+            assert!(comps.next().is_none(), "必须是单级组件：{name} -> {f}");
+        }
+        // canonicalize 防御：生成目录始终落在动画根目录内
+        let d = tmp("folder-sanitize");
+        let root = d.join("anime");
+        std::fs::create_dir_all(&root).unwrap();
+        let root_c = root.canonicalize().unwrap();
+        for name in ["../../evil", "C:\\x", "a:b*c?", "CON"] {
+            let child = root.join(safe_online_folder(name));
+            std::fs::create_dir_all(&child).unwrap();
+            let child_c = child.canonicalize().unwrap();
+            assert!(child_c.starts_with(&root_c), "{name} 逃出根目录：{child_c:?}");
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     /// 没番名要如实拒绝；空 sid 不会把已有 cover 冲掉。
     #[test]
     fn online_keep_validates_and_merges() {
@@ -569,6 +694,43 @@ mod tests {
         );
         // 两者都空 → 拒绝
         assert_eq!(online_hide(&d, "", "", &[json!(1)], true)["ok"], false);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// WB2 阻断项：隐藏账本损坏时写路径绝不当空表覆盖，返回失败并隔离保留字节。
+    #[test]
+    fn online_hide_corrupt_ledger_not_overwritten() {
+        let d = tmp("hide-corrupt");
+        // 预置若干 hide 记录（正常写入 → 合法账本）
+        assert_eq!(online_hide(&d, "sid-a", "甲", &[json!(1), json!(2)], true)["ok"], true);
+        assert_eq!(online_hide(&d, "sid-b", "乙", &[json!(7)], true)["ok"], true);
+        // 破坏账本：写入非法 JSON（原始字节要作为隔离证据保留）
+        let bad = b"{\"by\": {\"sid:a\": {1: 123}} <broken".to_vec();
+        std::fs::write(d.join(HIDE_FILE), &bad).unwrap();
+
+        // 写路径必须返回失败，绝不覆盖
+        let r = online_hide(&d, "sid-a", "甲", &[json!(9)], true);
+        assert_eq!(r["ok"], false, "损坏账本写路径必须失败：{r}");
+        assert!(
+            r["error"].as_str().unwrap_or("").contains("读取失败"),
+            "{r}"
+        );
+        // 原 hide 账本不能被空表/单条覆盖重建（隔离后应不存在，而非被空表覆写）
+        assert!(
+            !d.join(HIDE_FILE).exists(),
+            "损坏文件应被隔离，而非被空表覆盖重建"
+        );
+        // 生成 .corrupt-* 隔离件且字节与原损坏内容一致
+        let mut quarantined: Option<Vec<u8>> = None;
+        for e in std::fs::read_dir(&d).unwrap() {
+            let p = e.unwrap().path();
+            let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
+            if name.contains(".corrupt-") {
+                quarantined = Some(std::fs::read(&p).unwrap());
+            }
+        }
+        let q = quarantined.expect("应生成 .corrupt-* 隔离件");
+        assert_eq!(q, bad, "隔离件字节必须与原损坏内容一致");
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -676,6 +838,121 @@ mod tests {
         assert!(!trashed_now(&store.config()), "恢复后回收站记录应删除");
         let _ = std::fs::remove_dir_all(&d);
     }
+
+    /// DS-03：坏文件绝不当空表覆盖；隔离件保留原字节；3 卡可从完好副本恢复。
+    #[test]
+    fn online_keep_on_corrupt_doc_does_not_wipe() {
+        let d = tmp("corrupt-doc");
+        let store = mh_core::store::Store::new(&d);
+        let mut items = Map::new();
+        for i in 1..=3 {
+            items.insert(format!("k{i}"), json!({"name": format!("番{i}")}));
+        }
+        write_online_doc(&d, &items, &Map::new()).unwrap();
+        let good_bytes = std::fs::read(d.join(ONLINE_FILE)).unwrap();
+        let bad = b"{ this is not valid json".to_vec();
+        std::fs::write(d.join(ONLINE_FILE), &bad).unwrap();
+
+        let mut rec = Map::new();
+        rec.insert("name".into(), json!("新番"));
+        let r = online_keep(&store, &d, &rec, true);
+        assert_eq!(r["ok"], false, "坏文件应拒绝写回：{r}");
+        assert!(!d.join(ONLINE_FILE).exists(), "不得用空表覆盖写回");
+
+        let cpath = std::fs::read_dir(&d)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .find(|p| {
+                p.file_name()
+                    .map(|n| n.to_string_lossy().contains(".corrupt-"))
+                    .unwrap_or(false)
+            })
+            .expect("损坏文件应被隔离成 .corrupt-*");
+        assert_eq!(std::fs::read(&cpath).unwrap(), bad, "隔离件应保留原字节");
+
+        // 用完好副本恢复 → 3 张卡还在，证明未被空表冲掉
+        std::fs::write(d.join(ONLINE_FILE), &good_bytes).unwrap();
+        let (items2, _) = read_online_doc(&d);
+        assert_eq!(items2.len(), 3, "3 张卡应可恢复");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// DS-07：20 并发隐藏 + 循环 hidden_for，无死锁、无丢更新。
+    #[test]
+    fn online_hide_concurrent_no_deadlock_no_loss() {
+        use std::sync::{mpsc, Barrier};
+        use std::time::Duration;
+        let d = tmp("hide-concurrent");
+        let n = 20usize;
+        let barrier = std::sync::Arc::new(Barrier::new(n + 1));
+        let (tx, rx) = mpsc::channel();
+        let mut handles = Vec::new();
+        for i in 0..n {
+            let d = d.clone();
+            let b = barrier.clone();
+            let tx = tx.clone();
+            handles.push(std::thread::spawn(move || {
+                b.wait();
+                online_hide(&d, &format!("sid-{i}"), &format!("名{i}"), &[json!(1)], true);
+                let _ = tx.send(());
+            }));
+        }
+        let dr = d.clone();
+        let br = barrier.clone();
+        let txr = tx.clone();
+        let reader = std::thread::spawn(move || {
+            br.wait();
+            for _ in 0..200 {
+                let _ = hidden_for(&dr, "sid-0", "名0");
+            }
+            let _ = txr.send(());
+        });
+        drop(tx);
+        for _ in 0..(n + 1) {
+            rx.recv_timeout(Duration::from_secs(10))
+                .expect("并发隐藏/读取不应死锁");
+        }
+        for h in handles {
+            h.join().unwrap();
+        }
+        reader.join().unwrap();
+        let data = hide_all(&d);
+        assert_eq!(data.len(), n, "20 条隐藏应全部保留：{}", data.len());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// DS-07：写者持有写锁（模拟 fsync 进行中）时，online_state / hidden_for 仍能快速返回，
+    /// 证明读路径不取写锁、fs 不在全局锁内（用锁持有确定性证明，不靠 sleep 竞态）。
+    #[test]
+    fn online_reads_not_blocked_by_write_lock() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+        let d = tmp("reads-fast");
+        let store = mh_core::store::Store::new(&d);
+        let mut rec = Map::new();
+        rec.insert("name".into(), json!("番A"));
+        rec.insert("sid".into(), json!("sA"));
+        online_keep(&store, &d, &rec, true);
+        online_hide(&d, "sA", "番A", &[json!(2)], true);
+
+        // 模拟两个写者分别卡在 fsync 中：持有两把写锁
+        let _og = online_write_guard();
+        let _hg = hide_write_guard();
+        let d2 = d.clone();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let st = online_state(&d2, "番A");
+            let hf = hidden_for(&d2, "sA", "番A");
+            let _ = tx.send((st, hf));
+        });
+        let (st, hf) = rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("读不应被写锁阻塞");
+        assert_eq!(st["kept"], true, "{st}");
+        assert!(hf.contains_key(&2), "隐藏集应可读");
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }
 
 pub(super) fn parse_object(body: &Bytes) -> Result<Map<String, Value>, Response> {
@@ -704,7 +981,18 @@ pub async fn post_online_keep(State(st): State<Arc<AppState>>, body: Bytes) -> R
     };
     // `on` 缺省当 true（前端只在取消时才带 false）
     let on = b.get("on").and_then(Value::as_bool).unwrap_or(true);
-    let out = online_keep(&st.store, &st.data_dir, &b, on);
+    // 在线登记要读盘 + fsync 写回：放阻塞线程池，别卡 async worker。
+    let store = Arc::clone(&st.store);
+    let data_dir = st.data_dir.clone();
+    let rec = b.clone();
+    let out = match tokio::task::spawn_blocking(move || online_keep(&store, &data_dir, &rec, on)).await
+    {
+        Ok(v) => v,
+        Err(e) => {
+            return axum::Json(json!({"ok": false, "error": format!("内部错误：{e}")}))
+                .into_response()
+        }
+    };
     // 新加入库的在线卡：空闲时提前把源、详情、季度备好。
     if out.get("ok").and_then(Value::as_bool) == Some(true) {
         if on {

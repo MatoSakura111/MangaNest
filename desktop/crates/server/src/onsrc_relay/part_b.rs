@@ -13,6 +13,40 @@ pub(super) fn uri_attr(line: &str, f: impl FnMut(&str) -> String) -> String {
     .to_string()
 }
 
+/// SRC-03：返回 `(文本, 重定向后的最终 URL)`（不改 onsrc_http，仅 relay 侧取 `resp.url()`）。
+async fn net_text_final(
+    url: &str,
+    referer: Option<&str>,
+    timeout: u64,
+) -> Result<(String, String), NetErr> {
+    let mut rb = crate::onsrc_http::client()
+        .get(url)
+        .timeout(Duration::from_secs(timeout.max(5)));
+    if let Some(r) = referer {
+        rb = rb.header("referer", r);
+    }
+    let resp = match rb.send().await {
+        Ok(r) => r,
+        Err(e) => {
+            return Err(if e.is_timeout() {
+                NetErr::Timeout
+            } else {
+                NetErr::Reset(e.to_string())
+            });
+        }
+    };
+    let status = resp.status().as_u16();
+    if status >= 400 {
+        return Err(NetErr::Http(status));
+    }
+    let final_url = resp.url().to_string();
+    let bytes = match resp.bytes().await {
+        Ok(b) => b,
+        Err(e) => return Err(NetErr::Reset(e.to_string())),
+    };
+    Ok((String::from_utf8_lossy(&bytes).to_string(), final_url))
+}
+
 /// 把一个上游 m3u8 拉下来、把里面的地址全换成本机地址。
 ///
 /// ⚠ 非 URI 行（分段地址）和 `#EXT-X-MAP` / `#EXT-X-KEY` 的 `URI="…"` 都要换：
@@ -27,12 +61,19 @@ pub async fn rewrite(sess: &Arc<Session>, name: &str) -> Result<String, NetErr> 
     let Some(up) = up else {
         return Err(NetErr::Other("没有这个播放列表".into()));
     };
-    let body = net_text(&up, Some(&sess.referer), 15).await?;
+    /* SRC-03：用重定向后的最终 URL 作为相对分片/URI 的解析基准，并回写会话映射。 */
+    let (body, final_url) = net_text_final(&up, Some(&sess.referer), 15).await?;
+    let base_url = final_url.clone();
+    if final_url != up {
+        let mut inner = lock(&sess.inner);
+        inner.urls.insert(name.to_string(), final_url.clone());
+        inner.names.insert(final_url.clone(), name.to_string());
+    }
     let lines: Vec<&str> = body.lines().collect();
     // ⚠ 只在**媒体播放列表**上剔（有 #EXTINF 的才是）。主列表里那条唯一的
     //   非 # 行是「变体地址」，当成广告段剔掉会让 prepare 找不到分段。
     let (gone, info) = if body.contains("#EXTINF") {
-        ad_lines(&lines, &up)
+        ad_lines(&lines, &base_url)
     } else {
         (HashSet::new(), Ads::default())
     };
@@ -56,15 +97,15 @@ pub async fn rewrite(sess: &Arc<Session>, name: &str) -> Result<String, NetErr> 
                 continue;
             }
             if s.starts_with('#') {
-                let up2 = up.clone();
+                let base2 = base_url.clone();
                 let text = uri_attr(line, |u| {
-                    let abs = crate::anime_onsrc::abs_url(&up2, u);
+                    let abs = crate::anime_onsrc::abs_url(&base2, u);
                     let local = Session::local_name(&mut inner, &abs);
                     sess.local_path(&local)
                 });
                 out.push_str(&text);
             } else {
-                let abs = crate::anime_onsrc::abs_url(&up, s);
+                let abs = crate::anime_onsrc::abs_url(&base_url, s);
                 let local = Session::local_name(&mut inner, &abs);
                 out.push_str(&sess.local_path(&local));
             }
@@ -429,7 +470,20 @@ pub async fn serve(token: &str, name: &str) -> (u16, &'static str, Vec<u8>) {
     /* 首轮失败后兜底重试一次：预读抢占/上游瞬时抖动不该直接把 502 甩给 mpv 断流。
        上一轮的 SegFlightGuard 已 Drop 并从单飞 Map 摘除，这里重新发起的是干净的一轮 Fetch。 */
     let mut fetched = fetch_segment(&sess, name).await;
-    if fetched.is_err() {
+    let mut refreshed = false;
+    /* SRC-04：上游 403/410 视为签名过期，最多强刷重解析一次（禁用死循环）；
+       无强刷上下文时保持原有 300ms 重试语义。 */
+    if matches!(&fetched, Err(NetErr::Http(403 | 410))) {
+        let ctx = lock(&sess.refresh).clone();
+        if let Some(ctx) = ctx {
+            refreshed = true;
+            if let Ok(vurl) = crate::onsrc_resolve::refresh_url(&ctx).await {
+                lock(&sess.inner).urls.insert(name.to_string(), vurl);
+            }
+            fetched = fetch_segment(&sess, name).await;
+        }
+    }
+    if fetched.is_err() && !refreshed {
         tokio::time::sleep(Duration::from_millis(300)).await;
         fetched = fetch_segment(&sess, name).await;
     }
@@ -443,7 +497,14 @@ pub async fn serve(token: &str, name: &str) -> (u16, &'static str, Vec<u8>) {
             (200, content_type, body)
         }
         // 上游 403/404/断线：老实回 502 并留下原因，别让播放器对着 200 空体发懵
-        Err(e) => (502, TEXT, format!("取分段失败：{}", e.why()).into_bytes()),
+        Err(e) => {
+            let why = e.why();
+            if refreshed {
+                (502, TEXT, format!("取分段失败（expired=true）：{why}").into_bytes())
+            } else {
+                (502, TEXT, format!("取分段失败：{why}").into_bytes())
+            }
+        }
     }
 }
 

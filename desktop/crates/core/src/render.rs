@@ -8,7 +8,7 @@
 //! 为什么这条重要：尺寸是"宽页独占一屏"的前提。前端等图片 `load` 完再记尺寸
 //! → 翻到宽页才重排 → 用户看到"先小后大、突然缩放"。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 
@@ -182,16 +182,12 @@ pub fn image_size(path: &Path) -> Option<Size> {
         .unwrap_or(0);
     let key = (path.to_string_lossy().to_string(), mtime, meta.len());
 
-    if let Some(hit) = cache().lock().ok().and_then(|g| g.get(&key).copied()) {
+    if let Some(hit) = cache().lock().ok().and_then(|mut g| g.get(&key)) {
         return hit;
     }
 
     let got = read_head(path).and_then(|b| image_head_size(&b));
     if let Ok(mut g) = cache().lock() {
-        // 缓存有界：超过 4000 条就清空重来（比 LRU 简单，且这本就是热数据）
-        if g.len() > 4000 {
-            g.clear();
-        }
         g.insert(key, got);
     }
     got
@@ -218,9 +214,63 @@ fn read_head(path: &Path) -> Option<Vec<u8>> {
     Some(buf)
 }
 
-fn cache() -> &'static Mutex<HashMap<(String, u64, u64), Option<Size>>> {
-    static C: OnceLock<Mutex<HashMap<(String, u64, u64), Option<Size>>>> = OnceLock::new();
-    C.get_or_init(|| Mutex::new(HashMap::new()))
+type SizeKey = (String, u64, u64);
+
+/// 有界 LRU 缓存：满容量时只淘汰最久未访问的一项，不清空整表（避免下一轮全量重解码）。
+struct SizeCache {
+    map: HashMap<SizeKey, Option<Size>>,
+    order: VecDeque<SizeKey>,
+    max_items: usize,
+}
+
+impl SizeCache {
+    fn new(max_items: usize) -> Self {
+        Self {
+            map: HashMap::new(),
+            order: VecDeque::new(),
+            max_items,
+        }
+    }
+
+    fn promote(&mut self, key: &SizeKey) {
+        if self.order.back() == Some(key) {
+            return;
+        }
+        if let Some(pos) = self.order.iter().position(|k| k == key) {
+            if let Some(k) = self.order.remove(pos) {
+                self.order.push_back(k);
+            }
+        }
+    }
+
+    fn get(&mut self, key: &SizeKey) -> Option<Option<Size>> {
+        let val = *self.map.get(key)?;
+        self.promote(key);
+        Some(val)
+    }
+
+    fn insert(&mut self, key: SizeKey, val: Option<Size>) {
+        if self.map.contains_key(&key) {
+            self.map.insert(key.clone(), val);
+            self.promote(&key);
+            return;
+        }
+        while self.map.len() >= self.max_items {
+            let Some(old) = self.order.pop_front() else {
+                break;
+            };
+            self.map.remove(&old);
+        }
+        self.order.push_back(key.clone());
+        self.map.insert(key, val);
+    }
+}
+
+const IMAGE_SIZE_CACHE_MAX: usize = 4000;
+
+fn cache() -> &'static Mutex<SizeCache> {
+    static C: OnceLock<Mutex<SizeCache>> = OnceLock::new();
+    C.get_or_init(|| Mutex::new(SizeCache::new(IMAGE_SIZE_CACHE_MAX)))
 }
 
 /// 上传用的长边上限与质量（与现版 `render.to_jpeg` 默认值一致）。
@@ -367,6 +417,21 @@ mod tests {
         assert_eq!(image_size(&f), Some((3, 2)));
         assert_eq!(image_size(&dir.join("nope.png")), None);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn size_cache_evicts_oldest_only_not_full_clear() {
+        let mut c = SizeCache::new(3);
+        c.insert(("a".into(), 1, 1), Some((1, 1)));
+        c.insert(("b".into(), 1, 1), Some((2, 2)));
+        c.insert(("c".into(), 1, 1), Some((3, 3)));
+        assert_eq!(c.get(&("a".into(), 1, 1)), Some(Some((1, 1))));
+        c.insert(("d".into(), 1, 1), Some((4, 4)));
+        assert_eq!(c.map.len(), 3, "超容量只淘汰部分，不清空整表");
+        assert!(c.map.get(&("b".into(), 1, 1)).is_none(), "最旧未访问项被淘汰");
+        assert!(c.get(&("a".into(), 1, 1)).is_some(), "热点项保留");
+        assert!(c.get(&("c".into(), 1, 1)).is_some());
+        assert!(c.get(&("d".into(), 1, 1)).is_some());
     }
 }
 

@@ -1,5 +1,65 @@
 use super::*;
 
+/// Windows reparse point（junction/挂载点等）；其它平台视为 false。
+#[cfg(windows)]
+pub(super) fn is_reparse(e: &std::fs::DirEntry) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+    e.metadata()
+        .map(|m| m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0)
+        .unwrap_or(false)
+}
+
+#[cfg(not(windows))]
+pub(super) fn is_reparse(_e: &std::fs::DirEntry) -> bool {
+    false
+}
+
+/// 递归累计若干子目录里的图片数与字节（跳过隐藏项、SKIP_DIRS、符号链接/reparse）。
+fn count_images_tree(dirs: &[PathBuf], depth: usize) -> (usize, u64) {
+    if depth > MAX_DEPTH {
+        return (0, 0);
+    }
+    let mut count = 0usize;
+    let mut bytes = 0u64;
+    for dir in dirs {
+        let Ok(rd) = std::fs::read_dir(dir) else {
+            continue;
+        };
+        for e in rd.flatten() {
+            let Ok(ft) = e.file_type() else {
+                continue;
+            };
+            if ft.is_symlink() || is_reparse(&e) {
+                continue;
+            }
+            let name = e.file_name().to_string_lossy().to_string();
+            if name.starts_with('.') {
+                continue;
+            }
+            let low = name.to_lowercase();
+            if SKIP_DIRS.contains(&low.as_str()) {
+                continue;
+            }
+            if ft.is_dir() {
+                let (c, b) = count_images_tree(&[e.path()], depth + 1);
+                count += c;
+                bytes += b;
+                continue;
+            }
+            let ext = match low.rfind('.') {
+                Some(i) => &low[i..],
+                None => "",
+            };
+            if media::IMAGE_EXTS.contains(&ext) {
+                count += 1;
+                bytes += e.metadata().map(|m| m.len()).unwrap_or(0);
+            }
+        }
+    }
+    (count, bytes)
+}
+
 /// `walk` 的迭代主体：单次 `read_dir` 复用 `DirEntry::metadata()` 直接累加图片数与字节数，
 /// 消除旧实现「二次 read_dir + 二次自然序排序 + N 次独立 metadata 系统调用」的瓶颈；
 /// 顶层多子目录并发扫描以充分打满 SSD/多核。
@@ -34,13 +94,11 @@ pub(super) fn walk(
         if SKIP_DIRS.contains(&low.as_str()) {
             continue;
         }
+        if ft.is_symlink() || is_reparse(&e) {
+            continue;
+        }
         let full = e.path();
-        let is_dir = if ft.is_symlink() {
-            std::fs::metadata(&full).map(|m| m.is_dir()).unwrap_or(false)
-        } else {
-            ft.is_dir()
-        };
-        if is_dir {
+        if ft.is_dir() {
             subdirs.push(full);
             continue;
         }
@@ -67,8 +125,29 @@ pub(super) fn walk(
         handle_archives(archives, root, books, ignored);
     }
 
-    // 本目录直接有图 → 它就是一本，**不再往下走**
+    // 本目录直接有图 → 它就是一本，**不再往下走**；
+    // 例外：仅 1 张直接图（疑封面）且存在卷子目录 → 把子卷图片递归并入这本统计。
     if img_count > 0 {
+        let has_vol_sub = img_count == 1
+            && subdirs.iter().any(|d| {
+                let name = d
+                    .file_name()
+                    .map(|x| x.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                is_vol(&name)
+            });
+        if has_vol_sub {
+            let (dc, db) = count_images_tree(&subdirs, 1);
+            books.push(make_book(
+                folder,
+                root,
+                false,
+                None,
+                None,
+                Some((img_count + dc, img_bytes + db)),
+            ));
+            return;
+        }
         books.push(make_book(folder, root, false, None, None, Some((img_count, img_bytes))));
         return;
     }
@@ -154,7 +233,7 @@ pub fn cats(root: &Path) -> Vec<String> {
     };
     let mut out: Vec<String> = rd
         .filter_map(|e| e.ok())
-        .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false))
+        .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false) && !is_reparse(e))
         .map(|e| e.file_name().to_string_lossy().to_string())
         .filter(|n| !n.starts_with('.') && !SKIP_DIRS.contains(&n.to_lowercase().as_str()))
         .collect();

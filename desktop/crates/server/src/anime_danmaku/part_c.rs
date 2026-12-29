@@ -1,5 +1,112 @@
 use super::*;
 
+/// SRC-02：按请求集号取下标；ep==0（未指定）或越界返回 None，绝不回退首集。
+pub(super) fn pick_episode_index(ep: u32, len: usize) -> Option<usize> {
+    if ep == 0 || len == 0 {
+        return None;
+    }
+    let idx = (ep as usize).checked_sub(1)?;
+    (idx < len).then_some(idx)
+}
+
+pub(super) fn ep_field_of(e: &Value) -> Option<u32> {
+    for key in ["ep", "episode", "episodeNo", "episodeSort"] {
+        if let Some(v) = e.get(key) {
+            if let Some(n) = v.as_u64().and_then(|n| u32::try_from(n).ok()) {
+                if n > 0 {
+                    return Some(n);
+                }
+            }
+            if let Some(s) = v.as_str() {
+                if let Ok(n) = s.trim().parse::<u32>() {
+                    if n > 0 {
+                        return Some(n);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+pub(super) fn ep_num_from_title(title: &str) -> Option<u32> {
+    let t = title.trim();
+    if let Ok(n) = t.parse::<u32>() {
+        return (n > 0).then_some(n);
+    }
+    let no_di = t.strip_prefix('第').unwrap_or(t);
+    let digits: String = no_di.chars().take_while(|c| c.is_ascii_digit()).collect();
+    if let Ok(n) = digits.parse::<u32>() {
+        if n > 0 {
+            return Some(n);
+        }
+    }
+    let low = no_di.to_ascii_lowercase();
+    for prefix in ["episode", "ep", "e"] {
+        if let Some(rest) = low.strip_prefix(prefix) {
+            let digits: String = rest
+                .trim_start_matches(|c: char| !c.is_ascii_digit())
+                .chars()
+                .take_while(|c| c.is_ascii_digit())
+                .collect();
+            if let Ok(n) = digits.parse::<u32>() {
+                if n > 0 {
+                    return Some(n);
+                }
+            }
+        }
+    }
+    None
+}
+
+pub(super) fn ep_looks_special(e: &Value) -> bool {
+    for key in ["title", "episodeTitle", "name", "part"] {
+        if let Some(s) = e.get(key).and_then(Value::as_str) {
+            let low = s.to_lowercase();
+            if [
+                "pv", "预告", "預告", "sp", "special", "ova", "oad", "特别篇", "特別篇",
+                "剧场版", "劇場版", "番外",
+            ]
+            .iter()
+            .any(|k| low.contains(k))
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// DanDan 自定义接口：优先按 `ep` 字段 / `episodeTitle` 精确匹配；仅全无数字且无特别篇时才按顺序，
+/// 越界直接 None（不再 `.first()` 回退首集）。
+pub(super) fn pick_dandan_custom_episode(eps: &[Value], ep: u32) -> Option<(i64, u32)> {
+    if ep == 0 || eps.is_empty() {
+        return None;
+    }
+    let title_of = |e: &Value| -> Option<u32> {
+        e.get("episodeTitle")
+            .and_then(Value::as_str)
+            .and_then(ep_num_from_title)
+    };
+    let numbered = eps
+        .iter()
+        .any(|e| ep_field_of(e).is_some() || title_of(e).is_some());
+    if numbered {
+        let hit = eps.iter().find(|e| {
+            ep_field_of(e) == Some(ep) || (ep_field_of(e).is_none() && title_of(e) == Some(ep))
+        })?;
+        let id = hit.get("episodeId").and_then(Value::as_i64)?;
+        return Some((id, ep));
+    }
+    if eps.iter().any(ep_looks_special) {
+        return None;
+    }
+    let idx = pick_episode_index(ep, eps.len())?;
+    let hit = eps.get(idx)?;
+    let id = hit.get("episodeId").and_then(Value::as_i64)?;
+    Some((id, ep))
+}
+
 /// 当官方 PGC 番剧与巴哈均未命中时（如无版权老番：水星领航员 / 命运石之门），
 /// 回退检索 B站多P动画全集（过滤实况/解说/MAD，按分P时长与集号精准取 XML）。
 pub(super) async fn fetch_bilibili_ugc_fallback(
@@ -78,10 +185,10 @@ pub(super) async fn fetch_custom_dandan(
     app_secret: &str,
     query: &str,
     ep: u32,
-) -> Vec<DanmakuItem> {
+) -> (Vec<DanmakuItem>, Option<u32>) {
     let base = base.trim().trim_end_matches('/');
-    if base.is_empty() {
-        return Vec::new();
+    if base.is_empty() || ep == 0 {
+        return (Vec::new(), None);
     }
     let sign = |req: reqwest::RequestBuilder, path: &str| -> reqwest::RequestBuilder {
         if app_id.is_empty() || app_secret.is_empty() {
@@ -98,35 +205,33 @@ pub(super) async fn fetch_custom_dandan(
     let path1 = "/api/v2/search/episodes";
     let url1 = format!("{base}{path1}?anime={enc}&episode={ep}");
     let Ok(r1) = sign(client.get(&url1), path1).send().await else {
-        return Vec::new();
+        return (Vec::new(), None);
     };
     let Some(v1) = resp_json(r1).await else {
-        return Vec::new();
+        return (Vec::new(), None);
     };
-    let ep_id = v1
-        .get("animes")
-        .and_then(Value::as_array)
-        .and_then(|a| a.first())
-        .and_then(|a| a.get("episodes"))
-        .and_then(Value::as_array)
-        .and_then(|eps| {
-            let idx = (ep.max(1) as usize).saturating_sub(1);
-            eps.get(idx).or_else(|| eps.first())
-        })
-        .and_then(|e| e.get("episodeId"))
-        .and_then(Value::as_i64);
-    let Some(eid) = ep_id else {
-        return Vec::new();
+    let Some(animes) = v1.get("animes").and_then(Value::as_array) else {
+        return (Vec::new(), None);
+    };
+    let Some(anime) = pick_dandan_anime(animes, query) else {
+        return (Vec::new(), None);
+    };
+    let Some(eps) = anime.get("episodes").and_then(Value::as_array) else {
+        return (Vec::new(), None);
+    };
+    /* SRC-02：按真实集号精确匹配，越界/特别篇偏移不再回退首集。 */
+    let Some((eid, matched_ep)) = pick_dandan_custom_episode(eps, ep) else {
+        return (Vec::new(), None);
     };
     let path2 = format!("/api/v2/comment/{eid}");
     let url2 = format!("{base}{path2}?withRelated=true");
     let Ok(r2) = sign(client.get(&url2), &path2).send().await else {
-        return Vec::new();
+        return (Vec::new(), None);
     };
     let Some(v2) = resp_json(r2).await else {
-        return Vec::new();
+        return (Vec::new(), None);
     };
-    parse_dandan_json(&v2)
+    (parse_dandan_json(&v2), Some(matched_ep))
 }
 
 /// 弹幕缓存维度：自定义接口 + 默认源偏好 + 记住的 sid 直达。
@@ -145,7 +250,12 @@ pub(super) fn danmaku_cache_tag(prefer: &str, custom_base: &str, src: &str, dire
 }
 
 pub(super) fn cache_file_for(data_dir: &Path, title: &str, ep: u32, custom: &str) -> PathBuf {
-    let key = format!("v2|{}|{}|{}", norm_key(title), ep, custom.trim());
+    /* v3：把季号纳入键并整体升版，旧 v2 污染键（错集弹幕写进请求集号）不再被读到，
+       由 storage_hygiene 过期/超量清理。 */
+    let season = mh_core::anime::title::season_normalize(title)
+        .map(|v| v.to_string())
+        .unwrap_or_else(|| "0".to_string());
+    let key = format!("v3|{}|s{}|e{}|{}", norm_key(title), season, ep, custom.trim());
     let mut h = Sha256::new();
     h.update(key.as_bytes());
     let hex = format!("{:x}", h.finalize());
@@ -215,13 +325,21 @@ pub(super) fn cached_danmaku(cpath: &Path, force: bool) -> Option<Value> {
         .map(|d| d.as_secs_f64() < CACHE_TTL_SECS)
         .unwrap_or(false);
     if !fresh {
+        /* DM-03：过期非热点条目读时顺手删除，避免 `cache/danmaku` 只增不减。 */
+        let _ = std::fs::remove_file(cpath);
         return None;
     }
     let v = serde_json::from_str::<Value>(&std::fs::read_to_string(cpath).ok()?).ok()?;
     (v.get("count").and_then(Value::as_u64).unwrap_or(0) > 0).then_some(v)
 }
 
-/// 合并去重、拼响应；有弹幕才落缓存。
+/// 只有命中集号 == 请求集号且确有弹幕才允许落盘（SRC-02）。
+pub(super) fn should_cache_danmaku(ep: u32, matched_ep: Option<u32>, count: usize) -> bool {
+    count > 0 && matched_ep == Some(ep)
+}
+
+/// 合并去重、拼响应；命中集号一致且有弹幕才落缓存。
+#[allow(clippy::too_many_arguments)]
 pub(super) fn danmaku_doc(
     title: &str,
     ep: u32,
@@ -229,6 +347,7 @@ pub(super) fn danmaku_doc(
     all: Vec<DanmakuItem>,
     sid: i64,
     sid_src: &str,
+    matched_ep: Option<u32>,
     cpath: &Path,
 ) -> Value {
     let packed = merge_items(all);
@@ -238,12 +357,13 @@ pub(super) fn danmaku_doc(
         "source": if sources.is_empty() { "未匹配到弹幕".to_string() } else { sources.join(" + ") },
         "count": count,
         "ep": ep,
+        "matchedEp": matched_ep,
         "title": title,
         "sid": sid,
         "sidSource": sid_src,
         "items": packed,
     });
-    if count > 0 {
+    if should_cache_danmaku(ep, matched_ep, count) {
         if let Ok(bytes) = serde_json::to_vec(&doc) {
             let _ = atomic_bytes(cpath, &bytes);
         }
@@ -267,7 +387,7 @@ async fn fetch_all_sources(
 ) -> (
     (Vec<DanmakuItem>, Option<String>),
     (Vec<DanmakuItem>, Option<i64>),
-    Vec<DanmakuItem>,
+    (Vec<DanmakuItem>, Option<u32>),
     Vec<DanmakuItem>,
     Vec<DanmakuItem>,
 ) {
@@ -278,7 +398,7 @@ async fn fetch_all_sources(
     tokio::join!(
         async { tokio::time::timeout(tmo, fetch_bilibili_pgc(direct, proxy_cli, title, ep, bili_hint, bili_hk_hint, direct_bili)).await.unwrap_or((Vec::new(), None)) },
         async { tokio::time::timeout(tmo, fetch_bahamut(proxy_cli, no_redir_cli, title, gamer_kws, ep, gamer_hint)).await.unwrap_or((Vec::new(), None)) },
-        async { tokio::time::timeout(tmo, fetch_custom_dandan(proxy_cli, custom_base, app_id, app_secret, title, ep)).await.unwrap_or_default() },
+        async { tokio::time::timeout(tmo, fetch_custom_dandan(proxy_cli, custom_base, app_id, app_secret, title, ep)).await.unwrap_or((Vec::new(), None)) },
         async { tokio::time::timeout(tmo, fetch_dandan_mirror(proxy_cli, title, ep)).await.unwrap_or_default() },
         async { tokio::time::timeout(tmo, fetch_animeko(proxy_cli, bgm_id, ep)).await.unwrap_or_default() },
     )
@@ -292,10 +412,7 @@ pub async fn get_danmaku(
     let raw_title = q.get("title").cloned().unwrap_or_default();
     let video_path = q.get("path").cloned().unwrap_or_default();
     let force = q.get("force").map(|v| v == "1").unwrap_or(false);
-    let dm_sid = q
-        .get("sid")
-        .and_then(|v| v.trim().parse::<i64>().ok())
-        .unwrap_or(0);
+    let dm_sid = q.get("sid").and_then(|v| v.trim().parse::<i64>().ok()).unwrap_or(0);
     let dm_src = q.get("source").map(|s| s.trim().to_lowercase()).unwrap_or_default();
     let prefer = q.get("prefer").map(|s| s.trim().to_lowercase()).unwrap_or_default();
     let direct_id = direct_id_of(&dm_src, dm_sid);
@@ -366,9 +483,11 @@ pub async fn get_danmaku(
 
     let bgm_id = matched.map(|m| m.bgm.as_str()).unwrap_or("");
     let hints = (bili_hint, bili_hk_hint, direct_bili);
-    let ((bili_res, bili_sid), (gamer_res, gamer_sn), custom_res, dandan_res, animeko_res) =
+    let ((bili_res, bili_sid), (gamer_res, gamer_sn), (custom_res, custom_ep), dandan_res, animeko_res) =
         fetch_all_sources(&direct, &proxy_cli, &no_redir_cli, &title, ep, hints,
             (&gamer_kws, gamer_hint), (&custom_base, &app_id, &app_secret), bgm_id).await;
+    /* SRC-02：只有命中请求集号的自定义弹幕才参与合并（不得把别的集写进该集缓存）。 */
+    let custom_res = if custom_ep == Some(ep) { custom_res } else { Vec::new() };
 
     /* 用户指定了默认源且该源真的命中：后续不再用 B 站合集补条（否则偏好源条数少时仍被混入 B 站）。 */
     let prefer_hit = prefer_source_hit(&prefer, !bili_res.is_empty(), !gamer_res.is_empty(),
@@ -402,7 +521,8 @@ pub async fn get_danmaku(
         (None, Some(a)) => (a, "gamer"),
         _ => (0, ""),
     };
-    axum::Json(danmaku_doc(&title, ep, sources, all, sid_out, sid_src, &cpath)).into_response()
+    let matched_ep = if all.is_empty() { None } else { Some(ep) };
+    axum::Json(danmaku_doc(&title, ep, sources, all, sid_out, sid_src, matched_ep, &cpath)).into_response()
 }
 
 #[cfg(test)]
@@ -482,6 +602,53 @@ mod tests {
         assert_eq!(direct_id_of("dandan", 400602), None);
         assert_eq!(direct_id_of("bili", 0), None);
         assert_eq!(direct_id_of("", 400602), None);
+    }
+
+    #[test]
+    fn src02_pick_episode_index_and_custom_dandan_no_first_fallback() {
+        assert_eq!(pick_episode_index(13, 12), None);
+        assert_eq!(pick_episode_index(12, 12), Some(11));
+        assert_eq!(pick_episode_index(1, 12), Some(0));
+        assert_eq!(pick_episode_index(0, 12), None);
+        assert_eq!(pick_episode_index(1, 0), None);
+
+        let eps = vec![
+            json!({"ep": 1, "episodeId": 11}),
+            json!({"ep": 3, "episodeId": 33}),
+            json!({"ep": 5, "episodeId": 55}),
+        ];
+        assert_eq!(pick_dandan_custom_episode(&eps, 3), Some((33, 3)));
+        assert_eq!(pick_dandan_custom_episode(&eps, 4), None);
+        assert_eq!(pick_dandan_custom_episode(&eps, 1), Some((11, 1)));
+
+        let short: Vec<Value> = (1..=11).map(|i| json!({"episodeId": 100 + i})).collect();
+        assert_eq!(pick_dandan_custom_episode(&short, 12), None);
+        assert_eq!(pick_dandan_custom_episode(&short, 11), Some((111, 11)));
+
+        // 下标回退不得越过 SP 特别篇
+        let with_sp = vec![
+            json!({"episodeTitle": "EP1", "episodeId": 1}),
+            json!({"episodeTitle": "SP", "episodeId": 2}),
+            json!({"episodeTitle": "EP2", "episodeId": 3}),
+        ];
+        assert_eq!(pick_dandan_custom_episode(&with_sp, 2), Some((3, 2)));
+
+        assert!(!should_cache_danmaku(12, Some(1), 5));
+        assert!(!should_cache_danmaku(12, None, 5));
+        assert!(!should_cache_danmaku(12, Some(12), 0));
+        assert!(should_cache_danmaku(12, Some(12), 5));
+    }
+
+    #[test]
+    fn dm02_cache_key_separates_same_base_works() {
+        let d = std::path::Path::new("x");
+        let bare = cache_file_for(d, "某番", 1, "");
+        let s2 = cache_file_for(d, "某番 第二季", 1, "");
+        let s3 = cache_file_for(d, "某番 第三季", 1, "");
+        let s2e2 = cache_file_for(d, "某番 第二季", 2, "");
+        assert_ne!(bare, s2);
+        assert_ne!(s2, s3);
+        assert_ne!(s2, s2e2);
     }
 }
 

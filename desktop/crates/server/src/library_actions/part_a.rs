@@ -218,6 +218,7 @@ pub async fn post_category_delete(
     if !dest.is_dir() {
         // 分类在本地已被删除：幂等收口并刷新缓存，别把幽灵分类卡死在左侧栏。
         state.library.invalidate_all();
+        state.covers.invalidate_all(&state);
         let name = dest
             .file_name()
             .map(|x| x.to_string_lossy().to_string())
@@ -255,6 +256,13 @@ pub async fn post_category_delete(
         .file_name()
         .map(|x| x.to_string_lossy().to_string())
         .unwrap_or_default();
+    // DS-20 F9：删分类前先收集其下所有上传账本 key 并备份 index 快照；文件回收成功
+    // 后再原子删掉这些账本，防止 `merge_books` 把这些「盘上没了但账本还在」的书
+    // 当 cloudOnly 卡复活。任一失败如实报错，绝不静默 ok。
+    let cat_keys = cat_index_keys(&state, &dest);
+    if let Err(e) = backup_index_snapshot(&state) {
+        return jerr(format!("删分类前备份账本失败，已中止：{e}"));
+    }
     let root_c = root.clone();
     let dest_c = dest.clone();
     let res = tokio::task::spawn_blocking(move || {
@@ -268,7 +276,11 @@ pub async fn post_category_delete(
     .await;
     match res {
         Ok(Ok(())) => {
+            if let Err(e) = remove_index_keys(&state, &cat_keys) {
+                return jerr(format!("文件已回收，但上传账本删除失败：{e}"));
+            }
             state.library.invalidate_all();
+            state.covers.invalidate_all(&state);
             axum::Json(json!({
                 "ok": true, "name": name, "cats": cats_of(&root_c)
             }))
@@ -276,6 +288,71 @@ pub async fn post_category_delete(
         }
         Ok(Err(e)) => jerr(e),
         Err(e) => jerr(format!("删不掉：{e}")),
+    }
+}
+
+/// `path` 规范化后是否落在 `dir_norm`（已规范化的目录）之下（带 `\` 边界，不串味）。
+fn path_under_dir(path: &str, dir_norm: &str) -> bool {
+    mh_core::paths::is_under(&mh_core::paths::norm_path(path), dir_norm)
+}
+
+/// 该分类目录下、账本里登记的所有书 key。
+fn cat_index_keys(state: &AppState, dest: &Path) -> Vec<String> {
+    let dir_norm = mh_core::paths::norm_path(&dest.to_string_lossy());
+    state
+        .index
+        .pairs()
+        .into_iter()
+        .filter(|(p, _)| path_under_dir(p, &dir_norm))
+        .map(|(p, _)| p)
+        .collect()
+}
+
+/// 删分类前把整份 index 快照原子写进 `backups/pre-catdel-<ts>.json`。
+fn backup_index_snapshot(state: &AppState) -> std::io::Result<()> {
+    let dir = state.data_dir.join("backups");
+    std::fs::create_dir_all(&dir)?;
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let mut m = Map::new();
+    for (k, rec) in state.index.pairs() {
+        m.insert(k, Value::Object(rec));
+    }
+    mh_core::atomic::atomic_json(
+        &dir.join(format!("pre-catdel-{ts}.json")),
+        &Value::Object(m),
+        Some(2),
+    )
+}
+
+/// 从账本里原子剔除指定 key（用 `replace_books` 一次性落盘，避免逐条写半截）。
+fn remove_index_keys(state: &AppState, keys: &[String]) -> std::io::Result<()> {
+    if keys.is_empty() {
+        return Ok(());
+    }
+    let drop: std::collections::HashSet<&str> = keys.iter().map(String::as_str).collect();
+    let mut books = Map::new();
+    for (k, rec) in state.index.pairs() {
+        if drop.contains(k.as_str()) {
+            continue;
+        }
+        books.insert(k, Value::Object(rec));
+    }
+    state.index.replace_books(books)
+}
+
+#[cfg(test)]
+mod catdel_index_tests {
+    use super::*;
+
+    #[test]
+    fn under_dir_matches_only_same_category() {
+        let dir = mh_core::paths::norm_path("F:/Manga/动画");
+        assert!(path_under_dir("F:/Manga/动画/某番/ep1.mkv", &dir));
+        assert!(!path_under_dir("F:/Manga/动画2/某番/ep1.mkv", &dir), "前缀不同名不得串味");
+        assert!(!path_under_dir("F:/Manga/其他/某番/ep1.mkv", &dir));
     }
 }
 
@@ -334,6 +411,7 @@ pub(super) async fn category_delete_move(
         }
     }
     state.library.invalidate_all();
+    state.covers.invalidate_all(state);
     axum::Json(json!({
         "ok": true,
         "name": dest.file_name().map(|x| x.to_string_lossy().to_string()).unwrap_or_default(),

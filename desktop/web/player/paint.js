@@ -8,13 +8,15 @@ window.MHPD_PAINT = function (C) {
   var TIP = window.MHPD_PAINT_TIP(C);
   var tickNow = TIP.tickNow, smoothText = TIP.smoothText, paintTip = TIP.paintTip;
   var PROGRESS = window.MHPD_PAINT_PROGRESS(C);
-  var reportProgress = PROGRESS.reportProgress;
+  var reportProgress = PROGRESS.reportProgress, flushProgress = PROGRESS.flushProgress,
+      resetProgress = PROGRESS.resetProgress;
+  C.reportProgress = reportProgress; C.flushProgress = flushProgress; C.resetProgress = resetProgress;
   var ERR = window.MHPD_PAINT_ERR(C);
   var paintErrBar = ERR.paintErrBar;
   var OSD = window.MHPD_PAINT_OSD(C);
   var say = OSD.say, osd = OSD.osd, osdOff = OSD.osdOff;
   var VOL = window.MHPD_PAINT_VOL(C);
-  var sendVolNow = VOL.sendVolNow, pushVol = VOL.pushVol, volUI = VOL.volUI;
+  var sendVolNow = VOL.sendVolNow, pushVol = VOL.pushVol, volUI = VOL.volUI, cancelVol = VOL.cancelVol;
 
   /* --------------------------------------------------------------- 绘制 */
 
@@ -89,9 +91,43 @@ window.MHPD_PAINT = function (C) {
     degradeTimer = setTimeout(dismiss, 5000);
   }
 
-  function paint(s) {
+  /** 集身份：sessionSeq 优先，否则媒体键 + 队列下标（04A）。 */
+  function epIdentity(s) {
+    if (!s) return '';
+    if (s.sessionSeq !== undefined && s.sessionSeq !== null) return String(s.sessionSeq);
+    return String(s.media || s.path || s.url || '') + '#' + (S.queue ? S.queue.index : 0);
+  }
+  /** 当前集身份：优先取队列项，否则取最近一拍的集身份。 */
+  function currentIdentity() {
+    var q = S.queue;
+    var it = q && q.items && q.items[q.index];
+    if (it && it.identity) return String(it.identity);
+    return String(S.currentEpIdentity || '');
+  }
+
+  function paint(s, gen) {
     if (!s || typeof s !== 'object') return;
+    /* PL-02：过期代次的 state 一律丢弃，不得写 S.st / 不得触发上报。 */
+    if (gen !== undefined && gen !== null && gen !== S.mediaGen) return;
+    if (!S.open && gen !== undefined && gen !== null) return;
+    /* 04A：切集在飞期间，身份不匹配的旧集 state 直接丢弃（不触碰 lastEnded/advancePending）。 */
+    var ident = epIdentity(s);
+    var curIdent = currentIdentity();
+    var pendingMatch = !!S.advancePending && (!curIdent || ident === curIdent);
+    if (typeof PROGRESS.isStaleState === 'function' && PROGRESS.isStaleState(s)) return;
+    if (S.advancePending && !pendingMatch && ident) return;
     S.st = s;
+    if (S.advancePending && pendingMatch) {
+      /* 新集首拍且身份匹配：解锁并初始化 lastEnded。 */
+      S.advancePending = false;
+      S.switchReason = '';
+      S.lastEnded = !!s.ended;
+    }
+    if (ident) S.currentEpIdentity = ident;
+    if ((gen === undefined || gen === null) && typeof PROGRESS.buildSnapshot === 'function') {
+      /* 外部直接调 paint：冻结同一拍 snapshot，不读陈旧 S.st 之外的上下文。 */
+      PROGRESS.buildSnapshot({ gen: S.mediaGen });
+    }
     paintDegradeAsk(s);
 
     /* 片源比例变了（换集 / 右键改画面比例）：视频矩形立刻重算。
@@ -117,18 +153,28 @@ window.MHPD_PAINT = function (C) {
     C.SRC.paintSrcChip();
 
     var ended = !!s.ended;
-    /* 片尾自动下一集：只在 ended 由 false 变 true 那一拍触发一次；
-       同时立即落盘 done=true 推进「继续观看」到下一集。 */
-    if (ended && !S.lastEnded) {
+    /* 片尾自动下一集：只在 ended 由 false 变 true 那一拍触发一次（04A）：
+       必须同代次 + 同集身份 + 无切集在飞；触发时先置锁再排队。 */
+    if (ended && !S.lastEnded && !S.advancePending) {
+      S.advancePending = true;
+      S.lastEnded = true;
       reportProgress(true, true);
       /* 「留在本集」后本集不再自动连播（换集时 goQueue 清零）。 */
       if (!S.stayOnEp && C.queueHas() && S.queue.index < S.queue.items.length - 1) {
-        setTimeout(function () { C.stepQueue(1); }, 0);
+        var advGen = S.mediaGen;
+        setTimeout(function () {
+          if (advGen !== S.mediaGen || !S.advancePending) return;
+          if (typeof C.requestAdvance === 'function') C.requestAdvance('ended');
+          else C.stepQueue(1);
+        }, 0);
+      } else {
+        S.advancePending = false;
       }
     } else if (s.phase === 'playing') {
       reportProgress(false, false);
+    } else if (!S.advancePending) {
+      S.lastEnded = ended;
     }
-    S.lastEnded = ended;
     /* 起播阶段只认后端 phase：opening/loading 时 mpv 的 pause 也是 true，
        但这一拍是"正在起播"，不该把按钮画成暂停。 */
     var paused = s.phase === 'paused' || s.phase === 'error' || ended;
@@ -149,6 +195,10 @@ window.MHPD_PAINT = function (C) {
         S.optPos = -1;
       } else {
         pos = S.optPos;
+        if (S.lastSeekFlushPos !== S.optPos && typeof flushProgress === 'function') {
+          S.lastSeekFlushPos = S.optPos;
+          flushProgress('seek');
+        }
       }
     }
     if (C.INPUT && C.INPUT.setDuration) C.INPUT.setDuration(dur);
@@ -183,7 +233,7 @@ window.MHPD_PAINT = function (C) {
     C.maybeRestoreSeriesPrefs(s);
     var vol = Number(s.volume);
     var volEl = $('pdVol');
-    if (volEl && !isNaN(vol) && document.activeElement !== volEl) {
+    if (volEl && !isNaN(vol) && !S.volDragging) {
       var volVal = String(Math.max(0, Math.min(100, vol / C.VOL_SCALE)));
       if (volEl.value !== volVal) {
         volEl.value = volVal;
@@ -409,8 +459,13 @@ window.MHPD_PAINT = function (C) {
 
   function tick() {
     if (!S.open) return;
-    /* 位置跟随交给 watchLoop（rAF 每帧对账）；这里只管状态。 */
-    C.host('mh_player_state').then(paint).catch(function () { });
+    /* 位置跟随交给 watchLoop（rAF 每帧对账）；这里只管状态。
+       PL-02：起调捕获代次，resolve 时旧代次/已关闭/无状态一律丢弃。 */
+    var gen = S.mediaGen;
+    C.host('mh_player_state').then(function (s) {
+      if (gen !== S.mediaGen || !S.open) return;
+      paint(s, gen);
+    }).catch(function (e) { if (window.console && console.warn) console.warn('[player] tick 取状态失败：' + ((e && e.message) || e)); });
   }
 
   /** 现在是不是暂停态（起播预滚也算播放中，和 paint 里的判据一致）。 */
@@ -425,6 +480,12 @@ window.MHPD_PAINT = function (C) {
     smoothText: smoothText,
     paintTip: paintTip,
     reportProgress: reportProgress,
+    flushProgress: flushProgress,
+    resetProgress: resetProgress,
+    buildSnapshot: PROGRESS.buildSnapshot,
+    mergePos: PROGRESS.mergePos,
+    epIdentity: epIdentity,
+    currentIdentity: currentIdentity,
     paint: paint,
     tick: tick,
     say: say,
@@ -433,6 +494,7 @@ window.MHPD_PAINT = function (C) {
     sendVolNow: sendVolNow,
     pushVol: pushVol,
     volUI: volUI,
+    cancelVol: cancelVol,
     isPaused: isPaused
   };
 };

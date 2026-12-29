@@ -1,5 +1,8 @@
 use super::*;
 
+/// 显式代理客户端一律绕过回环/私网/链路本地，自建源与局域网 WebDAV 不被送进远端代理。
+const BYPASS_RANGES: &str = "127.0.0.1,localhost,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16";
+
 impl Online {
     /// 出网：先按项目那条路（代理），不通就**直连试一次**。
     ///
@@ -35,6 +38,21 @@ impl Online {
         timeout: u64,
         src: &str,
     ) -> Result<Out, String> {
+        self.outbound_with_proxy_limit(proxy, method, url, headers, body, timeout, src, MAX_BYTES)
+            .await
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn outbound_with_proxy_limit(
+        &self,
+        proxy: &str,
+        method: &str,
+        url: &str,
+        headers: Vec<(String, String)>,
+        body: Option<Vec<u8>>,
+        timeout: u64,
+        src: &str,
+        limit: usize,
+    ) -> Result<Out, String> {
         let mut h: Vec<(String, String)> = headers
             .into_iter()
             .filter(|(k, _)| !k.eq_ignore_ascii_case("accept-encoding"))
@@ -44,7 +62,7 @@ impl Online {
         let mut last_err = String::new();
         for attempt in 0..2 {
             match self
-                .hops(proxy, method, url, &h, body.clone(), timeout, src)
+                .hops(proxy, method, url, &h, body.clone(), timeout, src, limit)
                 .await
             {
                 Ok(o) => {
@@ -68,7 +86,7 @@ impl Online {
         }
         if !proxy.is_empty() {
             if let Ok(o) = self
-                .hops("", method, url, &h, body.clone(), timeout, src)
+                .hops("", method, url, &h, body.clone(), timeout, src, limit)
                 .await
             {
                 return Ok(o);
@@ -95,11 +113,11 @@ impl Online {
             .filter(|(k, _)| !k.eq_ignore_ascii_case("accept-encoding"))
             .collect();
         h.push(("Accept-Encoding".into(), "gzip, deflate".into()));
-        match self.hops(proxy, method, url, &h, None, timeout, src).await {
+        match self.hops(proxy, method, url, &h, None, timeout, src, MAX_BYTES).await {
             Ok(o) => Ok(o),
             Err(e) => {
                 if !proxy.is_empty() {
-                    if let Ok(o) = self.hops("", method, url, &h, None, timeout, src).await {
+                    if let Ok(o) = self.hops("", method, url, &h, None, timeout, src, MAX_BYTES).await {
                         return Ok(o);
                     }
                 }
@@ -107,8 +125,12 @@ impl Online {
             }
         }
     }
-    /// 在线源出网地址安全校验：禁元数据地址；自建源允许局域网；代理模式下放行公网域名避免本地 Fake-IP 误杀；直连结果缓存 5 分钟。
-    pub(super) async fn url_allowed(&self, raw: &str, src: &str, has_proxy: bool) -> bool {
+    /// 在线源出网地址安全校验统一入口（SEC-01/02）：先解析 DNS 对每个 IP 校验，
+    /// 代理模式不跳过；仅已装源且 kv 显式配置的精确 host:port 可豁免私网（仍禁回环/链路本地/元数据）。
+    pub(super) async fn url_allowed(&self, raw: &str, src: &str, _has_proxy: bool) -> bool {
+        self.url_allowed_resolved(raw, src).await
+    }
+    pub(super) async fn url_allowed_resolved(&self, raw: &str, src: &str) -> bool {
         let Ok(u) = reqwest::Url::parse(raw.trim()) else {
             return false;
         };
@@ -118,47 +140,85 @@ impl Online {
         let Some(host) = u.host_str() else {
             return false;
         };
+        let port = u.port_or_known_default().unwrap_or(0);
         let bare = host
             .trim_matches(|c| c == '[' || c == ']')
             .trim_end_matches('.')
             .to_ascii_lowercase();
-        if bare.is_empty()
-            || matches!(
-                bare.as_str(),
-                "169.254.169.254" | "100.100.100.200" | "metadata.google.internal" | "metadata.goog"
-            )
-        {
+        if bare.is_empty() || blocked_name(&bare) {
             return false;
         }
-        if matches!(src, "komga" | "kavita" | "lanraragi") {
-            return true;
-        }
-        if bare == "localhost" || bare.ends_with(".local") {
-            return false;
-        }
+        let selfhost = self.selfhost_origin_allowed(src, &bare, port);
         if let Ok(ip) = bare.parse::<std::net::IpAddr>() {
-            return is_public_addr(ip);
+            return if selfhost {
+                selfhost_ip_ok(ip)
+            } else {
+                is_public_addr(ip)
+            };
         }
-        if has_proxy {
-            return true;
+        let Ok(addrs) = tokio::net::lookup_host((bare.as_str(), port)).await else {
+            return false;
+        };
+        let mut ips: Vec<std::net::IpAddr> = addrs.map(|a| a.ip()).collect();
+        if ips.is_empty() {
+            return false;
         }
+        ips.sort();
+        ips.dedup();
+        let key = format!(
+            "{}|{}",
+            if selfhost { "sh" } else { "pub" },
+            ips.iter()
+                .map(|ip| ip.to_string())
+                .collect::<Vec<String>>()
+                .join(",")
+        );
         {
             let cache = self.host_ok.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some((ok, at)) = cache.get(&bare) {
+            if let Some((ok, at)) = cache.get(&key) {
                 if at.elapsed() < Duration::from_secs(300) {
                     return *ok;
                 }
             }
         }
-        let ok = crate::anime_onsrc_auto::is_safe_http_url(raw).await;
+        let ok = if selfhost {
+            ips.iter().all(|ip| selfhost_ip_ok(*ip))
+        } else {
+            ips.iter().all(|ip| is_public_addr(*ip))
+        };
         {
             let mut cache = self.host_ok.lock().unwrap_or_else(|e| e.into_inner());
             if cache.len() >= 512 {
                 cache.clear();
             }
-            cache.insert(bare, (ok, Instant::now()));
+            cache.insert(key, (ok, Instant::now()));
         }
         ok
+    }
+    fn selfhost_origin_allowed(&self, src: &str, host: &str, port: u16) -> bool {
+        if !matches!(src, "komga" | "kavita" | "lanraragi") {
+            return false;
+        }
+        if self.read()["items"].get(src).is_none() {
+            return false;
+        }
+        let kv = self.kv_all();
+        let settings = kv
+            .get(src)
+            .and_then(Value::as_object)
+            .and_then(|row| row.get("__settings"))
+            .and_then(Value::as_object);
+        let Some(settings) = settings else {
+            return false;
+        };
+        ["base_url", "api", "server"].iter().any(|name| {
+            settings
+                .get(*name)
+                .and_then(Value::as_str)
+                .and_then(parse_config_origin)
+                .map(|(h, p)| h == host && p == port)
+                .unwrap_or(false)
+        })
     }
     #[allow(clippy::too_many_arguments)]
     pub(super) async fn hops(
@@ -170,6 +230,7 @@ impl Online {
         body: Option<Vec<u8>>,
         timeout: u64,
         src: &str,
+        limit: usize,
     ) -> Result<Out, String> {
         let client = self.client(proxy)?;
         let mut cur = fix_url(url);
@@ -177,8 +238,8 @@ impl Online {
         let mut body_now = body;
         let mut via = if proxy.is_empty() { "direct" } else { "proxy" }.to_string();
         for hop in 0..=MAX_HOPS {
-            // 重定向每一跳都重新校验目标 URL（防 302 跳内网/元数据地址；自建 Komga 等源按 url_allowed 契约豁免私网）。
-            if !self.url_allowed(&cur, src, !proxy.is_empty()).await {
+            // 重定向每一跳都重新校验目标 URL（防 302 跳内网/元数据地址）。
+            if !self.url_allowed_resolved(&cur, src).await {
                 return Err("目标地址不允许访问（非公网地址或被安全策略拦截）".to_string());
             }
             let mut hdrs = headers.to_vec();
@@ -205,14 +266,26 @@ impl Online {
             if let Some(b) = body_now.clone() {
                 rb = rb.body(b);
             }
-            let resp = rb.send().await.map_err(err_text)?;
+            let mut resp = rb.send().await.map_err(err_text)?;
             let status = resp.status().as_u16();
             let hdrs_out: Vec<(String, String)> = resp
                 .headers()
                 .iter()
                 .map(|(k, v)| (k.to_string(), v.to_str().unwrap_or("").to_string()))
                 .collect();
-            let raw = resp.bytes().await.map_err(err_text)?.to_vec();
+            let mut raw: Vec<u8> = Vec::new();
+            loop {
+                match resp.chunk().await {
+                    Ok(Some(chunk)) => {
+                        if raw.len().saturating_add(chunk.len()) > limit {
+                            return Err("响应体超过大小上限".to_string());
+                        }
+                        raw.extend_from_slice(&chunk);
+                    }
+                    Ok(None) => break,
+                    Err(e) => return Err(err_text(e)),
+                }
+            }
             self.save_cookies(src, &cur, &hdrs_out);
             let loc = hdrs_out
                 .iter()
@@ -341,9 +414,10 @@ impl Online {
         let mut jars = self.jars.lock().unwrap_or_else(|e| e.into_inner());
         jars.remove(key);
     }
-    /// client 仅按代理缓存，每次请求单独设置 timeout。redirect 自己跟，所以设 none。
+    /// client 按规范化后的代理串缓存（上限 16），每次请求单独设置 timeout。redirect 自己跟，所以设 none。
     pub(super) fn client(&self, proxy: &str) -> Result<reqwest::Client, String> {
-        let key = proxy.to_string();
+        let p = normalize_proxy_str(proxy);
+        let key = p.clone();
         {
             let m = self.clients.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(c) = m.get(&key) {
@@ -353,20 +427,29 @@ impl Online {
         let mut b = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(10))
+            .read_timeout(Duration::from_secs(30))
             .tcp_keepalive(Some(Duration::from_secs(30)))
             .pool_max_idle_per_host(16);
-        if !proxy.is_empty() {
-            let p = reqwest::Proxy::all(proxy).map_err(|e| format!("代理地址不合法：{e}"))?;
-            b = b.proxy(p);
-        } else {
-            b = b.no_proxy();
+        if !p.is_empty() {
+            let pr = reqwest::Proxy::all(&p)
+                .map_err(|e| format!("代理地址不合法：{e}"))?
+                .no_proxy(reqwest::NoProxy::from_string(BYPASS_RANGES));
+            b = b.proxy(pr);
         }
         let c = b.build().map_err(|e| format!("HTTP 客户端建不起来：{e}"))?;
-        self.clients
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(key, c.clone());
+        {
+            let mut m = self.clients.lock().unwrap_or_else(|e| e.into_inner());
+            if m.len() >= 16 {
+                m.clear();
+            }
+            m.insert(key, c.clone());
+        }
         Ok(c)
+    }
+    /// 清空代理客户端池与 DNS 判定缓存（配置 httpProxy 变更时调用）。
+    pub fn clear_clients(&self) {
+        self.clients.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        self.host_ok.lock().unwrap_or_else(|e| e.into_inner()).clear();
     }
     pub(super) async fn get_text(&self, cfg: &Map<String, Value>, url: &str) -> Result<String, String> {
         let h = vec![
@@ -632,6 +715,58 @@ pub(super) fn merge_cookie_header(jar_ck: &str, client_ck: &str) -> String {
         .join("; ")
 }
 
+fn blocked_name(bare: &str) -> bool {
+    matches!(
+        bare,
+        "localhost"
+            | "metadata.google.internal"
+            | "metadata.goog"
+            | "169.254.169.254"
+            | "100.100.100.200"
+    ) || bare.ends_with(".localhost")
+        || bare.ends_with(".local")
+        || bare.ends_with(".internal")
+}
+
+fn parse_config_origin(raw: &str) -> Option<(String, u16)> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let with_scheme = if raw.contains("://") {
+        raw.to_string()
+    } else {
+        format!("http://{raw}")
+    };
+    let u = reqwest::Url::parse(&with_scheme).ok()?;
+    if !matches!(u.scheme(), "http" | "https") {
+        return None;
+    }
+    let host = u
+        .host_str()?
+        .trim_matches(|c| c == '[' || c == ']')
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    if host.is_empty() {
+        return None;
+    }
+    Some((host, u.port_or_known_default().unwrap_or(0)))
+}
+
+fn normalize_proxy_str(proxy: &str) -> String {
+    let p = proxy.trim();
+    if p.is_empty() || p.contains("://") {
+        p.to_string()
+    } else {
+        format!("http://{p}")
+    }
+}
+
+fn is_cgnat(v4: std::net::Ipv4Addr) -> bool {
+    let o = v4.octets();
+    o[0] == 100 && (o[1] & 0xc0) == 64
+}
+
 fn is_public_addr(ip: std::net::IpAddr) -> bool {
     match ip {
         std::net::IpAddr::V4(v4) => {
@@ -640,7 +775,9 @@ fn is_public_addr(ip: std::net::IpAddr) -> bool {
                 || v4.is_link_local()
                 || v4.is_broadcast()
                 || v4.is_unspecified()
-                || v4.is_multicast())
+                || v4.is_multicast()
+                || v4.octets()[0] == 0
+                || is_cgnat(v4))
         }
         std::net::IpAddr::V6(v6) => {
             if let Some(v4) = v6.to_ipv4_mapped() {
@@ -656,6 +793,31 @@ fn is_public_addr(ip: std::net::IpAddr) -> bool {
     }
 }
 
+/// 自建源豁免仍禁止回环、链路本地、元数据/CGNAT/未指定与组播；只放行局域网私网与公网。
+fn selfhost_ip_ok(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            !(v4.is_loopback()
+                || v4.is_link_local()
+                || v4.is_broadcast()
+                || v4.is_unspecified()
+                || v4.is_multicast()
+                || v4.octets()[0] == 0
+                || is_cgnat(v4))
+        }
+        std::net::IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return selfhost_ip_ok(std::net::IpAddr::V4(v4));
+            }
+            let seg0 = v6.segments()[0];
+            !(v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || (seg0 & 0xffc0) == 0xfe80)
+        }
+    }
+}
+
 pub(super) fn decode_body(raw: Vec<u8>, headers: &[(String, String)]) -> Vec<u8> {
     let enc = headers
         .iter()
@@ -663,33 +825,40 @@ pub(super) fn decode_body(raw: Vec<u8>, headers: &[(String, String)]) -> Vec<u8>
         .map(|(_, v)| v.to_lowercase())
         .unwrap_or_default();
     if enc.contains("gzip") || raw.starts_with(&[0x1f, 0x8b]) {
-        let mut out = Vec::new();
-        match flate2::read::GzDecoder::new(&raw[..]).read_to_end(&mut out) {
-            Ok(_) if !out.is_empty() => return out,
-            _ => {
-                if enc.contains("gzip") {
-                    return raw;
-                }
+        if let Some(out) = read_limited(flate2::read::GzDecoder::new(&raw[..])) {
+            if !out.is_empty() {
+                return out;
             }
+        }
+        if enc.contains("gzip") {
+            return raw;
         }
     }
     if enc.contains("deflate") {
-        let mut out = Vec::new();
-        if flate2::read::ZlibDecoder::new(&raw[..])
-            .read_to_end(&mut out)
-            .is_ok()
-        {
-            return out;
+        if let Some(out) = read_limited(flate2::read::ZlibDecoder::new(&raw[..])) {
+            if !out.is_empty() {
+                return out;
+            }
         }
-        let mut out2 = Vec::new();
-        if flate2::read::DeflateDecoder::new(&raw[..])
-            .read_to_end(&mut out2)
-            .is_ok()
-        {
-            return out2;
+        if let Some(out) = read_limited(flate2::read::DeflateDecoder::new(&raw[..])) {
+            if !out.is_empty() {
+                return out;
+            }
         }
     }
     raw
+}
+
+fn read_limited<R: std::io::Read>(reader: R) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut limited = reader.take(MAX_BYTES as u64 + 1);
+    if limited.read_to_end(&mut out).is_err() {
+        return None;
+    }
+    if out.len() > MAX_BYTES {
+        out.truncate(MAX_BYTES);
+    }
+    Some(out)
 }
 
 /// 将源站拦截状态翻译为前端可分流的原因码（仅在拦截状态或明确 CF 挑战页时判为 cf，避免误伤 200 正文）。
@@ -726,3 +895,122 @@ pub(super) fn err_text(e: reqwest::Error) -> String {
     }
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    fn ip(s: &str) -> std::net::IpAddr {
+        s.parse::<std::net::IpAddr>().expect("ip literal")
+    }
+
+    #[test]
+    fn private_and_metadata_ranges_are_blocked() {
+        for bad in [
+            "127.0.0.1",
+            "127.1.2.3",
+            "10.0.0.1",
+            "172.16.0.1",
+            "192.168.1.1",
+            "169.254.169.254",
+            "100.64.0.1",
+            "0.1.2.3",
+            "::1",
+            "fc00::1",
+            "fe80::1",
+            "::ffff:127.0.0.1",
+        ] {
+            assert!(!is_public_addr(ip(bad)), "{bad} 不应判定为公网");
+        }
+        for good in ["8.8.8.8", "1.1.1.1", "2606:4700::1"] {
+            assert!(is_public_addr(ip(good)), "{good} 应判定为公网");
+        }
+        assert!(!selfhost_ip_ok(ip("127.0.0.1")));
+        assert!(!selfhost_ip_ok(ip("169.254.1.1")));
+        assert!(selfhost_ip_ok(ip("192.168.1.5")));
+    }
+
+    #[test]
+    fn decode_body_truncates_decompression_bomb() {
+        let mut enc = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        let zeros = vec![0u8; MAX_BYTES + 1024 * 1024];
+        enc.write_all(&zeros).expect("gzip 压缩");
+        let packed = enc.finish().expect("gzip 收尾");
+        assert!(packed.len() < 200_000);
+        let h = vec![("Content-Encoding".to_string(), "gzip".to_string())];
+        let out = decode_body(packed, &h);
+        assert_eq!(out.len(), MAX_BYTES);
+    }
+
+    #[test]
+    fn config_origin_and_proxy_normalization() {
+        assert_eq!(
+            parse_config_origin("http://192.168.1.5:25600/api"),
+            Some(("192.168.1.5".to_string(), 25600))
+        );
+        assert_eq!(
+            parse_config_origin("127.0.0.1:8080"),
+            Some(("127.0.0.1".to_string(), 8080))
+        );
+        assert_eq!(parse_config_origin("ftp://x"), None);
+        assert_eq!(normalize_proxy_str("127.0.0.1:7890"), "http://127.0.0.1:7890");
+        assert_eq!(normalize_proxy_str("http://127.0.0.1:7890"), "http://127.0.0.1:7890");
+    }
+
+    #[tokio::test]
+    async fn url_allowed_requires_registered_selfhost_and_blocks_private() {
+        let data = std::env::temp_dir().join(format!("mh_pkg16_sec_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data);
+        let online = Online::with_home(&data, data.join("no-seed"), data.join("home"));
+        assert_eq!(
+            online.kv_set(
+                "komga",
+                &json!({"__settings": {"base_url": "http://192.168.1.5:25600"}})
+            )["ok"],
+            true
+        );
+        assert!(
+            !online
+                .url_allowed_resolved("http://192.168.1.5:25600/api", "komga")
+                .await
+        );
+        online.write(&json!({"repos": [], "items": {"komga": {"builtin": true}}}));
+        assert!(
+            online
+                .url_allowed_resolved("http://192.168.1.5:25600/api", "komga")
+                .await
+        );
+        assert!(
+            !online
+                .url_allowed_resolved("http://192.168.1.5:9999/api", "komga")
+                .await
+        );
+        assert!(
+            !online
+                .url_allowed_resolved("http://192.168.1.5:25600/api", "copy_manga")
+                .await
+        );
+        assert!(
+            !online
+                .url_allowed_resolved("http://127.0.0.1:25600/api", "komga")
+                .await
+        );
+        assert!(
+            !online
+                .url_allowed_resolved("http://169.254.169.254/latest", "komga")
+                .await
+        );
+        assert!(
+            !online
+                .url_allowed_resolved("http://10.0.0.1/x", "copy_manga")
+                .await
+        );
+        assert!(
+            online
+                .url_allowed_resolved("https://8.8.8.8/x", "copy_manga")
+                .await
+        );
+        let _ = std::fs::remove_dir_all(&data);
+    }
+}

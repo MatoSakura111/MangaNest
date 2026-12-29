@@ -23,7 +23,7 @@ function archCardText(b) {
 
 /** 漫画库数据缓存（上传页判断完成度 + 「库里还有没有这本」都要用）。
  *  失败不抛错：拿不到就退回"只看索引"，绝不把上传页搞崩。 */
-var _r6lib = { at: 0, byKey: {}, byTitle: {}, loading: null };
+var _r6lib = { at: 0, byKey: {}, byTitle: {}, byFp: {}, loading: null };
 
 function _r6norm(p) {
   /* ⚠ 反斜杠也要归一：后端两个出口的分隔符**不一致** ——
@@ -35,6 +35,17 @@ function _r6norm(p) {
   return String(p || '').replace(/[\\/]+/g, '/').replace(/\/+$/, '').toLowerCase();
 }
 
+/** LIB-01 稳定副键：总字节 + 页数 + 卷数（与路径/文件名无关）。
+ *  只在路径/书名都对不上时给搬家后的归档书兜底；同指纹有多本时 byFp 置 null 不猜。 */
+function _r6fp(b) {
+  if (!b) return '';
+  var bytes = Number(b.bytes || 0);
+  var pages = Number(b.totalImages || b.archiveImages || 0);
+  var vols = Number(b.archiveCount || b.count || 0);
+  if (!(bytes > 0) || !(pages > 0)) return '';
+  return bytes + '|' + pages + '|' + vols;
+}
+
 function r6LoadLib(force, done) {
   var fresh = !force && (Date.now() - _r6lib.at) < 30000 && (Object.keys(_r6lib.byKey).length > 0);
   if (fresh) { if (done) done(); return Promise.resolve(); }
@@ -43,14 +54,19 @@ function r6LoadLib(force, done) {
     try {
       var d = await api('/api/library');
       hydrateBookFields((d && d.books) || []);
-      var byKey = {}, byTitle = {};
+      var byKey = {}, byTitle = {}, byFp = {};
       ((d && d.books) || []).forEach(function (x) {
         var k1 = _r6norm(x.path), k2 = _r6norm(x.folder), t = String(x.title || '').trim().toLowerCase();
         if (k1) byKey[k1] = x;
         if (k2 && !byKey[k2]) byKey[k2] = x;
         if (t) byTitle[t] = x;
+        var fp = _r6fp(x);
+        if (fp) {
+          if (byFp[fp] === undefined) byFp[fp] = x;
+          else if (byFp[fp]) byFp[fp] = null;   // 同指纹多本：标歧义不猜
+        }
       });
-      _r6lib.byKey = byKey; _r6lib.byTitle = byTitle; _r6lib.at = Date.now();
+      _r6lib.byKey = byKey; _r6lib.byTitle = byTitle; _r6lib.byFp = byFp; _r6lib.at = Date.now();
     } catch (e) { _r6lib.at = Date.now(); }
     finally { _r6lib.loading = null; }
     if (done) done();
@@ -73,7 +89,10 @@ function r6LibBook(b) {
   var k = _r6norm(b.path), f = _r6norm(b.folder);
   if (k && _r6lib.byKey[k]) return _r6lib.byKey[k];
   if (f && _r6lib.byKey[f]) return _r6lib.byKey[f];
-  if (isArchEntry(b)) return null;          // 归档书：精确匹配不上就是另一本
+  // LIB-01：搬家/改名后路径失配 → 用稳定副键兜底（同指纹多本时 byFp 为 null，不误认）
+  var fp = _r6fp(b);
+  if (fp && _r6lib.byFp && _r6lib.byFp[fp]) return _r6lib.byFp[fp];
+  if (isArchEntry(b)) return null;          // 归档书：副键也对不上才是另一本
   var t = String(b.title || '').trim().toLowerCase();
   return (t && _r6lib.byTitle[t]) ? _r6lib.byTitle[t] : null;
 }

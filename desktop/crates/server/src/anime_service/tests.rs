@@ -5,10 +5,14 @@ mod tests {
     use super::*;
 
     fn tmp(tag: &str) -> PathBuf {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let id = N.fetch_add(1, Ordering::SeqCst);
         let d = std::env::temp_dir().join(format!(
-            "mh-ani-test-{tag}-{}-{}",
+            "mh-ani-test-{tag}-{}-{}-{}",
             std::process::id(),
-            now_secs() as u64
+            now_secs() as u64,
+            id
         ));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
@@ -171,7 +175,11 @@ mod tests {
         mark_seen(&data, r"F:/lib/某番/第01话.mp4");
         mark_seen(&data, r"F:/lib/某番/第02话.mp4");
         let got = seen_map(&data);
-        assert_eq!(got[r"F:/lib/某番/第01话.mp4"].as_str().map(|s| s.len()), Some(19));
+        // DS-10：规范写端为带毫秒 UTC ISO `...mmmZ`（与 Web toISOString 同形）。
+        let seen_at = got[r"F:/lib/某番/第01话.mp4"].as_str().unwrap();
+        assert_eq!(seen_at.len(), 24, "DS-10 规范格式应为 yyyy-MM-ddTHH:mm:ss.mmmZ：{seen_at}");
+        assert!(seen_at.ends_with('Z'));
+        assert!(parse_time_ms(&got[r"F:/lib/某番/第01话.mp4"]) > 0);
         assert_eq!(got.as_object().map(|o| o.len()), Some(2));
         let _ = std::fs::remove_dir_all(&data);
     }
@@ -414,6 +422,7 @@ mod tests {
         std::fs::write(
             data.join("anime.json"),
             serde_json::to_vec(&json!({
+                "_schema": 2,
                 "seen": {
                     "F:/lib/某番/第05话.mp4": "2026-12-13T10:00:00",
                     "F:/lib/某番/第01话.mp4": "2026-12-13T11:00:00"
@@ -537,7 +546,12 @@ mod tests {
         bf.insert("name".into(), json!("水星领航员 第一季"));
         bf.insert("value".into(), json!(true));
         assert_eq!(svc.manage_watch_progress(&cfg, &data, &bf)["finished"], true);
-        let key = anime::name_key("水星领航员 第一季");
+        let key = anime::identity::card_key(
+            "水星领航员 第一季",
+            "",
+            0,
+            anime::title::parse_title("水星领航员 第一季").kind,
+        );
         assert_eq!(svc.list_payload(&cfg, &data)["seriesDone"][&key], true);
         bf.insert("value".into(), Value::Null);
         assert_eq!(svc.manage_watch_progress(&cfg, &data, &bf)["finished"], Value::Null);
@@ -572,9 +586,12 @@ mod tests {
         );
         assert_eq!(svc.manage_watch_progress(&cfg, &data, &bm)["updated"], 3);
         let done = svc.list_payload(&cfg, &data)["seriesDone"].clone();
-        assert_eq!(done[&anime::name_key("水星领航员 第一季")], true);
-        assert_eq!(done[&anime::name_key("学生会也有洞！")], false);
-        assert!(done.get(&anime::name_key("进击的巨人")).is_none());
+        let ck = |n: &str| {
+            anime::identity::card_key(n, "", 0, anime::title::parse_title(n).kind)
+        };
+        assert_eq!(done[&ck("水星领航员 第一季")], true);
+        assert_eq!(done[&ck("学生会也有洞！")], false);
+        assert!(done.get(&ck("进击的巨人")).is_none());
 
         // 撤销 = 按旧值整批回写（全部 null）→ seriesDone 与操作前逐键相等（空）
         let mut bu = Map::new();
@@ -716,6 +733,746 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(&data);
         let _ = std::fs::remove_dir_all(&lib);
+    }
+
+    #[test]
+    fn read_anime_doc_strict_distinguishes_notfound_corrupt_and_bad_shape() {
+        let data = tmp("strict-three");
+        // NotFound：目录里没有 anime.json
+        assert!(matches!(read_anime_doc_strict(&data), Err(ReadErr::NotFound)));
+        // 损坏 JSON
+        std::fs::write(data.join("anime.json"), b"{ broken").unwrap();
+        assert!(matches!(read_anime_doc_strict(&data), Err(ReadErr::Corrupt(_))));
+        // 顶层非 object（[]）
+        std::fs::write(data.join("anime.json"), b"[1,2,3]").unwrap();
+        assert!(matches!(read_anime_doc_strict(&data), Err(ReadErr::Corrupt(_))));
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn corrupt_anime_file_save_returns_not_ok_and_preserves_evidence() {
+        let data = tmp("corrupt-save");
+        // 预置 5 条 watch 的有效账本
+        let seed = json!({
+            "seen": {},
+            "watch": {
+                "F:/lib/某番/第01话.mp4": {"pos": 10.0, "duration": 100.0, "done": false, "at": "2026-12-30T10:00:00"},
+                "F:/lib/某番/第02话.mp4": {"pos": 20.0, "duration": 100.0, "done": false, "at": "2026-12-30T10:00:00"},
+                "F:/lib/某番/第03话.mp4": {"pos": 30.0, "duration": 100.0, "done": false, "at": "2026-12-30T10:00:00"},
+                "F:/lib/某番/第04话.mp4": {"pos": 40.0, "duration": 100.0, "done": false, "at": "2026-12-30T10:00:00"},
+                "F:/lib/某番/第05话.mp4": {"pos": 50.0, "duration": 100.0, "done": false, "at": "2026-12-30T10:00:00"}
+            },
+            "onlineWatch": {}
+        });
+        std::fs::write(data.join("anime.json"), serde_json::to_vec(&seed).unwrap()).unwrap();
+        assert_eq!(
+            read_anime_doc(&data)["watch"].as_object().map(|m| m.len()),
+            Some(5),
+            "初态应有 5 条 watch"
+        );
+        // 模拟外部损坏（非法字节）
+        let broken = b"{ broken".to_vec();
+        std::fs::write(data.join("anime.json"), &broken).unwrap();
+
+        let mut body = Map::new();
+        body.insert("path".into(), json!("F:/lib/某番/第03话.mp4"));
+        body.insert("pos".into(), json!(42.0));
+        body.insert("duration".into(), json!(100.0));
+        let out = save_watch_progress(&data, &body);
+        assert_eq!(out["ok"], false, "损坏时必须回 ok:false：{out}");
+
+        // 不得写回覆盖：anime.json 被隔离移走，绝不新建 242B 单条小文件把账本清空
+        assert!(
+            !data.join("anime.json").exists(),
+            "损坏时禁止新建/覆盖 anime.json（防 242B 清空）"
+        );
+        let corrupt: Vec<_> = std::fs::read_dir(&data)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().contains(".corrupt-"))
+            .collect();
+        assert_eq!(corrupt.len(), 1, "应生成一个 .corrupt-* 隔离件");
+        // 隔离件保留坏字节证据（未被 save 覆盖成小文档）
+        assert_eq!(std::fs::read(corrupt[0].path()).unwrap(), broken);
+        // backups/ 留字节副本
+        let bk = data.join("backups");
+        assert!(bk.is_dir(), "应在 backups/ 留字节副本");
+        assert!(std::fs::read_dir(&bk).unwrap().count() >= 1, "backups/ 至少一份字节副本");
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn concurrent_saves_of_different_paths_keep_all() {
+        use std::sync::{Arc, Barrier};
+        let data = tmp("concurrent-diff");
+        let n = 20usize;
+        let barrier = Arc::new(Barrier::new(n));
+        let mut handles = Vec::new();
+        for i in 0..n {
+            let d = data.clone();
+            let b = barrier.clone();
+            handles.push(std::thread::spawn(move || {
+                b.wait();
+                let mut body = Map::new();
+                body.insert("path".into(), json!(format!("F:/lib/某番/第{i:02}话.mp4")));
+                body.insert("pos".into(), json!(10.0 + i as f64));
+                body.insert("duration".into(), json!(100.0));
+                let out = save_watch_progress(&d, &body);
+                assert_eq!(out["ok"], true, "{out}");
+            }));
+        }
+        for h in handles {
+            h.join().unwrap();
+        }
+        let doc = read_anime_doc(&data);
+        assert_eq!(
+            doc["watch"].as_object().map(|m| m.len()),
+            Some(n),
+            "20 个不同 path 必须全部落盘（无丢更新）"
+        );
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn concurrent_same_path_keeps_max_progress() {
+        use std::sync::{Arc, Barrier};
+        let data = tmp("concurrent-same");
+        let n = 12u64;
+        let barrier = Arc::new(Barrier::new(n as usize));
+        let mut handles = Vec::new();
+        for i in 1..=n {
+            let d = data.clone();
+            let b = barrier.clone();
+            handles.push(std::thread::spawn(move || {
+                b.wait();
+                let mut body = Map::new();
+                body.insert("path".into(), json!("F:/lib/某番/第01话.mp4"));
+                body.insert("pos".into(), json!(i as f64));
+                body.insert("duration".into(), json!(100.0));
+                body.insert("done".into(), json!(false));
+                let _ = save_watch_progress(&d, &body);
+            }));
+        }
+        for h in handles {
+            h.join().unwrap();
+        }
+        let doc = read_anime_doc(&data);
+        let watch = doc["watch"].as_object().expect("watch 应是对象");
+        assert_eq!(watch.len(), 1, "同 path 只应一条记录");
+        let rec = watch.values().next().unwrap();
+        assert_eq!(rec["pos"].as_f64(), Some(n as f64), "同 path 并发单调取最大=12");
+        assert_eq!(rec["done"].as_bool(), Some(true), "12/100 应判完成");
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn first_run_notfound_save_creates_file() {
+        let data = tmp("first-run");
+        let mut body = Map::new();
+        body.insert("path".into(), json!("F:/lib/某番/第01话.mp4"));
+        body.insert("pos".into(), json!(5.0));
+        body.insert("duration".into(), json!(100.0));
+        let out = save_watch_progress(&data, &body);
+        assert_eq!(out["ok"], true, "{out}");
+        assert!(data.join("anime.json").is_file(), "首次保存应创建 anime.json");
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    // ---------------- PKG-12：PL-03/04/09/10/12/13 + DS-10/11 ----------------
+
+    fn online_prog_body(
+        name: &str,
+        ep: u64,
+        label: &str,
+        pos: f64,
+        dur: f64,
+        done: bool,
+        session_seq: u64,
+        progress_seq: u64,
+        played_wall_ms: f64,
+        client_updated_at: i64,
+    ) -> Map<String, Value> {
+        let mut body = Map::new();
+        body.insert("name".into(), json!(name));
+        body.insert("ep".into(), json!(ep));
+        body.insert("label".into(), json!(label));
+        body.insert("pos".into(), json!(pos));
+        body.insert("duration".into(), json!(dur));
+        body.insert("done".into(), json!(done));
+        body.insert("count".into(), json!(24));
+        body.insert("sessionSeq".into(), json!(session_seq));
+        body.insert("progressSeq".into(), json!(progress_seq));
+        body.insert("playedWallMs".into(), json!(played_wall_ms));
+        body.insert("clientUpdatedAt".into(), json!(client_updated_at));
+        body
+    }
+
+    #[test]
+    fn online_anchor_keeps_unfinished_main_progress() {
+        let data = tmp("pkg12-anchor");
+        let b14 = online_prog_body("锚点测试番", 14, "第 14 集", 1200.0, 1440.0, false, 1, 1, 1_200_000.0, 1_700_000_000_000);
+        let r14 = save_watch_progress(&data, &b14);
+        assert_eq!(r14["ok"], true, "{r14}");
+        assert_eq!(r14["maxEp"], 14);
+        let b15 = online_prog_body("锚点测试番", 15, "第 15 集", 6.0, 1440.0, false, 2, 1, 6_000.0, 1_700_000_001_000);
+        let r15 = save_watch_progress(&data, &b15);
+        assert_eq!(r15["ok"], true, "{r15}");
+        assert_eq!(r15["ep"], 15, "本集写入仍记账");
+        assert_eq!(r15["pos"], 6.0);
+        assert_eq!(r15["maxEp"], 14, "0:06 新集不得顶掉未完成主锚点");
+        assert_eq!(r15["maxPos"], 1200.0);
+        assert_eq!(r15["maxDone"], false);
+        let doc = read_anime_doc(&data);
+        let rec = doc["onlineWatch"].as_object().unwrap().values().next().unwrap();
+        assert_eq!(rec["ep"], 14);
+        assert_eq!(rec["pos"], 1200.0);
+        assert_eq!(rec["done"], false);
+        assert_eq!(rec["eps"]["15"]["pos"], 6.0);
+
+        // 续看第 15 集到 120s（>= max(60s, 5%*1440=72s)）→ 顶层锚点提升到 15
+        let b15b = online_prog_body("锚点测试番", 15, "第 15 集", 120.0, 1440.0, false, 3, 1, 120_000.0, 1_700_000_002_000);
+        let r2 = save_watch_progress(&data, &b15b);
+        assert_eq!(r2["maxEp"], 15);
+        assert_eq!(r2["maxPos"], 120.0);
+
+        // 旧主锚已完播 → 新集 6s 可推进顶层锚点
+        let data2 = tmp("pkg12-anchor-done");
+        let d14 = online_prog_body("锚点完播番", 14, "第 14 集", 1400.0, 1440.0, true, 1, 1, 1_400_000.0, 1_700_000_010_000);
+        assert_eq!(save_watch_progress(&data2, &d14)["maxEp"], 14);
+        let d15 = online_prog_body("锚点完播番", 15, "第 15 集", 6.0, 1440.0, false, 2, 1, 6_000.0, 1_700_000_011_000);
+        let rd = save_watch_progress(&data2, &d15);
+        assert_eq!(rd["maxEp"], 15, "上一集完播可推进新集锚点");
+        let _ = std::fs::remove_dir_all(&data);
+        let _ = std::fs::remove_dir_all(&data2);
+    }
+
+    #[test]
+    fn first_write_cap_rejects_polluted_pos_but_seek_allowed() {
+        let data = tmp("pkg12-cap");
+        let mut b2 = online_prog_body("首写污染番", 2, "第 2 集", 600.0, 1440.0, false, 1, 1, 0.0, 1_700_000_020_000);
+        b2.insert("seek".into(), json!(false));
+        let r = save_watch_progress(&data, &b2);
+        assert_eq!(r["ok"], true, "{r}");
+        assert_eq!(r["pos"], 0.0, "新集首写无 playedWallMs/seek 时高位应被拒，只记 0 起播");
+        let doc = read_anime_doc(&data);
+        let rec = doc["onlineWatch"].as_object().unwrap().values().next().unwrap();
+        assert_eq!(rec["eps"]["2"]["pos"], 0.0);
+
+        let mut b3 = online_prog_body("首写污染番", 3, "第 3 集", 600.0, 1440.0, false, 2, 1, 0.0, 1_700_000_021_000);
+        b3.insert("seek".into(), json!(true));
+        b3.insert("seekTarget".into(), json!(600.0));
+        let r2 = save_watch_progress(&data, &b3);
+        assert_eq!(r2["ok"], true, "{r2}");
+        assert_eq!(r2["pos"], 600.0, "带 seek 标记到 600s 应接受");
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn rewatch_and_session_progress_rules() {
+        let data = tmp("pkg12-session");
+        let name = "会话规则番";
+        let at1 = "2026-12-30T00:00:01.000Z";
+        let at2 = "2026-12-30T00:00:02.000Z";
+        let at3 = "2026-12-30T00:00:03.000Z";
+        let at4 = "2026-12-30T00:00:04.000Z";
+        let s1 = online_prog_body(name, 14, "第 14 集", 1200.0, 1440.0, true, 1, 1, 1_200_000.0, 1000);
+        let r1 = save_online_watch_progress(&data, &s1, name, 14, 1200.0, 1440.0, true, at1);
+        assert_eq!(r1["pos"], 1200.0);
+        let s2 = online_prog_body(name, 14, "第 14 集", 6.0, 1440.0, false, 2, 1, 6_000.0, 2000);
+        let r2 = save_online_watch_progress(&data, &s2, name, 14, 6.0, 1440.0, false, at2);
+        assert_eq!(r2["pos"], 6.0, "新会话同集接受新基线（支持重看）");
+        assert_eq!(r2["done"], true, "已完成不回退");
+        let s3 = online_prog_body(name, 14, "第 14 集", 3.0, 1440.0, false, 2, 2, 3_000.0, 3000);
+        let r3 = save_online_watch_progress(&data, &s3, name, 14, 3.0, 1440.0, false, at3);
+        assert_eq!(r3["pos"], 6.0, "同会话非 seek 迟到低值不回退");
+        let mut s4 = online_prog_body(name, 14, "第 14 集", 2.0, 1440.0, false, 2, 3, 2_000.0, 4000);
+        s4.insert("seek".into(), json!(true));
+        s4.insert("seekTarget".into(), json!(2.0));
+        let r4 = save_online_watch_progress(&data, &s4, name, 14, 2.0, 1440.0, false, at4);
+        assert_eq!(r4["pos"], 2.0, "显式 seek 允许后退");
+        assert_eq!(r4["done"], true);
+
+        // 旧会话迟到：不改 pos/at/duration，仅 done OR
+        let old = online_prog_body(name, 14, "第 14 集", 900.0, 1440.0, true, 1, 9, 900_000.0, 9000);
+        let r_old = save_online_watch_progress(&data, &old, name, 14, 900.0, 1440.0, true, "2026-12-30T00:00:09.000Z");
+        assert_eq!(r_old["pos"], 2.0, "旧会话迟到不改 pos");
+        assert_eq!(r_old["at"], at4, "旧会话迟到不改 at");
+        let doc = read_anime_doc(&data);
+        let rec = doc["onlineWatch"].as_object().unwrap().values().next().unwrap();
+        assert_eq!(rec["eps"]["14"]["done"], true);
+
+        // 同会话旧 progressSeq 的陈旧包只允许 done OR
+        let st1 = online_prog_body("陈旧包番", 5, "第 5 集", 100.0, 1440.0, false, 2, 5, 100_000.0, 5000);
+        let p1 = save_online_watch_progress(&data, &st1, "陈旧包番", 5, 100.0, 1440.0, false, "2026-12-30T00:00:10.000Z");
+        assert_eq!(p1["pos"], 100.0);
+        let st_old = online_prog_body("陈旧包番", 5, "第 5 集", 900.0, 1440.0, true, 2, 4, 900_000.0, 6000);
+        let p2 = save_online_watch_progress(&data, &st_old, "陈旧包番", 5, 900.0, 1440.0, true, "2026-12-30T00:00:11.000Z");
+        assert_eq!(p2["pos"], 100.0, "旧 progressSeq 不得覆盖 pos");
+        assert_eq!(p2["at"], "2026-12-30T00:00:10.000Z", "旧 progressSeq 不得刷新 at");
+        assert_eq!(p2["done"], true, "done 事实单调可 OR");
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn at_only_updates_on_newer_client_updated_at() {
+        let data = tmp("pkg12-at-cta");
+        let t2 = "2026-12-30T00:00:02.000Z";
+        let t3 = "2026-12-30T00:00:03.000Z";
+        let t4 = "2026-12-30T00:00:04.000Z";
+        let b1 = online_prog_body("at 排序番", 1, "第 1 集", 100.0, 1440.0, false, 5, 1, 100_000.0, 2000);
+        let r1 = save_online_watch_progress(&data, &b1, "at 排序番", 1, 100.0, 1440.0, false, t2);
+        assert_eq!(r1["at"], t2);
+        let b2 = online_prog_body("at 排序番", 1, "第 1 集", 150.0, 1440.0, false, 5, 2, 150_000.0, 1000);
+        let r2 = save_online_watch_progress(&data, &b2, "at 排序番", 1, 150.0, 1440.0, false, t3);
+        assert_eq!(r2["at"], t2, "clientUpdatedAt 更旧时 at 不得被刷新");
+        assert_eq!(r2["pos"], 150.0);
+        let doc = read_anime_doc(&data);
+        let rec = doc["onlineWatch"].as_object().unwrap().values().next().unwrap();
+        assert_eq!(rec["eps"]["1"]["at"], t2);
+        assert_eq!(rec["eps"]["1"]["clientUpdatedAt"], 2000);
+        let b3 = online_prog_body("at 排序番", 1, "第 1 集", 200.0, 1440.0, false, 5, 3, 200_000.0, 3000);
+        let r3 = save_online_watch_progress(&data, &b3, "at 排序番", 1, 200.0, 1440.0, false, t4);
+        assert_eq!(r3["at"], t4, "更新的 clientUpdatedAt 应推进 at");
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn is_ep_done_table_driven() {
+        let table = [
+            (1368.0, 1440.0, false, true),
+            (1320.0, 1440.0, false, true),
+            (1295.0, 1440.0, false, false),
+            (39.0, 40.0, false, true),
+            (30.0, 40.0, false, false),
+            (57.0, 60.0, false, true),
+            (55.0, 60.0, false, false),
+            (0.0, 0.0, true, true),
+            (0.0, 0.0, false, false),
+            (0.0, 40.0, false, false),
+            (0.0, 70.0, false, false),
+            (0.0, 100.0, false, false),
+            (0.0, 1400.0, false, false),
+        ];
+        for (pos, dur, flag, want) in table {
+            assert_eq!(is_ep_done(pos, dur, flag), want, "pos={pos} dur={dur} flag={flag}");
+        }
+    }
+
+    #[test]
+    fn single_movie_resolution_collapse_table_driven() {
+        let data = tmp("pkg12-single");
+        let mut first = Map::new();
+        first.insert("name".into(), json!("单集测试番"));
+        first.insert("ep".into(), json!(1080));
+        first.insert("label".into(), json!("1080P"));
+        first.insert("pos".into(), json!(30.0));
+        first.insert("duration".into(), json!(1440.0));
+        first.insert("count".into(), json!(13));
+        let r1 = save_watch_progress(&data, &first);
+        assert_eq!(r1["ok"], true, "{r1}");
+        let doc1 = read_anime_doc(&data);
+        let rec1 = doc1["onlineWatch"].as_object().unwrap().values().next().unwrap();
+        assert!(rec1["eps"].get("1080").is_some(), "非单集先保留 1080 键模拟旧污染");
+
+        let mut second = Map::new();
+        second.insert("name".into(), json!("单集测试番"));
+        second.insert("ep".into(), json!(1080));
+        second.insert("label".into(), json!("1080P"));
+        second.insert("pos".into(), json!(30.0));
+        second.insert("duration".into(), json!(1440.0));
+        second.insert("count".into(), json!(1));
+        let r2 = save_watch_progress(&data, &second);
+        assert_eq!(r2["ok"], true, "{r2}");
+        assert_eq!(r2["ep"], 1, "1080P 单集应收口到第 1 集");
+        assert_eq!(r2["label"], "第 1 集");
+        assert_eq!(r2["count"], 1);
+        let doc2 = read_anime_doc(&data);
+        let rec2 = doc2["onlineWatch"].as_object().unwrap().values().next().unwrap();
+        let eps2 = rec2["eps"].as_object().unwrap();
+        assert_eq!(eps2.keys().cloned().collect::<Vec<_>>(), vec!["1".to_string()], "旧 1080 键应被删");
+        assert_eq!(rec2["ep"], 1);
+
+        let mut ep2 = Map::new();
+        ep2.insert("name".into(), json!("非单集测试番"));
+        ep2.insert("ep".into(), json!(2));
+        ep2.insert("label".into(), json!("第2集"));
+        ep2.insert("count".into(), json!(1));
+        let r3 = save_watch_progress(&data, &ep2);
+        assert_eq!(r3["ep"], 2, "明确第 2 集且非电影不收口");
+        let doc3 = read_anime_doc(&data);
+        let rec3 = doc3["onlineWatch"].as_object().unwrap().values()
+            .find(|v| v["name"] == "非单集测试番").unwrap();
+        assert_eq!(rec3["ep"], 2);
+        assert!(rec3["eps"].get("2").is_some());
+
+        let mut movie = Map::new();
+        movie.insert("name".into(), json!("剧场版测试番"));
+        movie.insert("kind".into(), json!("movie"));
+        movie.insert("ep".into(), json!(3));
+        movie.insert("label".into(), json!("第3集"));
+        movie.insert("count".into(), json!(13));
+        let r4 = save_watch_progress(&data, &movie);
+        assert_eq!(r4["ep"], 1, "电影应统一收口到第 1 集");
+        let doc4 = read_anime_doc(&data);
+        let rec4 = doc4["onlineWatch"].as_object().unwrap().values()
+            .find(|v| v["name"] == "剧场版测试番").unwrap();
+        assert_eq!(rec4["ep"], 1);
+        assert_eq!(rec4["eps"].as_object().unwrap().len(), 1);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn concurrent_progress_and_manage_keep_all_records() {
+        use std::sync::{Arc, Barrier};
+        let data = tmp("pkg12-mixed");
+        let svc = Arc::new(AnimeService::new());
+        let cfg = Arc::new(Map::<String, Value>::new());
+        let n = 20usize;
+        let barrier = Arc::new(Barrier::new(n));
+        let mut handles = Vec::new();
+        for i in 0..n {
+            let d = data.clone();
+            let b = barrier.clone();
+            let svc = Arc::clone(&svc);
+            let cfg = Arc::clone(&cfg);
+            handles.push(std::thread::spawn(move || {
+                b.wait();
+                if i < 10 {
+                    let mut body = Map::new();
+                    body.insert("path".into(), json!(format!("F:/lib/mix/ep{i:02}.mp4")));
+                    body.insert("pos".into(), json!(10.0 + i as f64));
+                    body.insert("duration".into(), json!(100.0));
+                    let out = save_watch_progress(&d, &body);
+                    assert_eq!(out["ok"], true, "{out}");
+                } else {
+                    let mut body = Map::new();
+                    body.insert("action".into(), json!("pin"));
+                    body.insert("name".into(), json!(format!("混测番{i}")));
+                    let out = svc.manage_watch_progress(&cfg, &d, &body);
+                    assert_eq!(out["ok"], true, "{out}");
+                }
+            }));
+        }
+        for h in handles {
+            h.join().unwrap();
+        }
+        let doc = read_anime_doc(&data);
+        assert_eq!(doc["watch"].as_object().map(|m| m.len()), Some(10), "10 条进度全部保留");
+        assert_eq!(doc["resumePinned"].as_object().map(|m| m.len()), Some(10), "10 条 manage 全部保留");
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn at_normalize_table_driven() {
+        assert_eq!(
+            parse_time_ms_str("2026-12-30T12:00:00"),
+            parse_time_ms_str("2026-12-30T12:00:00Z"),
+            "裸 ISO 必须按 UTC 解析"
+        );
+        assert!(parse_time_ms_str("2026-12-30T12:00:00") < parse_time_ms_str("2026-12-30T12:00:00.400Z"));
+        assert!(parse_time_ms_str("2026-12-30T18:00:00+08:00") < parse_time_ms_str("2026-12-30T11:00:00Z"));
+        assert_eq!(
+            parse_time_ms_str("2026-12-30T18:00:00+08:00"),
+            parse_time_ms_str("2026-12-30T10:00:00Z")
+        );
+        assert_eq!(parse_time_ms(&json!(1800000000000i64)), 1800000000000);
+        assert_eq!(parse_time_ms(&json!(1767225600)), 1767225600000);
+        assert_eq!(parse_time_ms(&json!("1767225600")), 1767225600000);
+        assert_eq!(iso_from_ms(0), "1970-01-01T00:00:00.000Z");
+        assert_eq!(iso_from_ms(1767225600123), "2026-01-01T00:00:00.123Z");
+        assert!(iso_now().ends_with('Z'));
+        assert!(iso_now().contains('.'));
+
+        let rec: Map<String, Value> = json!({
+            "name": "数字at番", "ep": 1, "pos": 30.0, "duration": 100.0, "done": false,
+            "anchorV": 2, "at": 1800000000000i64,
+            "eps": {"1": {"pos": 30.0, "duration": 100.0, "done": false, "at": 1800000000000i64}}
+        }).as_object().unwrap().clone();
+        let (ep, _, _, _, _, at) = furthest_online_ep(&rec);
+        assert_eq!(ep, 1);
+        assert!(!at.is_empty(), "数字 at 不得丢卡");
+
+        let mut map: HashMap<String, Value> = HashMap::new();
+        merge_resume_item(&mut map, "k".into(), json!({
+            "online": true, "sourceKind": "online", "source": "a", "sid": "1",
+            "ep": 1, "at": 1800000000000i64
+        }));
+        merge_resume_item(&mut map, "k".into(), json!({
+            "online": true, "sourceKind": "online", "source": "a", "sid": "1",
+            "ep": 1, "pos": 10.0, "at": "2025-01-01T00:00:00.000Z"
+        }));
+        let targets = map["k"]["targets"].as_array().unwrap();
+        assert_eq!(targets.len(), 1);
+        assert_eq!(targets[0]["at"], 1800000000000i64, "数字 at 较新应保留");
+    }
+
+    #[test]
+    fn hidden_compare_uses_normalized_ms() {
+        let data = tmp("pkg12-hidden");
+        let files = vec![AnimeFile {
+            path: "F:/lib/隐藏番/第01话.mp4".into(),
+            name: "第01话.mp4".into(),
+            size: 100 * 1024 * 1024,
+            mtime: 1_700_000_000,
+            tag: "字幕组".into(),
+            series: String::new(),
+        }];
+        anime::save_index(&data.join("anime_index.json"), &files).unwrap();
+        let at_ms = 1800000000000i64;
+        let seed = json!({
+            "seen": {},
+            "watch": {"F:/lib/隐藏番/第01话.mp4": {
+                "pos": 30.0, "duration": 100.0, "done": false, "at": at_ms
+            }}
+        });
+        std::fs::write(data.join("anime.json"), serde_json::to_vec(&seed).unwrap()).unwrap();
+        let svc = AnimeService::new();
+        let cfg = Map::new();
+        let first = svc.resume_items(&cfg, &data, 10);
+        let items = first["items"].as_array().unwrap();
+        assert_eq!(items.len(), 1, "{first}");
+        let key = items[0]["key"].as_str().unwrap().to_string();
+        let mut doc = read_anime_doc(&data);
+        if let Some(o) = doc.as_object_mut() {
+            let mut h = Map::new();
+            h.insert(key.clone(), json!(iso_from_ms(at_ms)));
+            o.insert("resumeHidden".into(), Value::Object(h));
+        }
+        std::fs::write(data.join("anime.json"), serde_json::to_vec(&doc).unwrap()).unwrap();
+        let second = svc.resume_items(&cfg, &data, 10);
+        assert_eq!(second["items"].as_array().unwrap().len(), 0, "跨格式相等瞬间必须判隐藏：{second}");
+        if let Some(o) = doc.as_object_mut() {
+            let mut h = Map::new();
+            h.insert(key, json!("2025-01-01T00:00:00.000Z"));
+            o.insert("resumeHidden".into(), Value::Object(h));
+        }
+        std::fs::write(data.join("anime.json"), serde_json::to_vec(&doc).unwrap()).unwrap();
+        let third = svc.resume_items(&cfg, &data, 10);
+        assert_eq!(third["items"].as_array().unwrap().len(), 1, "更早隐藏时间不应再隐藏");
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    fn same_key_fixture(data: &Path) -> (String, String, String) {
+        let files = vec![
+            AnimeFile {
+                path: "F:/lib/同键番/第01话.mp4".into(),
+                name: "第01话.mp4".into(),
+                size: 30 * 1024 * 1024,
+                mtime: 1_700_000_000,
+                tag: "字幕组".into(),
+                series: String::new(),
+            },
+            AnimeFile {
+                path: "F:/lib/同键番/第02话.mp4".into(),
+                name: "第02话.mp4".into(),
+                size: 30 * 1024 * 1024,
+                mtime: 1_700_000_100,
+                tag: "字幕组".into(),
+                series: String::new(),
+            },
+        ];
+        anime::save_index(&data.join("anime_index.json"), &files).unwrap();
+        let seed = json!({
+            "_schema": 2,
+            "seen": {"F:/lib/同键番/第01话.mp4": "2026-12-30T10:00:00.000Z"},
+            "watch": {
+                "F:/lib/同键番/第01话.mp4": {"pos": 30.0, "duration": 100.0, "done": false, "at": "2026-12-30T10:00:00.000Z"},
+                "F:/lib/同键番/第02话.mp4": {"pos": 20.0, "duration": 100.0, "done": false, "at": "2026-12-30T10:01:00.000Z"}
+            }
+        });
+        std::fs::write(data.join("anime.json"), serde_json::to_vec(&seed).unwrap()).unwrap();
+        let svc = AnimeService::new();
+        let cfg = Map::new();
+        let got = svc.resume_items(&cfg, data, 10);
+        let items = got["items"].as_array().unwrap();
+        let local = items.iter().find(|i| i["online"].as_bool() != Some(true)).unwrap();
+        let key = local["key"].as_str().unwrap().to_string();
+        let dir = local["dir"].as_str().unwrap().to_string();
+        let name = local["name"].as_str().unwrap().to_string();
+        let mut doc = read_anime_doc(data);
+        if let Some(o) = doc.as_object_mut() {
+            let mut ow = Map::new();
+            ow.insert(key.clone(), json!({
+                "name": name, "ep": 3, "label": "第 3 集",
+                "pos": 30.0, "duration": 100.0, "done": false,
+                "at": "2026-12-30T10:02:00.000Z", "count": 12,
+                "eps": {"3": {"pos": 30.0, "duration": 100.0, "done": false, "at": "2026-12-30T10:02:00.000Z"}}
+            }));
+            o.insert("onlineWatch".into(), Value::Object(ow));
+        }
+        std::fs::write(data.join("anime.json"), serde_json::to_vec(&doc).unwrap()).unwrap();
+        (key, dir, name)
+    }
+
+    fn reset_body(dir: &str, name: &str, scope: Option<&str>) -> Map<String, Value> {
+        let mut body = Map::new();
+        body.insert("action".into(), json!("reset"));
+        body.insert("name".into(), json!(name));
+        body.insert("dir".into(), json!(dir));
+        if let Some(s) = scope {
+            body.insert("scope".into(), json!(s));
+        }
+        body
+    }
+
+    #[test]
+    fn online_watch_keeps_per_source_progress_and_resume_targets() {
+        let data = tmp("pkg12-per-source");
+        let name = "跨源测试番";
+        let t2 = "2026-12-30T00:00:02.000Z";
+        let t1 = "2026-12-30T00:00:01.000Z";
+        let mut b1 = Map::new();
+        b1.insert("name".into(), json!(name));
+        b1.insert("sid".into(), json!("s1"));
+        b1.insert("source".into(), json!("sourceA"));
+        b1.insert("label".into(), json!("第 3 集"));
+        b1.insert("count".into(), json!(12));
+        let r1 = save_online_watch_progress(&data, &b1, name, 3, 6.0, 1400.0, false, t2);
+        assert_eq!(r1["ok"], true, "{r1}");
+        let mut b2 = Map::new();
+        b2.insert("name".into(), json!(name));
+        b2.insert("sid".into(), json!("s2"));
+        b2.insert("source".into(), json!("sourceB"));
+        b2.insert("label".into(), json!("第 5 集"));
+        b2.insert("count".into(), json!(12));
+        let r2 = save_online_watch_progress(&data, &b2, name, 5, 300.0, 1400.0, false, t1);
+        assert_eq!(r2["ok"], true, "{r2}");
+
+        let doc = read_anime_doc(&data);
+        let (key, rec) = doc["onlineWatch"].as_object().unwrap().iter().next().unwrap();
+        let sources = rec["sources"].as_object().unwrap();
+        assert_eq!(sources.len(), 2, "两源各占独立槽位：{sources:?}");
+        assert_eq!(sources["s1|sourceA"]["ep"], 3);
+        assert_eq!(sources["s1|sourceA"]["pos"], 6.0);
+        assert_eq!(sources["s2|sourceB"]["ep"], 5);
+        assert_eq!(sources["s2|sourceB"]["pos"], 300.0);
+        assert_eq!(rec["ep"], 3, "顶层镜像取最近活跃源(T2 的源1)，不拿异源 ep 比大小：{rec}");
+        assert_eq!(rec["at"], t2);
+        let ow = online_watch_map(&data);
+        assert_eq!(ow[key]["ep"], 3);
+
+        let svc = AnimeService::new();
+        let got = svc.resume_items(&Map::new(), &data, 10);
+        let items = got["items"].as_array().unwrap();
+        assert_eq!(items.len(), 1, "{got}");
+        let targets = items[0]["targets"].as_array().unwrap();
+        assert_eq!(targets.len(), 2, "每源独立 target：{targets:?}");
+        let ta = targets.iter().find(|t| t["source"] == "sourceA").unwrap();
+        let tb = targets.iter().find(|t| t["source"] == "sourceB").unwrap();
+        assert_eq!(ta["sid"], "s1");
+        assert_eq!(ta["onlineEp"], 3);
+        assert_eq!(ta["ep"], 3);
+        assert_eq!(tb["sid"], "s2");
+        assert_eq!(tb["onlineEp"], 5);
+        assert_eq!(tb["ep"], 5);
+        assert_eq!(items[0]["primaryTarget"]["source"], "sourceA");
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn legacy_no_session_respects_client_updated_at_for_at() {
+        let data = tmp("pkg12-legacy-cta");
+        let name = "旧客户端番";
+        let b1 = online_prog_body(name, 1, "第 1 集", 100.0, 1440.0, false, 1, 1, 100_000.0, 3000);
+        let t0 = "2026-12-30T00:00:02.000Z";
+        assert_eq!(
+            save_online_watch_progress(&data, &b1, name, 1, 100.0, 1440.0, false, t0)["ok"],
+            true
+        );
+        let mut old = Map::new();
+        old.insert("name".into(), json!(name));
+        old.insert("ep".into(), json!(1));
+        old.insert("label".into(), json!("第 1 集"));
+        old.insert("pos".into(), json!(150.0));
+        old.insert("duration".into(), json!(1440.0));
+        old.insert("done".into(), json!(false));
+        old.insert("clientUpdatedAt".into(), json!(1000));
+        let r_old = save_online_watch_progress(
+            &data, &old, name, 1, 150.0, 1440.0, false, "2026-12-30T00:00:09.000Z",
+        );
+        assert_eq!(r_old["at"], t0, "无 sessionSeq 旧客户端 cta 更旧不得刷新 at");
+        assert_eq!(r_old["pos"], 150.0, "位置推进规则不变");
+        let mut newer = old.clone();
+        newer.insert("pos".into(), json!(170.0));
+        newer.insert("clientUpdatedAt".into(), json!(4000));
+        let t3 = "2026-12-30T00:00:03.000Z";
+        let r_new = save_online_watch_progress(&data, &newer, name, 1, 170.0, 1440.0, false, t3);
+        assert_eq!(r_new["at"], t3, "更新 clientUpdatedAt 正常刷新 at");
+        assert_eq!(r_new["pos"], 170.0);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn reset_online_card_does_not_wipe_local_series() {
+        let data = tmp("pkg12-reset-online");
+        let (key, dir, name) = same_key_fixture(&data);
+        let svc = AnimeService::new();
+        let cfg = Map::new();
+        let out = svc.manage_watch_progress(&cfg, &data, &reset_body(&dir, &name, None));
+        assert_eq!(out["ok"], true, "{out}");
+        assert_eq!(out["reset"], true);
+        let doc = read_anime_doc(&data);
+        let watch = doc["watch"].as_object().unwrap();
+        assert!(watch.contains_key("F:/lib/同键番/第01话.mp4"), "本地第 1 集进度必须保留");
+        assert!(watch.contains_key("F:/lib/同键番/第02话.mp4"), "本地第 2 集进度必须保留");
+        assert!(doc["seen"].as_object().unwrap().contains_key("F:/lib/同键番/第01话.mp4"));
+        assert!(doc["onlineWatch"].get(key.as_str()).is_none(), "在线侧应被清");
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn reset_scope_local_only() {
+        let data = tmp("pkg12-reset-local");
+        let (key, dir, name) = same_key_fixture(&data);
+        let svc = AnimeService::new();
+        let cfg = Map::new();
+        let out = svc.manage_watch_progress(&cfg, &data, &reset_body(&dir, &name, Some("local")));
+        assert_eq!(out["ok"], true, "{out}");
+        let doc = read_anime_doc(&data);
+        assert_eq!(doc["watch"].as_object().map(|m| m.len()), Some(0), "本地整系列 watch 应清空");
+        assert_eq!(doc["seen"].as_object().map(|m| m.len()), Some(0), "本地 seen 应清空");
+        assert!(doc["onlineWatch"].get(key.as_str()).is_some(), "在线侧必须保留");
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn reset_scope_both_explicit() {
+        let data = tmp("pkg12-reset-both");
+        let (key, dir, name) = same_key_fixture(&data);
+        let svc = AnimeService::new();
+        let cfg = Map::new();
+        let out = svc.manage_watch_progress(&cfg, &data, &reset_body(&dir, &name, Some("both")));
+        assert_eq!(out["ok"], true, "{out}");
+        let doc = read_anime_doc(&data);
+        assert_eq!(doc["watch"].as_object().map(|m| m.len()), Some(0));
+        assert_eq!(doc["seen"].as_object().map(|m| m.len()), Some(0));
+        assert!(doc["onlineWatch"].get(key.as_str()).is_none());
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn destructive_op_creates_backup() {
+        let data = tmp("pkg12-backup");
+        let (_key, dir, name) = same_key_fixture(&data);
+        let before = std::fs::read(data.join("anime.json")).unwrap();
+        let svc = AnimeService::new();
+        let cfg = Map::new();
+        let out = svc.manage_watch_progress(&cfg, &data, &reset_body(&dir, &name, None));
+        assert_eq!(out["ok"], true, "{out}");
+        let bdir = data.join("backups");
+        let backups: Vec<PathBuf> = std::fs::read_dir(&bdir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .filter(|p| {
+                p.file_name()
+                    .map(|n| n.to_string_lossy().starts_with("anime-pre-reset-"))
+                    .unwrap_or(false)
+            })
+            .collect();
+        assert!(!backups.is_empty(), "reset 前应生成 backups/anime-pre-reset-*.json");
+        assert_eq!(std::fs::read(&backups[0]).unwrap(), before, "备份必须等于操作前内容");
+        let _ = std::fs::remove_dir_all(&data);
     }
 }
 

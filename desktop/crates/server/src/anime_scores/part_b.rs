@@ -1,110 +1,63 @@
 use super::*;
 
 impl ScoreService {
-    /// 一部：定条目号 → 取条目 → 分数 + 标签 + 封面 + 简介/年份/类型。失败返回 `None`。
+    /// 一部：定条目号 → 取条目 → 分数 + 标签 + 封面 + 简介/年份/类型。
     pub(super) async fn fetch_one(
         &self,
         state: &Arc<AppState>,
         name: &str,
         dir: &str,
-    ) -> Option<BgmMeta> {
+    ) -> FetchOutcome {
         if now() < *self.down_until.lock().unwrap_or_else(|e| e.into_inner()) {
-            return None;
+            return FetchOutcome::NetworkFail;
         }
         let _one = self.net.lock().await;
-        let sid = self.sid_for(state, name, dir).await?;
+        let sid = match self.sid_for(state, name, dir).await {
+            Some(s) => s,
+            None => {
+                return if now() < *self.down_until.lock().unwrap_or_else(|e| e.into_inner()) {
+                    FetchOutcome::NetworkFail
+                } else {
+                    FetchOutcome::NotFound
+                };
+            }
+        };
         let url = format!("https://api.bgm.tv/v0/subjects/{sid}");
         let doc = match bgm_json_pub(state, &url, 12).await {
             Ok(v) => v,
             Err(e) => {
                 *self.down_until.lock().unwrap_or_else(|e| e.into_inner()) = now() + DOWN_SECS;
                 tracing::warn!(name, error = %e, "Bangumi 取评分失败：静默 120 秒");
-                return None;
+                return FetchOutcome::NetworkFail;
             }
         };
-        let score = doc
-            .get("rating")
-            .and_then(|r| r.get("score"))
-            .and_then(Value::as_f64)
-            .unwrap_or(0.0);
-        /* 标签和分数同一次请求：`/v0/subjects/{sid}` 本来就带 tags，不多打一枪。 */
-        let tags: Vec<Value> = doc
-            .get("tags")
-            .and_then(Value::as_array)
-            .map(|a| {
-                a.iter()
-                    .filter_map(|t| {
-                        let name = t.get("name").and_then(Value::as_str)?.trim();
-                        if name.is_empty() {
-                            return None;
-                        }
-                        Some(json!({
-                            "name": name,
-                            "count": t.get("count").and_then(Value::as_u64).unwrap_or(0),
-                        }))
-                    })
-                    .take(20)
-                    .collect()
-            })
-            .unwrap_or_default();
-        let cover = doc
-            .pointer("/images/large")
-            .or_else(|| doc.pointer("/images/common"))
-            .or_else(|| doc.pointer("/images/medium"))
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        let desc = doc
-            .get("summary")
-            .and_then(Value::as_str)
-            .map(|s| trim_chars(s, 220))
-            .unwrap_or_default();
-        let premiere = doc
-            .get("date")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .trim()
-            .to_string();
+        let score = doc.get("rating").and_then(|r| r.get("score")).and_then(Value::as_f64).unwrap_or(0.0);
+        let tags: Vec<Value> = doc.get("tags").and_then(Value::as_array).map(|a| {
+            a.iter().filter_map(|t| {
+                let name = t.get("name").and_then(Value::as_str)?.trim();
+                if name.is_empty() { return None; }
+                Some(json!({
+                    "name": name,
+                    "count": t.get("count").and_then(Value::as_u64).unwrap_or(0),
+                }))
+            }).take(20).collect()
+        }).unwrap_or_default();
+        let cover = doc.pointer("/images/large").or_else(|| doc.pointer("/images/common"))
+            .or_else(|| doc.pointer("/images/medium")).and_then(Value::as_str).unwrap_or("").to_string();
+        let desc = doc.get("summary").and_then(Value::as_str).map(|s| trim_chars(s, 220)).unwrap_or_default();
+        let premiere = doc.get("date").and_then(Value::as_str).unwrap_or("").trim().to_string();
         let year = if premiere.len() >= 4 && premiere.as_bytes()[..4].iter().all(|b| b.is_ascii_digit()) {
             premiere[..4].to_string()
-        } else {
-            String::new()
-        };
-        let kind = doc
-            .get("platform")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .trim()
-            .to_string();
+        } else { String::new() };
+        let kind = doc.get("platform").and_then(Value::as_str).unwrap_or("").trim().to_string();
         let subj_eps = doc.get("eps").and_then(Value::as_u64).unwrap_or(0) as u32;
         let broadcast_end = extract_broadcast_end(&doc);
         let (bgm_eps, bgm_aired, bgm_finished) = self
-            .fetch_main_eps_status(state, sid, subj_eps, &premiere, &kind, &broadcast_end)
-            .await;
+            .fetch_main_eps_status(state, sid, subj_eps, &premiere, &kind, &broadcast_end).await;
         if score > 0.0 {
-            tracing::info!(
-                name,
-                sid,
-                score,
-                tags = tags.len(),
-                bgm_eps,
-                bgm_aired,
-                bgm_finished,
-                "BGM 评分"
-            );
+            tracing::info!(name, sid, score, tags = tags.len(), bgm_eps, bgm_aired, bgm_finished, "BGM 评分");
         }
-        Some(BgmMeta {
-            sid,
-            score,
-            tags,
-            cover,
-            desc,
-            year,
-            kind,
-            bgm_eps,
-            bgm_aired,
-            bgm_finished,
-        })
+        FetchOutcome::Found(BgmMeta { sid, score, tags, cover, desc, year, kind, bgm_eps, bgm_aired, bgm_finished })
     }
     /// 查 Bangumi `type=0`（仅正片）分集表，计算正片总集数、已播数与完结态。
     pub(super) async fn fetch_main_eps_status(
@@ -166,8 +119,11 @@ impl ScoreService {
             &today,
         )
     }
-    /// 条目号：`[bgm-N]` → 映射 root → 搜索按季挑。
+    /// 条目号：手填 manual > `[bgm-N]` > 旧映射 root > 搜索按季精确挑。
     pub(super) async fn sid_for(&self, state: &Arc<AppState>, name: &str, dir: &str) -> Option<u64> {
+        if let Some(sid) = manual_sid(&state.data_dir, name, dir) {
+            return Some(sid);
+        }
         if let Some(sid) = bgm_sid_of(dir) {
             return Some(sid);
         }
@@ -203,6 +159,37 @@ impl ScoreService {
         }
         None
     }
+
+    /// META-03：bind/unbind 后清掉该番名的派生评分缓存（内存 + `anime_scores.json`）。
+    pub fn purge_cached(&self, data_dir: &Path, name: &str) -> bool {
+        let nk = mh_core::anime::name_key(name);
+        if nk.is_empty() {
+            return false;
+        }
+        // snapshot 先把磁盘读进内存缓存；读失败/损坏时不缓存空表（沿用 part_a 语义）。
+        let _ = self.snapshot(data_dir);
+        let mut g = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(map) = g.as_mut() else {
+            return false;
+        };
+        let q_exact = format!("q:{nk}");
+        let q_prefix = format!("q:{nk}|");
+        map.retain(|k, row| {
+            if k == &q_exact || k.starts_with(&q_prefix) {
+                return false;
+            }
+            row.get("name_key").and_then(Value::as_str) != Some(nk.as_str())
+        });
+        let obj: Map<String, Value> = map.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        let path = data_dir.join(SCORE_FILE);
+        match mh_core::atomic::atomic_json(&path, &Value::Object(obj), Some(1)) {
+            Ok(()) => true,
+            Err(e) => {
+                eprintln!("anime_scores: bind/unbind 清理 {} 失败：{e}", path.display());
+                false
+            }
+        }
+    }
 }
 
 /// `anime_bgm_series.json` 里按番名记下的 `root`（旧版挑过的那条条目号）。
@@ -216,6 +203,179 @@ pub(super) fn mapped_root(state: &AppState, name: &str) -> Option<u64> {
         .filter(|v| *v > 0)
 }
 
+/// META-03：给其它模块读 manual 绑定 sid 的公开薄包装（part_a 的读取函数是 `pub(super)`）。
+pub fn manual_sid_of(data_dir: &Path, name: &str, dir: &str) -> Option<u64> {
+    manual_sid(data_dir, name, dir)
+}
+
+/// 解析请求体里的 `sid`/`bgmSid`：数字或数字字符串，必须 > 0。
+pub fn parse_bind_sid(v: &Value) -> Option<u64> {
+    let n = match v {
+        Value::Number(n) => n.as_u64(),
+        Value::String(s) => s.trim().parse::<u64>().ok(),
+        _ => None,
+    };
+    n.filter(|&x| x > 0)
+}
+
+fn bind_lookup_keys(name: &str, dir: &str) -> Vec<String> {
+    manual_lookup_keys(name, dir)
+}
+
+fn bind_write_keys(name: &str, dir: &str) -> Vec<String> {
+    let mut keys = Vec::new();
+    let nk = manual_name_key(name);
+    if !nk.is_empty() {
+        keys.push(nk);
+    }
+    let d = dir.trim();
+    if !d.is_empty() {
+        keys.push(d.to_string());
+    }
+    keys
+}
+
+/// 读取绑定文件；兼容旧的顶层平铺格式，统一迁入 `{version, items}`。
+/// 文件损坏返回 `Err`（不拿空表覆盖旧字节）。
+fn load_bind_doc(path: &Path) -> Result<Value, String> {
+    match std::fs::read(path) {
+        Ok(raw) => {
+            let mut doc: Value = serde_json::from_slice(&raw)
+                .map_err(|e| format!("anime_bind.json 解析失败：{e}"))?;
+            let obj = doc
+                .as_object_mut()
+                .ok_or_else(|| "anime_bind.json 不是 JSON 对象".to_string())?;
+            if !obj.get("items").map(Value::is_object).unwrap_or(false) {
+                let old = std::mem::take(obj);
+                let mut items = Map::new();
+                for (k, v) in old {
+                    if k != "version" && k != "items" {
+                        items.insert(k, v);
+                    }
+                }
+                obj.insert("items".into(), Value::Object(items));
+            }
+            if !obj.contains_key("version") {
+                obj.insert("version".into(), json!(1));
+            }
+            Ok(doc)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            Ok(json!({"version": 1, "items": {}}))
+        }
+        Err(e) => Err(format!("读 anime_bind.json 失败：{e}")),
+    }
+}
+
+fn write_bind_doc(path: &Path, doc: &Value) -> Result<(), String> {
+    let bytes = serde_json::to_vec(doc)
+        .map_err(|e| format!("序列化 anime_bind.json 失败：{e}"))?;
+    mh_core::atomic::atomic_bytes(path, &bytes)
+        .map_err(|e| format!("写 anime_bind.json 失败：{e}"))
+}
+
+/// 纯逻辑：把 manual 绑定写进已加载的 `anime_bind.json` 文档。
+fn apply_bind_doc(doc: &mut Value, name: &str, dir: &str, sid: u64, at: f64) -> Result<(), String> {
+    if sid == 0 {
+        return Err("bgmSid 必须是正整数".into());
+    }
+    let keys = bind_write_keys(name, dir);
+    if keys.is_empty() {
+        return Err("缺少番名或目录".into());
+    }
+    let items = doc
+        .get_mut("items")
+        .and_then(Value::as_object_mut)
+        .ok_or_else(|| "anime_bind.json 结构异常".to_string())?;
+    let row = json!({"sid": sid, "source": "manual", "at": at});
+    for k in keys {
+        items.insert(k, row.clone());
+    }
+    Ok(())
+}
+
+/// 纯逻辑：仅移除匹配键上的 manual 行（保留其它来源的行），返回移除条数。
+fn apply_unbind_doc(doc: &mut Value, name: &str, dir: &str) -> usize {
+    let keys = bind_lookup_keys(name, dir);
+    let Some(items) = doc.get_mut("items").and_then(Value::as_object_mut) else {
+        return 0;
+    };
+    let mut removed = 0usize;
+    for k in keys {
+        let is_manual = items
+            .get(&k)
+            .and_then(|r| r.get("source"))
+            .and_then(Value::as_str)
+            == Some("manual");
+        if is_manual && items.remove(&k).is_some() {
+            removed += 1;
+        }
+    }
+    removed
+}
+
+/// 清掉旧版 `anime_bgm_series.json` 里该番名的 `root` 死绑定，避免解绑后又落回旧映射。
+fn clear_legacy_root(data_dir: &Path, name: &str) -> Result<(), String> {
+    let nk = mh_core::anime::name_key(name);
+    if nk.is_empty() {
+        return Ok(());
+    }
+    let path = data_dir.join("anime_bgm_series.json");
+    let raw = match std::fs::read(&path) {
+        Ok(r) => r,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(format!("读 anime_bgm_series.json 失败：{e}")),
+    };
+    let mut doc: Value = serde_json::from_slice(&raw)
+        .map_err(|e| format!("解析 anime_bgm_series.json 失败：{e}"))?;
+    let key = format!("q:{nk}");
+    let mut changed = false;
+    if let Some(row) = doc.get_mut(&key).and_then(Value::as_object_mut) {
+        if row.remove("root").is_some() {
+            changed = true;
+        }
+    }
+    if changed {
+        mh_core::atomic::atomic_json(&path, &doc, Some(1))
+            .map_err(|e| format!("写 anime_bgm_series.json 失败：{e}"))?;
+    }
+    Ok(())
+}
+
+fn after_bind_change(state: &AppState, name: &str) {
+    if let Err(e) = clear_legacy_root(&state.data_dir, name) {
+        tracing::warn!(name, error = %e, "清理旧 Bangumi 映射失败");
+    }
+    state.scores.purge_cached(&state.data_dir, name);
+    state.covers.invalidate_all(state);
+}
+
+/// `POST /api/anime/bind`：手动绑定 Bangumi sid（原子写盘成功后才清派生缓存）。
+pub fn bind_manual(state: &AppState, name: &str, dir: &str, sid: u64) -> Result<Value, String> {
+    let name = name.trim();
+    let dir = dir.trim();
+    let path = state.data_dir.join("anime_bind.json");
+    let mut doc = load_bind_doc(&path)?;
+    apply_bind_doc(&mut doc, name, dir, sid, now())?;
+    write_bind_doc(&path, &doc)?;
+    after_bind_change(state, name);
+    Ok(json!({"ok": true, "name": name, "dir": dir, "sid": sid, "source": "manual"}))
+}
+
+/// `POST /api/anime/unbind`：解除 manual 绑定并清派生缓存，回到自动匹配。
+pub fn unbind_manual(state: &AppState, name: &str, dir: &str) -> Result<Value, String> {
+    let name = name.trim();
+    let dir = dir.trim();
+    let path = state.data_dir.join("anime_bind.json");
+    let mut doc = load_bind_doc(&path)?;
+    let removed = apply_unbind_doc(&mut doc, name, dir);
+    if removed > 0 {
+        write_bind_doc(&path, &doc)?;
+    }
+    after_bind_change(state, name);
+    Ok(json!({"ok": true, "name": name, "dir": dir, "removed": removed}))
+}
+
 pub(super) fn url_encode(s: &str) -> String {
     use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
     utf8_percent_encode(s, NON_ALPHANUMERIC).to_string()
@@ -227,8 +387,10 @@ mod tests {
 
     #[test]
     fn key_ignores_bgm_tag_and_case() {
-        assert_eq!(key_of("进击的巨人"), key_of("进击的巨人 [bgm-55770]"));
-        assert_eq!(key_of("Steins;Gate"), key_of("steins;gate"));
+        assert_eq!(key_of("进击的巨人", ""), key_of("进击的巨人 [bgm-55770]", ""));
+        assert_eq!(key_of("Steins;Gate", ""), key_of("steins;gate", ""));
+        assert_ne!(key_of("某番 第一季", ""), key_of("某番 第六季", ""));
+        assert_eq!(key_of("某番", "D:/a/[bgm-55770]"), "sid:55770");
     }
 
     #[test]
@@ -294,6 +456,60 @@ mod tests {
             eval_bgm_main_status(13, "2005-10-05", "TV", "", 13, &old_eps, "2026-12-14"),
             (13, 13, true)
         );
+    }
+
+    #[test]
+    fn parse_bind_sid_rejects_non_positive_and_non_numeric() {
+        assert_eq!(parse_bind_sid(&json!(42)), Some(42));
+        assert_eq!(parse_bind_sid(&json!(" 42 ")), Some(42));
+        assert_eq!(parse_bind_sid(&json!(0)), None);
+        assert_eq!(parse_bind_sid(&json!("0")), None);
+        assert_eq!(parse_bind_sid(&json!(-3)), None);
+        assert_eq!(parse_bind_sid(&json!("-3")), None);
+        assert_eq!(parse_bind_sid(&json!("abc")), None);
+        assert_eq!(parse_bind_sid(&json!(null)), None);
+    }
+
+    #[test]
+    fn manual_bind_and_unbind_roundtrip_clears_manual_rows() {
+        let d = std::env::temp_dir().join(format!("mh-bind-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let path = d.join("anime_bind.json");
+        let mut doc = load_bind_doc(&path).unwrap();
+        apply_bind_doc(&mut doc, "某番", "D:/a/[bgm-1]", 123, 99.0).unwrap();
+        write_bind_doc(&path, &doc).unwrap();
+        assert_eq!(manual_sid(&d, "某番", "D:/a/[bgm-1]"), Some(123));
+        assert_eq!(manual_sid(&d, "某番", ""), Some(123));
+        assert_eq!(manual_sid_of(&d, "某番 第三季", ""), Some(123));
+        assert_eq!(manual_sid(&d, "别的番", ""), None);
+        assert!(is_manual_locked(&d, "某番", ""));
+
+        let mut doc2 = load_bind_doc(&path).unwrap();
+        let removed = apply_unbind_doc(&mut doc2, "某番", "D:/a/[bgm-1]");
+        assert!(removed >= 1);
+        write_bind_doc(&path, &doc2).unwrap();
+        assert_eq!(manual_sid(&d, "某番", "D:/a/[bgm-1]"), None);
+        assert_eq!(manual_sid(&d, "某番", ""), None);
+        assert!(!is_manual_locked(&d, "某番", ""));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn invalid_bind_doc_or_path_returns_err_without_panic() {
+        let d = std::env::temp_dir().join(format!("mh-bind-bad-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let p = d.join("anime_bind.json");
+        std::fs::write(&p, b"{bad json").unwrap();
+        assert!(load_bind_doc(&p).is_err(), "损坏文件不能默默当空表");
+        let dir_path = d.join("as-dir");
+        std::fs::create_dir_all(&dir_path).unwrap();
+        assert!(write_bind_doc(&dir_path, &json!({"items": {}})).is_err());
+        let mut doc = json!({"version": 1, "items": {}});
+        assert!(apply_bind_doc(&mut doc, "某番", "", 0, 1.0).is_err());
+        assert!(apply_bind_doc(&mut doc, "", "", 5, 1.0).is_err());
+        let _ = std::fs::remove_dir_all(&d);
     }
 }
 

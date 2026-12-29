@@ -113,8 +113,10 @@ window.MHEPLIST = (function () {
     var autoScroll = !!opts.autoScroll;
 
     var prev = listEl && listEl._epCtrl;
+    var prevSlot = slotEl && slotEl._epCtrl;
     var prevAnchorIdx = (prev && typeof prev._anchorIdx === 'number') ? prev._anchorIdx : -1;
     if (prev) prev.destroy(true);
+    if (prevSlot && prevSlot !== prev && typeof prevSlot.destroy === 'function') prevSlot.destroy(true);
 
     var destroyed = false;
     var hitTimer = 0;
@@ -446,6 +448,7 @@ window.MHEPLIST = (function () {
         slotEl._epOwner = null;
       }
       if (listEl && listEl._epCtrl === ctrl) listEl._epCtrl = null;
+      if (slotEl && slotEl._epCtrl === ctrl) slotEl._epCtrl = null;
     }
 
     var ctrl = {
@@ -458,10 +461,12 @@ window.MHEPLIST = (function () {
 
     if (!listEl) return ctrl;
     listEl._epCtrl = ctrl;
+    if (slotEl) slotEl._epCtrl = ctrl;
 
     paintPage();
 
     if (modalEl && typeof MutationObserver === 'function') {
+      if (splitMO) { splitMO.disconnect(); splitMO = null; }
       splitMO = new MutationObserver(onLayoutShift);
       splitMO.observe(modalEl, { attributes: true, attributeFilter: ['class'] });
     }

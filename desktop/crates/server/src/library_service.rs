@@ -9,6 +9,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
@@ -56,6 +57,7 @@ pub struct LibraryService {
     cache: Arc<RwLock<HashMap<String, Cached>>>,
     inflight: Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>>,
     refreshing: Arc<Mutex<HashSet<String>>>,
+    epoch: Arc<AtomicU64>,
 }
 
 impl LibraryService {
@@ -74,6 +76,7 @@ impl LibraryService {
         if let Some(s) = self.lookup(key, TTL, false) {
             return s;
         }
+        let epoch0 = self.epoch.load(Ordering::SeqCst);
         let t0 = Instant::now();
         let r = library::scan(root);
         let ms = t0.elapsed().as_millis();
@@ -86,16 +89,20 @@ impl LibraryService {
         let books = Arc::new(r.books);
         let by_id = Arc::new(id_map);
         let ignored = Arc::new(r.ignored);
-        if let Ok(mut g) = self.cache.write() {
-            g.insert(
-                key.to_string(),
-                Cached {
-                    at: Instant::now(),
-                    books: books.clone(),
-                    by_id: by_id.clone(),
-                    ignored: ignored.clone(),
-                },
-            );
+        if self.epoch.load(Ordering::SeqCst) == epoch0 {
+            if let Ok(mut g) = self.cache.write() {
+                g.insert(
+                    key.to_string(),
+                    Cached {
+                        at: Instant::now(),
+                        books: books.clone(),
+                        by_id: by_id.clone(),
+                        ignored: ignored.clone(),
+                    },
+                );
+            }
+        } else {
+            tracing::info!(root = %root.display(), key = %key, "扫描结果已被 bust，丢弃回写");
         }
         Snapshot {
             books,
@@ -170,13 +177,16 @@ impl LibraryService {
 
     /// 分类或书目变动后清空扫描缓存，避免下一次刷新命中 5s 内的旧快照。
     pub fn invalidate_all(&self) {
+        self.epoch.fetch_add(1, Ordering::SeqCst);
         if let Ok(mut g) = self.cache.write() {
             g.clear();
         }
+        crate::thumb_api::invalidate_all();
     }
 
     /// 盘上刚改过（删除/改名/搬分类）→ 下一次必须重扫。
     pub fn bust(&self, root: Option<&Path>) {
+        self.epoch.fetch_add(1, Ordering::SeqCst);
         match root {
             Some(r) => {
                 let key = norm_path(&r.to_string_lossy());

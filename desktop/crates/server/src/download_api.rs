@@ -16,8 +16,6 @@ use axum::extract::State;
 use axum::response::{IntoResponse, Response};
 use serde_json::{json, Map, Value};
 
-use mh_core::paths::norm_path;
-
 use crate::library_api::{ids_of, shelf};
 use crate::library_service::root_of;
 use crate::state::AppState;
@@ -26,6 +24,59 @@ use mh_core::store::s;
 
 fn jerr(msg: impl Into<String>) -> Response {
     axum::Json(json!({"ok": false, "error": msg.into()})).into_response()
+}
+
+/// 下载落点安全校验：拒绝漫画库根本身**及其子目录**、盘根、data/extras/cacheRoot/downloadRoot，
+/// 以及含 `..` 的路径。用 `canonicalize_lenient`（末级不存在时向上找已存在祖先再拼回）+
+/// 预拒 `..` + 组件级 `Path::starts_with`，`D:\Manga` 不会误判 `D:\Manga2`。
+/// 返回规范化后的落点（仅用于判定；实际建目录/落盘仍用调用方原始绝对路径）。
+pub fn validate_download_dest(
+    dest: &std::path::Path,
+    manga_root: Option<&std::path::Path>,
+    cfg: &Map<String, Value>,
+    data_dir: &std::path::Path,
+) -> Result<std::path::PathBuf, String> {
+    if mh_core::paths::has_dotdot(dest) {
+        return Err("落点目录不能包含 ..".to_string());
+    }
+    let target = mh_core::paths::canonicalize_lenient(dest)
+        .ok_or_else(|| "落点目录无法解析".to_string())?;
+    if target.parent().is_none() {
+        return Err("不能直接落到盘根".to_string());
+    }
+    // 漫画库根本身及其任意子路径都拒（保留下载专用根，别把包塞进书架）。
+    if let Some(root) = manga_root {
+        if let Some(rc) = mh_core::paths::canonicalize_lenient(root) {
+            if target == rc {
+                return Err("这是漫画库目录本身，不能当下载落点".to_string());
+            }
+            if target.starts_with(&rc) {
+                return Err("这是漫画库目录下的子路径，不能当下载落点".to_string());
+            }
+        }
+    }
+    // data / extras / cacheRoot / downloadRoot 配置根（含其子路径）。
+    let mut banned: Vec<std::path::PathBuf> = vec![data_dir.to_path_buf()];
+    if let Some(parent) = data_dir.parent() {
+        banned.push(parent.join("data"));
+        banned.push(parent.join("extras"));
+    }
+    banned.push(data_dir.join("extras"));
+    for key in ["cacheRoot", "downloadRoot"] {
+        if let Some(sv) = cfg.get(key).and_then(Value::as_str) {
+            if !sv.trim().is_empty() {
+                banned.push(std::path::PathBuf::from(sv.trim()));
+            }
+        }
+    }
+    for b in &banned {
+        if let Some(bc) = mh_core::paths::canonicalize_lenient(b) {
+            if target == bc || target.starts_with(&bc) {
+                return Err("落点不能是 data/extras/cacheRoot/downloadRoot 目录".to_string());
+            }
+        }
+    }
+    Ok(target)
 }
 
 /// `POST /api/library/download {ids|id, dest, format}`
@@ -57,10 +108,10 @@ pub async fn post_download(
     let dest_s = dest.to_string_lossy().to_string();
 
     let cfg = state.config();
-    if let Some(root) = root_of(&cfg) {
-        if norm_path(&dest_s) == norm_path(&root.to_string_lossy()) {
-            return jerr("这是漫画库目录本身，不能当下载落点");
-        }
+    let manga_root = root_of(&cfg);
+    // 严格落点校验：拒漫画库根本身及其子目录、盘根、data/extras/cacheRoot/downloadRoot、含 `..`。
+    if let Err(e) = validate_download_dest(&dest, manga_root.as_deref(), &cfg, &state.data_dir) {
+        return jerr(e);
     }
     if let Err(e) = std::fs::create_dir_all(&dest) {
         return jerr(format!("落点目录建不出来：{e}"));
@@ -98,6 +149,10 @@ pub async fn post_download(
         .and_then(Value::as_bool)
         .unwrap_or(true);
     let merged = !per_book && matches!(fmt.as_str(), "zip" | "pdf" | "folder") && picked.len() > 1;
+    // 落盘前复查（建目录后完整 canonicalize 再确认一次，防并发换库/软链绕过）。
+    if let Err(e) = validate_download_dest(&dest, manga_root.as_deref(), &cfg, &state.data_dir) {
+        return jerr(e);
+    }
     let (added, dup) = if merged {
         let name = s(body.get("name"));
         state
@@ -201,6 +256,32 @@ mod tests {
             .await
             .unwrap();
         serde_json::from_slice(&bytes).unwrap()
+    }
+
+    #[test]
+    fn download_dest_rejects_library_root_and_subdir_and_dotdot() {
+        let tmp = TempDir::new("dstguard");
+        let root = tmp.0.join("library");
+        std::fs::create_dir_all(root.join("book")).unwrap();
+        let data_dir = tmp.0.join("data");
+        let cfg = Map::new();
+
+        // 漫画库根本身拒绝
+        assert!(validate_download_dest(&root, Some(root.as_path()), &cfg, &data_dir).is_err());
+        // 库根子目录拒绝
+        assert!(validate_download_dest(
+            &root.join("book"),
+            Some(root.as_path()),
+            &cfg,
+            &data_dir
+        )
+        .is_err());
+        // 含 .. 的逃逸别名拒绝
+        let alias = root.join("book").join("..").join("..").join("out");
+        assert!(validate_download_dest(&alias, Some(root.as_path()), &cfg, &data_dir).is_err());
+        // 库外合法落点（尚未创建）通过
+        let out = tmp.0.join("outside").join("newdir");
+        assert!(validate_download_dest(&out, Some(root.as_path()), &cfg, &data_dir).is_ok());
     }
 
     #[tokio::test]

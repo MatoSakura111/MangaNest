@@ -58,6 +58,60 @@ pub struct SyncPersist {
     pub last_error: String,
     pub cover_pack_hash: String,
     pub cover_pack_file_id: String,
+    #[serde(default)]
+    pub last_applied_rev: u64,
+    #[serde(default)]
+    pub auth_invalid: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum SyncErrorClass {
+    Auth,
+    Rate,
+    Network,
+}
+
+/// 按错误状态码分流：401/403 凭据失效、429 限流（解析 Retry-After）、其余网络/服务错误。
+pub(super) fn classify_sync_error(err: &str) -> SyncErrorClass {
+    let lower = err.to_ascii_lowercase();
+    if lower.contains("401")
+        || lower.contains("403")
+        || lower.contains("unauthorized")
+        || lower.contains("forbidden")
+        || lower.contains("credential")
+        || lower.contains("凭据")
+    {
+        return SyncErrorClass::Auth;
+    }
+    if lower.contains("429")
+        || lower.contains("too many requests")
+        || lower.contains("rate limit")
+        || lower.contains("throttl")
+    {
+        return SyncErrorClass::Rate;
+    }
+    SyncErrorClass::Network
+}
+
+/// 从错误文本提取 Retry-After 秒数并换算毫秒。
+pub(super) fn retry_after_ms(err: &str) -> Option<u64> {
+    let lower = err.to_ascii_lowercase();
+    let idx = lower.find("retry-after")?;
+    let rest = &err[idx + "retry-after".len()..];
+    let digits: String = rest
+        .chars()
+        .skip_while(|c| !c.is_ascii_digit())
+        .take_while(|c| c.is_ascii_digit())
+        .collect();
+    let secs: u64 = digits.parse().ok()?;
+    if secs == 0 {
+        return None;
+    }
+    Some(secs.saturating_mul(1000))
+}
+
+pub(super) fn auto_retry_blocked(p: &SyncPersist) -> bool {
+    p.auth_invalid
 }
 
 pub struct SyncRuntime {
@@ -141,6 +195,10 @@ impl SyncRuntime {
         g.fail_count = 0;
         g.next_retry_at = 0;
         g.last_error.clear();
+        g.auth_invalid = false;
+        if rev > g.last_applied_rev {
+            g.last_applied_rev = rev;
+        }
         self.save_locked(&g);
     }
 
@@ -159,11 +217,59 @@ impl SyncRuntime {
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         g.fail_count = g.fail_count.saturating_add(1).min(10);
         let shift = g.fail_count.saturating_sub(1).min(5);
-        let backoff = BASE_RETRY_MS.saturating_mul(1u64 << shift).min(MAX_RETRY_MS);
+        let exp = BASE_RETRY_MS.saturating_mul(1u64 << shift).min(MAX_RETRY_MS);
+        let class = classify_sync_error(err);
+        let backoff = match class {
+            SyncErrorClass::Auth => {
+                g.auth_invalid = true;
+                MAX_RETRY_MS
+            }
+            SyncErrorClass::Rate => {
+                let ra = retry_after_ms(err).unwrap_or(0);
+                let wait = if ra > 0 {
+                    ra.saturating_add((ra / 10).max(1_000))
+                } else {
+                    exp.saturating_add(BASE_RETRY_MS / 3)
+                };
+                wait.min(24 * 3_600_000)
+            }
+            SyncErrorClass::Network => exp,
+        };
         g.next_retry_at = now.saturating_add(backoff);
         g.last_error = err.chars().take(200).collect();
         self.save_locked(&g);
         backoff
+    }
+
+    pub(super) fn mark_applied(&self, rev: u64) {
+        if rev == 0 {
+            return;
+        }
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if rev > g.last_applied_rev {
+            g.last_applied_rev = rev;
+            self.save_locked(&g);
+        }
+    }
+
+    /// 显式配置变更/手动触发时解除 401 终态；自动循环仍被 `auto_retry_blocked` 挡住。
+    pub(super) fn clear_auth_invalid(&self) {
+        let changed = {
+            let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            if g.auth_invalid {
+                g.auth_invalid = false;
+                g.fail_count = 0;
+                g.next_retry_at = 0;
+                g.last_error.clear();
+                self.save_locked(&g);
+                true
+            } else {
+                false
+            }
+        };
+        if changed {
+            self.notify.notify_one();
+        }
     }
 
     pub(super) fn update_cover_pack(&self, hash: &str, file_id: &str) {

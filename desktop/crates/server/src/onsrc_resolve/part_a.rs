@@ -220,6 +220,17 @@ pub(super) async fn resolve(
             let parsed = sites::gg_parse_detail(&doc);
             prefill_gg(&base, sid, &parsed, &doc);
             let line_no = line.parse::<u32>().unwrap_or(0);
+            let ep_no = ep.trim().parse::<u32>().unwrap_or(0);
+            let exists = ep_no > 0
+                && parsed
+                    .lines
+                    .iter()
+                    .any(|l| l.line == line_no && l.eps.iter().any(|e| e.no == ep_no));
+            if !exists {
+                return Err(NetErr::Other(format!(
+                    "EP_MISSING：线路 {line_no} 没有第 {ep} 集"
+                )));
+            }
             let vurl = sites::gg_play_url(&doc, line_no, ep);
             if vurl.is_empty() {
                 return Err(NetErr::Other("这条线路没给可解的地址（大概挂了）".into()));
@@ -319,6 +330,55 @@ pub(super) async fn resolve_cached(
     Ok(got)
 }
 
+/// 强制重解析（SRC-04）：跳过 `resolve_cached` 命中，重新走 `resolve` 并用新地址覆盖缓存。
+pub(crate) async fn resolve_cached_force(
+    state: &AppState,
+    site: &Site,
+    sid: &str,
+    line: &str,
+    ep: &str,
+) -> Result<PlayAddr, NetErr> {
+    let got = resolve(state, site, sid, line, ep).await?;
+    let key = format!(
+        "m3u8|{}|{}|{sid}|{line}|{ep}",
+        site.id,
+        base_of(state, site)
+    );
+    cache_put(&key, &json!({"vurl": got.vurl, "Referer": got.referer}));
+    Ok(got)
+}
+
+/// 签名过期强刷上下文（relay 收到上游 403/410 时用一次）。
+#[derive(Clone)]
+pub(crate) struct RefreshCtx {
+    state: Arc<AppState>,
+    site: &'static Site,
+    sid: String,
+    line: String,
+    ep: String,
+}
+
+pub(crate) fn refresh_ctx(
+    state: Arc<AppState>,
+    site: &'static Site,
+    sid: &str,
+    line: &str,
+    ep: &str,
+) -> RefreshCtx {
+    RefreshCtx {
+        state,
+        site,
+        sid: sid.to_string(),
+        line: line.to_string(),
+        ep: ep.to_string(),
+    }
+}
+
+pub(crate) async fn refresh_url(ctx: &RefreshCtx) -> Result<String, NetErr> {
+    let got = resolve_cached_force(&ctx.state, ctx.site, &ctx.sid, &ctx.line, &ctx.ep).await?;
+    Ok(got.vurl)
+}
+
 pub(super) fn ms_since(t0: Instant) -> i64 {
     t0.elapsed().as_millis() as i64
 }
@@ -339,12 +399,51 @@ pub(super) async fn resolve_target(
     if !(sid_ok(site, sid) && is_digits(line) && is_digits(ep)) {
         return Err(json!({"ok": false, "error": "sid / line / ep 参数不对"}));
     }
+    /* SRC-01：ep 必须存在于该线路的 eps[].no，不能拿不存在的集号让后端按位置撞到别的集。
+       girigiri 在 resolve() 内复用已拉到的 detail 校验（不额外出网）。 */
+    if site.id != "girigiri" {
+        let dv = detail(state.clone(), sid, source).await;
+        if dv.get("ok").and_then(Value::as_bool) == Some(true) {
+            let line_no = line.parse::<u64>().unwrap_or(0);
+            let ep_no = ep.parse::<u64>().unwrap_or(0);
+            let exists = ep_no > 0
+                && dv
+                    .get("lines")
+                    .and_then(Value::as_array)
+                    .is_some_and(|ls| {
+                        ls.iter().any(|l| {
+                            l.get("line").and_then(Value::as_u64) == Some(line_no)
+                                && l.get("eps").and_then(Value::as_array).is_some_and(|es| {
+                                    es.iter().any(|e| {
+                                        e.get("no").and_then(Value::as_u64) == Some(ep_no)
+                                    })
+                                })
+                        })
+                    });
+            if !exists {
+                return Err(json!({
+                    "ok": false, "source": site.id, "code": "EP_MISSING",
+                    "error": format!("EP_MISSING：线路 {line} 没有第 {ep} 集"),
+                }));
+            }
+        }
+    }
     match resolve_cached(state, site, sid, line, ep).await {
         Ok(g) => Ok((site, g)),
-        Err(e) => Err(json!({
-            "ok": false, "source": site.id,
-            "error": format!("这一集没解析出播放地址：{}", e.why()),
-        })),
+        Err(e) => {
+            let why = e.why();
+            if why.contains("EP_MISSING") {
+                Err(json!({
+                    "ok": false, "source": site.id, "code": "EP_MISSING",
+                    "error": format!("这一集没解析出播放地址：{why}"),
+                }))
+            } else {
+                Err(json!({
+                    "ok": false, "source": site.id,
+                    "error": format!("这一集没解析出播放地址：{why}"),
+                }))
+            }
+        }
     }
 }
 
@@ -362,6 +461,7 @@ pub async fn play(
         Err(resp) => return resp,
     };
     let sess = relay::new_session(site.id, &got.vurl, &got.referer);
+    relay::attach_refresh(&sess, refresh_ctx(state.clone(), site, sid.trim(), line.trim(), ep.trim()));
     /* relay 准备与播放器启动并行。只等 300ms 的「明确失败」闸门 ——
        坏列表仍然不会把播放器打开；还在跑的这份被 serve(index) 复用，只拉一次。 */
     relay::start_prepare(&sess);
@@ -380,6 +480,7 @@ pub async fn play(
         "url": format!("{}{}", base_url(&state), relay::entry_path(&sess)),
         /* 准备还没完就先不报广告数：状态条写「无广告」会是假话。 */
         "ads": if early.is_some() { sess.ads().to_json() } else { Value::Null },
+        "expiresIn": site.ttl_play,
         "ms": ms_since(t0),
     })
 }

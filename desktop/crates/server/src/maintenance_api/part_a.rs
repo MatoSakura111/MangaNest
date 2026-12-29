@@ -66,15 +66,31 @@ pub async fn post_data_restore(
     if state.queue.snapshot()["running"].as_bool().unwrap_or(false) {
         return jerr("上传仍在运行，停止后再恢复");
     }
+    if dataguard::is_restore_in_progress(&state.data_dir) {
+        return jerr("已有恢复在进行中，请稍候");
+    }
     let data = state.data_dir.clone();
-    let res = tokio::task::spawn_blocking(move || dataguard::restore_backup(&data, &name)).await;
-    match res {
-        Ok(Ok(v)) => {
-            if v.get("ok").and_then(Value::as_bool).unwrap_or(false) {
-                state.store.mark_restored();
+    let store = Arc::clone(&state.store);
+    let name2 = name.clone();
+    // 恢复全程持有 Store 写盘串行锁：与 save_config / set_progress_many 互斥，
+    // 恢复期间并发的配置/进度写会排队，避免覆盖回滚依据（DS-17 写者冻结）。
+    // 阻断4：restore 成功必须**在写锁临界区内**就地 mark_restored()，然后才释放锁；
+    // 否则排队的 save_config 可能在释放锁后、mark 之前插入，用旧内存覆盖刚恢复的 config。
+    let res = tokio::task::spawn_blocking(move || {
+        store.with_write_lock(|| {
+            let r = dataguard::restore_backup(&data, &name2);
+            if r.as_ref()
+                .map(|v| v.get("ok").and_then(Value::as_bool).unwrap_or(false))
+                .unwrap_or(false)
+            {
+                store.mark_restored();
             }
-            axum::Json(v).into_response()
-        }
+            r
+        })
+    })
+    .await;
+    match res {
+        Ok(Ok(v)) => axum::Json(v).into_response(),
         Ok(Err(e)) => jerr(e),
         Err(e) => jerr(format!("恢复失败：{e}")),
     }

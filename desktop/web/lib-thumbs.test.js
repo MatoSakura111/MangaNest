@@ -25,9 +25,11 @@ function makeImg(src, opt) {
     parentNode: null,
     _attrs: { src: src, 'data-src': opt.dataSrc },
     getAttribute(k) { return this._attrs[k] == null ? null : this._attrs[k]; },
+    setAttribute(k, v) { this._attrs[k] = String(v); },
+    removeAttribute(k) { delete this._attrs[k]; },
   };
   Object.defineProperty(img, 'src', {
-    get() { return this._attrs.src; },
+    get() { return this._attrs.src == null ? '' : this._attrs.src; },
     set(v) { this._attrs.src = v; },
   });
   return img;
@@ -37,7 +39,7 @@ function makeBox(imgs) {
   return { querySelectorAll() { return imgs; }, addEventListener() {} };
 }
 
-function load() {
+function load(opt) {
   const clock = { now: 0, timers: [] };
   const sandbox = {
     setTimeout(fn, ms) {
@@ -49,6 +51,7 @@ function load() {
     document: { createElement() { return { className: '', textContent: '', title: '', setAttribute() {} }; } },
     Math: Math, String: String, Number: Number, Object: Object, Array: Array,
   };
+  if (opt && opt.IntersectionObserver) sandbox.IntersectionObserver = opt.IntersectionObserver;
   vm.createContext(sandbox);
   vm.runInContext(fs.readFileSync(path.join(__dirname, 'lib-thumbs.js'), 'utf8'), sandbox);
   function advance(ms) {
@@ -173,4 +176,52 @@ test('频繁重渲染（每 200ms watch 一次）不丢排队中的封面', () =
   }
   s.advance(3000);
   assert.equal(busted(imgs), 40, '反复 watch 之后队列尾部的封面也全部发出');
+});
+
+
+test('MEM-04 离屏封面释放：滚到底后仅近屏保留 src，远屏清空且滚回可回填', () => {
+  const viewport = 600, cardH = 100, total = 500, margin = 300;
+  let scrollY = 0;
+  const state = { io: null };
+  class FakeIO {
+    constructor(cb, opts) { this.cb = cb; this.opts = opts; this.targets = []; state.io = this; }
+    observe(el) { this.targets.push(el); }
+    disconnect() { this.targets = []; this.dead = true; }
+    fire() {
+      const lo = scrollY - margin, hi = scrollY + viewport + margin;
+      const entries = this.targets.map((img) => {
+        const m = /\/api\/thumb\/(\d+)/.exec(img.getAttribute('data-src') || img.getAttribute('src') || '');
+        const i = m ? Number(m[1]) : 0;
+        const top = i * cardH;
+        return { target: img, isIntersecting: top < hi && top + cardH > lo };
+      });
+      this.cb(entries);
+    }
+  }
+  const s = load({ IntersectionObserver: FakeIO });
+  const imgs = [];
+  for (let i = 0; i < total; i++) {
+    const im = makeImg('/api/thumb/' + i + '?w=300');
+    im.setAttribute('width', '300');
+    im.setAttribute('height', '400');
+    imgs.push(im);
+  }
+  const box = makeBox(imgs);
+  s.LIBTHUMB.watch(box);
+  assert.ok(state.io, 'watch 后应创建离屏观察器');
+  state.io.fire();
+  scrollY = total * cardH - viewport;
+  state.io.fire();
+  const cap2 = Math.ceil(viewport / cardH) * 2;
+  const withSrc = imgs.filter((im) => String(im.getAttribute('src') || '') !== '');
+  assert.ok(withSrc.length <= cap2, '近屏保留数 ' + withSrc.length + ' 应 <= ' + cap2);
+  assert.equal(imgs[0].src, '', '远屏封面 src 清空释放解码位图');
+  assert.equal(imgs[0].getAttribute('data-src'), '/api/thumb/0?w=300', '原地址存进 data-src');
+  assert.equal(imgs[499].src, '/api/thumb/499?w=300', '视口内封面保留');
+  assert.equal(imgs[0].getAttribute('width'), '300', '占位尺寸保留不跳动');
+  scrollY = 0;
+  state.io.fire();
+  assert.equal(imgs[0].src, '/api/thumb/0?w=300', '滚回视口按 data-src 恢复');
+  s.LIBTHUMB.stop();
+  assert.equal(state.io.dead, true, 'stop 时断开观察器');
 });

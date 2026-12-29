@@ -3,7 +3,7 @@
   "productName": "MangaNest",
   "mainBinaryName": "MangaNest",
   "version": "0.1.7",
-  "identifier": "com.manganest.desktop",
+  "identifier": "com.manganest.desktop.nest",
   "build": {
     "frontendDist": "../web"
   },

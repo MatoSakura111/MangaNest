@@ -13,7 +13,7 @@
     anime: { sub: '番剧目录、播放设置与自动连播', icon: 'play', group: 1 },
     remote: { sub: 'WebDAV / Alist 远程书库挂载', icon: 'cloud', group: 1 },
     cloud: { sub: '云端图床、通道与上传并发', icon: 'folder', group: 1 },
-    backup: { sub: '跨设备同步、快照导入与导出', icon: 'archive', group: 2 },
+    backup: { sub: '手动导出/导入或 WebDAV 同步（需点同步，不会自动）', icon: 'archive', group: 2 },
     maint: { sub: '缓存清理、连接自检与重置', icon: 'wrench', group: 2 },
   };
 

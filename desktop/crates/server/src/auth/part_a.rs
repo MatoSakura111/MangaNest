@@ -104,12 +104,31 @@ impl Auth {
         diff == 0
     }
 
-    /// 记一次失败；到阈值就锁 `LOCK_FOR`。
+    /// 记一次失败；到阈值就锁 `LOCK_FOR`。表有硬上限 4096，防旧 IP 条目永久驻留（T06-01）。
     pub(super) fn note_fail(&self, ip: IpAddr) {
+        const MAX_ENTRIES: usize = 4096;
+        let now = Instant::now();
         let mut g = self.fails.lock().unwrap_or_else(|e| e.into_inner());
-        let e = g.entry(ip).or_insert((0, Instant::now()));
+        g.retain(|_, v| v.1.elapsed() < LOCK_FOR || v.0 >= MAX_FAILS);
+        if g.len() >= MAX_ENTRIES && !g.contains_key(&ip) {
+            while g.len() >= MAX_ENTRIES {
+                let victim = g
+                    .iter()
+                    .filter(|(_, v)| v.1.elapsed() >= LOCK_FOR)
+                    .min_by_key(|(_, v)| v.1)
+                    .map(|(k, _)| *k)
+                    .or_else(|| g.iter().min_by_key(|(_, v)| v.1).map(|(k, _)| *k));
+                match victim {
+                    Some(k) => {
+                        g.remove(&k);
+                    }
+                    None => break,
+                }
+            }
+        }
+        let e = g.entry(ip).or_insert((0, now));
         e.0 += 1;
-        e.1 = Instant::now();
+        e.1 = now;
     }
 
     /// 这个 IP 现在能不能再试。
@@ -131,6 +150,43 @@ impl Auth {
     pub(super) fn clear_fails(&self, ip: IpAddr) {
         let mut g = self.fails.lock().unwrap_or_else(|e| e.into_inner());
         g.remove(&ip);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn auth_with_empty_fails() -> Auth {
+        Auth {
+            token: None,
+            path: PathBuf::new(),
+            fails: Mutex::new(HashMap::new()),
+        }
+    }
+
+    #[test]
+    fn fails_table_is_bounded_under_ip_flood() {
+        let a = auth_with_empty_fails();
+        for i in 0..5000u32 {
+            a.note_fail(IpAddr::from([10, (i >> 16) as u8, (i >> 8) as u8, i as u8]));
+        }
+        let len = a.fails.lock().unwrap_or_else(|e| e.into_inner()).len();
+        assert!(len <= 4096, "fails 表上限失效：{len}");
+    }
+
+    #[test]
+    fn note_fail_evicts_expired_unlocked_entries() {
+        let a = auth_with_empty_fails();
+        let old = IpAddr::from([10, 0, 0, 9]);
+        a.fails
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(old, (0, Instant::now() - LOCK_FOR - LOCK_FOR));
+        a.note_fail(IpAddr::from([10, 0, 0, 10]));
+        let g = a.fails.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(!g.contains_key(&old));
+        assert_eq!(g.get(&IpAddr::from([10, 0, 0, 10])).map(|v| v.0), Some(1));
     }
 }
 

@@ -1,5 +1,14 @@
 use super::*;
 
+fn no_store(resp: Response) -> Response {
+    let mut resp = resp;
+    resp.headers_mut().insert(
+        axum::http::header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("no-store"),
+    );
+    resp
+}
+
 /// `GET /api/anime/cover?dir=&path=&w=` —— 整部封面（有 dir）或单集封面（只有 path）。
 pub async fn get_cover(
     State(state): State<Arc<AppState>>,
@@ -36,11 +45,11 @@ pub async fn get_cover(
             }
             image_response(blob, &mime, "no-cache")
         }
-        None => (
+        None => no_store(((
             axum::http::StatusCode::NOT_FOUND,
             axum::Json(json!({"error": "没有封面"})),
         )
-            .into_response(),
+            ).into_response()),
     }
 }
 
@@ -75,7 +84,7 @@ pub async fn get_pic(
     if let Some(rest) = u.strip_prefix("/prebaked/covers/") {
         if prebaked_name(rest) == Some(rest) {
             if let Some((blob, mime)) = prebaked_by_name(&state.web_root, rest, width).await {
-                return image_response(blob, &mime, "public, max-age=86400");
+                return image_response(blob, &mime, "public, max-age=300, must-revalidate");
             }
             /* 本地没这张（安装包不带 255MB 预烤封面，见 tools/bundle_installer.ps1）：
                302 到网页版的同一张图。**不能直接 404** —— 前端拿到的 src 就是
@@ -86,11 +95,11 @@ pub async fn get_pic(
             let url = format!("{WEB_PREBAKED_ORIGIN}/prebaked/covers/{rest}");
             return axum::response::Redirect::temporary(&url).into_response();
         }
-        return (
+        return no_store(((
             axum::http::StatusCode::NOT_FOUND,
             axum::Json(json!({"error": "没有这张预烤封面"})),
         )
-            .into_response();
+            ).into_response());
     }
     if !allowed_host(&u) {
         return (
@@ -103,7 +112,7 @@ pub async fn get_pic(
     }
     /* 随包预烤封面（web/prebaked/covers/{,m/,s/}<原图文件名>）优先：本地读盘，不占远程并发闸门。 */
     if let Some((blob, mime)) = prebaked_pic(&state.web_root, &u, width).await {
-        return image_response(blob, &mime, "public, max-age=86400");
+        return image_response(blob, &mime, "public, max-age=300, must-revalidate");
     }
     /* 前端失败重试带 `retry=1`：只跳过“这张图刚才失败过”的 20 秒记忆，
     不跳链路熔断；用户主动重试一次不该干等负缓存。 */
@@ -113,7 +122,7 @@ pub async fn get_pic(
         .unwrap_or(false);
     match state.covers.pic(&state, &u, width, fresh).await {
         // 代理的是源站图片，URL 变了内容才变：可以长缓存
-        Some((blob, mime)) => image_response(blob, &mime, "public, max-age=86400"),
+        Some((blob, mime)) => image_response(blob, &mime, "public, max-age=300, must-revalidate"),
         None => {
             /* 本地预烤 + 远程都失败：只有确实预烤过（本地有该档文件）才回退网页版静态封面；
                任意合法 basename 不再 302 到 pages.dev。 */
@@ -123,11 +132,11 @@ pub async fn get_pic(
                     return axum::response::Redirect::temporary(&url).into_response();
                 }
             }
-            (
+            no_store(((
                 axum::http::StatusCode::NOT_FOUND,
                 axum::Json(json!({"error": "取不到图"})),
             )
-                .into_response()
+                ).into_response())
         }
     }
 }

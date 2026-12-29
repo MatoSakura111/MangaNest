@@ -307,6 +307,10 @@ test('T4 换书 / 在线切章前清空旧 blob 缓存', async () => {
   assert.equal(ctx.readerState.pages.length, 1);
   assert.deepEqual(Object.keys(ctx.readerState).sort(), Object.keys(ctx.makeReaderState()).sort(), '在线打开后 readerState 字段集合与工厂一致');
   assert.notEqual(ctx.readerState.frame, undefined);
+
+  /* 测试 teardown：readerOpen 会启动会话租约（session.js 的 1 小时上限
+     setTimeout 用的是本沙箱真实定时器），不停止会把 node --test 进程吊住。 */
+  ctx.readerLeaseStop();
 });
 
 test('readerState 工厂/原地重置：字段集合统一、引用不变、旧字段清干净', () => {

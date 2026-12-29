@@ -22,6 +22,10 @@ var readerLastMode = readerModeStored() || "vertical";
 /* 阅读器会话租约：告诉后端"我还在看书，别回收"（后端 8 分钟过期，这里 3 分钟续一次）。
    为什么要有续租：漏掉一次关闭报告不能让回收永久失效 —— 那会变成另一个方向的 bug。 */
 var readerLeaseTimer = null;
+var readerLeaseCapTimer = null;
+/* B3：绝对上限兜底。即便某条退出路径漏报 on:false，到点也强制释放，
+   否则续租定时器永远活着、memtrim 永不回收宿主 WS（"有时一直高"的来源）。 */
+var READER_LEASE_MAX_MS = 60 * 60 * 1000;
 function readerLeaseStart() {
   readerLeaseStop();
   try {
@@ -29,9 +33,17 @@ function readerLeaseStart() {
       try { post("/api/mem/reader", { on: true }); } catch (e) { }
     }, 180000);
   } catch (e) { readerLeaseTimer = null; }
+  try {
+    readerLeaseCapTimer = setTimeout(function () {
+      readerLeaseStop();
+      try { post("/api/mem/reader", { on: false }); } catch (e) { }
+    }, READER_LEASE_MAX_MS);
+    if (readerLeaseCapTimer && typeof readerLeaseCapTimer.unref === 'function') readerLeaseCapTimer.unref();
+  } catch (e) { readerLeaseCapTimer = null; }
 }
 function readerLeaseStop() {
   if (readerLeaseTimer) { clearInterval(readerLeaseTimer); readerLeaseTimer = null; }
+  if (readerLeaseCapTimer) { clearTimeout(readerLeaseCapTimer); readerLeaseCapTimer = null; }
 }
 
 async function readerOpen(bookId, hint) {
@@ -99,6 +111,10 @@ async function readerOpen(bookId, hint) {
     readerState.note = "读不到这本书：" + (readerOpenFailed || "后端没有返回页源") +
                        "\n（如果软件刚重启，稍等几秒再点一次）";
     readerRender();
+    /* B3：拿不到页源 = 开书失败。这里必须释放租约（清 180s 续期 + 报 on:false），
+       否则续租定时器一直活着，租约被无限续、memtrim 永不回收宿主 WS。 */
+    readerLeaseStop();
+    try { post("/api/mem/reader", { on: false }); } catch (e) { }
     return;
   }
   if (!readerState.open || String(readerState.bookId) !== String(bookId)) return;   /* 中途被关/换书 */
@@ -130,8 +146,13 @@ async function readerOpen(bookId, hint) {
   var mine = (saved.progress || {})[bookId] || {};
   var pg = parseInt(mine.page, 10);
   /* 旧进度是按**去重前**的页号记的（68 页那本），换到去重后的页号才对得上。
-     readerPageMap[旧号] = 新号；没记录（没去重）就原样用。 */
-  if (isFinite(pg) && pg > 0 && readerPageMap && readerPageMap[pg] != null) {
+     readerPageMap[旧号] = 新号；没记录（没去重）就原样用。
+     READ-02：只有当保存时的 total 与当前去重后页数**不一致**（即旧版未去重的进度）
+     才查表映射；若已一致说明存的就是去重后页号，再查表会把偶数页折半（4→2）。 */
+  var curTotal = readerState.total || (readerState.pages && readerState.pages.length) || 0;
+  var savedTotal = parseInt(mine.total, 10);
+  if (isFinite(pg) && pg > 0 && readerPageMap && readerPageMap[pg] != null
+      && !(isFinite(savedTotal) && savedTotal === curTotal)) {
     pg = readerPageMap[pg];
   }
   if (isFinite(pg) && pg > 0 && pg < readerState.total) setReaderCur(pg);

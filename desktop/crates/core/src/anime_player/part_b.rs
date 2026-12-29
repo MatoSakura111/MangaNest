@@ -1,5 +1,18 @@
 use super::*;
 
+/// 本地外置播放器（mpv/VLC/PotPlayer/系统默认）不建进度上报通道，响应必须如实标注。
+fn external_open_payload(name: &str, used: &str, player: &PlayerInfo, label: &str) -> Value {
+    json!({
+        "ok": true,
+        "name": name,
+        "used": used,
+        "player": player,
+        "label": label,
+        "embedded": false,
+        "progressSupported": false,
+    })
+}
+
 /// 交给播放器打开，并返回"用的是谁"。**不做任何转码/代理**。
 ///
 /// `plugins` = `<data>/plugins/anime4k`；缺省表示没装超分，插帧仍可用。
@@ -72,7 +85,7 @@ pub fn open_ep(path: &str, cfg: &Map<String, Value>, plugins: Option<&Path>) -> 
     } else {
         String::new()
     };
-    json!({"ok": true, "name": name, "used": used, "player": pl, "label": label})
+    external_open_payload(&name, &used, &pl, &label)
 }
 
 #[cfg(test)]
@@ -88,6 +101,22 @@ mod tests {
         let r = open_ep("C:\\definitely\\missing\\ep01.mkv", &cfg, None);
         assert_eq!(r["ok"], false);
         assert!(r["error"].as_str().unwrap_or("").contains("文件不在了"));
+    }
+
+    #[test]
+    fn external_local_open_never_claims_embedded_or_progress() {
+        let pl = PlayerInfo {
+            found: true,
+            exe: r"C:\mpv\mpv.exe".into(),
+            name: "mpv.exe".into(),
+            src: "设置里指定".into(),
+        };
+        let got = external_open_payload("ep01.mkv", "mpv.exe", &pl, "第 1 集");
+        assert_eq!(got["ok"], true);
+        assert_eq!(got["embedded"], false);
+        assert_eq!(got["progressSupported"], false);
+        assert_eq!(got["used"], "mpv.exe");
+        assert_eq!(got["label"], "第 1 集");
     }
 
     #[test]

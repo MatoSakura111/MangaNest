@@ -108,10 +108,55 @@ pub(super) fn dir_key(raw: &str) -> String {
     s
 }
 
-/// 系列封面的缓存文件名。口径（版本 + 番名 + 归一化目录）全在这一个函数里，
-/// 改口径只改这里，测试也只盯这里。
+/// 系列封面名字签名：保留括号副标题（`作品 (2020)` ≠ `作品 (剧场版)`），只归一空白/大小写。
+pub(super) fn series_name_sig(name: &str) -> String {
+    name.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+}
+
+/// 目录级封面指纹（mtime 微秒 + 字节数）；目录里换图/同名覆盖都会改 key。
+pub(super) fn dir_cover_stamp(dir: &str) -> String {
+    for f in ["cover.jpg", "poster.jpg", "folder.jpg"] {
+        let p = Path::new(dir).join(f);
+        if let Ok(m) = std::fs::metadata(&p) {
+            if !m.is_file() || m.len() == 0 { continue; }
+            let mt = m.modified().ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_micros()).unwrap_or(0);
+            return format!("{f}:{mt}:{}", m.len());
+        }
+    }
+    "none".to_string()
+}
+
+/// 目录名里的 `[bgm-N]` 作为源签名的一部分。
+pub(super) fn dir_bgm_sig(dir: &str) -> String {
+    let folder = Path::new(dir).file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    if let Some(pos) = folder.find("[bgm-") {
+        let id: String = folder[pos + 5..].chars().take_while(|c| c.is_ascii_digit()).collect();
+        if !id.is_empty() { return format!("sid:{id}"); }
+    }
+    "sid:0".to_string()
+}
+
+/// 系列封面的缓存文件名：版本 + 原文签名 + 归一化目录 + 目录封面指纹 + 目录 bgm 源签名。
 pub(super) fn series_cache_key(name: &str, dir: &str) -> String {
-    core_covers::cache_key(&format!("v{COVER_RECIPE}|{name}|{}", dir_key(dir)))
+    core_covers::cache_key(&format!(
+        "v{COVER_RECIPE}|{}|{}|{}|{}",
+        series_name_sig(name), dir_key(dir), dir_cover_stamp(dir), dir_bgm_sig(dir)
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn series_key_distinguishes_cleaned_same_names() {
+        let a = series_cache_key("作品 (2020)", "D:/a");
+        let b = series_cache_key("作品 (剧场版)", "D:/a");
+        assert_ne!(a, b, "清理后同名不得共键");
+        assert_eq!(a, series_cache_key("作品  (2020)", "D:/a"));
+    }
 }
 
 #[derive(Clone, Default)]
@@ -184,7 +229,8 @@ pub struct CoverService {
     /// Bangumi 熔断到期时间（epoch 秒）
     pub(super) down_until: Mutex<f64>,
     /// 搜索串行化：一屏几十张卡同时进来只该查一次
-    pub(super) search: tokio::sync::Mutex<()>,
+    /// BE-04：按番名分片锁，慢搜索只卡同名请求。
+    pub(super) search: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// 取图链路状态（自动判网 / 失败记忆 / 熔断）
     pub(super) net: Mutex<NetState>,
     /// 取图并发闸门：8 条同时出网，其余排队

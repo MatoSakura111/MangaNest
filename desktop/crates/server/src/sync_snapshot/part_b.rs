@@ -66,7 +66,7 @@ pub(super) fn merge_online_watch_entry(a: &Value, b: &Value) -> Value {
     }
     let at_src = if time_later(ao, bo) { ao } else { bo };
     if let Some(at) = at_src.get("at") {
-        out.insert("at".into(), at.clone());
+        out.insert("at".into(), norm_time_val(at));
     }
     if !out.contains_key("portable") {
         if let Some(p) = ao.get("portable").or_else(|| bo.get("portable")) {
@@ -100,6 +100,11 @@ pub(super) fn merge_local_watch_entry(a: &Value, b: &Value) -> Value {
                 o.insert("portable".into(), p.clone());
             }
         }
+        if let Some(at) = o.get("at").cloned() {
+            if at.is_string() {
+                o.insert("at".into(), norm_time_val(&at));
+            }
+        }
     }
     out
 }
@@ -116,10 +121,31 @@ fn merge_keyed_with(local: &Map<String, Value>, remote: &Map<String, Value>, f: 
     out
 }
 
+/// 归一化 anime 分区内 `watch`/`onlineWatch` 条目的 `at` 时间字段。
+/// 使「单侧缺失 → 原样返回」与「双侧合并」产出一致，避免同一向量二次合并时 idempotence 漂移。
+fn norm_anime_section_at(mut v: Value) -> Value {
+    if let Some(o) = v.as_object_mut() {
+        for key in ["watch", "onlineWatch"] {
+            if let Some(map) = o.get_mut(key).and_then(Value::as_object_mut) {
+                for entry in map.values_mut() {
+                    if let Some(eo) = entry.as_object_mut() {
+                        if let Some(at) = eo.get("at").cloned() {
+                            if at.is_string() {
+                                eo.insert("at".into(), norm_time_val(&at));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    v
+}
+
 pub(super) fn merge_anime_section(local: &Value, remote: &Value) -> Value {
     // 缺失分区 = 未提供（保持另一侧原样），不补造空表覆盖已有字段。
-    if !local.is_object() { return remote.clone(); }
-    if !remote.is_object() { return local.clone(); }
+    if !local.is_object() { return norm_anime_section_at(remote.clone()); }
+    if !remote.is_object() { return norm_anime_section_at(local.clone()); }
     let l_obj = local.as_object().cloned().unwrap_or_default();
     let r_obj = remote.as_object().cloned().unwrap_or_default();
     let mut keys: Vec<&String> = l_obj.keys().chain(r_obj.keys()).collect();
@@ -150,7 +176,7 @@ pub(super) fn merge_anime_section(local: &Value, remote: &Value) -> Value {
             out.insert(key.into(), Value::Object(merge_keyed_obj_by_ts(&lm(key), &rm(key))));
         }
     }
-    Value::Object(out)
+    norm_anime_section_at(Value::Object(out))
 }
 
 pub(super) fn merge_config_section(local: &Value, remote: &Value, l_ts: f64, r_ts: f64) -> Map<String, Value> {
@@ -164,6 +190,9 @@ pub(super) fn merge_config_section(local: &Value, remote: &Value, l_ts: f64, r_t
                 let inc = rv.as_array().cloned().unwrap_or_default();
                 out.insert((*k).into(), Value::Array(merge_webdav_mounts(&cur, &inc)));
             }
+            (Some(lv), Some(rv)) if *k == "hiddenBooks" => {
+                out.insert((*k).into(), merge_hidden_books(lv, rv));
+            }
             (Some(lv), Some(rv)) => {
                 out.insert((*k).into(), pick_pref_val(lv, rv, l_ts, r_ts));
             }
@@ -173,6 +202,23 @@ pub(super) fn merge_config_section(local: &Value, remote: &Value, l_ts: f64, r_t
         }
     }
     out
+}
+
+/// hiddenBooks 元素级并集去重（非整数组 LWW），两端隐藏集合都保留。
+pub(super) fn merge_hidden_books(a: &Value, b: &Value) -> Value {
+    let mut set = std::collections::BTreeSet::new();
+    for v in [a, b] {
+        if let Some(arr) = v.as_array() {
+            for x in arr {
+                if let Some(txt) = x.as_str() {
+                    if !txt.is_empty() {
+                        set.insert(txt.to_string());
+                    }
+                }
+            }
+        }
+    }
+    Value::Array(set.into_iter().map(Value::String).collect())
 }
 
 pub(super) fn merge_webdav_mounts(base: &[Value], top: &[Value]) -> Vec<Value> {
@@ -201,6 +247,7 @@ pub(super) fn merge_webdav_mounts(base: &[Value], top: &[Value]) -> Vec<Value> {
 fn dedup_progress_by_rel(merged: &mut Map<String, Value>) {
     let mut by_rel: HashMap<String, (String, Value)> = HashMap::new();
     for (bid, val) in merged.iter() {
+        if is_soft_deleted(val) { continue; }
         let rk = s(val.get("relKey"));
         if rk.is_empty() { continue; }
         match by_rel.get(&rk) {
@@ -209,6 +256,7 @@ fn dedup_progress_by_rel(merged: &mut Map<String, Value>) {
         }
     }
     for val in merged.values_mut() {
+        if is_soft_deleted(val) { continue; }
         let rk = s(val.get("relKey"));
         if rk.is_empty() { continue; }
         if let Some((_, best_val)) = by_rel.get(&rk) {
@@ -315,6 +363,22 @@ fn merge_book_index_section(local: &Value, remote: &Value) -> Value {
     Value::Object(out)
 }
 
+/// bookMeta 兼容两种结构：根即条目表（纯函数测试）或 `{books:{...}}`（meta.json 实盘结构）。
+fn merge_book_meta_section(local: &Value, remote: &Value) -> Value {
+    if let (Some(lo), Some(ro)) = (local.as_object(), remote.as_object()) {
+        let lb = lo.get("books").and_then(Value::as_object);
+        let rb = ro.get("books").and_then(Value::as_object);
+        if let (Some(lm), Some(rm)) = (lb, rb) {
+            let mut out = lo.clone();
+            out.insert("books".into(), Value::Object(merge_keyed_obj_by_ts(lm, rm)));
+            return Value::Object(out);
+        }
+    }
+    let lm = local.as_object().cloned().unwrap_or_default();
+    let rm = remote.as_object().cloned().unwrap_or_default();
+    Value::Object(merge_keyed_obj_by_ts(&lm, &rm))
+}
+
 /// 按条目时间戳 + 软删除墓碑合并本地与远端快照；分区/字段缺失一律视为“未提供，保持原样”。
 /// 域分区满足交换律与幂等律（property 测试与 JS 同构合并对拍共同锁定）。
 pub fn merge_snapshots(local: &Value, remote: &Value) -> Value {
@@ -351,9 +415,10 @@ pub fn merge_snapshots(local: &Value, remote: &Value) -> Value {
         local.get("online").unwrap_or(&Value::Null),
         remote.get("online").unwrap_or(&Value::Null),
     );
-    let l_meta = local.get("bookMeta").and_then(Value::as_object).cloned().unwrap_or_default();
-    let r_meta = remote.get("bookMeta").and_then(Value::as_object).cloned().unwrap_or_default();
-    let merged_meta = merge_keyed_obj_by_ts(&l_meta, &r_meta);
+    let merged_meta = merge_book_meta_section(
+        local.get("bookMeta").unwrap_or(&Value::Null),
+        remote.get("bookMeta").unwrap_or(&Value::Null),
+    );
 
     let merged_idx = merge_book_index_section(
         local.get("bookIndex").unwrap_or(&Value::Null),
@@ -382,7 +447,7 @@ pub fn merge_snapshots(local: &Value, remote: &Value) -> Value {
             o.insert("animeOnline".into(), json!({ "items": ao_items, "tombstones": ao_tombs }));
         }
         if has("online") { o.insert("online".into(), merged_online); }
-        if has("bookMeta") { o.insert("bookMeta".into(), merged_meta.into()); }
+        if has("bookMeta") { o.insert("bookMeta".into(), merged_meta); }
         if has("bookIndex") { o.insert("bookIndex".into(), merged_idx); }
     }
     if let Some(pack) = remote.get("tgCoverPack").or_else(|| local.get("tgCoverPack")) {
@@ -526,6 +591,7 @@ pub(super) fn apply_progress_part(state: &AppState, merged: &Value) -> usize {
         .map(|m| {
             m.iter()
                 .filter_map(|(k, v)| {
+                    if is_soft_deleted(v) { return None; }
                     let mut row = v.as_object()?.clone();
                     let rk = s(row.get("relKey"));
                     let target_id = if existing.contains(k) {
@@ -578,6 +644,28 @@ pub(super) fn apply_online_part(state: &AppState, merged: &Value, unseal_secret:
     let _ = state.online.kv_replace_all(all);
 }
 
+/// SYNC-03 rev 守卫：旧 rev 快照不得落盘覆盖新 rev（落盘事务复用 PKG-03 part_c）。
+pub fn rev_guard_allows(merged: &Value, last_applied_rev: u64) -> bool {
+    if last_applied_rev == 0 {
+        return true;
+    }
+    let rev = merged.get("rev").and_then(Value::as_u64).unwrap_or(0);
+    rev >= last_applied_rev
+}
+
+pub fn apply_snapshot_guarded(
+    state: &AppState,
+    merged: &Value,
+    unseal_secret: Option<&str>,
+    last_applied_rev: u64,
+) -> Option<ApplyReport> {
+    if !rev_guard_allows(merged, last_applied_rev) {
+        tracing::warn!(last_applied_rev, "忽略旧 rev 同步快照，禁止回退覆盖本地已应用数据");
+        return None;
+    }
+    Some(apply_snapshot(state, merged, unseal_secret))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -620,5 +708,86 @@ mod tests {
         assert_eq!(m1, m2, "WebDAV 挂载合并必须对称且顺序确定");
         assert_eq!(m1.len(), 3);
         assert_eq!(m1[0]["password"], json!("old-secret"), "password 空的一侧不得清空另一侧非空密码");
+    }
+
+    #[test]
+    fn merge_progress_tombstone_blocks_resurrection() {
+        // 分区契约（与 JS mergeProgressSection 一致）：{progress:{bookId:entry}, readerMode}。
+        let local = json!({"progress": {
+            "b1": {"deletedAt": "2026-12-30T02:00:00.000Z"}
+        }, "readerMode": "vertical"});
+        let remote = json!({"progress": {
+            "b1": {"page": 10, "total": 20, "updatedAt": "2026-12-30T01:00:00.000Z"}
+        }, "readerMode": "vertical"});
+        let m1 = merge_progress_section(&local, &remote, 0.0, 0.0);
+        let m2 = merge_progress_section(&remote, &local, 0.0, 0.0);
+        assert!(is_soft_deleted(&m1["progress"]["b1"]), "{m1}");
+        assert!(is_soft_deleted(&m2["progress"]["b1"]), "{m2}");
+        assert_eq!(canon_val(&m1), canon_val(&m2), "交换律必须成立");
+    }
+
+    #[test]
+    fn tombstone_ts_older_does_not_resurrect() {
+        let items = json!({"b1": {"ts": 2_000_000_000_000i64, "page": 9}})
+            .as_object().cloned().unwrap_or_default();
+        let tombs = json!({"b1": {"ts": 1_000_000_000_000i64}})
+            .as_object().cloned().unwrap_or_default();
+        let empty = Map::new();
+        let (out_items, out_tombs) = merge_with_tombstones(&empty, &tombs, &items, &empty);
+        assert_eq!(out_items.get("b1").and_then(|v| v.get("page")), Some(&json!(9)));
+        assert!(!out_tombs.contains_key("b1"));
+        let newer_tomb = json!({"b1": {"ts": 3_000_000_000_000i64}})
+            .as_object().cloned().unwrap_or_default();
+        let (i2, t2) = merge_with_tombstones(&empty, &newer_tomb, &items, &empty);
+        assert!(!i2.contains_key("b1"));
+        assert!(t2.contains_key("b1"));
+    }
+
+    #[test]
+    fn tombstone_truncation_keeps_delete() {
+        let mut remote_items = Map::new();
+        remote_items.insert("old".into(), json!({"ts": 1_500_000_000_000i64}));
+        let mut remote_tombs = Map::new();
+        remote_tombs.insert("old".into(), json!({"ts": 1_600_000_000_000i64}));
+        for i in 0..600u64 {
+            remote_tombs.insert(format!("k{i}"), json!({"ts": 1_700_000_000_000i64 + i as i64}));
+        }
+        let empty = Map::new();
+        let (items, tombs) = merge_with_tombstones(&empty, &empty, &remote_items, &remote_tombs);
+        assert!(!items.contains_key("old"), "老删除墓碑不得被截断复活");
+        assert!(tombs.contains_key("old"));
+        assert!(tombs.len() > 500, "墓碑不按 500 硬截断 len={}", tombs.len());
+    }
+
+    #[test]
+    fn hidden_books_union_not_lww() {
+        let local = json!({"hiddenBooks": ["b", "a"], "look": "x"});
+        let remote = json!({"hiddenBooks": ["c", "a"], "look": "y"});
+        let m = merge_config_section(&local, &remote, 100.0, 200.0);
+        assert_eq!(m.get("hiddenBooks"), Some(&json!(["a", "b", "c"])));
+        let m2 = merge_config_section(&remote, &local, 200.0, 100.0);
+        assert_eq!(m.get("hiddenBooks"), m2.get("hiddenBooks"));
+    }
+
+    #[test]
+    fn apply_snapshot_respects_rev_guard() {
+        assert!(!rev_guard_allows(&json!({"rev": 1}), 5));
+        assert!(rev_guard_allows(&json!({"rev": 5}), 5));
+        assert!(rev_guard_allows(&json!({"rev": 6}), 5));
+        assert!(rev_guard_allows(&json!({}), 0));
+    }
+
+    #[test]
+    fn book_meta_tombstone_blocks_resurrection() {
+        let local = json!({"bookMeta": {"books": {
+            "b1": {"deletedAt": "2026-12-30T02:00:00.000Z"}
+        }}});
+        let remote = json!({"bookMeta": {"books": {
+            "b1": {"author": "x", "at": "2026-12-30T01:00:00.000Z"}
+        }}});
+        let m = merge_snapshots(&local, &remote);
+        assert!(is_soft_deleted(&m["bookMeta"]["books"]["b1"]), "{m}");
+        let m2 = merge_snapshots(&remote, &local);
+        assert_eq!(canon_val(&m["bookMeta"]), canon_val(&m2["bookMeta"]));
     }
 }

@@ -25,15 +25,30 @@ window.MHANIME_CTX = function (C) {
     function set(list) { hidden = clean(list); return hidden; }
     function load() {
       if (loaded) return Promise.resolve(hidden);
-      loaded = true;
       return (window.MHCFG ? MHCFG.get() : api('/api/config')).then(function (d) {
+        loaded = true;
         return set(((d && d.config) || {}).aniCtxHidden);
-      }).catch(function () { return hidden; });
+      }).catch(function (e) {
+        loaded = false;
+        if (window.console && console.warn) console.warn('[ctx] hidden list load failed:', e);
+        return hidden;
+      });
     }
-    function save(list) { return post('/api/config', { aniCtxHidden: set(list) }); }
+    function invalidate() { loaded = false; }
+    function save(list) {
+      var next = clean(list);
+      return post('/api/config', { aniCtxHidden: next }).then(function () {
+        hidden = next;
+        return hidden;
+      });
+    }
+    if (window.addEventListener) {
+      window.addEventListener('mh:configchange', function () { invalidate(); load(); });
+    }
+
     load();
     return { ids: ids, hiddenList: function () { return hidden; }, clean: clean,
-             set: set, load: load, save: save };
+             set: set, load: load, invalidate: invalidate, save: save };
   })();
   window.ANICTX = ANICTX;
 
@@ -77,6 +92,7 @@ window.MHANIME_CTX = function (C) {
       8 个按钮重画一次 ≈ 0.1ms，比缓存一份再操心失效便宜。 */
   function paintCtx(dir) {
     var m = ensureCtx();
+    ANICTX.load();
     var hidden = ANICTX.hiddenList();
     var ser = dir ? C.byDir(dir) : null;
     var ci = ser ? C.completionInfo(ser) : null;

@@ -26,58 +26,72 @@ let look = { ...FACTORY_LOOK };
    --------------------------------------------------------------------------- */
 const LOOK_CFG_KEY = 'look';      // config.json 里的键名
 let _lookPushTimer = 0;           // 合并写：拖滑块/连点预设时不要每次都打后端
-let _lookPushing = false;
+let _lookSending = false;         // 单飞：当前有一笔 look 写请求在途
+let _lookPending = false;         // 在途期间又改了：等它 settle 后只发最新一份
+let _lookPendingKeepalive = false;
+
+/** 单飞队列发送最新 look：前一笔未 settle 时不并发发第二笔（避免旧请求后到覆盖新值），
+ *  等前一笔 settle 后再把最新快照发出去。keepalive=true 供关窗/切后台最后 flush 用。 */
+function queueLookSend(keepalive) {
+  if (_lookSending) {
+    _lookPending = true;
+    if (keepalive) _lookPendingKeepalive = true;
+    return;
+  }
+  const snapshotJson = JSON.stringify(look);
+  _lookSyncedJson = snapshotJson;
+  try { localStorage.setItem('look', snapshotJson); } catch (e) { }
+  const snapshot = JSON.parse(snapshotJson);
+  _lookSending = true;
+  const finish = function () {
+    _lookSending = false;
+    if (_lookPending) {
+      const k = _lookPendingKeepalive;
+      _lookPending = false;
+      _lookPendingKeepalive = false;
+      queueLookSend(k);
+    }
+  };
+  let req;
+  if (keepalive) {
+    req = api('/api/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ [LOOK_CFG_KEY]: snapshot }),
+      keepalive: true,
+    });
+  } else {
+    req = post('/api/config', { [LOOK_CFG_KEY]: snapshot });
+  }
+  Promise.resolve(req).catch(function (e) {
+    if (window.console && console.warn) console.warn('[appearance] look save failed:', e);
+  }).then(finish);
+}
 
 /** 把当前 look 推到服务端（合并延迟 200ms）。失败不抛：外观是本地能力，
  *  后端不在（纯静态预览）时也不该让按钮点不动。 */
 function pushLookSoon() {
   clearTimeout(_lookPushTimer);
   _lookPushTimer = setTimeout(() => {
-    _lookPushing = true;
-    post('/api/config', { [LOOK_CFG_KEY]: look })
-      .catch(() => { })
-      .then(() => { _lookPushing = false; });
+    _lookPushTimer = 0;
+    queueLookSend(false);
   }, 200);
 }
 
 let _lookSyncedJson = '';      // 最后一次和服务端对齐时的 JSON（判断"是不是别人改过"）
 
-/** 立即落盘（不走防抖）：关窗口 / 切页签前调用。
- *  为什么必须留这个口子：滑块的落盘是 200ms 防抖，用户拖完立刻关软件，
- *  定时器还没到就被杀掉了 —— 那就又变成"改了没保存"。keepalive 让
- *  fetch 在页面卸载过程中也能把请求发完。 */
+/** 立即落盘（不走防抖）：关窗口 / 切页签前调用；仍走单飞队列，不与在途请求并发。 */
 function flushLook() {
   clearTimeout(_lookPushTimer);
   _lookPushTimer = 0;
-  _lookSyncedJson = JSON.stringify(look);
-  try { localStorage.setItem('look', JSON.stringify(look)); } catch (e) { }
-  try {
-    api('/api/config', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ [LOOK_CFG_KEY]: look }),
-      keepalive: true,
-    }).catch(function (e) {
-      if (window.console && console.warn) console.warn('[appearance] flushLook failed:', e);
-    });
-  } catch (e) { }
+  queueLookSend(true);
 }
 
 function saveLook() {
-  _lookSyncedJson = JSON.stringify(look);
   try { localStorage.setItem('look', JSON.stringify(look)); } catch (e) { }
   pushLookSoon();
 }
 
-/** 窗口回到前台时补发一次：浏览器在窗口隐藏时会节流、甚至直接掐掉 fetch，
- *  防抖里那 200ms 的推送有可能根本没发出去。这里只在**确实有未落盘改动**时
- *  才补发，所以既不会白打后端，也绝不会拿别人的值回冲当前界面。
- *
- *  为什么**不**在这里反过来读服务端：两个实例是两个进程，各自有一份 config
- *  缓存，第二次打开的那个进程读到的是它自己启动时的快照 —— 用它回冲界面
- *  会把另一个窗口刚改好的样子"退回上一版"，比不收敛更糟。
- *  跨实例真正的一致性靠"打开时读盘"（启动即最新）+ "写盘是读-改-写"（不会
- *  把别的键覆盖掉）来保证，这两个性质后端本来就有。 */
 function syncLookOnFocus() {
   if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
   if (JSON.stringify(look) === _lookSyncedJson) return;   // 没有未落盘的改动
@@ -89,9 +103,10 @@ function syncLookOnFocus() {
  *  · 服务端有 look → 用它（老版本写进去的脏值靠 migrate/normalize 兜）
  *  · 服务端没有（第一次跑新版）→ 把当前这份推上去，完成一次性迁移 */
 async function syncLookFromServer() {
-  if (_lookPushing) return;                    // 本地刚改过，别用旧值盖掉
+  if (_lookSending || _lookPending) return;    // 本地刚改过/正在发，别用旧值盖掉
   let cfg = null;
   try { cfg = await (window.MHCFG ? MHCFG.get() : api('/api/config')); } catch (e) { return; }
+  if (_lookSending || _lookPending) return;    // await 期间本地又改了，别用旧值盖掉
   const saved = cfg && cfg.config ? cfg.config[LOOK_CFG_KEY] : null;
   const hasSaved = !!(saved && typeof saved === 'object' && safeHex(saved.bg, ''));
   if (hasSaved) {

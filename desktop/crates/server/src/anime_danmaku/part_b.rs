@@ -3,10 +3,47 @@ use super::*;
 /// B站接口对完整 Chrome UA 会返回风控 HTML；请求这些接口时用最简单的 UA 更稳。
 pub(super) const BILI_PLAIN_UA: &str = "Mozilla/5.0";
 
+fn entry_season_from_names(names: &[&str]) -> Option<u8> {
+    names
+        .iter()
+        .filter_map(|n| mh_core::anime::title::season_normalize(n))
+        .max()
+}
+
+/// 同基名按季号差降分（而非 68/112 两档）；`None`=未知不得触发 112。
+fn bgm_base_score(want: Option<u8>, entry: Option<u8>) -> i32 {
+    match (want, entry) {
+        (Some(w), Some(e)) if w == e => 112,
+        (Some(w), Some(e)) => (112 - 18 * i32::from(w.abs_diff(e))).max(0),
+        (Some(w), None) => {
+            if w <= 1 { 112 } else { 60 }
+        }
+        (None, Some(e)) if e <= 1 => 100,
+        (None, Some(_)) => 30,
+        (None, None) => 100,
+    }
+}
+
+fn bgm_substr_bonus(want: Option<u8>, entry: Option<u8>) -> i32 {
+    match (want, entry) {
+        (Some(w), Some(e)) if w == e => 18,
+        (Some(w), Some(e)) if w.abs_diff(e) == 1 => 6,
+        (Some(w), None) if w <= 1 => 12,
+        (None, Some(e)) if e <= 1 => 12,
+        (None, None) => 12,
+        _ => 0,
+    }
+}
+
+fn bgm_tie_key(e: &BgmEntry) -> (u64, &str) {
+    let id = e.bgm.trim().parse::<u64>().unwrap_or(u64::MAX);
+    (id, e.title.as_str())
+}
+
 pub(super) fn match_bgm_entry<'a>(entries: &'a [BgmEntry], query: &str) -> Option<&'a BgmEntry> {
     let q_full = norm_key(query);
     let q_base = norm_key(&strip_season_words(query));
-    let want_season = season_of(query);
+    let want_season = mh_core::anime::title::season_normalize(query);
     if q_base.is_empty() {
         return None;
     }
@@ -15,13 +52,7 @@ pub(super) fn match_bgm_entry<'a>(entries: &'a [BgmEntry], query: &str) -> Optio
         let mut names = vec![e.title.as_str()];
         names.extend(e.zh_hans.iter().map(String::as_str));
         names.extend(e.zh_hant.iter().map(String::as_str));
-        let mut entry_season = season_of(&e.title);
-        for n in &names {
-            let s = season_of(n);
-            if s > 0 {
-                entry_season = entry_season.max(s);
-            }
-        }
+        let entry_season = entry_season_from_names(&names);
         let mut score = 0;
         for n in &names {
             let kn = norm_key(n);
@@ -31,18 +62,11 @@ pub(super) fn match_bgm_entry<'a>(entries: &'a [BgmEntry], query: &str) -> Optio
             if kn == q_full {
                 score = score.max(125);
             } else if norm_key(&strip_season_words(n)) == q_base {
-                if want_season == entry_season || (want_season <= 1 && entry_season <= 1) {
-                    score = score.max(112);
-                } else {
-                    score = score.max(68);
-                }
-            } else if (kn.contains(&q_base) || q_base.contains(&kn)) && kn.chars().count().min(q_base.chars().count()) >= 3 {
-                let s_bonus = if want_season == entry_season || (want_season <= 1 && entry_season <= 1) {
-                    18
-                } else {
-                    0
-                };
-                score = score.max(52 + s_bonus);
+                score = score.max(bgm_base_score(want_season, entry_season));
+            } else if (kn.contains(&q_base) || q_base.contains(&kn))
+                && kn.chars().count().min(q_base.chars().count()) >= 3
+            {
+                score = score.max(52 + bgm_substr_bonus(want_season, entry_season));
             }
         }
         if score > 0 {
@@ -53,7 +77,13 @@ pub(super) fn match_bgm_entry<'a>(entries: &'a [BgmEntry], query: &str) -> Optio
             if !e.gamer.is_empty() {
                 score += 6;
             }
-            if best.map(|(_, bs)| score > bs).unwrap_or(true) {
+            let better = match best {
+                None => true,
+                Some((be, bs)) => {
+                    score > bs || (score == bs && bgm_tie_key(e) < bgm_tie_key(be))
+                }
+            };
+            if better {
                 best = Some((e, score));
             }
         }
@@ -80,8 +110,50 @@ pub(super) async fn bili_buvid(client: &reqwest::Client) -> String {
     String::new()
 }
 
+/// 从标题提取正片集号（支持 `1` / `第1话` / `第 1 集` / `EP1` 等）。
+pub(super) fn parse_episode_num_text(t: &str) -> Option<u32> {
+    let t = t.trim();
+    if let Ok(n) = t.parse::<u32>() {
+        return (n > 0).then_some(n);
+    }
+    let stripped = t
+        .trim_start_matches('第')
+        .trim_end_matches(['话', '話', '集', '期', '回'])
+        .trim();
+    if let Ok(n) = stripped.parse::<u32>() {
+        return (n > 0).then_some(n);
+    }
+    let no_di = t.strip_prefix('第').unwrap_or(t);
+    let digits: String = no_di.chars().take_while(|c| c.is_ascii_digit()).collect();
+    if let Ok(n) = digits.parse::<u32>() {
+        if n > 0 {
+            return Some(n);
+        }
+    }
+    let low = no_di.to_ascii_lowercase();
+    for prefix in ["episode", "ep", "e"] {
+        if let Some(rest) = low.strip_prefix(prefix) {
+            let digits: String = rest
+                .trim_start_matches(|c: char| !c.is_ascii_digit())
+                .chars()
+                .take_while(|c| c.is_ascii_digit())
+                .collect();
+            if let Ok(n) = digits.parse::<u32>() {
+                if n > 0 {
+                    return Some(n);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// SRC-02：按集号精确匹配 cid，不再 `pool.get(ep-1)` 位置回退（缺集/特别篇偏移不得撞集）。
 pub(super) fn pick_ep_cid(episodes: &[Value], ep: u32) -> Option<i64> {
-    let target = ep.max(1);
+    if ep == 0 {
+        return None;
+    }
+    let target = ep;
     let main_eps: Vec<&Value> = episodes
         .iter()
         .filter(|e| {
@@ -97,22 +169,13 @@ pub(super) fn pick_ep_cid(episodes: &[Value], ep: u32) -> Option<i64> {
     };
     for e in &pool {
         let t = e.get("title").and_then(Value::as_str).unwrap_or("").trim();
-        let num = t
-            .trim_start_matches('第')
-            .trim_end_matches(['话', '話', '集'])
-            .trim()
-            .parse::<u32>()
-            .ok();
-        if num == Some(target) {
+        if parse_episode_num_text(t) == Some(target) {
             if let Some(cid) = e.get("cid").and_then(Value::as_i64) {
                 return Some(cid);
             }
         }
     }
-    let idx = (target as usize).saturating_sub(1);
-    pool.get(idx)
-        .and_then(|e| e.get("cid"))
-        .and_then(Value::as_i64)
+    None
 }
 
 pub(super) async fn fetch_bili_xml_by_cid(
@@ -201,7 +264,7 @@ pub(super) async fn search_bili_pgc_season(
     if !base.is_empty() && base != query {
         kws.push(base.clone());
     }
-    let want_season = season_of(query);
+    let want_season = mh_core::anime::title::season_normalize(query);
     let q_full = norm_key(query);
     let q_base = norm_key(&base);
     let mut best: Option<(String, i32)> = None;
@@ -237,11 +300,21 @@ pub(super) async fn search_bili_pgc_season(
             } else {
                 continue;
             }
-            let es = season_of(&t);
-            if want_season == es || (want_season <= 1 && es <= 1) {
-                sc += 28;
-            } else if want_season > 1 && es != want_season {
-                sc -= 25;
+            let es = mh_core::anime::title::season_normalize(&t);
+            if let (Some(w), Some(e)) = (want_season, es) {
+                if w != e && (w > 1 || e > 1) {
+                    continue;
+                }
+            }
+            if want_season.is_none() && es.is_some_and(|e| e > 1) {
+                continue;
+            }
+            match (want_season, es) {
+                (Some(w), Some(e)) if w == e => sc += 28,
+                (Some(_), Some(_)) => sc += 10,
+                (None, Some(_)) => sc += 20,
+                (Some(1), None) => sc += 18,
+                _ => {}
             }
             sc += special_penalty(&t, query);
             if best.as_ref().map(|(_, b)| sc > *b).unwrap_or(true) {
@@ -345,18 +418,67 @@ pub(super) async fn resolve_bahamut_ref(no_redir: &reqwest::Client, acg_sn: &str
         .unwrap_or(0)
 }
 
-pub(super) fn score_bahamut_hit(item: &Value, query: &str, want_acg: i64, want_season: u32) -> i32 {
+/// 巴哈姆特剧集列表可能是多季嵌套数组（`episodes[season-1][]`）：按季取数组并按 episode 精确匹配；
+/// 缺集/多季列表不以 `list.get(ep-1)` 或首项回退（SRC-02）。
+pub(super) fn pick_bahamut_episode_sn(vdoc: &Value, ep: u32, want_season: Option<u8>) -> Option<i64> {
+    if ep == 0 {
+        return None;
+    }
+    let root = vdoc.pointer("/data/anime/episodes")?.as_array()?;
+    let first_nested = root.first().is_some_and(|v| v.is_array());
+    let list: &[Value] = if first_nested {
+        let lists: Vec<&[Value]> = root
+            .iter()
+            .filter_map(|v| v.as_array().map(|a| a.as_slice()))
+            .collect();
+        match want_season {
+            Some(n) if n >= 1 => *lists.get((n as usize).saturating_sub(1))?,
+            _ => *lists.first()?,
+        }
+    } else {
+        root.as_slice()
+    };
+    let want = ep as i64;
+    list.iter()
+        .find(|x| {
+            x.get("episode")
+                .and_then(|v| {
+                    v.as_i64()
+                        .or_else(|| v.as_str().and_then(|s| s.trim().parse::<i64>().ok()))
+                })
+                == Some(want)
+        })
+        .and_then(|x| x.get("videoSn").and_then(Value::as_i64))
+}
+
+/// DM-01：打分严格拒跨季；已知异季返回 -1000 供调用方淘汰。
+pub(super) fn score_bahamut_hit(
+    item: &Value,
+    query: &str,
+    want_acg: i64,
+    want_season: Option<u8>,
+) -> i32 {
     let acg = item.get("acg_sn").and_then(Value::as_i64).unwrap_or(0);
     let title = item.get("title").and_then(Value::as_str).unwrap_or("");
+    let es = mh_core::anime::title::season_normalize(title);
+    if let (Some(w), Some(e)) = (want_season, es) {
+        if w != e && (w > 1 || e > 1) {
+            return -1000;
+        }
+    }
+    if want_season.is_none() && es.is_some_and(|e| e > 1) {
+        return -1000;
+    }
     let mut sc = 0i32;
     if want_acg > 0 && acg == want_acg {
         sc += 140;
     }
-    let es = season_of(title);
-    if want_season == es || (want_season <= 1 && es <= 1) {
-        sc += 35;
-    } else if want_season > 1 && es != want_season {
-        sc -= 25;
+    match (want_season, es) {
+        (Some(w), Some(e)) if w == e => sc += 35,
+        (Some(_), Some(_)) => sc += 10,
+        (None, Some(_)) => sc += 20,
+        (Some(1), None) => sc += 20,
+        _ => {}
     }
     sc += special_penalty(title, query);
     sc
@@ -372,7 +494,7 @@ pub(super) async fn fetch_bahamut(
     hint_acg_sn: Option<&str>,
 ) -> (Vec<DanmakuItem>, Option<i64>) {
     let want_acg = hint_acg_sn.and_then(|s| s.parse::<i64>().ok()).unwrap_or(0);
-    let want_season = season_of(query);
+    let want_season = mh_core::anime::title::season_normalize(query);
     let mut video_sn: i64 = 0;
     let mut from_hint = false;
 
@@ -398,6 +520,9 @@ pub(super) async fn fetch_bahamut(
             for a in arr.iter().take(12) {
                 let Some(vsn) = a.get("video_sn").and_then(Value::as_i64) else { continue };
                 let sc = score_bahamut_hit(a, query, want_acg, want_season);
+                if sc <= -100 {
+                    continue;
+                }
                 if best.map(|(_, b)| sc > b).unwrap_or(true) {
                     best = Some((vsn, sc));
                 }
@@ -419,23 +544,15 @@ pub(super) async fn fetch_bahamut(
     let Some(vdoc) = resp_json(vresp).await else {
         return (Vec::new(), None);
     };
-    let eps = vdoc.pointer("/data/anime/episodes/0").and_then(Value::as_array);
-    let ep_sn = if let Some(list) = eps {
-        let want = ep.max(1) as i64;
-        list.iter()
-            .find(|x| {
-                x.get("episode").and_then(Value::as_i64) == Some(want)
-                    || x.get("episode")
-                        .and_then(Value::as_str)
-                        .and_then(|s| s.parse::<i64>().ok())
-                        == Some(want)
-            })
-            .or_else(|| list.get((ep.max(1) as usize).saturating_sub(1)))
-            .and_then(|x| x.get("videoSn"))
-            .and_then(Value::as_i64)
-            .unwrap_or(video_sn)
-    } else {
+    let ep_sn = if vdoc.pointer("/data/anime/episodes").is_some() {
+        match pick_bahamut_episode_sn(&vdoc, ep, want_season) {
+            Some(sn) => sn,
+            None => return (Vec::new(), None),
+        }
+    } else if ep == 1 {
         video_sn
+    } else {
+        return (Vec::new(), None);
     };
     let d_url = format!("https://api.gamer.com.tw/anime/v1/danmu.php?videoSn={ep_sn}&geo=TW,HK");
     let Ok(dresp) = proxy.get(&d_url).send().await else {
@@ -520,7 +637,108 @@ pub(super) fn pick_ugc_page_cid(pages: &[Value], ep: u32, want_season: u32) -> O
             }
         }
     }
-    let idx = (target as usize).saturating_sub(1);
-    valid.get(idx).and_then(|p| p.get("cid")).and_then(Value::as_i64)
+    /* SRC-02：UGC 分 P 无精确集号匹配时返回 None，不再按 valid 下标撞到别的分 P。 */
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bgm_entry(title: &str, id: &str, bili: &str) -> BgmEntry {
+        BgmEntry {
+            title: title.to_string(),
+            zh_hans: vec![],
+            zh_hant: vec![],
+            bili: bili.to_string(),
+            bili_hk: String::new(),
+            gamer: String::new(),
+            bgm: id.to_string(),
+        }
+    }
+
+    #[test]
+    fn dm01_match_bgm_rejects_cross_season_and_handles_unknown() {
+        let entries = vec![
+            bgm_entry("某番 第一季", "1", "b1"),
+            bgm_entry("某番 第六季", "6", "b6"),
+        ];
+        assert_eq!(
+            match_bgm_entry(&entries, "某番 第六季").map(|e| e.bgm.as_str()),
+            Some("6")
+        );
+        assert_eq!(
+            match_bgm_entry(&entries, "某番 Season 6").map(|e| e.bgm.as_str()),
+            Some("6")
+        );
+        assert_eq!(
+            match_bgm_entry(&entries, "某番 S06").map(|e| e.bgm.as_str()),
+            Some("6")
+        );
+
+        let entries2 = vec![
+            bgm_entry("某番 第一季", "1", "b1"),
+            bgm_entry("某番 第四季", "4", "b4"),
+        ];
+        assert_eq!(
+            match_bgm_entry(&entries2, "某番 Ⅳ").map(|e| e.bgm.as_str()),
+            Some("4")
+        );
+
+        let entries3 = vec![
+            bgm_entry("某番 第一季", "1", "b1"),
+            bgm_entry("某番 第二季", "2", "b2"),
+        ];
+        assert_eq!(
+            match_bgm_entry(&entries3, "某番").map(|e| e.bgm.as_str()),
+            Some("1"),
+            "未写季不得选第二季"
+        );
+
+        let entries4 = vec![
+            bgm_entry("某番 第二季", "2", "b2"),
+            bgm_entry("某番 第六季", "6", "b6"),
+        ];
+        assert!(
+            match_bgm_entry(&entries4, "某番").is_none(),
+            "未知季不得让第二/第六季过线"
+        );
+    }
+
+    #[test]
+    fn src02_exact_episode_pick_no_positional_fallback() {
+        let eps = vec![
+            serde_json::json!({"title": "第1话", "cid": 11}),
+            serde_json::json!({"title": "第2话", "cid": 22}),
+            serde_json::json!({"title": "第4话", "cid": 44}),
+            serde_json::json!({"title": "第5话", "cid": 55}),
+        ];
+        assert_eq!(pick_ep_cid(&eps, 3), None);
+        assert_eq!(pick_ep_cid(&eps, 4), Some(44));
+        assert_eq!(pick_ep_cid(&eps, 0), None);
+        let pv = vec![
+            serde_json::json!({"title": "PV", "badge": "PV", "cid": 9}),
+            serde_json::json!({"title": "第1话", "cid": 11}),
+        ];
+        assert_eq!(pick_ep_cid(&pv, 1), Some(11));
+        assert_eq!(pick_ep_cid(&pv, 2), None);
+
+        let vdoc = serde_json::json!({"data":{"anime":{"episodes":[[
+            {"episode": 1, "videoSn": 101}, {"episode": 2, "videoSn": 102}
+        ],[
+            {"episode": 1, "videoSn": 201}, {"episode": 3, "videoSn": 203}
+        ]]}}});
+        assert_eq!(pick_bahamut_episode_sn(&vdoc, 1, Some(2)), Some(201));
+        assert_eq!(pick_bahamut_episode_sn(&vdoc, 2, Some(2)), None);
+        assert_eq!(pick_bahamut_episode_sn(&vdoc, 3, Some(2)), Some(203));
+        assert_eq!(pick_bahamut_episode_sn(&vdoc, 2, Some(1)), Some(102));
+
+        let pages = vec![
+            serde_json::json!({"part":"某番 01","duration":1400,"cid":1}),
+            serde_json::json!({"part":"某番 03","duration":1400,"cid":3}),
+        ];
+        assert_eq!(pick_ugc_page_cid(&pages, 2, 1), None);
+        assert_eq!(pick_ugc_page_cid(&pages, 3, 1), Some(3));
+    }
 }
 

@@ -203,7 +203,7 @@ fn warm_skip_detects_complete_disk_cache() {
     let s = CoverService::new();
     let url = "https://lain.bgm.tv/pic/cover/l/aa/bb/1.jpg";
     assert!(!s.pool_cover_cached(&state, url));
-    let key = format!("{}_200", sha1_short(url));
+    let key = CoverService::cover_cache_key(url, 200);
     let cover_dir = CoverService::cache_dir(&state);
     std::fs::write(cover_dir.join(format!("fit_{key}.img")), b"jpeg").unwrap();
     assert!(s.fit_cached(&state, url, 200));
@@ -291,7 +291,8 @@ fn season_no_reads_all_three_forms() {
     assert_eq!(season_no("某科学的超电磁炮T"), 0);
 }
 
-/// 搜索列表第一条常是第一季：want=3 必须挑到第三季，want=0 才用第一条。
+/// 搜索列表第一条常是第一季：want=3 必须挑到第三季。
+/// META-01：want=0 时候选含季标记不得盲选第一季；仅在候选全无季标记时允许按主条目规则选中。
 #[test]
 fn pick_by_season_skips_first_season() {
     let list = vec![
@@ -303,11 +304,16 @@ fn pick_by_season_skips_first_season() {
         .and_then(|v| v.get("large"))
         .and_then(Value::as_str);
     assert_eq!(got, Some("s3"));
-    let got = pick_by_season(&list, 0)
+    assert!(
+        pick_by_season(&list, 0).is_none(),
+        "want=0 且候选含季标记时拒绝盲选第一季（META-01）"
+    );
+    let no_season = vec![json!({"name":"無職転生","name_cn":"无职转生","images":{"large":"s1"}})];
+    let got = pick_by_season(&no_season, 0)
         .and_then(|v| v.get("images"))
         .and_then(|v| v.get("large"))
         .and_then(Value::as_str);
-    assert_eq!(got, Some("s1"));
+    assert_eq!(got, Some("s1"), "候选无季标记时仍可选中主条目");
 }
 
 /// 换叫法重试：整名搜不到时至少能退回主名。

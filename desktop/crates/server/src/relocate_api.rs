@@ -20,6 +20,7 @@ use axum::extract::State;
 use axum::response::{IntoResponse, Response};
 use serde_json::{json, Map, Value};
 
+use mh_core::bookid;
 use mh_core::dataguard;
 use mh_core::library;
 
@@ -30,6 +31,21 @@ fn jerr(msg: impl Into<String>) -> Response {
 }
 
 use mh_core::store::s;
+
+/// 孤儿进度键归档 TTL：7 天未再写入才归档（先写 `.bak`，不直接删）。
+const ORPHAN_TTL_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+
+/// LIB-01 稳定副键：首图链接/摘要 + 总字节 + 页数 + 卷数（与路径无关）。
+/// 主键 `book_id` 算法绝不改；副键只用于 relocate 后关联迁移映射。
+fn book_secondary_key(b: &library::Book) -> String {
+    let first = b
+        .pages
+        .first()
+        .and_then(|p| p.get("url"))
+        .and_then(Value::as_str)
+        .unwrap_or(b.thumb_source.as_str());
+    bookid::stable_secondary_key(first, b.bytes, b.total_images as u64, b.archive_count as u64)
+}
 
 /// 路径最后一段（`<zip>#<子话>` 取子话；`f:`/`p:` 前缀先剥掉）。
 fn tail_name(raw: &str) -> String {
@@ -87,7 +103,9 @@ struct Scan {
 fn inspect(state: &AppState, books: &[library::Book], with_suggest: bool) -> Scan {
     // 同名 → 现在的位置。只有**唯一**才认。
     let mut by_tail: HashMap<String, Vec<String>> = HashMap::new();
+    let mut by_path: HashMap<&str, &library::Book> = HashMap::new();
     for b in books {
+        by_path.insert(b.path.as_str(), b);
         let t = tail_key(&b.path);
         if !t.is_empty() {
             by_tail.entry(t).or_default().push(b.path.clone());
@@ -130,8 +148,13 @@ fn inspect(state: &AppState, books: &[library::Book], with_suggest: bool) -> Sca
         let tail = tail_key(&real);
         let hits = by_tail.get(&tail).cloned().unwrap_or_default();
         if hits.len() == 1 {
+            let sec = by_path
+                .get(hits[0].as_str())
+                .map(|b| book_secondary_key(b))
+                .unwrap_or_default();
             out.records.push(json!({
-                "old": real, "new": hits[0], "reason": "同名唯一命中"
+                "old": real, "new": hits[0], "reason": "同名唯一命中",
+                "secondaryKey": sec
             }));
         } else {
             out.skipped.push(json!({
@@ -255,7 +278,20 @@ pub async fn post_relocate(
             continue;
         }
         match state.index.rename_key(old, new) {
-            Ok(true) => applied.push(row.clone()),
+            Ok(true) => {
+                let skey = row.get("secondaryKey").and_then(Value::as_str).unwrap_or("");
+                if let Err(e) = state.store.migrate_relocated_paths(
+                    old,
+                    new,
+                    if skey.is_empty() { None } else { Some(skey) },
+                ) {
+                    failed.push(json!({"old": old, "why": format!("路径关联迁移失败：{e}")}));
+                }
+                if let Err(e) = state.store.migrate_progress_id(old, new) {
+                    failed.push(json!({"old": old, "why": format!("进度键迁移失败：{e}")}));
+                }
+                applied.push(row.clone());
+            }
             Ok(false) => failed.push(json!({
                 "old": old, "why": "目标位置已经有记录（不敢覆盖）"
             })),
@@ -267,8 +303,25 @@ pub async fn post_relocate(
     for r in library::scan_roots(&cfg) {
         state.library.bust(Some(Path::new(&r)));
     }
+    let mut orphans_archived = 0usize;
     if !applied.is_empty() {
         state.sync.mark_dirty(false);
+        // 幸存路径 = 当前扫描书 + 索引里所有记录（含 cloudOnly）+ 别名表由 Store 内部合并
+        let mut alive: Vec<String> = books.iter().map(|b| b.path.clone()).collect();
+        for (_, rec) in state.index.pairs() {
+            let p = s(rec.get("path"));
+            if !p.is_empty() {
+                alive.push(p);
+            }
+        }
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0);
+        match state.store.gc_orphan_progress(&alive, now_ms, ORPHAN_TTL_MS) {
+            Ok((n, _)) => orphans_archived = n,
+            Err(e) => failed.push(json!({"old": "", "why": format!("孤儿进度归档失败：{e}")})),
+        }
     }
 
     axum::Json(json!({
@@ -277,6 +330,7 @@ pub async fn post_relocate(
         "entries": [],
         "skipped": skipped,
         "failed": failed,
+        "orphansArchived": orphans_archived,
         "backup": backup.get("name").cloned().unwrap_or(json!("")),
     }))
     .into_response()
@@ -753,6 +807,66 @@ mod tests {
         assert_eq!(
             rep["purgeLeftovers"]["dirs"][0]["dir"],
             json!(base.to_string_lossy())
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    /// LIB-01：relocate 成功后旧 id 的进度、hiddenBooks、libSets 键迁到新路径，
+    /// 同时写入路径别名与稳定副键映射；搬家后新 id 进度仍可查。
+    #[tokio::test]
+    async fn relocate_migrates_progress_hidden_sets_and_records_alias() {
+        let data = tmp("lib01-data");
+        let root = tmp("lib01-root");
+        let new = root.join("新分类").join("书一");
+        make_book(&new);
+        let old = root.join("旧分类").join("书一");
+        let st = state_with(&root, &data);
+        put_rec(&st, &old.to_string_lossy(), 2);
+
+        let old_id = bookid::book_id_str(&old.to_string_lossy());
+        let new_id = bookid::book_id_str(&new.to_string_lossy());
+        let mut body = Map::new();
+        body.insert("bookId".into(), json!(old_id));
+        body.insert("page".into(), json!(3));
+        body.insert("total".into(), json!(2));
+        body.insert("at".into(), json!("100"));
+        assert_eq!(st.store.set_progress_many(&[body], ""), 1);
+
+        let old_norm = mh_core::norm_path(&old.to_string_lossy());
+        let new_norm = mh_core::norm_path(&new.to_string_lossy());
+        let mut patch = Map::new();
+        patch.insert("hiddenBooks".into(), json!([old_norm]));
+        patch.insert(
+            "libSets".into(),
+            json!([{"id": "s1", "keys": [mh_core::book_key(&old.to_string_lossy(), false)]}]),
+        );
+        st.store.save_config(&patch);
+
+        let rep = body_of(post_relocate(
+            State(Arc::clone(&st)),
+            axum::Json(map(json!({"dryRun": false}))),
+        ))
+        .await;
+        assert_eq!(rep["records"].as_array().unwrap().len(), 1, "{rep}");
+
+        let pg = st.store.progress();
+        assert!(pg["progress"].get(old_id.as_str()).is_none(), "旧 id 应迁走：{pg}");
+        assert_eq!(pg["progress"][new_id.as_str()]["page"], json!(3));
+        let cfg = st.store.config();
+        assert_eq!(cfg["hiddenBooks"], json!([new_norm]));
+        assert_eq!(
+            cfg["libSets"][0]["keys"][0],
+            json!(mh_core::book_key(&new.to_string_lossy(), false))
+        );
+        assert_eq!(cfg["bookPathAliases"][old_norm.as_str()], json!(new_norm));
+        assert!(
+            cfg["bookSecondaryKeys"]
+                .as_object()
+                .map(|m| !m.is_empty())
+                .unwrap_or(false),
+            "relocate 应写入副键映射：{cfg:?}"
         );
 
         let _ = std::fs::remove_dir_all(&root);

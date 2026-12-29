@@ -292,6 +292,9 @@ function readerRetryPageImg(im, p) {
   im.dataset.retrying = "1";
   im.dataset.pf = "";
   im.dataset.blobRetry = "";
+  /* READ-04：点击重试前先把这页可能已毒化缓存的坏 blob 踢出桶，
+     否则 readerByteLoad 还是命中同一个坏 blob，永远裂图。 */
+  try { readerByteDrop(readerCacheKey(p)); } catch (e) { }
   im.classList.remove("rfail");
   im.classList.add("rpending");
   im.removeAttribute("title");

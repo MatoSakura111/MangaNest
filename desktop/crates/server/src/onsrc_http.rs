@@ -77,27 +77,95 @@ impl NetErr {
     }
 }
 
+/// 严格校验 HTTPS 证书的直连客户端（NET-02：不再全局 danger_accept_invalid_certs）。
 pub(crate) fn client() -> &'static reqwest::Client {
     static C: OnceLock<reqwest::Client> = OnceLock::new();
     C.get_or_init(|| {
         reqwest::Client::builder()
             .user_agent(UA)
-            // ⚠ 站方证书链残缺（SSL.com 中间证书发了两份交叉签，只认第一份）。
-            //   不校验是**这一层的已知代价**，写在模块注释里；只取公开页面与公开分段。
-            .danger_accept_invalid_certs(true)
             .connect_timeout(Duration::from_secs(12))
             .pool_max_idle_per_host(16)
             .pool_idle_timeout(Duration::from_secs(90))
             .tcp_nodelay(true)
-            // 显式关掉系统代理：这台机器的注册表里登记着一个死端口，读它只会超时
-            .no_proxy()
             /* 逐次读超时：直链 MP4 走 `Body::from_stream` 时上游连上却不再吐字节，
                没有这一条会让 mpv 永久挂住。只掐「一个字节都没有」的静默读，
                不是整文件总时长，大文件慢放不受影响。 */
-            .read_timeout(Duration::from_secs(20))
+            .read_timeout(Duration::from_secs(30))
             .build()
             .unwrap_or_default()
     })
+}
+
+const BYPASS_RANGES: &str =
+    "127.0.0.1,localhost,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16";
+
+fn configured_proxy() -> &'static Mutex<String> {
+    static P: OnceLock<Mutex<String>> = OnceLock::new();
+    P.get_or_init(|| Mutex::new(String::new()))
+}
+
+fn proxy_pool() -> &'static Mutex<HashMap<String, reqwest::Client>> {
+    static POOL: OnceLock<Mutex<HashMap<String, reqwest::Client>>> = OnceLock::new();
+    POOL.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn normalize_proxy(p: &str) -> String {
+    let p = p.trim();
+    if p.is_empty() || p.contains("://") {
+        p.to_string()
+    } else {
+        format!("http://{p}")
+    }
+}
+
+/// httpProxy 变更时更新配置并清空代理 client 池（NET-01/05）。
+pub(crate) fn set_http_proxy(proxy: &str) {
+    *lock(configured_proxy()) = normalize_proxy(proxy);
+    lock(proxy_pool()).clear();
+}
+
+fn client_for_proxy(proxy: &str) -> Result<reqwest::Client, String> {
+    let p = normalize_proxy(proxy);
+    if p.is_empty() {
+        return Ok(client().clone());
+    }
+    {
+        let m = lock(proxy_pool());
+        if let Some(c) = m.get(&p) {
+            return Ok(c.clone());
+        }
+    }
+    let pr = reqwest::Proxy::all(&p)
+        .map_err(|e| format!("代理地址不合法：{e}"))?
+        .no_proxy(reqwest::NoProxy::from_string(BYPASS_RANGES));
+    let c = reqwest::Client::builder()
+        .user_agent(UA)
+        .proxy(pr)
+        .connect_timeout(Duration::from_secs(12))
+        .pool_max_idle_per_host(16)
+        .pool_idle_timeout(Duration::from_secs(90))
+        .tcp_nodelay(true)
+        .read_timeout(Duration::from_secs(30))
+        .build()
+        .map_err(|e| format!("HTTP 客户端建不起来：{e}"))?;
+    let mut m = lock(proxy_pool());
+    if m.len() >= 16 {
+        m.clear();
+    }
+    m.insert(p, c.clone());
+    Ok(c)
+}
+
+async fn request_clients() -> (reqwest::Client, Option<reqwest::Client>) {
+    let configured = lock(configured_proxy()).clone();
+    let route = crate::cloud::proxy::resolve(&configured).await;
+    if route.proxy.is_empty() {
+        return (client().clone(), None);
+    }
+    match client_for_proxy(&route.proxy) {
+        Ok(c) => (c, Some(client().clone())),
+        Err(_) => (client().clone(), None),
+    }
 }
 
 fn host_locks() -> &'static Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>> {
@@ -166,9 +234,14 @@ async fn gate(host: &str, gap: f64) -> Result<(), NetErr> {
 async fn net_get(url: &str, referer: Option<&str>, timeout: u64) -> Result<Vec<u8>, NetErr> {
     let host = host_of(url);
     let mut last = NetErr::Other("没发出请求".into());
+    let (primary, fallback) = request_clients().await;
     for attempt in 0..2 {
         gate(&host, gap_of(&host)).await?;
-        let mut rb = client()
+        let cl = match (&fallback, attempt) {
+            (Some(fb), 1) => fb,
+            _ => &primary,
+        };
+        let mut rb = cl
             .get(url)
             .timeout(Duration::from_secs(timeout.max(5)));
         if let Some(r) = referer {
@@ -231,10 +304,15 @@ pub(crate) async fn net_segment(
     timeout: u64,
 ) -> Result<Vec<u8>, NetErr> {
     let mut last = NetErr::Other("没发出请求".into());
+    let (primary, fallback) = request_clients().await;
     for attempt in 0..2 {
-        let mut rb = client()
+        let cl = match (&fallback, attempt) {
+            (Some(fb), 1) => fb,
+            _ => &primary,
+        };
+        let mut rb = cl
             .get(url)
-            .timeout(Duration::from_secs(timeout.max(5)));
+            .timeout(Duration::from_secs(timeout.max(30)));
         if let Some(r) = referer {
             rb = rb.header("referer", r);
         }
@@ -271,7 +349,7 @@ pub(crate) async fn net_segment(
     Err(last)
 }
 
-/// 源站图床专用：同一套浏览器 UA / 免校验证书 / 不走系统代理，但**不过站点闸门**。
+/// 源站图床专用：同一套浏览器 UA / 严格证书校验 / 走解析出的代理路由（可回退直连），但**不过站点闸门**。
 ///
 /// 封面是几百张并发取的小图，走 `net_get` 的 50ms 闸门 + 403 封禁会把整批拖死；
 /// 图床的 403 是按 URL 的，不该连坐整个 host。
@@ -280,11 +358,21 @@ pub(crate) async fn net_image(
     referer: Option<&str>,
     timeout: u64,
 ) -> Result<Vec<u8>, String> {
-    let mut rb = client().get(url).timeout(Duration::from_secs(timeout.max(5)));
-    if let Some(r) = referer {
-        rb = rb.header("referer", r);
-    }
-    let resp = rb.send().await.map_err(|e| e.to_string())?;
+    let (primary, fallback) = request_clients().await;
+    let build = |cl: &reqwest::Client| {
+        let mut rb = cl.get(url).timeout(Duration::from_secs(timeout.max(5)));
+        if let Some(r) = referer {
+            rb = rb.header("referer", r);
+        }
+        rb
+    };
+    let resp = match build(&primary).send().await {
+        Ok(r) => r,
+        Err(e) => match &fallback {
+            Some(fb) => build(fb).send().await.map_err(|e| e.to_string())?,
+            None => return Err(e.to_string()),
+        },
+    };
     let status = resp.status();
     if !status.is_success() {
         return Err(format!("HTTP {status}"));

@@ -457,6 +457,23 @@ mod tests {
     }
 
     #[test]
+    fn mem_lru_over_capacity_evicts_only_oldest_keeps_hot() {
+        let cases = [("a", "b"), ("b", "a"), ("c", "a")];
+        for (hot, evicted) in cases {
+            let mut lru = MemThumbLru::with_limits(3, 1024);
+            for k in ["a", "b", "c"] {
+                lru.put(k.into(), Arc::from([1u8; 4].as_slice()));
+            }
+            assert!(lru.get(hot).is_some());
+            lru.put("d".into(), Arc::from([4u8; 4].as_slice()));
+            assert_eq!(lru.map.len(), 3, "只淘汰部分");
+            assert!(lru.get(evicted).is_none(), "最旧项淘汰: {evicted}");
+            assert!(lru.get(hot).is_some(), "热点保留: {hot}");
+            assert!(lru.get("d").is_some());
+        }
+    }
+
+    #[test]
     fn decode_rejects_oversized_and_corrupt_inputs() {
         assert!(thumb_bytes(&[], 420, 82).is_none());
         assert!(thumb_bytes(b"\x89PNG\r\n\x1a\nbad", 420, 82).is_none());

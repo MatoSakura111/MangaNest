@@ -524,8 +524,9 @@
         return;
       }
       if (dock && dock.kickTick) dock.kickTick();
-      if (r.embedded !== true) toast('已交给 ' + (r.used || '系统默认播放器') + '：' + (r.name || ''));
-      markSeen(row, path);
+      if (r.embedded !== true) toast('已交给 ' + (r.used || '系统默认播放器') + '：' + (r.name || '') + '（外部播放，不计进度）');
+      /* PL-08（04:528）：只有内嵌播放器才有进度上报；外置分支不写 seen/watch。 */
+      if (r.embedded === true) markSeen(row, path);
     }).catch(function (e) {
       if (row) row.classList.remove('busy');
       if (mySeq !== PLAY_SEQ) return;

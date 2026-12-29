@@ -87,15 +87,24 @@ fn build_pooled_client(proxy: &str, timeout_secs: u64) -> reqwest::Client {
         .pool_idle_timeout(Duration::from_secs(90));
     if !proxy.is_empty() {
         match reqwest::Proxy::all(proxy) {
-            Ok(p) => b = b.proxy(p),
+            Ok(p) => {
+                let p = p.no_proxy(reqwest::NoProxy::from_string(
+                    "127.0.0.1,localhost,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16",
+                ));
+                b = b.proxy(p);
+            }
             Err(e) => tracing::warn!(proxy, error = %e, "代理地址无效，本次直连"),
         }
-    } else {
-        // ⚠ 显式关掉系统代理：注册表里登记的那个端口在这台机器上是死的，
-        //    读它只会超时（现版 netproxy 的现场记录）。
-        b = b.no_proxy();
     }
     b.build().unwrap_or_default()
+}
+
+/// 清空云端 HTTP 客户端池（配置 httpProxy 变更时调用，见 NET-05）。
+pub fn clear_client_pool() {
+    client_pool()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear();
 }
 
 impl ReqwestTransport {

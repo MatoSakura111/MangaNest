@@ -170,6 +170,117 @@ pub fn anime_delete(data_dir: &Path, paths: &[Value]) -> Value {
     })
 }
 
+/// 真删一部番前的**安全护栏**：目标必须是某个动画库扫描根的**直接子系列目录**
+/// （深度恰为 1），不得是根自身 / 根的上级 / 更深层 / 盘根 / data、extras / 主目录，
+/// 且路径不得含 `..`。全部走 canonicalize 双侧 + 组件级 `Path::starts_with`，
+/// `D:\Manga` 不会误判 `D:\Manga2`。返回规范化后的目标路径，不满足即 Err（调用方拒回收）。
+pub fn validate_purge_dir(
+    dir: &Path,
+    roots: &[String],
+    protected: &[String],
+) -> Result<std::path::PathBuf, String> {
+    if mh_core::paths::has_dotdot(dir) {
+        return Err("目标目录不能包含 ..".to_string());
+    }
+    let target = mh_core::paths::canonicalize_lenient(dir)
+        .ok_or_else(|| "目标目录无法解析（不存在或路径非法）".to_string())?;
+    if target.parent().is_none() {
+        return Err("不能删除盘根目录".to_string());
+    }
+    // 用户主目录只做等值拒（temp 目录在 home 下，不能用包含判定）。
+    for k in ["USERPROFILE", "HOME"] {
+        if let Ok(h) = std::env::var(k) {
+            if !h.trim().is_empty() {
+                if let Some(hc) = mh_core::paths::canonicalize_lenient(Path::new(h.trim())) {
+                    if target == hc {
+                        return Err("不能删除用户主目录".to_string());
+                    }
+                }
+            }
+        }
+    }
+    for p in protected {
+        let pc = match mh_core::paths::canonicalize_lenient(Path::new(p)) {
+            Some(x) => x,
+            None => continue,
+        };
+        // data_dir 等受保护目录只做等值拒（旧布局/测试里扫描根可能位于 data_dir 下，
+        // 已通过「扫描根直接子目录」校验的系列目录不能被 data_dir 包含判定误杀）；
+        // extras 仍额外拒绝其下任意子路径。
+        let is_extras = pc
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.eq_ignore_ascii_case("extras"));
+        if target == pc || (is_extras && pc.parent().is_some() && target.starts_with(&pc)) {
+            return Err("目标目录在受保护目录内，拒绝删除".to_string());
+        }
+    }
+    let mut matched = false;
+    for r in roots {
+        let rc = match mh_core::paths::canonicalize_lenient(Path::new(r)) {
+            Some(x) => x,
+            None => continue,
+        };
+        if target == rc {
+            return Err("不能删除动画库根本身".to_string());
+        }
+        if rc.starts_with(&target) {
+            return Err("不能删除动画库根的上级目录".to_string());
+        }
+        if target.starts_with(&rc) {
+            let depth = target
+                .strip_prefix(&rc)
+                .map(|p| p.components().count())
+                .unwrap_or(0);
+            if depth != 1 {
+                return Err("只能删除动画库根下的直接子目录（系列目录）".to_string());
+            }
+            matched = true;
+        }
+    }
+    if !matched {
+        return Err("目标目录不在任何动画库扫描根内，拒绝删除".to_string());
+    }
+    Ok(target)
+}
+
+/// `anime_purge` 的合法扫描根：配置里的主目录 + 附加目录；配置完全未指定时
+/// 兼容旧版默认的 `<data_dir>/Anime` 布局（仅此一种兜底，不扩大到任意父目录）。
+fn purge_scan_roots(cfg: &Map<String, Value>, data_dir: &Path) -> Vec<String> {
+    let mut roots = mh_core::anime::anime_scan_roots(cfg, data_dir);
+    let has_explicit = cfg
+        .get("animeRoot")
+        .and_then(Value::as_str)
+        .is_some_and(|s| !s.trim().is_empty())
+        || cfg.get("animeSources").is_some_and(|v| match v {
+            Value::Array(a) => !a.is_empty(),
+            Value::String(s) => !s.trim().is_empty(),
+            _ => false,
+        })
+        || cfg
+            .get("animeRoots")
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.trim().is_empty());
+    if !has_explicit {
+        let legacy = data_dir.join("Anime").to_string_lossy().to_string();
+        if !roots.iter().any(|x| x.eq_ignore_ascii_case(&legacy)) {
+            roots.push(legacy);
+        }
+    }
+    roots
+}
+
+/// 真删番时需排除的受保护目录（data / extras）。主目录在做等值拒，不在此列。
+fn purge_protected_paths(data_dir: &Path) -> Vec<String> {
+    let mut out = vec![data_dir.to_string_lossy().to_string()];
+    if let Some(parent) = data_dir.parent() {
+        out.push(parent.join("data").to_string_lossy().to_string());
+        out.push(parent.join("extras").to_string_lossy().to_string());
+    }
+    out.push(data_dir.join("extras").to_string_lossy().to_string());
+    out
+}
+
 /// `POST /api/anime/purge {"dir":"..."}` —— 真删一部：整个目录进回收站 + 索引。
 ///
 /// 「我在库里删除了浪客剑心，为什么不删除任务和对应已下载内容？」
@@ -213,10 +324,17 @@ pub fn anime_purge(
         return Err("这个目录不是动画库里的番（拒绝删任意路径）".to_string());
     }
 
-    // 1) 整个目录进回收站（可还原）
-    let target = Path::new(&abs);
-    if target.exists() {
-        mh_core::recycle::send_to_recycle(target)?;
+    // 1) 安全护栏 + 整个目录进回收站（可还原）
+    //    必须是某个动画库扫描根的直接子系列目录；根/祖先/更深/盘根/data/extras/主目录/..
+    //    一律拒。`anime_purge` 也供 `recycle_store::purge_one` 的 anime 分支调用，两边都过闸。
+    //    目录不存在（仅线上登记卡/已被外部删掉）时只清账本记录，不碰回收站；
+    //    真实存在的目录必须先过 validate_purge_dir，失败则拒绝且不回收。
+    let target_path = Path::new(&abs);
+    if target_path.exists() {
+        let roots = purge_scan_roots(&cfg, data_dir);
+        let protected = purge_protected_paths(data_dir);
+        let target = validate_purge_dir(target_path, &roots, &protected)?;
+        mh_core::recycle::send_to_recycle(target.as_path())?;
     }
 
     // 2) 索引里这个目录下的文件去掉
@@ -557,6 +675,84 @@ mod block_guard_tests {
         assert_eq!(kept.len(), 1, "只剩真实存在的一条：{kept:?}");
         assert!(kept[0].contains("mh-block-live"), "{kept:?}");
         let _ = std::fs::remove_dir_all(&live);
+    }
+}
+
+#[cfg(test)]
+mod purge_guard_tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn tmp(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!(
+            "mh-purgeguard-{}-{}-{}",
+            tag,
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn roots_of(lib: &Path) -> Vec<String> {
+        vec![lib.to_string_lossy().to_string()]
+    }
+
+    #[test]
+    fn purge_rejects_root_itself() {
+        let d = tmp("root");
+        let lib = d.join("lib");
+        std::fs::create_dir_all(&lib).unwrap();
+        let protected = vec![d.join("data").to_string_lossy().to_string()];
+        assert!(validate_purge_dir(&lib, &roots_of(&lib), &protected).is_err());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn purge_rejects_ancestor_of_root() {
+        let d = tmp("anc");
+        let lib = d.join("lib");
+        std::fs::create_dir_all(&lib).unwrap();
+        // d 是 lib 的祖先，不得当系列目录删
+        assert!(validate_purge_dir(&d, &roots_of(&lib), &[]).is_err());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn purge_rejects_depth_gt_1() {
+        let d = tmp("deep");
+        let lib = d.join("lib");
+        let deeper = lib.join("cat").join("series");
+        std::fs::create_dir_all(&deeper).unwrap();
+        assert!(validate_purge_dir(&deeper, &roots_of(&lib), &[]).is_err());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn purge_accepts_direct_child_series() {
+        let d = tmp("ok");
+        let lib = d.join("lib");
+        let series = lib.join("某番");
+        std::fs::create_dir_all(&series).unwrap();
+        let got = validate_purge_dir(&series, &roots_of(&lib), &[]);
+        assert!(got.is_ok(), "{got:?}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn purge_rejects_dotdot_aliases() {
+        let d = tmp("dot");
+        let lib = d.join("lib");
+        let series = lib.join("某番");
+        std::fs::create_dir_all(&series).unwrap();
+        let alias = lib.join("..").join("lib").join("某番");
+        assert!(mh_core::paths::has_dotdot(&alias));
+        assert!(validate_purge_dir(&alias, &roots_of(&lib), &[]).is_err());
+        let _ = std::fs::remove_dir_all(&d);
     }
 }
 

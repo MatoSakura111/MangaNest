@@ -1,5 +1,18 @@
 use super::*;
 
+/// BE-01：图片解码/缩放/JPEG 编码是纯 CPU，挪到 blocking 线程池，别占 tokio worker。
+async fn fit_width_jpeg_async(body: Vec<u8>, width: u32) -> Vec<u8> {
+    let copied = body.clone();
+    match tokio::task::spawn_blocking(move || core_covers::fit_width_jpeg(&copied, width, 90)).await {
+        Ok(Some(fitted)) => fitted,
+        Ok(None) => body,
+        Err(e) => {
+            tracing::warn!(error = %e, "封面缩放 blocking 任务失败，回退原图");
+            body
+        }
+    }
+}
+
 impl CoverService {
     /// 单张图取回：失败记忆 → 并发闸门 → 镜像 / 原站竞速或单发 → 熔断记账。
     ///
@@ -159,7 +172,8 @@ impl CoverService {
                 return Err(FetchFail::Content);
             }
             let mime = mime_of(&body);
-            let blob = core_covers::fit_width_jpeg(&body, width, 90).unwrap_or(body);
+            let blob = fit_width_jpeg_async(body, width).await;
+            if blob.is_empty() { return Err(FetchFail::Content); }
             return Ok((blob, mime));
         }
         /* 未注册的通用公网图床（如 mdzypic.com）：直连浏览器 UA + 免校验拉取（不带系统
@@ -179,7 +193,8 @@ impl CoverService {
                 return Err(FetchFail::Content);
             }
             let mime = mime_of(&body);
-            let blob = core_covers::fit_width_jpeg(&body, width, 90).unwrap_or(body);
+            let blob = fit_width_jpeg_async(body, width).await;
+            if blob.is_empty() { return Err(FetchFail::Content); }
             return Ok((blob, mime));
         }
         let cfg = state.config();
@@ -199,7 +214,8 @@ impl CoverService {
         }
         // 镜像的 /r/200 与 /r/400 已经缩过；原图档在本地再压一次（只缩不放）
         let mime = mime_of(&resp.body);
-        let blob = core_covers::fit_width_jpeg(&resp.body, width, 90).unwrap_or(resp.body);
+        let blob = fit_width_jpeg_async(resp.body, width).await;
+        if blob.is_empty() { return Err(FetchFail::Content); }
         Ok((blob, mime))
     }
     pub(super) fn pic_failed(&self, key: &str) -> bool {

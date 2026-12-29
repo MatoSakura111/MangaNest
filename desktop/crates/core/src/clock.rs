@@ -80,10 +80,37 @@ pub fn md_hm() -> String {
     format!("{m:02}-{d:02} {h:02}:{mi:02}")
 }
 
-/// `2026-11-23 00:59:31`（体检页的检查时间）。
-pub fn ymd_hms() -> String {
+/// `2026-11-23 00:59:31`（本地墙钟，仅供本地展示/体检页；禁止写入同步快照与元数据）。
+pub fn local_ymd_hms() -> String {
     let (y, m, d, h, mi, s) = local_now();
     format!("{y:04}-{m:02}-{d:02} {h:02}:{mi:02}:{s:02}")
+}
+
+/// 兼容旧调用点（本地展示口径）；同步数据一律改走 `iso_now_utc_ms()`。
+pub fn ymd_hms() -> String {
+    local_ymd_hms()
+}
+
+/// epoch 毫秒 → UTC ISO 8601 `YYYY-MM-DDTHH:MM:SS.mmmZ`（跨端可比较）。
+pub fn iso_utc_ms(ms: u64) -> String {
+    let secs = (ms / 1000) as i64;
+    let millis = ms % 1000;
+    let days = secs.div_euclid(86_400);
+    let rem = secs.rem_euclid(86_400);
+    let (y, m, d) = civil_from_days(days);
+    let h = rem / 3600;
+    let mi = (rem % 3600) / 60;
+    let s = rem % 60;
+    format!("{y:04}-{m:02}-{d:02}T{h:02}:{mi:02}:{s:02}.{millis:03}Z")
+}
+
+/// 当前 UTC 时间（ISO 8601 毫秒 + Z），本地墙钟不得进入同步字段。
+pub fn iso_now_utc_ms() -> String {
+    let ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    iso_utc_ms(ms)
 }
 
 /// 今年（"经典老番"按 `今年 - 5` 划线，写死年份过两年就变成"十几年前"）。
@@ -213,5 +240,26 @@ mod tests {
         assert_eq!(parse_time_ms(&json!("1795132800")), 1_795_132_800_000.0);
         assert_eq!(parse_time_ms(&json!("1795132800000")), 1_795_132_800_000.0);
         assert_eq!(parse_time_ms(&json!("garbage")), 0.0);
+    }
+
+    #[test]
+    fn parse_time_ms_iso_z_vs_rust_iso_now() {
+        use serde_json::json;
+        let z = parse_time_ms(&json!("2026-12-30T01:00:00.123Z"));
+        let bare = parse_time_ms(&json!("2026-12-30T01:00:00"));
+        assert!((z - bare - 123.0).abs() < 1e-6, "z={z} bare={bare}");
+        let legacy = parse_time_ms(&json!("2026-12-30 01:00:00"));
+        assert_eq!(legacy, bare, "旧空格格式仅读兼容且按 UTC 解析");
+    }
+
+    #[test]
+    fn iso_now_utc_ms_is_comparable_utc_with_z() {
+        let txt = iso_now_utc_ms();
+        assert!(txt.ends_with('Z'), "{txt}");
+        assert_eq!(txt.len(), 24, "{txt}");
+        let parsed = parse_time_ms(&serde_json::json!(&txt));
+        let now_ms = now_secs() as f64 * 1000.0;
+        assert!((parsed - now_ms).abs() < 2000.0, "parsed={parsed} now={now_ms}");
+        assert_eq!(iso_utc_ms(0), "1970-01-01T00:00:00.000Z");
     }
 }

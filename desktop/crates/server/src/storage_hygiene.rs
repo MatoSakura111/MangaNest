@@ -218,10 +218,91 @@ fn local_app_data() -> Option<PathBuf> {
         .filter(|p| !p.as_os_str().is_empty())
 }
 
+/// 弹幕缓存上限（DM-03）：与 `anime_danmaku::CACHE_TTL_SECS` 对齐 7 天，总字节封顶 64MB。
+pub const DANMAKU_CACHE_TTL_SECS: u64 = 7 * 24 * 3600;
+pub const DANMAKU_CACHE_MAX_BYTES: u64 = 64 * 1024 * 1024;
+
+/// 纯函数：过期（age > ttl）全删；剩余按 mtime 最旧优先淘汰至总字节 ≤ max_bytes。
+pub fn plan_cache_prune(
+    entries: &[(PathBuf, u64, u64)],
+    now_secs: u64,
+    ttl_secs: u64,
+    max_bytes: u64,
+) -> Vec<PathBuf> {
+    let mut delete = Vec::new();
+    let mut alive: Vec<(PathBuf, u64, u64)> = Vec::new();
+    for (p, mtime, size) in entries {
+        if now_secs.saturating_sub(*mtime) > ttl_secs {
+            delete.push(p.clone());
+        } else {
+            alive.push((p.clone(), *mtime, *size));
+        }
+    }
+    let mut total: u64 = alive.iter().map(|(_, _, s)| *s).sum();
+    alive.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+    for (p, _, size) in alive {
+        if total <= max_bytes {
+            break;
+        }
+        total = total.saturating_sub(size);
+        delete.push(p);
+    }
+    delete
+}
+
+/// 清理 `cache/danmaku/*.json`：过期先删，再按总量上限淘汰最旧。目录不存在/为空返回 0。
+pub fn clean_danmaku_cache(dir: &Path, now_secs: u64, ttl_secs: u64, max_bytes: u64) -> usize {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    let mut entries: Vec<(PathBuf, u64, u64)> = Vec::new();
+    for ent in rd.flatten() {
+        let Ok(ft) = ent.file_type() else {
+            continue;
+        };
+        if !ft.is_file() {
+            continue;
+        }
+        let path = ent.path();
+        let is_json = path
+            .extension()
+            .and_then(|s| s.to_str())
+            .map(|e| e.eq_ignore_ascii_case("json"))
+            .unwrap_or(false);
+        if !is_json {
+            continue;
+        }
+        let Ok(meta) = ent.metadata() else {
+            continue;
+        };
+        let Some(mtime) = mtime_secs(&meta) else {
+            continue;
+        };
+        entries.push((path, mtime, meta.len()));
+    }
+    if entries.is_empty() {
+        return 0;
+    }
+    let mut removed = 0usize;
+    for path in plan_cache_prune(&entries, now_secs, ttl_secs, max_bytes) {
+        if std::fs::remove_file(&path).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}
+
 /// 启动时跑一次存储卫生。失败全程静默（不阻断启动），有清理时打一行 info。
 pub fn run_startup(data_dir: &Path) {
     let now = now_secs();
     let n_tmp = clean_orphan_tmps(data_dir, now, ORPHAN_TMP_MAX_AGE_SECS);
+    /* DM-03：`cache/danmaku` 纳入启动清理（过期 + 64MB 总量上限）。 */
+    let n_dm = clean_danmaku_cache(
+        &data_dir.join("cache").join("danmaku"),
+        now,
+        DANMAKU_CACHE_TTL_SECS,
+        DANMAKU_CACHE_MAX_BYTES,
+    );
 
     let mut n_dump = 0usize;
     let mut n_cp = 0usize;
@@ -241,11 +322,12 @@ pub fn run_startup(data_dir: &Path) {
         n_cp = clean_crashpad_reports(&cp_reports, now, CRASHPAD_MAX_AGE_SECS);
     }
 
-    if n_tmp > 0 || n_dump > 0 || n_cp > 0 {
+    if n_tmp > 0 || n_dump > 0 || n_cp > 0 || n_dm > 0 {
         tracing::info!(
             orphan_tmps = n_tmp,
             crash_dumps = n_dump,
             crashpad = n_cp,
+            danmaku_cache = n_dm,
             "启动存储卫生清理完成"
         );
     }
@@ -359,5 +441,47 @@ mod tests {
 
         let _ = fs::remove_dir_all(&d);
         let _ = fs::remove_dir_all(&d2);
+    }
+
+    #[test]
+    fn dm03_plan_cache_prune_expired_and_cap() {
+        let p = |s: &str| PathBuf::from(s);
+        let now = 1_000_000u64;
+        let ttl = 7 * 24 * 3600;
+        let entries = vec![
+            (p("old.json"), now - ttl - 1, 10),
+            (p("fresh.json"), now - 10, 10),
+        ];
+        let del = plan_cache_prune(&entries, now, ttl, 100);
+        assert_eq!(del, vec![p("old.json")]);
+
+        let entries2 = vec![
+            (p("a.json"), now - 300, 40),
+            (p("b.json"), now - 200, 40),
+            (p("c.json"), now - 100, 40),
+        ];
+        let del2 = plan_cache_prune(&entries2, now, ttl, 80);
+        assert_eq!(del2, vec![p("a.json")]);
+        assert!(plan_cache_prune(&entries2, now, ttl, 120).is_empty());
+    }
+
+    #[test]
+    fn dm03_clean_danmaku_cache_empty_and_files() {
+        let d = tdir("dm_empty");
+        assert_eq!(
+            clean_danmaku_cache(&d.join("missing"), now_secs(), 7 * 24 * 3600, 1024),
+            0
+        );
+        let dm = d.join("cache").join("danmaku");
+        let _ = fs::create_dir_all(&dm);
+        fs::write(dm.join("keep.json"), vec![b'x'; 10]).unwrap();
+        fs::write(dm.join("drop.txt"), b"y").unwrap();
+        assert_eq!(
+            clean_danmaku_cache(&dm, now_secs() + 8 * 24 * 3600, 7 * 24 * 3600, 1024),
+            1
+        );
+        assert!(!dm.join("keep.json").exists());
+        assert!(dm.join("drop.txt").exists(), "非 json 不删");
+        let _ = fs::remove_dir_all(&d);
     }
 }

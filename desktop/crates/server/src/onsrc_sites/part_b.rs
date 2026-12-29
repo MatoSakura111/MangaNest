@@ -314,22 +314,29 @@ pub fn gg_parse_search(doc: &Value) -> Vec<SearchItem> {
         .collect()
 }
 
-/// `01$url#02$url` 里按集号取 URL；没数字标签就按顺序。
+/// `01$url#02$url` 里按集号取 URL；仅当整组标签全无数字时才按顺序回退。
+/// 有数字标签时只做精确匹配，找不到返回空串（宁缺不错，绝不按位置撞到别的集）。
 pub(super) fn gg_pick(group: &str, no: u32) -> String {
-    for part in group.split('#') {
-        let Some((lab, url)) = part.split_once('$') else {
-            continue;
-        };
-        if first_u32(lab) == Some(no) {
-            return url.trim().to_string();
-        }
+    if no == 0 {
+        return String::new();
     }
-    group
+    let parts: Vec<(&str, &str)> = group
         .split('#')
-        .filter_map(|p| p.split_once('$').map(|(_, u)| u.trim()))
-        .nth(no.saturating_sub(1) as usize)
-        .unwrap_or("")
-        .to_string()
+        .filter_map(|p| p.split_once('$').map(|(l, u)| (l.trim(), u.trim())))
+        .collect();
+    let any_numbered = parts.iter().any(|(lab, _)| first_u32(lab).is_some());
+    if any_numbered {
+        for (lab, url) in &parts {
+            if first_u32(lab) == Some(no) {
+                return (*url).to_string();
+            }
+        }
+        return String::new();
+    }
+    parts
+        .get((no as usize).saturating_sub(1))
+        .map(|(_, u)| (*u).to_string())
+        .unwrap_or_default()
 }
 
 /// girigiri 详情 JSON → 标题 + 线路（`vod_play_url` 直接是 MP4，不再走播放页）。
@@ -366,9 +373,10 @@ pub fn gg_parse_detail(doc: &Value) -> Detail {
             if url.trim().is_empty() {
                 continue;
             }
-            let no = first_u32(lab).unwrap_or(eps.len() as u32 + 1);
+            // 非数字标签（SP/OVA/剧场版/PV）不再拿“当前第几个”当集号与真集撞号。
+            let no = first_u32(lab).unwrap_or(0);
             let label = if lab.trim().is_empty() {
-                format!("第 {no} 集")
+                if no > 0 { format!("第 {no} 集") } else { String::new() }
             } else {
                 lab.trim().to_string()
             };
@@ -445,6 +453,9 @@ pub fn gg_play_url(doc: &Value, line: u32, ep: &str) -> String {
     let Ok(no) = ep.trim().parse::<u32>() else {
         return String::new();
     };
+    if no == 0 {
+        return String::new();
+    }
     gg_pick(group, no)
 }
 
@@ -554,4 +565,33 @@ pub(super) static RX_AKI_EP: Rx = Rx::new();
 
 pub(super) const PAT_AKI_EP: &str =
     r#"(?s)href="/bgmplay/([A-Za-z0-9]+)-(\d+)-(\d+)\.html"[^>]*>(.*?)</a>"#;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn src01_girigiri_special_label_and_missing_episode() {
+        let doc = serde_json::json!({
+            "info": {
+                "vod_name": "某番",
+                "vod_play_from": "chs",
+                "vod_play_url": "1$a#2$b#SP$c#3$d"
+            }
+        });
+        let d = gg_parse_detail(&doc);
+        assert_eq!(d.lines.len(), 1);
+        let eps = &d.lines[0].eps;
+        assert_eq!(eps.iter().filter(|e| e.no == 3).count(), 1, "SP 不得与第 3 集撞号");
+        assert_eq!(eps.iter().find(|e| e.label == "SP").map(|e| e.no), Some(0));
+        assert_eq!(gg_pick("1$a#2$b#4$c#5$d", 3), "", "缺失集号不得按位置撞到 u4");
+        assert_eq!(gg_pick("1$a#2$b#4$c#5$d", 4), "c");
+        assert_eq!(gg_pick("1$a#2$b#SP$c#3$d", 3), "d");
+        assert_eq!(gg_pick("a$u1#b$u2", 2), "u2", "全无数字标签才允许顺序回退");
+        assert_eq!(gg_pick("1$a#2$b", 0), "");
+        assert_eq!(gg_play_url(&doc, 1, "4"), "");
+        assert_eq!(gg_play_url(&doc, 1, "3"), "d");
+        assert_eq!(gg_parse_detail(&doc).lines[0].eps.iter().filter(|e| e.no == 0).count(), 1);
+    }
+}
 

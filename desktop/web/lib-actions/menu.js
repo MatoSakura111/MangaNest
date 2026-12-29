@@ -10,6 +10,7 @@
      · 读一次就缓存。右键是高频动作，不能在按下那一刻还去等 /api/config；
        读不到就按"全部显示"走（等于没配过），不猜一个空菜单出来。
    设置页在 ui-settings.js 的「漫画 · 右键菜单」里，读写的就是这个键。 */
+var CTXMENU_CHANGE_BOUND = false;
 var CTXMENU = (function () {
   var hidden = [], loaded = false;
 
@@ -28,18 +29,32 @@ var CTXMENU = (function () {
   function hiddenList() { return hidden; }
   function load() {
     if (loaded) return Promise.resolve(hidden);
-    loaded = true;
     return (window.MHCFG ? MHCFG.get() : api('/api/config')).then(function (d) {
+      if (d && d.ok === false) throw new Error((d && d.error) || 'config load failed');
+      loaded = true;
       hidden = clean(((d && d.config) || {}).ctxHidden);
       return hidden;
-    }).catch(function () { return hidden; });
+    }).catch(function (e) {
+      loaded = false;
+      if (window.console && console.warn) console.warn('[ctx] hidden list load failed:', e);
+      return hidden;
+    });
   }
+  function invalidate() { loaded = false; }
   function save(list) {
-    hidden = clean(list);
-    return post('/api/config', { ctxHidden: hidden });
+    var next = clean(list);
+    return post('/api/config', { ctxHidden: next }).then(function (r) {
+      if (r && r.ok === false) throw new Error((r && r.error) || 'config save failed');
+      hidden = next;
+      return hidden;
+    });
+  }
+  if (window.addEventListener && !CTXMENU_CHANGE_BOUND) {
+    CTXMENU_CHANGE_BOUND = true;
+    window.addEventListener('mh:configchange', function () { invalidate(); load(); });
   }
   load();
-  return { ids: ids, hiddenList: hiddenList, clean: clean, load: load, save: save };
+  return { ids: ids, hiddenList: hiddenList, clean: clean, load: load, invalidate: invalidate, save: save };
 })();
 
 /** 「详情 / 属性」卡片。

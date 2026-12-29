@@ -312,5 +312,198 @@ mod tests {
         assert!(dirs >= 2, "目录计数要动（含被跳过的点目录不算）");
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    // ===================== PKG-06 · 02 §B 解析 / 身份契约（表驱动，纯函数） =====================
+
+    #[test]
+    fn pkg06_season_cn_digits_full_range() {
+        use crate::anime::title as T;
+        // 中文数字全映射（不许只枚举一~五）：三/五/六/七/十/十二/二十三
+        for (s, want) in [
+            ("某番 第三季", 3u8),
+            ("某番 第五季", 5),
+            ("某番 第六季", 6),
+            ("某番 第七季", 7),
+            ("某番 第十季", 10),
+            ("某番 第十二季", 12),
+            ("某番 第二十三季", 23),
+            ("某番 第3季", 3),
+            ("某番 第3期", 3),
+        ] {
+            assert_eq!(T::season_normalize(s), Some(want), "season_normalize({s})");
+            assert_eq!(T::parse_title(s).season, Some(want), "parse_title({s}).season");
+        }
+    }
+
+    #[test]
+    fn pkg06_season_roman_and_sxx() {
+        use crate::anime::title as T;
+        assert_eq!(T::season_normalize("無職轉生Ⅲ"), Some(3), "全角罗马 Ⅲ");
+        assert_eq!(T::season_normalize("某番Ⅳ"), Some(4), "全角罗马 Ⅳ");
+        assert_eq!(T::season_normalize("某番 IV"), Some(4), "ASCII 罗马 IV");
+        assert_eq!(T::season_normalize("某番 iii"), Some(3), "ASCII 罗马 iii");
+        assert_eq!(T::season_normalize("某番 S03"), Some(3), "Sxx");
+        assert_eq!(T::parse_title("無職轉生Ⅳ").season, Some(4));
+    }
+
+    #[test]
+    fn pkg06_clean_title_keeps_work_name_and_subtitle() {
+        use crate::anime::title as T;
+        // 【推しの子】是作品名本体，不能被当括号段洗掉只剩「第二季」
+        let c = T::clean_title("【推しの子】第二季");
+        assert!(c.contains("推しの子"), "推しの子被删了: {c}");
+        // 噪音括号段照删
+        assert_eq!(T::clean_title("某番 [1080p]"), "某番");
+        assert_eq!(T::clean_title("某番 [字幕组]"), "某番");
+        assert_eq!(T::clean_title("某番 [bgm-554779]"), "某番");
+        // Fate 副标题保留 → 两写法不撞
+        let a = T::clean_title("Fate/stay night");
+        let b = T::clean_title("Fate/stay night [Unlimited Blade Works]");
+        assert!(b.contains("Unlimited Blade Works"), "子标题被删: {b}");
+        assert_ne!(a, b, "clean_title 把 Fate 与 UBW 洗成同一串");
+    }
+
+    #[test]
+    fn pkg06_card_key_rules() {
+        use crate::anime::title::TitleKind;
+        use crate::anime::identity as I;
+        // ① bgmSid 优先
+        assert_eq!(I::card_key("任意名", "x:/d", 501963, TitleKind::Tv), "bgm:501963");
+        // ② 无 bgmSid → base#S{season} 兜底
+        assert_eq!(
+            I::card_key("無職轉生 第三季", "x:/d", 0, TitleKind::Tv),
+            "title:無職轉生#S3"
+        );
+        // 同作品不同清洗别名 → 同键（第三季 与 Ⅲ 判同季同 base）
+        assert_eq!(
+            I::card_key("無職轉生 第三季", "x:/d", 0, TitleKind::Tv),
+            I::card_key("無職轉生Ⅲ", "x:/d", 0, TitleKind::Tv)
+        );
+        // 异季不同键（S2 ≠ S3，无 sid 时不得跨季合并）
+        assert_ne!(
+            I::card_key("無職轉生 第二季", "x:/d", 0, TitleKind::Tv),
+            I::card_key("無職轉生 第三季", "x:/d", 0, TitleKind::Tv)
+        );
+        // 不同非零 bgmSid 绝不合并
+        assert_ne!(
+            I::card_key("同名", "x:/d", 1, TitleKind::Tv),
+            I::card_key("同名", "x:/d", 2, TitleKind::Tv)
+        );
+        // ③ 无标题 → dir:norm_key
+        assert_eq!(
+            I::card_key("", "D:/Lib/Some", 0, TitleKind::Tv),
+            "dir:d:\\lib\\some"
+        );
+        // kind 隔离：剧场版 与 TV 恒 2 张
+        assert_ne!(
+            I::card_key("某电影", "x:/d", 0, TitleKind::Movie),
+            I::card_key("某电影", "x:/d", 0, TitleKind::Tv)
+        );
+    }
+
+    #[test]
+    fn pkg06_episode_of_defects() {
+        use crate::anime::title as T;
+        // P8：季号被当集号 / 分辨率当集号 / Season 当集号 → 应取真正集号
+        assert_eq!(T::episode_of("无职转生 3 - 14.mkv").1, 14, "季号当集号");
+        let (s2, e2) = T::episode_of("SPY×FAMILY Season 2 - 05.mkv");
+        assert_eq!(e2, 5, "Season 当集号");
+        assert_eq!(s2, 2, "Season 2 应识别为季号");
+        assert_eq!(T::episode_of("[4K] 某番 - 07.mkv").1, 7, "4K 被当集号");
+        // SxxExx 最优先
+        assert_eq!(T::episode_of("某番 S03E14.mkv"), (3, 14));
+        // 第N话/集
+        assert_eq!(T::episode_of("某番 第05话.mkv").1, 5);
+    }
+
+    #[test]
+    fn pkg06_bracket_types_and_whitelist() {
+        use crate::anime::title as T;
+        // 括号类型统一：[] / 【】 / () / （） 都要识别
+        assert_eq!(T::clean_title("某番 (1080p)"), "某番", "半角圆括号画质应删");
+        assert_eq!(T::clean_title("某番（1080p）"), "某番", "全角圆括号画质应删");
+        // 作品名 / 副标题在括号里 → 必须保留（不得因「短 ASCII」一刀切误删）
+        assert_eq!(T::clean_title("某番 [GATE]"), "某番 [GATE]");
+        assert_eq!(T::clean_title("某番 [K]"), "某番 [K]");
+        assert_eq!(T::clean_title("某番 [Subaru]"), "某番 [Subaru]");
+        assert_eq!(T::clean_title("某番 [UBW]"), "某番 [UBW]");
+        assert_eq!(
+            T::clean_title("某番 [Unlimited Blade Works]"),
+            "某番 [Unlimited Blade Works]"
+        );
+        assert_eq!(T::clean_title("某番 (Subaru)"), "某番 (Subaru)");
+        // 明确噪音白名单（字幕组 / 画质 / 编码，大小写不敏感）→ 删
+        for tag in [
+            "[1080p]", "[720p]", "[4K]", "[HEVC]", "[x264]", "[AVC]", "[AAC]", "[WEB-DL]",
+            "[WEBRip]", "[BluRay]", "[BDRip]", "[Hi10p]", "[10bit]", "[SubsPlease]",
+            "[Erai-raws]",
+        ] {
+            assert_eq!(
+                T::clean_title(&format!("某番 {tag}")),
+                "某番",
+                "噪音标签 {tag} 应删"
+            );
+        }
+    }
+
+    #[test]
+    fn pkg06_parse_title_base_and_season() {
+        use crate::anime::title as T;
+        // 集号不得混进 base；纯集号尾缀剥离
+        let p = T::parse_title("某番 - 01");
+        assert_eq!(p.base, "某番", "集号应剥离出 base");
+        assert_eq!(p.ep_start, Some(1), "ep_start 应为 1");
+        // 季号标记不得落成集号
+        let q = T::parse_title("某番 第3季");
+        assert_eq!(q.season, Some(3), "第3季 → season 3");
+        assert_eq!(q.ep_start, None, "季号 3 不能被当集号");
+        assert_eq!(q.base, "某番");
+        // 同现季号与集号：正确取集 5
+        let r = T::parse_title("某番 S03 - 05");
+        assert_eq!(r.season, Some(3), "S03 → season 3");
+        assert_eq!(r.ep_start, Some(5), "应取集 5 而非季号");
+        assert_eq!(r.base, "某番");
+        // 作品名自带数字按 02 季规则识别为季号并从 base 剥除（不误当集号裂卡）
+        let n = T::parse_title("No Game No Life 2");
+        assert_eq!(n.season, Some(2), "尾部独立数字应识别为季号");
+        assert_eq!(n.base, "nogamenolife", "季号数字应从 base 剥除");
+    }
+
+    #[test]
+    fn pkg06_card_key_season_default_and_kind() {
+        use crate::anime::identity as I;
+        use crate::anime::title::TitleKind;
+        // 无季号作品 == 显式「第1季」（默认第 1 季 S1，不再裂 #S0/#S1）
+        let no_season = I::card_key("某番", "x:/d", 0, TitleKind::Tv);
+        let s1 = I::card_key("某番 第1季", "x:/d", 0, TitleKind::Tv);
+        assert_eq!(no_season, s1, "无季号与第1季应同键");
+        assert_eq!(no_season, "title:某番#S1");
+        // 异季不同键
+        assert_ne!(
+            I::card_key("某番 第二季", "x:/d", 0, TitleKind::Tv),
+            I::card_key("某番 第三季", "x:/d", 0, TitleKind::Tv)
+        );
+        // movie 隔离且与语序无关：链锯人 剧场版 == 剧场版 链锯人；且不污染 TV 键
+        assert_eq!(
+            I::card_key("链锯人 剧场版", "x:/d", 0, TitleKind::Movie),
+            I::card_key("剧场版 链锯人", "x:/d", 0, TitleKind::Movie),
+            "剧场版前后语序应同键"
+        );
+        assert_eq!(
+            I::card_key("链锯人 剧场版", "x:/d", 0, TitleKind::Movie),
+            "title:movie:链锯人#S1"
+        );
+        assert_ne!(
+            I::card_key("链锯人", "x:/d", 0, TitleKind::Tv),
+            I::card_key("链锯人 剧场版", "x:/d", 0, TitleKind::Movie),
+            "movie 不得污染 tv 键"
+        );
+        // OVA 同样与语序无关
+        assert_eq!(
+            I::card_key("某番 OVA", "x:/d", 0, TitleKind::OvaSp),
+            I::card_key("OVA 某番", "x:/d", 0, TitleKind::OvaSp),
+            "OVA 前后语序应同键"
+        );
+    }
 }
 

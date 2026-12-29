@@ -343,7 +343,8 @@
     if (!lastResult) throw new Error('云端快照并发冲突重试次数耗尽，请稍后再试');
     var nowMs = Date.now();
     var cfgNow = Object.assign({}, (await MHWEB.idb.get('kv', 'config')) || {}, { lastCloudSyncAt: nowMs });
-    await MHWEB.idb.set('kv', 'config', cfgNow);
+    var cfgSetRes = await MHWEB.idb.set('kv', 'config', cfgNow);
+    var cfgPersisted = !(cfgSetRes && cfgSetRes.persisted === false);
     if (MHWEB.virtualApi && typeof MHWEB.virtualApi.invalidateConfigCache === 'function') {
       MHWEB.virtualApi.invalidateConfigCache();
     }
@@ -354,7 +355,7 @@
       if (beforeLocal[d] !== afterLocal[d]) changedDomains.push(d);
     });
     var counts = countSummary(lastResult.merged);
-    return {
+    var syncOut = {
       ok: true,
       backend: label,
       target: targetId,
@@ -366,9 +367,14 @@
       changedDomains: changedDomains,
       etag: lastResult.etag,
       updatedAt: nowMs,
+      persisted: cfgPersisted,
       mangaCount: counts.mangaCount,
       animeCount: counts.animeCount,
     };
+    if (!cfgPersisted) {
+      syncOut.warning = (cfgSetRes && cfgSetRes.warning) || '云端同步完成，但本机浏览器存储不可用，上次同步时间未能持久保存';
+    }
+    return syncOut;
   }
 
   var syncChain = Promise.resolve();
@@ -385,7 +391,7 @@
       try {
         return await syncWebDavInner(chosen, {});
       } catch (e) {
-        return { ok: false, error: '云端同步失败：' + String((e && e.message) || e) };
+        return { ok: false, code: 'sync_failed', error: '云端同步失败：' + String((e && e.message) || e) };
       }
     });
     syncChain = run.then(function () {}, function () {});

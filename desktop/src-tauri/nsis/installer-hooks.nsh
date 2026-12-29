@@ -16,9 +16,31 @@
 !macro NSIS_HOOK_PREINSTALL
   # 覆盖安装时旧进程占着 MangaNest.exe，官方 CheckIfAppIsRunning 会弹窗让用户
   # 自己关；这里先直接关掉，与 tools/deploy.ps1 的口径一致（G6：部署前直接关）。
+  # UPD-04：旧便携版镜像名是 MangaNest-自用版.exe，只杀 MangaNest.exe 会漏掉它，
+  # 新进程会被单实例插件聚焦回旧版本；这里按精确镜像名杀两种变体并轮询等它们退出
+  # （不能用 MangaNest*.exe 通配，否则会连正在运行的安装器 setup.exe 一起杀掉）。
+  StrCpy $2 0
+  mhKillLoop:
   nsExec::Exec 'taskkill /F /IM MangaNest.exe'
   Pop $0
-  Sleep 500
+  nsExec::Exec 'taskkill /F /IM "MangaNest-自用版.exe"'
+  Pop $0
+  Sleep 300
+  nsExec::ExecToStack 'cmd /c tasklist /FI "IMAGENAME eq MangaNest.exe" | findstr /I "MangaNest.exe"'
+  Pop $0
+  Pop $1
+  StrCmp $1 "" mhKillCheckPortable
+  Goto mhKillRetry
+  mhKillCheckPortable:
+  nsExec::ExecToStack 'cmd /c tasklist /FI "IMAGENAME eq MangaNest-自用版.exe" | findstr /I "MangaNest-自用版.exe"'
+  Pop $0
+  Pop $1
+  StrCmp $1 "" mhKillDone
+  mhKillRetry:
+  IntOp $2 $2 + 1
+  IntCmp $2 10 mhKillDone
+  Goto mhKillLoop
+  mhKillDone:
 
   # data\ 必须落在 exe 旁边（crates/server/src/state.rs::resolve_dirs），
   # 装进 Program Files 后普通用户写不进去，首启就是「连接全没了」。
@@ -75,9 +97,29 @@
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
+  # 同 PREINSTALL：卸载前也按精确镜像名清掉两种变体并等待退出（不误杀安装器/卸载器）。
+  StrCpy $2 0
+  mhUKillLoop:
   nsExec::Exec 'taskkill /F /IM MangaNest.exe'
   Pop $0
-  Sleep 500
+  nsExec::Exec 'taskkill /F /IM "MangaNest-自用版.exe"'
+  Pop $0
+  Sleep 300
+  nsExec::ExecToStack 'cmd /c tasklist /FI "IMAGENAME eq MangaNest.exe" | findstr /I "MangaNest.exe"'
+  Pop $0
+  Pop $1
+  StrCmp $1 "" mhUKillCheckPortable
+  Goto mhUKillRetry
+  mhUKillCheckPortable:
+  nsExec::ExecToStack 'cmd /c tasklist /FI "IMAGENAME eq MangaNest-自用版.exe" | findstr /I "MangaNest-自用版.exe"'
+  Pop $0
+  Pop $1
+  StrCmp $1 "" mhUKillDone
+  mhUKillRetry:
+  IntOp $2 $2 + 1
+  IntCmp $2 10 mhUKillDone
+  Goto mhUKillLoop
+  mhUKillDone:
 
   # 快捷方式清理：官方模板只在 .lnk 的目标**恰好等于** $INSTDIR\MangaNest.exe 时才删。
   # 换过安装目录 / 旧版留下的同名快捷方式会变成「卸载后桌面还有残影」：双击报错时

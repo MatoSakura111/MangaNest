@@ -81,7 +81,7 @@ pub(super) async fn resp_json(resp: reqwest::Response) -> Option<Value> {
 /// 剥离剧集后缀与分组标记，得到用于弹幕检索的干净番剧名。
 pub fn clean_series_title(raw: &str) -> String {
     static RE_EP_TAIL: LazyLock<Option<Regex>> = LazyLock::new(|| {
-        Regex::new(r"(?i)\s*[·\-–]\s*(?:S\d+E\d+|第\s*\d+\s*[话話集]|EP?\s*\d+).*$").ok()
+        Regex::new(r"(?i)\s*(?:[·\-–]\s*)?(?:S\d+E\d+|第\s*\d+\s*[话話集期回]|EP?\s*\d+).*$").ok()
     });
     static RE_BGM: LazyLock<Option<Regex>> = LazyLock::new(|| {
         Regex::new(r"(?i)\s*\[bgm-\d+\]\s*$").ok()
@@ -96,37 +96,12 @@ pub fn clean_series_title(raw: &str) -> String {
     s
 }
 
-/// 从标题提取季数（0 = 未写季数 / 第一季默认）。
+/// 从标题提取季数（0 = 未写季数 / 未知）。统一委托 `mh_core::anime::title::season_normalize`：
+/// 支持中文数字 1–99、罗马 Ⅰ–Ⅻ / ASCII 罗马、Season N / Sxx / 第N季期，禁止本地再造解析器。
 pub fn season_of(title: &str) -> u32 {
-    static RE_CN: LazyLock<Option<Regex>> =
-        LazyLock::new(|| Regex::new(r"第\s*([一二三四五六七八九十\d]+)\s*[季期部]").ok());
-    static RE_S: LazyLock<Option<Regex>> =
-        LazyLock::new(|| Regex::new(r"(?i)(?:season\s*|\bs)(\d{1,2})\b").ok());
-    if let Some(re) = RE_CN.as_ref() {
-        if let Some(cap) = re.captures(title) {
-            let tok = cap.get(1).map(|m| m.as_str()).unwrap_or("");
-            return match tok {
-                "一" | "1" => 1,
-                "二" | "2" => 2,
-                "三" | "3" => 3,
-                "四" | "4" => 4,
-                "五" | "5" => 5,
-                _ => tok.parse::<u32>().unwrap_or(0),
-            };
-        }
-    }
-    if let Some(re) = RE_S.as_ref() {
-        if let Some(cap) = re.captures(title) {
-            return cap.get(1).and_then(|m| m.as_str().parse::<u32>().ok()).unwrap_or(0);
-        }
-    }
-    if title.contains('Ⅱ') || title.contains("II") {
-        return 2;
-    }
-    if title.contains('Ⅲ') || title.contains("III") {
-        return 3;
-    }
-    0
+    mh_core::anime::title::season_normalize(title)
+        .map(u32::from)
+        .unwrap_or(0)
 }
 
 pub(super) fn norm_key(s: &str) -> String {
@@ -152,14 +127,7 @@ pub(super) fn strip_html_tags(s: &str) -> String {
 }
 
 pub(super) fn strip_season_words(s: &str) -> String {
-    static RE: LazyLock<Option<Regex>> = LazyLock::new(|| {
-        Regex::new(r"(?i)\s*(?:第\s*[一二三四五六七八九十\d]+\s*[季期部]|season\s*\d+|\(第\d+期\)|第\d+クール|[ⅡⅢ]).*$")
-            .ok()
-    });
-    match RE.as_ref() {
-        Some(re) => re.replace(s, "").trim().to_string(),
-        None => s.trim().to_string(),
-    }
+    mh_core::anime::title::strip_season_words(s)
 }
 
 pub(super) fn query_wants_special(q: &str) -> bool {
@@ -499,5 +467,31 @@ pub(super) async fn ensure_bgm_index(
         }
     }
     Vec::new()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dm01_season_parser_covers_cn_and_roman() {
+        assert_eq!(season_of("某番 第六季"), 6);
+        assert_eq!(season_of("某番 第十一季"), 11);
+        assert_eq!(season_of("某番 Season 6"), 6);
+        assert_eq!(season_of("某番 S06"), 6);
+        assert_eq!(season_of("某番 Ⅳ"), 4);
+        assert_eq!(season_of("某番 III"), 3);
+        assert_eq!(season_of("无职转生 第三季"), 3);
+        assert_eq!(season_of("Frieren Season 2"), 2);
+        assert_eq!(season_of("無職轉生Ⅱ"), 2);
+    }
+
+    #[test]
+    fn dm02_clean_series_title_strips_qi_and_hui_suffix() {
+        assert_eq!(clean_series_title("某番 第14期"), "某番");
+        assert_eq!(clean_series_title("某番 第14回"), "某番");
+        assert_eq!(clean_series_title("水星领航员 · 第 5 话"), "水星领航员");
+        assert_eq!(clean_series_title("某番 第三季"), "某番 第三季");
+    }
 }
 

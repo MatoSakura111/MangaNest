@@ -235,6 +235,8 @@ function _decorateLibCard(el) {
 
 function renderLibrary(opts) {
   var o = opts || {};
+  /* FE-18：重绘 / 切云端 / 空库前先释放上一轮框选句柄，避免 window/document 监听泄漏。 */
+  detachLibMarquee();
   if (LIB.cloudMode) { renderCloudList(mustGet('libContent')); return; }
   var box = mustGet('libContent');
   var books = LIB.visible();
@@ -526,7 +528,17 @@ function syncCloudChrome() {
 /* 框选（书库唯一引擎）：拖动中先投影卡片 DOM，再按 90ms 节流把结果落进 SEL ——
    计数与批量条跟着动，不必等松手才跳变。节流而不是逐格写：写 SEL 会同步外围
    chrome，逐格跑会卡。 */
+var _libMarqueeHandle = null;
+
+function detachLibMarquee() {
+  if (_libMarqueeHandle && typeof _libMarqueeHandle.detach === 'function') {
+    try { _libMarqueeHandle.detach(); } catch (e) { }
+  }
+  _libMarqueeHandle = null;
+}
+
 function wireLibMarquee() {
+  detachLibMarquee();
   var box = mustGet('libContent');
   if (!box || typeof MARQUEE === 'undefined') return;
   var pending = new Map(), pendT = 0;
@@ -539,7 +551,7 @@ function wireLibMarquee() {
     syncSelChrome();
   }
 
-  MARQUEE.attach(box, '.thumbcell, .librow', {
+  _libMarqueeHandle = MARQUEE.attach(box, '.thumbcell, .librow', {
     /* 起点判定只读 DOM 的 .sel：拖动中 SEL 会被预览写动，读它会判错取消模式 */
     isOn: function (el) { return el.classList.contains('sel'); },
     set: function (el, on) {

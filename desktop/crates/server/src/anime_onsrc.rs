@@ -314,6 +314,7 @@ pub async fn post_suggest(body: Bytes) -> Response {
 
 /// `GET /api/anime/onsrc/hls/<token>/<name>` —— 中继入口。
 pub async fn get_hls(
+    State(st): State<Arc<AppState>>,
     AxPath((token, name)): AxPath<(String, String)>,
     headers: axum::http::HeaderMap,
 ) -> Response {
@@ -324,7 +325,8 @@ pub async fn get_hls(
             .get(axum::http::header::RANGE)
             .and_then(|v| v.to_str().ok())
             .map(str::to_string);
-        return direct_file(&up, &referer, range).await;
+        let proxy = mh_core::store::s(st.store.config().get("httpProxy"));
+        return direct_file(&up, &referer, range, &proxy).await;
     }
     let (status, ctype, body) = relay::serve(&token, &name).await;
     (
@@ -335,6 +337,28 @@ pub async fn get_hls(
         .into_response()
 }
 
+const ONSRC_PROXY_BYPASS: &str =
+    "127.0.0.1,localhost,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16";
+
+/// 直链透传专用客户端：与 `onsrc_http` 同一套代理路由（显式 httpProxy / 自动探测），
+/// 代理串非法或建客户端失败时回退直连（与 `onsrc_http::request_clients` 同口径）。
+async fn direct_client(configured: &str) -> reqwest::Client {
+    let route = crate::cloud::proxy::resolve(configured).await;
+    if route.proxy.is_empty() {
+        return crate::onsrc_http::client().clone();
+    }
+    let Ok(pr) = reqwest::Proxy::all(&route.proxy) else {
+        return crate::onsrc_http::client().clone();
+    };
+    reqwest::Client::builder()
+        .user_agent(crate::onsrc_http::UA)
+        .proxy(pr.no_proxy(reqwest::NoProxy::from_string(ONSRC_PROXY_BYPASS)))
+        .connect_timeout(std::time::Duration::from_secs(12))
+        .read_timeout(std::time::Duration::from_secs(30))
+        .build()
+        .unwrap_or_else(|_| crate::onsrc_http::client().clone())
+}
+
 /// 直链文件透传：状态码与 `Content-*` / `Accept-Ranges` 原样带回，正文边收边发。
 ///
 /// ⚠ 这里**不能**加整请求超时：reqwest 的 `timeout` 覆盖正文，长片放到 60 秒
@@ -343,14 +367,15 @@ pub async fn get_hls(
 /// ★ 小 Range（mp4 尾部 `moov` 这类元数据）走 60 秒内存缓存：mpv 起播和每次 seek
 /// 都要重新读它，命中即毫秒级返回，省掉 0.5~1.5 秒的上游往返。大 Range 流式块
 /// 一个字节都不读进内存，照旧边收边发。
-async fn direct_file(up: &str, referer: &str, range: Option<String>) -> Response {
+async fn direct_file(up: &str, referer: &str, range: Option<String>, proxy: &str) -> Response {
     let key = range.as_ref().map(|r| range_key(up, referer, r));
     if let Some(k) = &key {
         if let Some(hit) = lock(range_cache()).get(k, std::time::Instant::now()) {
             return range_out(hit.status, &hit.heads, axum::body::Body::from(hit.body));
         }
     }
-    let mut rb = crate::onsrc_http::client().get(up).header("referer", referer);
+    let cl = direct_client(proxy).await;
+    let mut rb = cl.get(up).header("referer", referer);
     if let Some(r) = &range {
         rb = rb.header("range", r);
     }

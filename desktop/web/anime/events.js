@@ -365,50 +365,177 @@ window.MHANIME_EVENTS = function (AC) {
   AC.syncFilterUI();
 
 
-  function findSeriesForResume(item) {
+  function normResumePath(p) {
+    return String(p || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+  }
+
+  /* 解析续播项要打开的 DTO target：显式 opts.target / item.target 优先，其次 rail 合并好的
+     playItem（带 sourceKind），最后回落到后端 primaryTarget；旧数据则用 item 自己。 */
+  function resumeTargetOf(item, opts) {
+    if (opts && opts.target && typeof opts.target === 'object') return opts.target;
     if (!item) return null;
-    var nk = item.name ? AC.onlineKeyOf(item.name) : '';
+    if (item.target && typeof item.target === 'object') return item.target;
+    if (item.sourceKind) return item;
+    if (item.primaryTarget && typeof item.primaryTarget === 'object') return item.primaryTarget;
+    return item;
+  }
+
+  /* 区分在线 / 本地：显式 sourceKind/online 永远优先（防止合并卡里残留的 sid/source
+     把用户选中的本地 target 误判成在线；反之在线 target 也不会因同名本地系列被吞掉）。 */
+  function resumeIsOnline(item, tgt) {
+    if (tgt) {
+      if (tgt.sourceKind === 'online' || tgt.online === true) return true;
+      if (tgt.sourceKind === 'local' || tgt.online === false) return false;
+    }
+    if (item) {
+      if (item.sourceKind === 'online' || item.online === true) return true;
+      if (item.sourceKind === 'local' || item.online === false) return false;
+      if (Number(item.onlineEp) > 0) return true;
+      if (item.sid || item.source) return true;
+    }
+    return false;
+  }
+
+  /* 按 DTO target 构造在线打开参数：sid/source/onlineEp 与 target 信息原样保留，
+     不借用本地目录/本地集号，也不按标题去撞本地系列。 */
+  function buildOnlineResumeSeries(item, tgt) {
+    var src = tgt || item || {};
+    var onlineEp = Number(src.onlineEp != null ? src.onlineEp
+      : (src.ep != null ? src.ep : item.onlineEp)) || 0;
+    var nm = item.name || item.displayTitle || src.name || '';
+    var ser = {
+      dir: (src.dir != null ? src.dir : (item.dir || '')),
+      path: '',
+      folder: nm,
+      name: nm,
+      tag: '',
+      count: Number(item.count != null ? item.count : src.count) || 0,
+      bytes: 0,
+      latest: 0,
+      eps: [],
+      online: true,
+      sourceKind: 'online',
+      sites: [],
+      score: 0,
+      key: item.key || src.key || '',
+      bgmSid: Number(item.bgmSid || src.bgmSid) || 0,
+      onlineEp: onlineEp,
+      ep: onlineEp,
+      target: src
+    };
+    ['sid', 'source', 'cover', 'year', 'kind', 'status', 'desc', 'subject', 'displayTitle'].forEach(function (k) {
+      var v = (src[k] != null && src[k] !== '') ? src[k] : item[k];
+      if (v != null && v !== '') ser[k] = v;
+    });
+    if (item.targets) ser.targets = item.targets;
+    if (item.primaryTarget) ser.primaryTarget = src;
+    if (item.alternates) ser.alternates = item.alternates;
+    return ser;
+  }
+
+  /* 本地系列只按精确身份命中：后端合并 key / bgmSid / dir / path；绝不用标题匹配
+     在线项。旧数据（本地且无任何身份字段）才保留标题兜底。 */
+  function findLocalSeriesForResume(item, tgt) {
+    var src = tgt || item || {};
     var list = (AC.data() && AC.data().series) || [];
-    for (var i = 0; i < list.length; i++) {
-      var x = list[i];
-      if ((item.dir && x.dir && x.dir === item.dir) || (nk && AC.onlineKeyOf(x.name) === nk)) {
-        return x;
+    var key = String(item.key || src.key || '');
+    var bgm = Number(item.bgmSid || src.bgmSid) || 0;
+    var m = /^bgm:(\d+)$/.exec(key);
+    if (!bgm && m) bgm = Number(m[1]) || 0;
+    var dir = normResumePath(src.dir || item.dir || '');
+    var path = normResumePath(src.path || item.path || '');
+    var i, x, xd, xp;
+    if (key) {
+      for (i = 0; i < list.length; i++) {
+        x = list[i];
+        if (x.key && String(x.key) === key) return x;
+      }
+    }
+    if (bgm) {
+      for (i = 0; i < list.length; i++) {
+        x = list[i];
+        if (Number(x.bgmSid) === bgm) return x;
+      }
+    }
+    if (dir) {
+      for (i = 0; i < list.length; i++) {
+        x = list[i];
+        xd = normResumePath(x.dir || '');
+        if (xd && xd === dir) return x;
+      }
+    }
+    if (path) {
+      for (i = 0; i < list.length; i++) {
+        x = list[i];
+        xp = normResumePath(x.path || '');
+        xd = normResumePath(x.dir || '');
+        if ((xp && xp === path) || (xd && path.indexOf(xd + '/') === 0)) return x;
+      }
+    }
+    if (!key && !bgm && !dir && !path && item.name && AC.onlineKeyOf) {
+      var nk = AC.onlineKeyOf(item.name);
+      if (nk) {
+        for (i = 0; i < list.length; i++) {
+          x = list[i];
+          if (AC.onlineKeyOf(x.name) === nk) return x;
+        }
       }
     }
     return null;
   }
 
-  /** 从左栏「继续观看」续播在线动画：命中库内卡则复用，否则按续播记录直接进详情并定位到集与秒。 */
+  function findSeriesForResume(item) {
+    if (!item) return null;
+    var tgt = resumeTargetOf(item);
+    if (resumeIsOnline(item, tgt)) return buildOnlineResumeSeries(item, tgt);
+    return findLocalSeriesForResume(item, tgt);
+  }
+
+  /** 从左栏「继续观看」续播：按 target 区分本地/在线，在线只认该 target 的 sid/source/onlineEp。 */
   function resumeOnline(item, opts) {
-    if (!item || !item.name) return;
-    var hit = findSeriesForResume(item);
-    var ser = hit ? Object.assign({}, hit) : {
-      dir: item.dir || '',
-      folder: item.name,
-      name: item.name,
-      tag: '',
-      count: Number(item.count) || 0,
-      bytes: 0,
-      latest: 0,
-      eps: [],
-      online: true,
-      sites: [],
-      score: 0
-    };
-    ['sid', 'source', 'cover', 'year', 'kind', 'status', 'desc', 'subject'].forEach(function (k) {
-      if (!ser[k] && item[k]) ser[k] = item[k];
-    });
-    var ep = Number((opts && opts.ep) || item.ep) || 1;
-    var startSec = (opts && typeof opts.start === 'number')
+    if (!item) return;
+    opts = opts || {};
+    var tgt = resumeTargetOf(item, opts);
+    var isOnline = resumeIsOnline(item, tgt);
+    var startSec = (typeof opts.start === 'number')
       ? Math.max(0, Math.floor(opts.start))
       : ((item.nextUp || item.done) ? 0 : Math.floor(Number(item.pos) || 0));
-    AC.openDetail(ser, { autoPlay: !(opts && opts.noAutoPlay), resumeEp: ep, resumeStart: startSec });
+    if (!isOnline) {
+      var lhit = findLocalSeriesForResume(item, tgt);
+      if (lhit) {
+        var localEp = Number(item.ep != null ? item.ep : tgt.ep) || 0;
+        AC.openDetail(lhit, { autoPlay: !opts.noAutoPlay, resumeEp: localEp, resumeStart: startSec });
+        return;
+      }
+      var lsrc = tgt || item;
+      var localSer = Object.assign({}, item, lsrc, {
+        dir: lsrc.dir || item.dir || '',
+        folder: item.name || lsrc.name || '',
+        name: item.name || lsrc.name || '',
+        online: false,
+        sourceKind: 'local',
+        eps: lsrc.eps || item.eps || []
+      });
+      AC.openDetail(localSer, {
+        autoPlay: !opts.noAutoPlay,
+        resumeEp: Number(item.ep != null ? item.ep : lsrc.ep) || 0,
+        resumeStart: startSec
+      });
+      return;
+    }
+    var ser = buildOnlineResumeSeries(item, tgt);
+    var onlineEpVal = (tgt && tgt.onlineEp != null) ? tgt.onlineEp
+      : (tgt && tgt.ep != null ? tgt.ep : (item.onlineEp != null ? item.onlineEp : item.ep));
+    var ep = Number(opts.ep) || Number(onlineEpVal) || 1;
+    AC.openDetail(ser, { autoPlay: !opts.noAutoPlay, resumeEp: ep, resumeStart: startSec });
   }
 
   /** 从左栏「继续观看」直接打开对应番剧详情页（本地与在线通用）。 */
   function openSeries(item) {
     if (!item) return;
-    var hit = findSeriesForResume(item);
+    var tgt = resumeTargetOf(item);
+    if (resumeIsOnline(item, tgt)) { resumeOnline(item, { noAutoPlay: true }); return; }
+    var hit = findLocalSeriesForResume(item, tgt);
     if (hit) { AC.openDetail(hit); return; }
     resumeOnline(item, { noAutoPlay: true });
   }

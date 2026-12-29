@@ -3,6 +3,7 @@
 //! 只负责"把中继地址交给播放器"，不解析、不选源、不改线路。
 
 use std::path::Path;
+use std::process::Child;
 use std::sync::atomic::Ordering;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -77,12 +78,31 @@ pub fn player_args(
     vec![url.to_string()]
 }
 
+const EXTERNAL_DEDUP_WINDOW: Duration = Duration::from_millis(1200);
+const EXTERNAL_EXIT_PROBE_DELAY: Duration = Duration::from_millis(1800);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ExternalPlayerState {
+    pid: u32,
+    exited: bool,
+    exit_code: Option<i32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ExitObservation {
+    StillRunning,
+    Exited(i32),
+    ProbeFailed,
+}
+
 struct PlayGuard {
     at: Instant,
     url: String,
     start_ms: i64,
     external_at: Instant,
     external_url: String,
+    external_start_ms: i64,
+    external_state: Option<ExternalPlayerState>,
 }
 
 fn play_guard() -> &'static Mutex<PlayGuard> {
@@ -95,13 +115,101 @@ fn play_guard() -> &'static Mutex<PlayGuard> {
             start_ms: -1,
             external_at: past,
             external_url: String::new(),
+            external_start_ms: -1,
+            external_state: None,
         })
     })
+}
+
+fn reset_embed_guard() {
+    lock(play_guard()).at = Instant::now() - Duration::from_secs(600);
 }
 
 /// 内嵌播放器只拦 250ms 内完全相同 (url, start) 的双击抖动；换集、换源、跳秒一律放行。
 fn should_skip_embed(prev_url: &str, prev_start_ms: i64, elapsed: Duration, url: &str, start_ms: i64) -> bool {
     prev_url == url && prev_start_ms == start_ms && elapsed < Duration::from_millis(250)
+}
+
+/// 外置播放器只拦 1.2s 内完全相同 (url, start) 的双击抖动；
+/// url 或起播秒数任一变化都视为真实切集/重试，必须启动新播放器。
+fn should_skip_external(
+    prev_url: &str,
+    prev_start_ms: i64,
+    elapsed: Duration,
+    url: &str,
+    start_ms: i64,
+) -> bool {
+    !prev_url.is_empty()
+        && prev_url == url
+        && prev_start_ms == start_ms
+        && elapsed < EXTERNAL_DEDUP_WINDOW
+}
+
+fn clear_external_reservation(url: &str, start_ms: i64) {
+    let mut g = lock(play_guard());
+    if g.external_url == url && g.external_start_ms == start_ms {
+        g.external_at = Instant::now() - Duration::from_secs(600);
+        g.external_url.clear();
+        g.external_start_ms = -1;
+    }
+}
+
+fn apply_exit_observation(
+    current: &mut Option<ExternalPlayerState>,
+    pid: u32,
+    observation: ExitObservation,
+) {
+    let Some(state) = current.as_mut() else {
+        return;
+    };
+    if state.pid != pid {
+        return;
+    }
+    match observation {
+        ExitObservation::StillRunning => {}
+        ExitObservation::Exited(code) => {
+            state.exited = true;
+            state.exit_code = Some(code);
+        }
+        ExitObservation::ProbeFailed => {
+            state.exited = true;
+            state.exit_code = None;
+        }
+    }
+}
+
+/// 外部播放器退出状态（后台 1.8s 探针写入；路由/排障可按需回传）。
+pub fn external_player_status() -> Option<Value> {
+    let g = lock(play_guard());
+    g.external_state.as_ref().map(|s| {
+        json!({
+            "pid": s.pid,
+            "exited": s.exited,
+            "exitCode": s.exit_code,
+        })
+    })
+}
+
+/// spawn 后不让请求线程睡眠：后台等 1.8s 再非阻塞 try_wait，只记录当前那一个 pid 的结果。
+fn watch_external_exit(mut child: Child, pid: u32) {
+    let spawned = std::thread::Builder::new()
+        .name("mh-external-player-watch".into())
+        .spawn(move || {
+            std::thread::sleep(EXTERNAL_EXIT_PROBE_DELAY);
+            let observation = match child.try_wait() {
+                Ok(Some(status)) => ExitObservation::Exited(status.code().unwrap_or(-1)),
+                Ok(None) => ExitObservation::StillRunning,
+                Err(e) => {
+                    tracing::warn!("外部播放器退出状态读取失败：{e}");
+                    ExitObservation::ProbeFailed
+                }
+            };
+            let mut g = lock(play_guard());
+            apply_exit_observation(&mut g.external_state, pid, observation);
+        });
+    if let Err(e) = spawned {
+        tracing::warn!("外部播放器后台监视线程没起来：{e}");
+    }
 }
 
 pub fn spawn_player(state: &AppState, url: &str, title: &str, start: f64) -> Value {
@@ -147,18 +255,28 @@ pub fn spawn_player(state: &AppState, url: &str, title: &str, start: f64) -> Val
 
     {
         let mut g = lock(play_guard());
-        let same = g.external_url == url && g.external_at.elapsed() < Duration::from_secs(10);
-        let burst = g.external_at.elapsed() < Duration::from_millis(1200);
-        if same || burst {
-            return json!({"ok": true, "used": "播放器", "title": title, "url": url, "reused": true});
+        if should_skip_external(
+            &g.external_url,
+            g.external_start_ms,
+            g.external_at.elapsed(),
+            url,
+            start_ms,
+        ) {
+            return json!({
+                "ok": true, "used": "播放器", "title": title, "url": url,
+                "embedded": false, "progressSupported": false, "reused": true,
+            });
         }
         g.external_at = Instant::now();
         g.external_url = url.to_string();
+        g.external_start_ms = start_ms;
     }
 
     let cfg = state.config();
     let pl = mh_core::anime_player::probe_player(&cfg);
     if !pl.found {
+        reset_embed_guard();
+        clear_external_reservation(url, start_ms);
         return json!({
             "ok": false, "needPlayer": true,
             "error": "没检测到桌面播放器，也没找到外部 mpv / VLC",
@@ -173,28 +291,29 @@ pub fn spawn_player(state: &AppState, url: &str, title: &str, start: f64) -> Val
         &crate::anime_plugins::dir(state),
     );
     let spawned = std::process::Command::new(&pl.exe).args(&args).spawn();
-    let mut child = match spawned {
+    let child = match spawned {
         Ok(c) => c,
         Err(e) => {
-            lock(play_guard()).at = Instant::now() - Duration::from_secs(600);
+            reset_embed_guard();
+            clear_external_reservation(url, start_ms);
             return json!({"ok": false, "error": format!("播放器没打开：{e}")});
         }
     };
-    std::thread::sleep(Duration::from_millis(1800));
-    match child.try_wait() {
-        Ok(Some(status)) => {
-            let code = status.code().unwrap_or(-1);
-            if code != 0 {
-                lock(play_guard()).at = Instant::now() - Duration::from_secs(600);
-                return json!({
-                    "ok": false, "url": url,
-                    "error": format!("播放器两秒内就退出了（退出码 {code}）"),
-                });
-            }
-            json!({"ok": true, "used": pl.name, "title": title, "url": url})
-        }
-        _ => json!({"ok": true, "used": pl.name, "title": title, "url": url}),
+    let pid = child.id();
+    {
+        let mut g = lock(play_guard());
+        g.external_state = Some(ExternalPlayerState {
+            pid,
+            exited: false,
+            exit_code: None,
+        });
     }
+    watch_external_exit(child, pid);
+    json!({
+        "ok": true, "used": pl.name, "title": title, "url": url,
+        "embedded": false, "progressSupported": false,
+        "pending": true, "pid": pid,
+    })
 }
 
 pub fn open_player(state: std::sync::Arc<AppState>, token: &str, title: &str, start: f64) -> Value {
@@ -224,5 +343,55 @@ mod tests {
         assert!(!should_skip_embed(u1, 0, Duration::from_millis(50), u1, 120_000));
         assert!(should_skip_embed(u1, 0, Duration::from_millis(100), u1, 0));
         assert!(!should_skip_embed(u1, 0, Duration::from_millis(300), u1, 0));
+    }
+
+    #[test]
+    fn external_guard_keys_on_url_and_start_not_global_burst() {
+        let u1 = "http://127.0.0.1:9/hls/a/index.m3u8";
+        let u2 = "http://127.0.0.1:9/hls/b/index.m3u8";
+        assert!(!should_skip_external(u1, 0, Duration::from_millis(50), u2, 0));
+        assert!(should_skip_external(u1, 0, Duration::from_millis(50), u1, 0));
+        assert!(!should_skip_external(u1, 0, Duration::from_millis(1500), u1, 0));
+        assert!(!should_skip_external(u1, 0, Duration::from_millis(50), u1, 5));
+        assert!(!should_skip_external("", 0, Duration::from_millis(50), "", 0));
+        assert!(!should_skip_external(u1, 0, Duration::from_millis(1200), u1, 0));
+    }
+
+    #[test]
+    fn external_exit_probe_records_only_current_pid_and_keeps_running_state() {
+        let mut state = Some(ExternalPlayerState {
+            pid: 10,
+            exited: false,
+            exit_code: None,
+        });
+        apply_exit_observation(&mut state, 10, ExitObservation::StillRunning);
+        assert_eq!(
+            state.as_ref().map(|s| (s.exited, s.exit_code)),
+            Some((false, None))
+        );
+        // 旧播放器退出晚到，不能覆盖新播放器的状态
+        apply_exit_observation(&mut state, 99, ExitObservation::Exited(7));
+        assert_eq!(
+            state.as_ref().map(|s| (s.exited, s.exit_code)),
+            Some((false, None))
+        );
+        apply_exit_observation(&mut state, 10, ExitObservation::Exited(2));
+        assert_eq!(
+            state.as_ref().map(|s| (s.exited, s.exit_code)),
+            Some((true, Some(2)))
+        );
+        let mut failed = Some(ExternalPlayerState {
+            pid: 11,
+            exited: false,
+            exit_code: None,
+        });
+        apply_exit_observation(&mut failed, 11, ExitObservation::ProbeFailed);
+        assert_eq!(
+            failed.as_ref().map(|s| (s.exited, s.exit_code)),
+            Some((true, None))
+        );
+        let mut empty: Option<ExternalPlayerState> = None;
+        apply_exit_observation(&mut empty, 11, ExitObservation::Exited(1));
+        assert!(empty.is_none());
     }
 }

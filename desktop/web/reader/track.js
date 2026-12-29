@@ -108,11 +108,17 @@ function readerFillFire(it) {
        没有 Referer 必然 403，屏幕上只剩一个裂图图标）。本地书仍走原路：
        arch 的 error 分支要靠它退云端页。 */
     if (readerState.online) { im.classList.add("rfail"); im.title = "点击重试"; im.style.cursor = "pointer"; im.src = readerFailSrc(); return; }
-    im.src = readerSrcOrig(p);
+    /* READ-05：非在线归档页若还有云端兜底，先退回原地址让 render 的 error 回退链接管；
+       没有兜底就直接给可点重试的失败占位，不再留一个无反馈的裂图。 */
+    if (p.arch && readerState.fallback && readerState.fallback[readerPageIndex(p)]) { im.src = readerSrcOrig(p); return; }
+    im.classList.add("rfail"); im.title = "点击重试"; im.style.cursor = "pointer"; im.src = readerFailSrc();
   }, function () {
     if (!im.parentNode) return;
     if (readerState.online) { im.classList.add("rfail"); im.title = "点击重试"; im.style.cursor = "pointer"; im.src = readerFailSrc(); return; }
-    im.src = readerSrcOrig(p);
+    /* READ-05：非在线归档页若还有云端兜底，先退回原地址让 render 的 error 回退链接管；
+       没有兜底就直接给可点重试的失败占位，不再留一个无反馈的裂图。 */
+    if (p.arch && readerState.fallback && readerState.fallback[readerPageIndex(p)]) { im.src = readerSrcOrig(p); return; }
+    im.classList.add("rfail"); im.title = "点击重试"; im.style.cursor = "pointer"; im.src = readerFailSrc();
   });
 }
 

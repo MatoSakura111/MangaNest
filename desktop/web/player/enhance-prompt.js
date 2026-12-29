@@ -6,6 +6,8 @@ window.MHPD_ENH_PROMPT = function (C) {
   /* 增强包下载轮询唯一实现：首启弹窗与运行时菜单共用同一任务表与单一定时器。 */
   var enhSubs = [];
   var enhTimer = 0;
+  var lastPl = null;
+  var lastEnh = null;
   function stopEnhTimer() {
     if (enhTimer) { clearInterval(enhTimer); enhTimer = 0; }
   }
@@ -23,7 +25,11 @@ window.MHPD_ENH_PROMPT = function (C) {
     C.getJSON('/api/anime/enhance').then(function (r) {
       enhSubs.slice().forEach(function (sub) { if (sub.alive) sub.paint(r); });
       if (!wantsEnhTimer()) stopEnhTimer();
-    }).catch(function () { });
+    }).catch(function (e) {
+      console.warn('[enhance-prompt] poll enhance job failed', e);
+      stopEnhTimer();
+      enhSubs.slice().forEach(function (sub) { if (sub.alive && sub.onFail) sub.onFail(e); });
+    });
   }
   function bindEnhanceJob(opts) {
     opts = opts || {};
@@ -54,6 +60,11 @@ window.MHPD_ENH_PROMPT = function (C) {
         if (opts.onDone) opts.onDone(r, j);
       }
     };
+    sub.onFail = function (e) {
+      var msg = (e && e.message) || String(e);
+      if (opts.onError) opts.onError({ error: msg });
+      else if (opts.onStartFail) opts.onStartFail(msg);
+    };
     function check() {
       if (!sub.alive) return;
       var token = ++sub.token;
@@ -61,7 +72,14 @@ window.MHPD_ENH_PROMPT = function (C) {
         if (!sub.alive || token !== sub.token) return;
         sub.paint(r);
         if (!wantsEnhTimer()) stopEnhTimer();
-      }).catch(function () { });
+      }).catch(function (e) {
+        console.warn('[enhance-prompt] query enhance job failed', e);
+        if (!sub.alive || token !== sub.token) return;
+        sub.wantsTimer = false;
+        sub.token++;
+        sub.onFail(e);
+        if (!wantsEnhTimer()) stopEnhTimer();
+      });
     }
     if (opts.btn) {
       opts.btn.onclick = function () {
@@ -93,7 +111,19 @@ window.MHPD_ENH_PROMPT = function (C) {
   function maybePromptEnhanceOnce() {
     if (window.MHWEB) { S.promptChecked = true; return Promise.resolve(); }
     if (S.promptChecked) return Promise.resolve();
-    var cfgP = (window.MHCFG ? MHCFG.get() : C.getJSON('/api/config')).catch(function () { return null; });
+    var cfgP = (window.MHCFG ? MHCFG.get() : C.getJSON('/api/config')).catch(function (e) {
+      console.warn('[enhance-prompt] read config failed', e);
+      return null;
+    });
+    function fetchState(url, label) {
+      return C.getJSON(url).then(function (r) {
+        if (!r || r.ok === false) throw new Error((r && r.error) || (label + ' query failed'));
+        return r;
+      }).catch(function (e) {
+        console.warn('[enhance-prompt] ' + label + ' query failed', e);
+        return null;
+      });
+    }
     return cfgP.then(function (cfgRes) {
       var cfg = (cfgRes && cfgRes.config) || {};
       if (cfg.animeEnhancePrompted && !cfg.animeEnhancePromptAlways) {
@@ -101,15 +131,19 @@ window.MHPD_ENH_PROMPT = function (C) {
         return;
       }
       return Promise.all([
-        C.getJSON('/api/anime/plugins').catch(function () { return null; }),
-        C.getJSON('/api/anime/enhance').catch(function () { return null; })
+        fetchState('/api/anime/plugins', 'plugins'),
+        fetchState('/api/anime/enhance', 'enhance')
       ]).then(function (rs) {
-        var pl = rs[0] || {};
-        var enh = rs[1] || {};
-        S.promptChecked = true;
+        var plFresh = rs[0], enhFresh = rs[1];
+        if (plFresh) lastPl = plFresh;
+        if (enhFresh) lastEnh = enhFresh;
+        var loadErr = (!plFresh || !enhFresh) ? new Error('状态查询失败') : null;
+        var pl = plFresh || lastPl;
+        var enh = enhFresh || lastEnh;
+        if (!loadErr) S.promptChecked = true;
       return new Promise(function (resolve) {
-        var srDone = !!pl.superResInstalled;
-        var enhDone = !!enh.installed;
+        var srDone = !!(pl && pl.superResInstalled);
+        var enhDone = !!(enh && enh.installed);
         var rec = null;
         var wrap = document.createElement('div');
         wrap.className = 'modal pd-enh-onboard';
@@ -126,12 +160,15 @@ window.MHPD_ENH_PROMPT = function (C) {
           + '<label class="pdobrow"><input type="checkbox" id="pdObEnh"'
           + (enhDone ? ' checked disabled' : ' disabled') + '><span>RIFE 插帧</span>'
           + (enhDone ? '<em class="tagpill">已安装</em>'
-            : '<button class="ghost small" type="button" data-ob="enhdl">下载插帧包 28 MB</button>')
+            : (loadErr || !enh || enh.installed !== false
+              ? '<button class="ghost small" type="button" data-ob="enhretry">状态查询失败，点击重试</button>'
+              : '<button class="ghost small" type="button" data-ob="enhdl">下载插帧包 28 MB</button>'))
           + '</label>'
-          + (enhDone ? '' : '<p class="pdobhint">不装也能正常播放；装了把 24/30fps 补到 60fps，动作更顺。</p>')
+          + (enhDone || loadErr || !enh || enh.installed !== false ? '' : '<p class="pdobhint">不装也能正常播放；装了把 24/30fps 补到 60fps，动作更顺。</p>')
           + '<div class="pdobdetect">'
           + '<div class="pdobdrow">'
           + '<button class="ghost small" type="button" data-ob="detect">重新检测</button>'
+          + (loadErr && enhDone ? '<button class="ghost small" type="button" data-ob="loadretry">状态查询失败，点击重试</button>' : '')
           + '<span class="pdobdmsg" data-ob="dmsg"></span>'
           + '</div>'
           + '<div class="pdobresult" data-ob="result"></div>'
@@ -148,7 +185,7 @@ window.MHPD_ENH_PROMPT = function (C) {
         var intelSub = null;
         function trackSub(h) { if (h) popupSubs.push(h); return h; }
         function stopPopupSubs() {
-          popupSubs.forEach(function (h) { try { h.stop(); } catch (e) { } });
+          popupSubs.forEach(function (h) { try { h.stop(); } catch (e) { console.warn('[enhance-prompt] stop sub failed', e); } });
           popupSubs = [];
         }
 
@@ -184,7 +221,7 @@ window.MHPD_ENH_PROMPT = function (C) {
           resolve(go);
         }
         function markPrompted() {
-          C.postJSON('/api/config', { animeEnhancePrompted: true }).catch(function () { });
+          C.postJSON('/api/config', { animeEnhancePrompted: true }).catch(function (e) { console.warn('[enhance-prompt] mark prompted failed', e); });
         }
         /* 「跳过」= 这次什么都不加。
            不能走 setEnh：它拿 S.st 判"同档就跳过"，而此刻播放器还没建、S.st 是空，
@@ -194,7 +231,7 @@ window.MHPD_ENH_PROMPT = function (C) {
         function skip() {
           markPrompted();
           C.postJSON('/api/config', { animeFrameMode: 'off', animeSuperRes: false })
-            .catch(function () { })
+            .catch(function (e) { console.warn('[enhance-prompt] skip save failed', e); })
             .then(function () { finish(true); });
         }
         /* × 和 Esc = 取消这次播放；不写「已提示过」，下次打开还会问 */
@@ -203,6 +240,18 @@ window.MHPD_ENH_PROMPT = function (C) {
         }
         wrap.querySelector('[data-ob="close"]').onclick = cancel;
         wrap.querySelector('[data-ob="skip"]').onclick = skip;
+        function retryLoad() {
+          stopPopupSubs();
+          if (intelSub) { intelSub.stop(); intelSub = null; }
+          if (escPop) { escPop(); escPop = null; }
+          if (wrap.parentNode) wrap.parentNode.removeChild(wrap);
+          S.promptChecked = false;
+          resolve(maybePromptEnhanceOnce());
+        }
+        var retryBtn = wrap.querySelector('[data-ob="enhretry"]');
+        if (retryBtn) retryBtn.onclick = retryLoad;
+        var loadRetryBtn = wrap.querySelector('[data-ob="loadretry"]');
+        if (loadRetryBtn) loadRetryBtn.onclick = retryLoad;
 
         /* 插帧包的下载入口就摆在 RIFE 那一行：不装也能播，所以给的是选择，
            不是一句"未安装"。装完勾选自动打开，再点「应用并播放」即可生效。 */
@@ -249,9 +298,9 @@ window.MHPD_ENH_PROMPT = function (C) {
         function refreshPlugins() {
           return C.getJSON('/api/anime/plugins')
             .then(function (next) {
-              if (next && next.ok !== false) pl = next;
+              if (next && next.ok !== false) { pl = next; lastPl = next; }
             })
-            .catch(function () { });
+            .catch(function (e) { console.warn('[enhance-prompt] refresh plugins failed', e); });
         }
 
         /* 两项都选中（且插帧引擎已就位）才是可以检测的状态：自检要真跑 RIFE 推理，
@@ -376,7 +425,7 @@ window.MHPD_ENH_PROMPT = function (C) {
           if (wantSr) {
             togglePatch.superRes = true;
             togglePatch.tier = (rec && rec.tier) || 'm';
-            tasks.push(C.postJSON('/api/anime/plugins/superres/install', { tier: (rec && rec.tier) || 'm' }).catch(function () { }));
+            tasks.push(C.postJSON('/api/anime/plugins/superres/install', { tier: (rec && rec.tier) || 'm' }).catch(function (e) { console.warn('[enhance-prompt] superres install failed', e); }));
           }
           if (wantEnh) {
             togglePatch.frameMode = (rec && rec.mode) || 'rife';
@@ -388,7 +437,7 @@ window.MHPD_ENH_PROMPT = function (C) {
             togglePatch.frameHeight = rec.height != null ? rec.height : 0;
           }
           if (Object.keys(togglePatch).length) {
-            tasks.push(C.postJSON('/api/anime/plugins/toggle', togglePatch).catch(function () { }));
+            tasks.push(C.postJSON('/api/anime/plugins/toggle', togglePatch).catch(function (e) { console.warn('[enhance-prompt] toggle failed', e); }));
           }
           Promise.all(tasks).then(function () { finish(true); }, function () { finish(true); });
         };

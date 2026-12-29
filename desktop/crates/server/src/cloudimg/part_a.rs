@@ -262,11 +262,20 @@ pub async fn get_img(
         Err(e) => return fail(StatusCode::BAD_GATEWAY, format!("取图失败：{e}")),
     };
     let (payload, ctype) = if thumb {
-        match render::downscale_to_jpeg(&raw, THUMB_SIDE, THUMB_QUALITY) {
-            Some(j) => (j, "image/jpeg"),
-            None => {
+        /* B4：大图缩放解码是 CPU/内存密集同步活，必须移出 async runtime 线程。 */
+        let raw = Arc::new(raw);
+        let decode = {
+            let src = Arc::clone(&raw);
+            tokio::task::spawn_blocking(move || {
+                render::downscale_to_jpeg(src.as_slice(), THUMB_SIDE, THUMB_QUALITY)
+            })
+            .await
+        };
+        match decode {
+            Ok(Some(j)) => (j, "image/jpeg"),
+            _ => {
                 let ct = sniff(&raw);
-                (raw, ct) // 压不成原图直出，至少不白给
+                (raw.as_slice().to_vec(), ct) // 压不成/解码失败原图直出，至少不白给
             }
         }
     } else {
@@ -327,9 +336,14 @@ pub async fn get_cloud_thumb(
     if let Some(dim) = mh_core::render::image_head_size(&img) {
         tracing::debug!(bytes = img.len(), ?dim, "整包封面：第一张图已取出");
     }
-    let payload = match render::downscale_to_jpeg(&img, THUMB_SIDE, THUMB_QUALITY) {
-        Some(j) => j,
-        None => return fail(StatusCode::UNPROCESSABLE_ENTITY, "第一张图解不开"),
+    /* B4：整包首图缩放解码同样移出 async runtime 线程。 */
+    let payload = match tokio::task::spawn_blocking(move || {
+        render::downscale_to_jpeg(&img, THUMB_SIDE, THUMB_QUALITY)
+    })
+    .await
+    {
+        Ok(Some(j)) => j,
+        _ => return fail(StatusCode::UNPROCESSABLE_ENTITY, "第一张图解不开"),
     };
     tracing::debug!(
         ms = t_extract.elapsed().as_millis(),

@@ -300,17 +300,21 @@ var SETVIEW = (function () {
 
   /* ---------------- 合集卡右键菜单 ---------------- */
   var _setMenuEl = null;
+  var _setMenuOutsideBound = false;
   function ensureSetMenuEl() {
     if (_setMenuEl && _setMenuEl.parentNode) return _setMenuEl;
     _setMenuEl = document.createElement('div');
     _setMenuEl.id = 'setMenu';
     _setMenuEl.className = 'ctxmenu setmenu';
     document.body.appendChild(_setMenuEl);
-    window.addEventListener('mousedown', function (ev) {
-      if (_setMenuEl && _setMenuEl.classList.contains('show') && !_setMenuEl.contains(ev.target)) {
-        hideSetMenu();
-      }
-    }, true);
+    if (!_setMenuOutsideBound) {
+      _setMenuOutsideBound = true;
+      window.addEventListener('mousedown', function (ev) {
+        if (_setMenuEl && _setMenuEl.classList.contains('show') && !_setMenuEl.contains(ev.target)) {
+          hideSetMenu();
+        }
+      }, true);
+    }
     return _setMenuEl;
   }
   function showSetMenu(x, y, set, opts) {

@@ -236,6 +236,14 @@ fn routes() -> Router<Arc<AppState>> {
         .route("/api/paths/defaults", get(fs_api::get_paths_defaults))
         // P4a：动画库与发现主干路由
         .route("/api/library", get(library_api::get_library))
+        // PKG-13：补齐网页版 shim 有、桌面后端缺的 4 条（FE-02..05）
+        .route("/api/index_counts", post(misc_small::post_index_counts))
+        .route("/api/library/scan", get(misc_small::get_library_scan))
+        .route(
+            "/api/library/scan/cancel",
+            post(misc_small::post_library_scan_cancel),
+        )
+        .route("/api/library/claim", post(misc_small::post_library_claim))
         // P3f：整本搬到另一个云端库（前端「更多 → 搬到别的库」）
         .route(
             "/api/library/move_store",
@@ -309,6 +317,8 @@ fn anime_core_routes(r: Router<Arc<AppState>>) -> Router<Arc<AppState>> {
         .route("/api/anime/pic", get(anime_covers::get_pic))
         .route("/api/anime/resume", get(anime_api::get_resume))
         .route("/api/anime/progress", post(anime_api::post_progress))
+        .route("/api/anime/bind", post(misc_small::post_anime_bind))
+        .route("/api/anime/unbind", post(misc_small::post_anime_unbind))
         .route(
             "/api/anime/progress/manage",
             post(anime_api::post_progress_manage),
@@ -470,17 +480,19 @@ async fn dispatch(State(state): State<Arc<AppState>>, req: Request) -> Response 
     statics::serve(&state, &path, req.headers()).await
 }
 
-/// K9：未实现端点的应答。
+/// K9 / FE-01：未实现端点的应答。
 ///
-/// - GET 回 `200 {}`（+ 控制台留痕）：回 404 会让前端整页挂掉
-/// - POST 回 `{ok:false, error:"本版后端未实现：…"}`：**不许假装成功**
+/// 未注册的 `/api/*` 一律 **HTTP 404 + `{ok:false, error}`**：
+/// 以前 GET 回 `200 {}` 会让前端 `api()` 把空对象当成功数据静默吞掉
+/// （系统性「按钮有反应但功能静默失效」的根因，见 05 FE-01）。
+/// 只走 `.fallback` 兜底，已注册路由不会被误伤（匹配到路径但方法不对是 405，
+/// 到不了这里）。
 pub fn not_impl_impl(method: &Method, path: &str) -> Response {
     if method == Method::GET || method == Method::HEAD {
         tracing::warn!(%path, "[NOT_IMPL] 后端未实现该 GET");
-        return axum::Json(serde_json::json!({})).into_response();
     }
     (
-        StatusCode::OK,
+        StatusCode::NOT_FOUND,
         axum::Json(serde_json::json!({
             "ok": false,
             "error": format!("本版后端未实现：{path}")
@@ -505,6 +517,21 @@ pub async fn serve(state: Arc<AppState>, listener: TcpListener) -> std::io::Resu
         let hy_data = state.data_dir.clone();
         tokio::task::spawn_blocking(move || storage_hygiene::run_startup(&hy_data));
     }
+    // 启动恢复（PKG-03）：上次同步快照应用中途崩溃遗留的 manifest/staging，后台线程回滚清理。
+    // 失败只记日志，不阻断服务启动。
+    {
+        let rec_data = state.data_dir.clone();
+        tokio::task::spawn_blocking(move || {
+            let r = crate::sync_snapshot::recover_sync_apply(&rec_data);
+            if r.get("ok").and_then(serde_json::Value::as_bool) == Some(false) {
+                tracing::warn!(result = %r, "启动恢复 sync_apply 未完全成功");
+            } else if r.get("recovered").and_then(serde_json::Value::as_bool) == Some(true) {
+                tracing::info!(result = %r, "启动恢复：已回滚遗留的同步快照应用");
+            }
+        });
+    }
+    // 自动备份周期任务（DS-15）：每 60 秒 tick 一次，状态仅存于本进程内存（与 dataguard 设计一致）。
+    spawn_auto_backup(state.data_dir.clone());
     // 必须带 ConnectInfo：认证按 **peer 地址** 判回环（`Host` 头能伪造，
     // 拿它判"是不是本机"等于把门开给任何会改头的人）。
     // 在线看的中继地址要交给**外部播放器**，必须是绝对地址 —— 端口只能在这里回填
@@ -527,6 +554,39 @@ pub async fn serve(state: Arc<AppState>, listener: TcpListener) -> std::io::Resu
         app(state).into_make_service_with_connect_info::<std::net::SocketAddr>(),
     )
     .await
+}
+
+/// 自动备份循环（DS-15）：每 60 秒 tick 一次 `dataguard::auto_backup_tick`，
+/// 同步 zip 写入放 `spawn_blocking`；`AutoBackup` 状态仅本进程内存持有。
+fn spawn_auto_backup(data: std::path::PathBuf) {
+    tokio::spawn(async move {
+        let st = Arc::new(std::sync::Mutex::new(mh_core::dataguard::AutoBackup::new()));
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(60));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            tick.tick().await;
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let d = data.clone();
+            let st2 = st.clone();
+            let res = tokio::task::spawn_blocking(move || {
+                let mut guard = match st2.lock() {
+                    Ok(g) => g,
+                    Err(poisoned) => poisoned.into_inner(),
+                };
+                mh_core::dataguard::auto_backup_tick(now, &d, &mut guard)
+            })
+            .await;
+            match res {
+                Ok(Some(Ok(v))) => tracing::info!(result = %v, "自动备份完成"),
+                Ok(Some(Err(e))) => tracing::warn!(error = %e, "自动备份失败"),
+                Ok(None) => {}
+                Err(e) => tracing::warn!(error = %e, "自动备份任务异常"),
+            }
+        }
+    });
 }
 
 /// 开机预热联想候选池的封面（失败不影响任何功能）。

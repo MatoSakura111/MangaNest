@@ -98,16 +98,59 @@ window.MHPD_DOM = function (C) {
     if (lb && queueHas()) lb.textContent = (S.queue.index + 1) + '/' + S.queue.items.length;
   }
 
+  /** 集身份：sessionSeq 优先，否则媒体键 + 队列下标（04A）。 */
+  function epIdentity(s) {
+    if (!s) return '';
+    if (s.sessionSeq !== undefined && s.sessionSeq !== null) return String(s.sessionSeq);
+    return String(s.media || s.path || s.url || '') + '#' + (S.queue ? S.queue.index : 0);
+  }
+
   function stepQueue(dir) {
     if (!queueHas()) return;
     var i = S.queue.index + dir;
     if (i < 0 || i >= S.queue.items.length) return;
-    goQueue(i);
+    goQueue(i, 'step');
   }
 
-  function goQueue(i) {
-    if (!queueHas() || i === S.queue.index) return;
-    C.reportProgress(true, !!(S.st && S.st.ended));
+  /** 04A：唯一的「推进到下一集」入口（ended 自动 / 连播卡 / 按钮方向键）。
+   *  在飞时同目标重复调用直接忽略；目标不同（用户点卡片换目标）以新 epoch 覆盖。 */
+  function requestAdvance(reason) {
+    if (!queueHas()) return false;
+    /* 04A：ended/连播卡已置锁且切集已起手时，重复推进忽略，防一集跳两集；
+       用户直接点选集走 goQueue 不受此限。 */
+    if (S.advancePending && S.switchReason) return false;
+    var i = S.queue.index + 1;
+    if (i >= S.queue.items.length) return false;
+    return goQueue(i, reason || 'advance');
+  }
+
+  /** 唯一切集闸门：先旧 snapshot flush（PL-05）→ 原子切换 mediaGen/队列/状态（PL-02/04A）。 */
+  function goQueue(i, reason) {
+    i = Number(i);
+    if (!queueHas() || !(i >= 0 && i < S.queue.items.length)) return false;
+    if (i === S.queue.index) return false;
+    if (S.advancePending && (reason || 'step') === 'step') return false;
+    var genNow = (Number(S.mediaGen) || 0) + 1;
+    var prevSnap = C.buildSnapshot ? C.buildSnapshot({ gen: genNow - 1, ended: !!(S.st && S.st.ended) }) : null;
+    var switchReason = reason || 'goQueue';
+    /* 旧集完整进度：先同步发出（单飞队列），不等响应。 */
+    if (C.flushProgress) {
+      var sw = C.flushProgress('switch', { doneOverride: !!(S.st && S.st.ended), snap: prevSnap });
+      if (sw && typeof sw.catch === 'function') sw.catch(function (e) { if (window.console && console.warn) console.warn('[player] switch flush 失败：' + ((e && e.message) || e)); });
+    } else {
+      C.reportProgress(true, !!(S.st && S.st.ended));
+    }
+    /* 原子切换：同一拍内 mediaGen/队列下标/身份/状态全部换到新集。 */
+    var gen = genNow;
+    S.mediaGen = gen;
+    S.advancePending = true;
+    S.switchReason = switchReason;
+    S.queue.index = i;
+    var nextItem = S.queue.items[i];
+    S.currentEpIdentity = String((nextItem && nextItem.identity) || '');
+    S.st = null;
+    S.lastSnap = null;
+    if (C.resetProgress) C.resetProgress();
     S.lastEnded = false;
     S.nearEndFired = false;
     S.optUntil = 0;
@@ -115,10 +158,10 @@ window.MHPD_DOM = function (C) {
     S.chapSig = '';
     S.skipAct = null;
     S.prefAppliedKey = '';
-    C.resetDanmakuForMedia(true);
     S.playingAt = 0;
     S.lastErr = '';
-    S.queue.index = i;
+    S.onFail = null;
+    C.resetDanmakuForMedia(true);
     /* 换集清零：新的一集重新有连播卡，「留在本集」也不跨集生效。 */
     S.stayOnEp = false;
     S.nextCard = 'hidden';
@@ -126,6 +169,7 @@ window.MHPD_DOM = function (C) {
     paintQueueBtn();
     C.closeMenu(true);
     S.queue.play(i);
+    return true;
   }
 
   /* ------------------------------------------------------------ 骨架与挂载 */
@@ -219,6 +263,7 @@ window.MHPD_DOM = function (C) {
        用户截图里就是“视频在放，但被搜索页盖住”。
        取 DOM 里**最后**一个：详情卡上又叠了搜索页时，播放器要停在上层那一页，
        不能停到后面被盖住的详情卡里。 */
+    C.teardownSession();
     var modals = document.querySelectorAll('.modal.anidetail, .modal.anifinder, .modal.tagpick');
     var hostModal = modals.length ? modals[modals.length - 1] : null;
     var root = build();
@@ -265,6 +310,25 @@ window.MHPD_DOM = function (C) {
     /* 打开播放器也走"从下方浮出"这一套（和关闭回详情/回一级菜单同款）；
        以前 pdock-in 是从右边 24px 滑进来，会被读成"向右滑动"。 */
     C.floatIn(root);
+  }
+
+  /** PL-01：统一会话资源清理（dm / ro / timer / window resize），幂等。 */
+  function teardownSession() {
+    if (S.timer) { clearInterval(S.timer); S.timer = 0; }
+    if (S.dm) {
+      try { S.dm.destroy(); } catch (e) { if (window.console && console.warn) console.warn('[player] dm.destroy 失败：' + ((e && e.message) || e)); }
+      S.dm = null;
+    }
+    if (S.ro) {
+      try { S.ro.disconnect(); } catch (e) { if (window.console && console.warn) console.warn('[player] ro.disconnect 失败：' + ((e && e.message) || e)); }
+      S.ro = null;
+    }
+    if (typeof C.onWinResize === 'function') window.removeEventListener('resize', C.onWinResize);
+    /* UI-02：销毁/切会话时清拖动状态与窗口兜底监听。 */
+    if (S.pdBlurHandler) { window.removeEventListener('blur', S.pdBlurHandler); S.pdBlurHandler = null; }
+    S.dragSeek = false;
+    S.volDragging = false;
+    if (C.INPUT) C.fireInput(C.INPUT.setBlocked(false));
   }
 
   function paintUnder(host) {
@@ -319,7 +383,13 @@ window.MHPD_DOM = function (C) {
       pdHostCall('mh_player_cmd', 'toggle').catch(function () { });
     };
     $('pdMute').onclick = function () {
-      pdHostCall('mh_player_cmd', 'mute', !(S.st && S.st.mute)).catch(function () { });
+      var nextMute = !(S.st && S.st.mute);
+      pdHostCall('mh_player_cmd', 'mute', nextMute).then(function () {
+        if (S.st) S.st.mute = nextMute;
+        C.volUI(nextMute ? 0 : (Number(S.st && S.st.volume) || 0));
+      }).catch(function (e) {
+        if (window.console && console.warn) console.warn('[player] 静音失败：' + ((e && e.message) || e));
+      });
     };
     $('pdSubs').onclick = function () { C.openMenu('sub'); };
     $('pdSrc').onclick = function () { C.openMenu('src'); };
@@ -343,8 +413,45 @@ window.MHPD_DOM = function (C) {
        C.close 分支），也不再需要"收起/唤回"这条中间态。 */
 
     var seek = $('pdSeek');
-    seek.addEventListener('pointerdown', function () {
+    var seekPtrId = null;
+    /* UI-02：拖动统一收尾（change/pointerup/pointercancel/lostpointercapture/blur 共用），
+       清 S.dragSeek 与 INPUT blocked，不碰 S.volDragging。
+       mode=true 发最终 seek；mode=false 取消并回滚重绘；undefined 仅清理。 */
+    function endSeekDrag(mode) {
+      S.dragSeek = false;
+      if (C.INPUT) C.fireInput(C.INPUT.setBlocked(false));
+      var pid = seekPtrId;
+      seekPtrId = null;
+      if (pid !== null && seek.releasePointerCapture) {
+        try { seek.releasePointerCapture(pid); } catch (e) {
+          if (window.console && console.warn) console.warn('[player] releasePointerCapture 失败：' + ((e && e.message) || e));
+        }
+      }
+      if (mode === true) {
+        var target = Number(seek.value) || 0;
+        C.optimisticSeek(target);
+        C.sendCmd('seek', target, { sync: true });
+        if (C.flushProgress) C.flushProgress('seek');
+      } else if (mode === false) {
+        C.hideSeekPreview();
+        if (S.st && typeof C.paint === 'function') C.paint(S.st);
+      }
+    }
+    if (!S.pdBlurHandler) {
+      S.pdBlurHandler = function () {
+        if (S.dragSeek) endSeekDrag(false);
+        if (S.volDragging) S.volDragging = false;
+      };
+      window.addEventListener('blur', S.pdBlurHandler);
+    }
+    seek.addEventListener('pointerdown', function (ev) {
       S.dragSeek = true;
+      seekPtrId = (ev && ev.pointerId !== undefined && ev.pointerId !== null) ? ev.pointerId : null;
+      if (seekPtrId !== null && seek.setPointerCapture) {
+        try { seek.setPointerCapture(seekPtrId); } catch (e) {
+          if (window.console && console.warn) console.warn('[player] setPointerCapture 失败：' + ((e && e.message) || e));
+        }
+      }
       if (C.INPUT) C.fireInput(C.INPUT.setBlocked(true));
       C.showBars();
     });
@@ -362,24 +469,23 @@ window.MHPD_DOM = function (C) {
         }
       }
     });
-    seek.addEventListener('change', function () {
-      S.dragSeek = false;
-      if (C.INPUT) C.fireInput(C.INPUT.setBlocked(false));
-      var target = Number(seek.value) || 0;
-      C.optimisticSeek(target);
-      C.sendCmd('seek', target, { sync: true });
-    });
-    seek.addEventListener('pointerup', function () {
-      S.dragSeek = false;
-      if (C.INPUT) C.fireInput(C.INPUT.setBlocked(false));
-    });
+    seek.addEventListener('change', function () { endSeekDrag(true); });
+    seek.addEventListener('pointerup', function () { endSeekDrag(); });
     seek.addEventListener('pointermove', function (ev) { C.updateSeekPreview(ev.clientX); }, { passive: true });
     seek.addEventListener('pointerleave', C.hideSeekPreview);
-    seek.addEventListener('pointercancel', C.hideSeekPreview);
+    seek.addEventListener('lostpointercapture', function () { endSeekDrag(); });
+    seek.addEventListener('pointercancel', function () { endSeekDrag(false); });
 
     var vol = $('pdVol');
+    vol.addEventListener('pointerdown', function () { S.volDragging = true; });
+    function endVolDrag() { S.volDragging = false; }
+    vol.addEventListener('pointerup', endVolDrag);
+    vol.addEventListener('pointercancel', endVolDrag);
+    vol.addEventListener('lostpointercapture', endVolDrag);
+    vol.addEventListener('blur', endVolDrag);
     vol.addEventListener('input', function () {
       fill(vol);
+      vol.__pdFilled = true;
       C.pushVol((Number(vol.value) || 0) * VOL_SCALE);
     });
     /* 光标在音量条 / 音量图标上滚轮：一格 = 4 个滑块单位（= 8% 实际音量）。
@@ -442,7 +548,9 @@ window.MHPD_DOM = function (C) {
     /* C.host 是历史公开名，与 C.pdHostCall 同指上面的唯一实现。 */
     host: pdHostCall, pdHostCall: pdHostCall, getJSON: getJSON, postJSON: postJSON, fmt: fmt, fill: fill, icon: icon,
     tracks: tracks, setQueue: setQueue, queueHas: queueHas, paintQueueBtn: paintQueueBtn,
-    stepQueue: stepQueue, goQueue: goQueue, build: build, mount: mount, bind: bind,
+    stepQueue: stepQueue, goQueue: goQueue, requestAdvance: requestAdvance,
+    epIdentity: epIdentity, teardownSession: teardownSession,
+    build: build, mount: mount, bind: bind,
     paintUnder: paintUnder, clearUnder: clearUnder, releaseDock: releaseDock
   };
 };

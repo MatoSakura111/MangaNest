@@ -212,7 +212,7 @@ test('anime .anircard contextmenu still opens #rrCtx and never calls showLibCtx'
   await flush();
 
   const anime = makeEl('button', ['rrcard', 'anircard']);
-  anime.setAttribute('data-ridx', '0');
+  anime.setAttribute('data-key', 'local:D:/anime/test');
   const ev = fireContextMenu(aniBox, anime, 150, 250);
 
   const rrCtx = created.find((el) => el.id === 'rrCtx');
@@ -233,7 +233,7 @@ test('contextmenu preventDefault on both manga and anime cards', async () => {
   const aniEnv = makeEnv({ tab: 'anime', apiItems: [ANIME_ITEM] });
   await aniEnv.flush();
   const anime = makeEl('button', ['rrcard', 'anircard']);
-  anime.setAttribute('data-ridx', '0');
+  anime.setAttribute('data-key', 'local:D:/anime/test');
   const evAnime = fireContextMenu(aniEnv.aniBox, anime);
   assert.equal(evAnime.prevented, true, 'anime card prevents native browser menu');
 });

@@ -188,6 +188,23 @@ window.MHPD_KEYS = function (C) {
     if (INPUT) fireInput(INPUT.reset());
   }
 
+  /* UI-01：上层弹窗（非播放器/宿主页）选择器；命中时热键不穿透。 */
+  var PD_MODAL_SEL = '.modal:not(.pdstandalone):not(.pd-under):not(.anidetail):not(.anifinder):not(.tagpick)';
+  function keysBlocked(e) {
+    if (!e) return false;
+    if (e.isComposing) return true;
+    if (S.dragSeek || S.volDragging) return true;
+    if (S.menu) return true;
+    if (C.ctxOpen && C.ctxOpen()) return true;
+    return !!(document.querySelector && document.querySelector(PD_MODAL_SEL));
+  }
+
+  /* UI-03：起播首拍 volume 未定义/NaN 时从 lastVol 起跳，不按 0 算。 */
+  function curVolBase() {
+    var raw = S.st && S.st.volume;
+    return Number.isFinite(Number(raw)) ? Number(raw) : (Number(S.lastVol) || 0);
+  }
+
   function bindKeys() {
     if (INPUT) {
       if (inputTimer) clearInterval(inputTimer);
@@ -200,8 +217,11 @@ window.MHPD_KEYS = function (C) {
       var tag = (e.target && e.target.tagName) || '';
       if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || (e.target && e.target.isContentEditable)) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
-      /* 片尾连播卡：Enter 立即播放（不抢焦点，也不叫出上下栏）。 */
-      if (S.nextCard === 'showing' && (e.key === 'Enter' || e.code === 'NumpadEnter')) {
+      if (keysBlocked(e)) return;
+      /* 片尾连播卡：Enter 立即播放（不抢焦点，也不叫出上下栏）。
+         焦点在连播卡（.pdnext）按钮上时让按钮自己处理 Enter，不误切下一集。 */
+      if (S.nextCard === 'showing' && (e.key === 'Enter' || e.code === 'NumpadEnter')
+          && !(document.activeElement && document.activeElement.closest && document.activeElement.closest('.pdnext'))) {
         e.preventDefault();
         e.stopImmediatePropagation();
         if (!e.repeat) C.nextCardPlayNow();
@@ -259,6 +279,7 @@ window.MHPD_KEYS = function (C) {
             sync: true,
             onOk: function () {
               if (S.st) S.st.mute = nextMute;
+              if (typeof C.volUI === 'function') C.volUI(nextMute ? 0 : (Number(S.st && S.st.volume) || 0));
               C.osd(nextMute ? ICON.mute : ICON.vol, nextMute ? '静音' : '取消静音');
             }
           });
@@ -275,12 +296,12 @@ window.MHPD_KEYS = function (C) {
           }
         }
       } else if (k === 'ArrowUp') {
-        var up = Math.min(100 * VOL_SCALE, (Number(S.st && S.st.volume) || 0) + 10);
+        var up = Math.min(100 * VOL_SCALE, curVolBase() + 10);
         C.volUI(up);
         C.pushVol(up);
         C.osd(ICON.vol, Math.round(up / VOL_SCALE) + '%');
       } else if (k === 'ArrowDown') {
-        var dn = Math.max(0, (Number(S.st && S.st.volume) || 0) - 10);
+        var dn = Math.max(0, curVolBase() - 10);
         C.volUI(dn);
         C.pushVol(dn);
         C.osd(ICON.vol, Math.round(dn / VOL_SCALE) + '%');
@@ -311,6 +332,7 @@ window.MHPD_KEYS = function (C) {
     window.addEventListener('keydown', S.keyHandler, true);
     S.upHandler = function (e) {
       if (!S.open || !INPUT) return;
+      if (keysBlocked(e)) { fireInput(INPUT.reset()); return; }
       if (!window.MHInput.dirOf(e.key)) return;
       e.preventDefault();
       fireInput(INPUT.keyup(e.key, performance.now()));
@@ -323,6 +345,12 @@ window.MHPD_KEYS = function (C) {
 
   function unbindKeys() {
     stopHold();
+    if (typeof C.cancelVol === 'function') C.cancelVol();
+    if (S.dragSeek || S.volDragging) {
+      S.dragSeek = false;
+      S.volDragging = false;
+      if (INPUT) fireInput(INPUT.setBlocked(false));
+    }
     if (inputTimer) { clearInterval(inputTimer); inputTimer = 0; }
     if (S.keyHandler) window.removeEventListener('keydown', S.keyHandler, true);
     if (S.upHandler) window.removeEventListener('keyup', S.upHandler, true);

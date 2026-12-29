@@ -167,6 +167,7 @@ pub(super) fn mirror_url(url: &str, width: u32) -> Option<String> {
 /// 任意封面地址 → 归一化路径（去 `/r/<n>`，档位统一成 `l`）。
 pub(super) fn cover_path(url: &str) -> String {
     let rest = url.split_once("://").map(|(_, r)| r).unwrap_or(url);
+    let rest = rest.split(['?', '#']).next().unwrap_or(rest);
     let path = rest
         .split_once('/')
         .map(|(_, p)| format!("/{p}"))
@@ -195,4 +196,45 @@ pub(super) fn normalize_cover_level(path: &str) -> String {
 pub(super) fn url_encode(s: &str) -> String {
     use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
     utf8_percent_encode(s, NON_ALPHANUMERIC).to_string()
+}
+
+
+/// 封面缓存规范化 URL：镜像域/档位/`/r/<n>`/tracking query 归一到同一 cache key。
+pub(super) fn canonical_cover_url(url: &str) -> String {
+    let u = url.trim();
+    let Some(host) = host_of(u) else { return u.to_string(); };
+    let path = cover_path(u);
+    if host == "bgm.tv" || host.ends_with(".bgm.tv") || host == "anibt.net"
+        || host.ends_with(".anibt.net") || host.starts_with("bgmimg.") || host.starts_with("gimg")
+    {
+        return format!("bgm:{path}");
+    }
+    let rest = u.split_once("://").map(|(_, r)| r).unwrap_or(u);
+    let query = rest.split_once('?').map(|(_, q)| q.split('#').next().unwrap_or(q)).unwrap_or("");
+    let kept: Vec<&str> = query.split('&').filter(|kv| {
+        let k = kv.split('=').next().unwrap_or("").to_lowercase();
+        !kv.is_empty() && !k.starts_with("utm_")
+            && !matches!(k.as_str(), "spm" | "from" | "ref" | "source" | "x-oss-process")
+    }).collect();
+    if kept.is_empty() { format!("{host}{path}") } else { format!("{host}{path}?{}", kept.join("&")) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn canonical_cover_url_merges_mirror_level_r_and_tracking() {
+        let a = canonical_cover_url("https://bgmimg.anibt.net/r/400/pic/cover/l/ab/c.jpg");
+        let b = canonical_cover_url("https://lain.bgm.tv/pic/cover/m/ab/c.jpg?utm_source=x");
+        let c = canonical_cover_url("https://lain.bgm.tv/r/200/pic/cover/c/ab/c.jpg");
+        assert_eq!(a, b);
+        assert_eq!(b, c);
+        assert_ne!(
+            canonical_cover_url("https://img.example.com/a.jpg?utm_source=1"),
+            canonical_cover_url("https://img.example.com/b.jpg")
+        );
+        assert!(!allowed_host("https://127.0.0.1/a.jpg"));
+        assert!(!allowed_host("https://192.168.1.2/a.jpg"));
+    }
 }

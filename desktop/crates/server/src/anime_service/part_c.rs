@@ -1,6 +1,8 @@
 use super::*;
 
-/// 把 `data/anime.json` 的 `onlineWatch` 合并进「继续观看」（与本地记录按最远进度去重）。
+/// 把 `data/anime.json` 的 `onlineWatch` 合并进「继续观看」。
+/// 合并卡内**每个源各出一个 target**（同源同桶、异源独立，02 §D）：不同源的 `ep/pos` 绝不互算，
+/// 各自 `onlineEp` 保持该源自己的集号；代表源由 `merge_resume_item` 按 `at` 选，不跨源比集号。
 pub(super) fn append_online_resume(data_dir: &Path, doc: &Value, by_key: &mut HashMap<String, Value>) {
     let Some(ow) = doc.get("onlineWatch").and_then(Value::as_object) else {
         return;
@@ -8,22 +10,18 @@ pub(super) fn append_online_resume(data_dir: &Path, doc: &Value, by_key: &mut Ha
     let online_map: HashMap<String, Value> = online_records(data_dir).into_iter().collect();
     for (k, rec) in ow {
         let Some(rec_obj) = rec.as_object() else { continue };
-        let name = rec
-            .get("name")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .trim();
-        let (ep, label, pos, dur, done, at) = furthest_online_ep(rec_obj);
-        if name.is_empty() || ep == 0 || at.is_empty() {
-            continue;
-        }
+        let name = rec.get("name").and_then(Value::as_str).unwrap_or("").trim();
         let nk = anime::name_key(name);
-        let key = if nk.is_empty() { k.clone() } else { nk };
-        let keep_rec = online_map.get(&key).or_else(|| online_map.get(k));
-        let pick_str = |f: &str| -> String {
-            let a = rec.get(f).and_then(Value::as_str).unwrap_or("").trim();
+        let keep_rec = online_map.get(&nk).or_else(|| online_map.get(k));
+        // meta 解析：优先子源自身，再回落合并记录，再回落在线记录索引。
+        let pick_str = |src: &Map<String, Value>, f: &str| -> String {
+            let a = src.get(f).and_then(Value::as_str).unwrap_or("").trim();
             if !a.is_empty() {
                 return a.to_string();
+            }
+            let b = rec_obj.get(f).and_then(Value::as_str).unwrap_or("").trim();
+            if !b.is_empty() {
+                return b.to_string();
             }
             keep_rec
                 .and_then(|kr| kr.get(f))
@@ -32,44 +30,72 @@ pub(super) fn append_online_resume(data_dir: &Path, doc: &Value, by_key: &mut Ha
                 .trim()
                 .to_string()
         };
-        let count = rec
-            .get("count")
-            .and_then(Value::as_u64)
-            .filter(|&c| c > 0)
-            .or_else(|| keep_rec.and_then(|kr| kr.get("eps")).and_then(Value::as_u64))
-            .unwrap_or(0);
-        let advance = done && (count == 0 || ep < count);
-        let (out_ep, out_label, out_pos, out_dur, out_done, next_up) = if advance {
-            let next_ep = ep + 1;
-            (next_ep, format!("第 {next_ep} 集"), 0.0, 0.0, false, true)
-        } else {
-            (ep, label.clone(), pos, dur, done, false)
+        // 有 sources 子表则每源一个 target；旧单条记录无 sources 时按合并记录本身出一个 target。
+        let src_list: Vec<&Map<String, Value>> = match rec_obj.get("sources").and_then(Value::as_object) {
+            Some(s) if !s.is_empty() => s.values().filter_map(|v| v.as_object()).collect(),
+            _ => vec![rec_obj],
         };
-        let item = json!({
-            "online": true,
-            "dir": pick_str("dir"),
-            "name": name,
-            "path": "",
-            "cover": pick_str("cover"),
-            "sid": pick_str("sid"),
-            "source": pick_str("source"),
-            "subject": pick_str("subject"),
-            "year": pick_str("year"),
-            "kind": pick_str("kind"),
-            "status": pick_str("status"),
-            "desc": pick_str("desc"),
-            "ep": out_ep,
-            "s": 0,
-            "label": out_label,
-            "count": count,
-            "at": at,
-            "pos": out_pos,
-            "duration": out_dur,
-            "done": out_done,
-            "nextUp": next_up,
-            "fromLabel": if next_up { label } else { String::new() },
-        });
-        merge_resume_item(by_key, key, item);
+        for src in src_list {
+            let (ep, label, pos, dur, done, at) = furthest_online_ep(src);
+            if ep == 0 || at.is_empty() {
+                continue;
+            }
+            let count = src
+                .get("count")
+                .and_then(Value::as_u64)
+                .filter(|&c| c > 0)
+                .or_else(|| rec_obj.get("count").and_then(Value::as_u64).filter(|&c| c > 0))
+                .or_else(|| keep_rec.and_then(|kr| kr.get("eps")).and_then(Value::as_u64))
+                .unwrap_or(0);
+            let dir_v = pick_str(src, "dir");
+            let bgm_sid = src
+                .get("bgmSid")
+                .and_then(Value::as_u64)
+                .or_else(|| rec_obj.get("bgmSid").and_then(Value::as_u64))
+                .or_else(|| keep_rec.and_then(|kr| kr.get("bgmSid")).and_then(Value::as_u64))
+                .unwrap_or(0);
+            let nm = src.get("name").and_then(Value::as_str).unwrap_or("").trim();
+            let disp = if nm.is_empty() { name } else { nm };
+            let kind = anime::title::parse_title(disp).kind;
+            let key = if !disp.is_empty() {
+                anime::identity::card_key(disp, &dir_v, bgm_sid, kind)
+            } else {
+                k.clone()
+            };
+            let advance = done && (count == 0 || ep < count);
+            let (out_ep, out_label, out_pos, out_dur, out_done, next_up) = if advance {
+                let next_ep = ep + 1;
+                (next_ep, format!("第 {next_ep} 集"), 0.0, 0.0, false, true)
+            } else {
+                (ep, label.clone(), pos, dur, done, false)
+            };
+            let item = json!({
+                "online": true, "sourceKind": "online", "bgmSid": bgm_sid,
+                "dir": dir_v,
+                "name": disp,
+                "path": "",
+                "cover": pick_str(src, "cover"),
+                "sid": pick_str(src, "sid"),
+                "source": pick_str(src, "source"),
+                "subject": pick_str(src, "subject"),
+                "year": pick_str(src, "year"),
+                "kind": pick_str(src, "kind"),
+                "status": pick_str(src, "status"),
+                "desc": pick_str(src, "desc"),
+                "ep": out_ep,
+                "onlineEp": out_ep,
+                "s": 0,
+                "label": out_label,
+                "count": count,
+                "at": at,
+                "pos": out_pos,
+                "duration": out_dur,
+                "done": out_done,
+                "nextUp": next_up,
+                "fromLabel": if next_up { label } else { String::new() },
+            });
+            merge_resume_item(by_key, key, item);
+        }
     }
 }
 
@@ -122,24 +148,45 @@ pub(super) fn apply_unhide_action(doc: &mut Value, skey: &str) -> Value {
     json!({"ok": true, "hidden": false})
 }
 
-pub(super) fn apply_reset_action(doc: &mut Value, skey: &str, local_ser: Option<&anime::Series>) -> Value {
+/// reset 作用域：默认只清在线侧（DS-11），本地/双侧需显式 `scope`。
+pub(super) fn reset_scope(body: &Map<String, Value>, fallback: &'static str) -> &'static str {
+    match body.get("scope").and_then(Value::as_str).map(str::trim) {
+        Some("online") => "online",
+        Some("local") => "local",
+        Some("both") => "both",
+        _ => fallback,
+    }
+}
+
+pub(super) fn apply_reset_action(
+    doc: &mut Value,
+    skey: &str,
+    local_ser: Option<&anime::Series>,
+    scope: &str,
+) -> Value {
     let Some(root) = doc.as_object_mut() else {
         return json!({"ok": false});
     };
-    if let Some(s) = local_ser {
-        let paths: Vec<String> = s.eps.iter().map(|e| e.path.clone()).collect();
-        with_obj_mut(root, "seen", |seen| {
-            for p in &paths {
-                remove_path_keys(seen, p);
-            }
-        });
-        with_obj_mut(root, "watch", |watch| {
-            for p in &paths {
-                remove_path_keys(watch, p);
-            }
-        });
+    let clear_local = scope == "local" || scope == "both";
+    let clear_online = scope == "online" || scope == "both";
+    if clear_local {
+        if let Some(s) = local_ser {
+            let paths: Vec<String> = s.eps.iter().map(|e| e.path.clone()).collect();
+            with_obj_mut(root, "seen", |seen| {
+                for p in &paths {
+                    remove_path_keys(seen, p);
+                }
+            });
+            with_obj_mut(root, "watch", |watch| {
+                for p in &paths {
+                    remove_path_keys(watch, p);
+                }
+            });
+        }
     }
-    with_obj_mut(root, "onlineWatch", |m| m.remove(skey));
+    if clear_online {
+        with_obj_mut(root, "onlineWatch", |m| m.remove(skey));
+    }
     with_obj_mut(root, "resumeHidden", |m| m.remove(skey));
     with_obj_mut(root, "resumePinned", |m| m.remove(skey));
     with_obj_mut(root, "seriesDone", |m| m.remove(skey));
@@ -184,8 +231,9 @@ pub(super) fn apply_finished_many_action(
             let Some(obj) = item.as_object() else { continue };
             let name = obj.get("name").and_then(Value::as_str).unwrap_or("").trim();
             let dir = obj.get("dir").and_then(Value::as_str).unwrap_or("").trim();
-            let nk = anime::name_key(name);
-            let skey = if !nk.is_empty() { nk } else { anime::norm_key(dir) };
+            let bgm_sid = bgm_sid_from_dir(dir).max(bgm_sid_from_dir(name));
+            let kind = anime::title::parse_title(name).kind;
+            let skey = anime::identity::card_key(name, dir, bgm_sid, kind);
             if skey.is_empty() { continue; }
             match obj.get("value").and_then(Value::as_bool) {
                 Some(b) => { m.insert(skey, json!(b)); }
@@ -322,7 +370,8 @@ pub(super) fn apply_set_ep_action(
             .unwrap_or(count_hint.max(target_ep));
     }
     if target_ep == 0 {
-        return apply_reset_action(doc, skey, local_ser);
+        let fallback = if local_ser.is_some() { "local" } else { "online" };
+        return apply_reset_action(doc, skey, local_ser, reset_scope(body, fallback));
     }
     let Some(root) = doc.as_object_mut() else {
         return json!({"ok": false});
@@ -336,18 +385,135 @@ pub(super) fn apply_set_ep_action(
     json!({"ok": true, "ep": target_ep, "done": done, "at": at})
 }
 
-/// ISO 时间（UTC，秒级）。只用来比较先后与显示"看到哪一集"，时区不影响语义。
+/// 破坏性操作前把当前 anime.json 原字节复制到 `backups/anime-pre-<op>-<ts>.json`（只复制、原子写）。
+pub(super) fn backup_anime_pre(data_dir: &Path, op: &str) -> std::io::Result<()> {
+    let src = data_dir.join("anime.json");
+    if !src.is_file() {
+        return Ok(());
+    }
+    let raw = std::fs::read(&src)?;
+    let dir = data_dir.join("backups");
+    std::fs::create_dir_all(&dir)?;
+    static SEQ: AtomicUsize = AtomicUsize::new(0);
+    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+    let ms = (now_secs() * 1000.0).round() as u64;
+    let dest = dir.join(format!("anime-pre-{op}-{ms}-{seq}.json"));
+    mh_core::atomic::atomic_bytes(&dest, &raw)
+}
+
+/// 规范时间格式：UTC 毫秒 ISO `...mmmZ`（与 Web `toISOString()` 同形，DS-10）。
 pub(super) fn iso_now() -> String {
-    let secs = now_secs() as i64;
+    let ms = (now_secs() * 1000.0).round() as i64;
+    iso_from_ms(ms)
+}
+
+pub(super) fn iso_from_ms(ms: i64) -> String {
+    let secs = ms.div_euclid(1000);
+    let milli = ms.rem_euclid(1000);
     let days = secs.div_euclid(86_400);
     let rem = secs.rem_euclid(86_400);
     let (y, m, d) = civil(days);
     format!(
-        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}",
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.{milli:03}Z",
         rem / 3600,
         (rem % 3600) / 60,
         rem % 60
     )
+}
+
+/// epoch 归一：`< 1e11` 视为秒并乘 1000（与 `sync-snapshot-core.js` normalizeEpochMs 一致）。
+pub(super) fn normalize_epoch_ms(n: f64) -> i64 {
+    if !n.is_finite() || n <= 0.0 {
+        return 0;
+    }
+    let ms = if n < 1e11 { n * 1000.0 } else { n };
+    ms.round() as i64
+}
+
+/// 存储层时间统一成数值毫秒：数字 / 数字串 / ISO（裸 ISO 按 UTC，不按本地时区）。
+pub(super) fn parse_time_ms(v: &Value) -> i64 {
+    match v {
+        Value::Number(n) => n.as_f64().map(normalize_epoch_ms).unwrap_or(0),
+        Value::String(s) => parse_time_ms_str(s),
+        _ => 0,
+    }
+}
+
+pub(super) fn parse_time_ms_str(raw: &str) -> i64 {
+    let t = raw.trim();
+    if t.is_empty() || !t.is_ascii() {
+        return 0;
+    }
+    if t.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+        return t.parse::<f64>().map(normalize_epoch_ms).unwrap_or(0);
+    }
+    let b = t.as_bytes();
+    if b.len() < 10 || b[4] != b'-' || b[7] != b'-' {
+        return 0;
+    }
+    let (Some(y), Some(mo), Some(d)) = (
+        t[0..4].parse::<i64>().ok(),
+        t[5..7].parse::<i64>().ok(),
+        t[8..10].parse::<i64>().ok(),
+    ) else {
+        return 0;
+    };
+    if !(1..=12).contains(&mo) || !(1..=31).contains(&d) {
+        return 0;
+    }
+    let mut ms_of_day = 0i64;
+    let mut tail = "";
+    if b.len() > 10 {
+        if b[10] != b'T' && b[10] != b' ' {
+            return 0;
+        }
+        if b.len() < 19 || b[13] != b':' || b[16] != b':' {
+            return 0;
+        }
+        let (Some(hh), Some(mm), Some(ss)) = (
+            t[11..13].parse::<i64>().ok(),
+            t[14..16].parse::<i64>().ok(),
+            t[17..19].parse::<i64>().ok(),
+        ) else {
+            return 0;
+        };
+        ms_of_day = hh * 3_600_000 + mm * 60_000 + ss * 1000;
+        let mut i = 19usize;
+        if i < b.len() && b[i] == b'.' {
+            i += 1;
+            let start = i;
+            while i < b.len() && b[i].is_ascii_digit() {
+                i += 1;
+            }
+            if i == start {
+                return 0;
+            }
+            let frac = format!("0.{}", &t[start..i]).parse::<f64>().unwrap_or(0.0);
+            ms_of_day += (frac * 1000.0).round() as i64;
+        }
+        tail = t[i..].trim();
+    }
+    let base_days = days_from_civil(y, mo as u32, d as u32);
+    let mut base = base_days * 86_400_000 + ms_of_day;
+    if tail.starts_with('+') || tail.starts_with('-') {
+        let sign = if tail.starts_with('-') { -1i64 } else { 1i64 };
+        let body = tail[1..].replace(':', "");
+        let th = body.get(0..2).and_then(|s| s.parse::<i64>().ok()).unwrap_or(0);
+        let tm = body.get(2..4).and_then(|s| s.parse::<i64>().ok()).unwrap_or(0);
+        base -= sign * (th * 3_600_000 + tm * 60_000);
+    }
+    base
+}
+
+/// 公历年月日 → 自 1970-01-01 起的天数（civil 的逆变换）。
+pub(super) fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = (if y >= 0 { y } else { y - 399 }) / 400;
+    let yoe = y - era * 400;
+    let mp = if m > 2 { m as i64 - 3 } else { m as i64 + 9 };
+    let doy = (153 * mp + 2) / 5 + d as i64 - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
 }
 
 /// 天数→ 公历年月日。

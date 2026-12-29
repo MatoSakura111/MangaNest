@@ -12,6 +12,20 @@ window.MH_ONSRC_PLAY = function (OS) {
      真正切集时直接用 token，省掉解析那几百毫秒。 */
   var PREFETCH = {};
   var LAST_ONSR = null;
+  /* SRC-04：PREFETCH 不再写死 8 分钟，按解析接口返回的 expiresIn(秒) 收敛：
+     min(8min, expiresIn*1000)；expiresIn 缺失/非法时回退 8 分钟。 */
+  var PF_MAX_AGE_MS = 8 * 60 * 1000;
+  function pfMaxAge(expiresIn) {
+    var sec = Number(expiresIn);
+    if (isFinite(sec) && sec > 0) return Math.min(PF_MAX_AGE_MS, sec * 1000);
+    return PF_MAX_AGE_MS;
+  }
+  function pfExpiresAt(pf) {
+    if (!pf) return 0;
+    var at = Number(pf.at) || 0;
+    if (pf.exp !== undefined && isFinite(Number(pf.exp))) return Number(pf.exp);
+    return at + pfMaxAge(pf.expiresIn);
+  }
 
   /* --------------------------------------------------------------------
      W4 起播编排：代际防串台 + 受控并行预解析 + 起播期五源自动接力
@@ -239,7 +253,7 @@ window.MH_ONSRC_PLAY = function (OS) {
       var pfKey = o.sid + '|' + ep;
       var pf = PREFETCH[pfKey];
       var playP;
-      if (pf && pf.line === L.line && Date.now() - pf.at < 8 * 60 * 1000) {
+      if (pf && pf.line === L.line && Date.now() - pf.at < pfMaxAge(pf.expiresIn) && Date.now() < pfExpiresAt(pf)) {
         delete PREFETCH[pfKey];
         playP = Promise.resolve({ ok: true, token: pf.token, ads: pf.ads });
       } else {
@@ -268,6 +282,7 @@ window.MH_ONSRC_PLAY = function (OS) {
 
     /* /open 成功后的统一收尾（原内联逻辑原样搬过来）。 */
     function onOpened(r2, lineAt, adsNow) {
+      if (dock && dock.beginMediaSwitch) dock.beginMediaSwitch();
       if (st) { st.started = true; st.cur = lineAt; }
       st.last = ep;
       LAST_ONSR = { ui: ui, o: o, st: st, ep: ep };
@@ -279,7 +294,10 @@ window.MH_ONSRC_PLAY = function (OS) {
           cover: o.cover || '', sid: o.sid || '', source: st.src || o.src || '',
           year: o.year || '', subject: o.subject || '',
           kind: o.kind || '', status: o.status || '',
-          desc: o.desc || '', dir: o.dir || ''
+          desc: o.desc || '', dir: o.dir || '',
+          sessionSeq: (dock && dock.sessionSeq) ? dock.sessionSeq() : 0,
+          clientUpdatedAt: new Date().toISOString(),
+          seek: false, seekTarget: 0
         };
         post('/api/anime/progress', oPayload).then(function (pr) {
           var detail = Object.assign({}, oPayload, pr || {});
@@ -492,10 +510,13 @@ window.MH_ONSRC_PLAY = function (OS) {
       .then(function (r) {
         if (!r || r.ok === false || !r.token) return;
         var now = Date.now(), keys = Object.keys(PREFETCH);
-        keys.forEach(function (k) { if (now - PREFETCH[k].at >= 8 * 60 * 1000) delete PREFETCH[k]; });
+        keys.forEach(function (k) { if (now >= pfExpiresAt(PREFETCH[k])) delete PREFETCH[k]; });
         keys = Object.keys(PREFETCH);
         if (keys.length >= 12) delete PREFETCH[keys[0]];
-        PREFETCH[key] = { token: r.token, line: L.line, ads: r.ads || null, at: now };
+        PREFETCH[key] = {
+          token: r.token, line: L.line, ads: r.ads || null, at: now,
+          expiresIn: r.expiresIn, exp: now + pfMaxAge(r.expiresIn)
+        };
       })
       .catch(function () { });
   }
@@ -506,6 +527,8 @@ window.MH_ONSRC_PLAY = function (OS) {
   return {
     SWITCH: SWITCH,
     srcLabelOf: srcLabelOf,
-    onsrcPlayEp: onsrcPlayEp
+    onsrcPlayEp: onsrcPlayEp,
+    pfMaxAge: pfMaxAge,
+    pfExpiresAt: pfExpiresAt
   };
 };

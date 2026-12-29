@@ -308,6 +308,8 @@ pub struct Session {
     pub(super) dead: AtomicBool,
     /// prepare 只跑一份：起播后台、播放器第一跳、体检共用同一个结果。
     pub(super) prep: OnceCell<Result<(), String>>,
+    /// 签名过期重解析上下文（SRC-04，仅 play 创建的会话挂载）。
+    pub(super) refresh: Mutex<Option<crate::onsrc_resolve::RefreshCtx>>,
 }
 
 impl Session {
@@ -495,6 +497,7 @@ pub fn new_session(tag: &str, vurl: &str, referer: &str) -> Arc<Session> {
         inflight_segs: Mutex::new(HashMap::new()),
         dead: AtomicBool::new(false),
         prep: OnceCell::new(),
+        refresh: Mutex::new(None),
     });
     let mut reg = lock(registry());
     reg.map.insert(token.clone(), sess.clone());
@@ -507,6 +510,11 @@ pub fn new_session(tag: &str, vurl: &str, referer: &str) -> Arc<Session> {
         }
     }
     sess
+}
+
+/// 给会话挂上签名过期强刷上下文（SRC-04）。
+pub fn attach_refresh(sess: &Arc<Session>, ctx: crate::onsrc_resolve::RefreshCtx) {
+    *lock(&sess.refresh) = Some(ctx);
 }
 
 pub fn get_session(token: &str) -> Option<Arc<Session>> {

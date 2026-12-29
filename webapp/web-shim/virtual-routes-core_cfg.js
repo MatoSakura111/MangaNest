@@ -12,6 +12,7 @@ window.MHVAPI_ROUTES_G1 = function (C) {
         targets: syncMounts.map(function (m) {
           return { id: 'webdav:' + m.id, kind: 'webdav', label: 'WebDAV · ' + (m.name || 'WebDAV') };
         }),
+        lastCloudSyncAt: Number(cfg.lastCloudSyncAt) || 0,
         lastSyncAt: Number(cfg.lastCloudSyncAt) || 0,
       });
     }
@@ -20,7 +21,8 @@ window.MHVAPI_ROUTES_G1 = function (C) {
       // 跨端同步唯一入口：读写 manganest-sync/snapshot.json（桌面同一 schema + ETag 乐观锁）。
       var resSync = await MHWEB.sync.syncWebDav(scBody || {});
       if (resSync && resSync.ok) C.cfgCache = null;
-      return jsonResp(resSync);
+      var syncStatus = (resSync && resSync.ok) ? 200 : (resSync && resSync.unconfigured ? 400 : 502);
+      return jsonResp(resSync || { ok: false, error: '云端同步失败' }, syncStatus);
     }
     if (pathname === '/api/snapshot/export') {
       var snap = await MHWEB.sync.exportSnapshot();

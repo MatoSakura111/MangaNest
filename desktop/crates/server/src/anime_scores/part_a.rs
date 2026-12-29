@@ -28,12 +28,178 @@ pub(super) fn now() -> f64 {
         .unwrap_or(0.0)
 }
 
-/// 缓存键：只认番名（`name_key` 归一化过）。
-///
-/// 为什么不带目录：同一部番换库根、改目录名都要能命中；
-/// 而 `[bgm-N]` 那种更准的定位已经在解析条目号时用掉了，键本身不必掺路径。
-pub(super) fn key_of(name: &str) -> String {
+/// 缓存键：优先目录 `[bgm-N]` → `sid:{N}`；否则 `q:{name_key}|s{season}|zh`。
+pub(super) fn key_of(name: &str, dir: &str) -> String {
+    if let Some(sid) = bgm_sid_of(dir).filter(|&v| v > 0) {
+        return format!("sid:{sid}");
+    }
+    let nk = mh_core::anime::name_key(name);
+    format!("q:{nk}|s{}|zh", season_no_for(name))
+}
+
+pub(super) fn legacy_key_of(name: &str) -> String {
     format!("q:{}", mh_core::anime::name_key(name))
+}
+
+pub(super) fn season_no_for(name: &str) -> u32 {
+    crate::anime_covers::season_no(name)
+}
+
+/// 没查到负缓存：3 天后重试。
+pub(super) const TTL_NOTFOUND: f64 = 3.0 * 24.0 * 3600.0;
+
+#[derive(Clone)]
+pub(super) enum FetchOutcome {
+    Found(BgmMeta),
+    NotFound,
+    NetworkFail,
+}
+
+fn bind_row<'a>(doc: &'a Value, key: &str) -> Option<&'a Value> {
+    doc.get(key).or_else(|| doc.get("items").and_then(|x| x.get(key)))
+}
+
+pub(super) fn bind_entry(data_dir: &Path, keys: &[String]) -> Option<Value> {
+    let raw = std::fs::read(data_dir.join("anime_bind.json")).ok()?;
+    let doc: Value = serde_json::from_slice(&raw).ok()?;
+    keys.iter().find_map(|k| bind_row(&doc, k)).cloned()
+}
+
+/// 作品基名键：先剥季词/季号再走 `name_key`，让「某番 第三季」「某番Ⅲ」绑定到同一作品。
+pub(super) fn manual_name_key(name: &str) -> String {
+    let stripped = mh_core::anime::title::strip_season_words(name);
+    mh_core::anime::name_key(&stripped)
+}
+
+/// 查找键：基名键优先，同时保留旧版未剥季词的 `name_key` 键兼容读取。
+pub(super) fn manual_lookup_keys(name: &str, dir: &str) -> Vec<String> {
+    let mut keys = Vec::new();
+    for nk in [manual_name_key(name), mh_core::anime::name_key(name)] {
+        if nk.is_empty() {
+            continue;
+        }
+        if !keys.contains(&nk) {
+            keys.push(nk.clone());
+        }
+        let prefixed = format!("name:{nk}");
+        if !keys.contains(&prefixed) {
+            keys.push(prefixed);
+        }
+    }
+    let d = dir.trim();
+    if !d.is_empty() {
+        let dir_key = d.to_string();
+        if !keys.contains(&dir_key) {
+            keys.push(dir_key);
+        }
+        let prefixed = format!("dir:{d}");
+        if !keys.contains(&prefixed) {
+            keys.push(prefixed);
+        }
+    }
+    keys
+}
+
+fn binding_keys(name: &str, dir: &str) -> Vec<String> {
+    manual_lookup_keys(name, dir)
+}
+
+pub(super) fn manual_binding(data_dir: &Path, name: &str, dir: &str) -> Option<Value> {
+    let row = bind_entry(data_dir, &binding_keys(name, dir))?;
+    (row.get("source").and_then(Value::as_str) == Some("manual")).then_some(row)
+}
+
+pub(super) fn is_manual_locked(data_dir: &Path, name: &str, dir: &str) -> bool {
+    manual_binding(data_dir, name, dir).is_some()
+}
+
+pub(super) fn manual_sid(data_dir: &Path, name: &str, dir: &str) -> Option<u64> {
+    let row = manual_binding(data_dir, name, dir)?;
+    row.get("sid").and_then(|v| {
+        v.as_u64().or_else(|| v.as_str().and_then(|s| s.trim().parse::<u64>().ok()))
+    }).filter(|&v| v > 0)
+}
+
+/// 正缓存 TTL：完结 30 天 / 连载 12 小时 / 0 分 3 天（settled 后受 TTL 约束，不永不过期）。
+pub(super) fn row_positive_fresh(row: &Value, t: f64) -> bool {
+    let at = row.get("at").and_then(Value::as_f64).unwrap_or(0.0);
+    let score = row.get("score").and_then(Value::as_f64).unwrap_or(0.0);
+    let has_tags = row.get("tags").is_some_and(Value::is_array);
+    let meta_v = row.get("bgmMetaV").and_then(Value::as_u64).unwrap_or(0);
+    let finished = row.get("bgmFinished").and_then(Value::as_bool).unwrap_or(false);
+    let ttl = if score <= 0.0 { TTL_ZERO } else if finished { TTL_OK } else { TTL_AIRING };
+    has_tags && meta_v >= BGM_META_V && at > 0.0 && t - at < ttl
+}
+
+pub(super) fn row_notfound_cooling(row: &Value, t: f64) -> bool {
+    row.get("state").and_then(Value::as_str) == Some("notfound")
+        && row.get("try_at").and_then(Value::as_f64).is_some_and(|at| at > 0.0 && t - at < TTL_NOTFOUND)
+}
+
+pub(super) fn row_fresh(row: &Value, t: f64) -> bool {
+    row_positive_fresh(row, t) || row_notfound_cooling(row, t)
+}
+
+/// 已完结是单调终态，不被未完成/陈旧响应覆盖。
+pub(super) fn merge_meta_keep_finished(old: Option<&Value>, mut row: Value) -> Value {
+    let old_finished = old.and_then(|o| o.get("bgmFinished")).and_then(Value::as_bool).unwrap_or(false);
+    let new_finished = row.get("bgmFinished").and_then(Value::as_bool).unwrap_or(false);
+    if old_finished && !new_finished {
+        if let Some(o) = row.as_object_mut() {
+            o.insert("bgmFinished".into(), json!(true));
+            for k in ["bgmEps", "bgmAired"] {
+                if let Some(v) = old.and_then(|x| x.get(k)) { o.insert(k.into(), v.clone()); }
+            }
+        }
+    }
+    row
+}
+
+pub(super) fn notfound_row(old: Option<&Value>, name: &str, t: f64) -> Value {
+    let mut row = old.and_then(Value::as_object).cloned().unwrap_or_default();
+    row.entry("sid".to_string()).or_insert_with(|| json!(0));
+    row.entry("score".to_string()).or_insert_with(|| json!(0.0));
+    row.entry("tags".to_string()).or_insert_with(|| json!([]));
+    row.entry("desc".to_string()).or_insert_with(|| json!(""));
+    row.entry("year".to_string()).or_insert_with(|| json!(""));
+    row.entry("kind".to_string()).or_insert_with(|| json!(""));
+    row.entry("at".to_string()).or_insert_with(|| json!(t));
+    row.insert("state".into(), json!("notfound"));
+    row.insert("try_at".into(), json!(t));
+    row.insert("name".into(), json!(name));
+    row.insert("name_key".into(), json!(mh_core::anime::name_key(name)));
+    row.insert("season_no".into(), json!(season_no_for(name)));
+    Value::Object(row)
+}
+
+pub(super) fn meta_row(m: &BgmMeta, name: &str, t: f64) -> Value {
+    json!({
+        "sid": m.sid, "score": m.score, "tags": m.tags.clone(), "cover": m.cover.clone(),
+        "desc": m.desc.clone(), "year": m.year.clone(), "kind": m.kind.clone(),
+        "bgmEps": m.bgm_eps, "bgmAired": m.bgm_aired, "bgmFinished": m.bgm_finished,
+        "bgmMetaV": BGM_META_V, "at": t, "name": name,
+        "name_key": mh_core::anime::name_key(name), "season_no": season_no_for(name),
+    })
+}
+
+fn row_has_positive(row: &Value) -> bool {
+    row.get("sid").and_then(Value::as_u64).unwrap_or(0) > 0
+        || row.get("score").and_then(Value::as_f64).unwrap_or(0.0) > 0.0
+        || row.get("desc").and_then(Value::as_str).map(|s| !s.trim().is_empty()).unwrap_or(false)
+}
+
+pub(super) fn subject_json_ok(row: &Value) -> Value {
+    json!({
+        "ok": true, "sid": row.get("sid"), "score": row.get("score"),
+        "tags": row.get("tags").cloned().unwrap_or_else(|| json!([])),
+        "cover": row.get("cover"),
+        "desc": row.get("desc").cloned().unwrap_or_else(|| json!("")),
+        "year": row.get("year").cloned().unwrap_or_else(|| json!("")),
+        "kind": row.get("kind").cloned().unwrap_or_else(|| json!("")),
+        "bgmEps": row.get("bgmEps").cloned().unwrap_or_else(|| json!(0)),
+        "bgmAired": row.get("bgmAired").cloned().unwrap_or_else(|| json!(0)),
+        "bgmFinished": row.get("bgmFinished").cloned().unwrap_or_else(|| json!(false)),
+    })
 }
 
 #[derive(Clone, Default)]
@@ -284,204 +450,198 @@ impl ScoreService {
     pub(super) fn file(&self, data_dir: &Path) -> std::path::PathBuf {
         data_dir.join(SCORE_FILE)
     }
+    /// 三态读盘：成功（含文件不存在→空）返回 Ok；读失败/损坏返回 Err，
+    /// 让 snapshot 不缓存空 map（损坏由 atomic 隔离保留字节）。
+    fn load_disk(data_dir: &Path) -> Result<HashMap<String, Value>, ()> {
+        let (v, issue) = mh_core::atomic::read_json(
+            &data_dir.join(SCORE_FILE),
+            json!({}),
+            |x| x.is_object(),
+        );
+        if issue.is_some() {
+            return Err(());
+        }
+        Ok(v
+            .as_object()
+            .map(|m| m.iter().map(|(k, val)| (k.clone(), val.clone())).collect())
+            .unwrap_or_default())
+    }
     pub(super) fn snapshot(&self, data_dir: &Path) -> HashMap<String, Value> {
         let mut g = self.cache.lock().unwrap_or_else(|e| e.into_inner());
-        if g.is_none() {
-            let map = std::fs::read(self.file(data_dir))
-                .ok()
-                .and_then(|raw| serde_json::from_slice::<Value>(&raw).ok())
-                .and_then(|doc| doc.as_object().cloned())
-                .map(|m| m.into_iter().collect())
-                .unwrap_or_default();
-            *g = Some(map);
+        if let Some(map) = &*g {
+            return map.clone();
         }
-        g.clone().unwrap_or_default()
+        match Self::load_disk(data_dir) {
+            Ok(map) => {
+                *g = Some(map.clone());
+                map
+            }
+            // 读失败/损坏：返回空但**不缓存**，下次仍读真实文件（不把空当永久缓存回写）。
+            Err(()) => HashMap::new(),
+        }
     }
     pub(super) fn remember(&self, data_dir: &Path, key: &str, row: Value) {
-        {
-            let mut g = self.cache.lock().unwrap_or_else(|e| e.into_inner());
-            let map = g.get_or_insert_with(HashMap::new);
-            map.insert(key.to_string(), row.clone());
+        // 写盘失败不静默吞掉（remember_with 内 eprintln 留痕），返回值仅供测试/诊断。
+        let _ = self.remember_with(data_dir, key, row, |path, doc| {
+            mh_core::atomic::atomic_json(path, doc, Some(1))
+        });
+    }
+
+    /// `remember` 的可测内核：写盘函数注入，写失败留痕、返回 false（未落盘）而不 panic。
+    ///
+    /// 同一把 cache 锁内完成：插入内存 + 序列化 + 原子写盘，避免并发写交错丢 key。
+    /// 缓存已含新 key（下次 remember 会连同它再尝试落盘），但返回值/错误痕迹明确标出
+    /// 「本次未成功落盘」，绝不当成已落盘。
+    pub(super) fn remember_with<W>(
+        &self,
+        data_dir: &Path,
+        key: &str,
+        row: Value,
+        write: W,
+    ) -> bool
+    where
+        W: FnOnce(&std::path::Path, &Value) -> std::io::Result<()>,
+    {
+        let mut g = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        if g.is_none() {
+            match Self::load_disk(data_dir) {
+                Ok(map) => *g = Some(map),
+                // 读失败：不在锁内写盘（避免用空表覆盖旧值）；本次不落盘，等文件恢复后重读。
+                Err(()) => return false,
+            }
         }
-        let map = self.snapshot(data_dir);
-        let obj: Map<String, Value> = map.into_iter().collect();
+        let Some(map) = g.as_mut() else { return false };
+        map.insert(key.to_string(), row);
+        let obj: Map<String, Value> = map.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
         let path = self.file(data_dir);
-        let _ = mh_core::atomic::atomic_json(&path, &Value::Object(obj), Some(1));
+        let doc = Value::Object(obj);
+        match write(&path, &doc) {
+            Ok(()) => true,
+            Err(e) => {
+                // 写盘失败不静默吞掉：留痕；缓存已含新 key，下次 remember 会再尝试落盘。
+                eprintln!("anime_scores: 写入失败（{}）：{e}", path.display());
+                false
+            }
+        }
     }
     /// 本地缓存查番剧简介/年份/类型（纯内存/本地读取，零网络）。
     pub fn cached_meta(&self, data_dir: &Path, name: &str) -> (String, String, String) {
         let name = name.trim();
-        if name.is_empty() {
-            return (String::new(), String::new(), String::new());
-        }
+        if name.is_empty() { return (String::new(), String::new(), String::new()); }
         let map = self.snapshot(data_dir);
-        let Some(row) = map.get(&key_of(name)) else {
-            return (String::new(), String::new(), String::new());
-        };
-        let get = |k: &str| {
-            row.get(k)
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .trim()
-                .to_string()
-        };
+        let key = key_of(name, "");
+        let row = map.get(&key).or_else(|| map.get(&legacy_key_of(name)));
+        let Some(row) = row else { return (String::new(), String::new(), String::new()); };
+        let get = |k: &str| row.get(k).and_then(Value::as_str).unwrap_or("").trim().to_string();
         (get("desc"), get("year"), get("kind"))
     }
-    /// 把缓存里的分数写进 `series`。
-    ///
-    /// **在线看的卡也算在内**：「只在线上看」的番一样有 Bangumi 条目，
-    /// 角标是番的元信息，不是"本地文件"的属性（看到的
-    /// 「评分标识都没了」里，一半正是这类卡）。
+    /// 把缓存里的分数写进 `series`。sid 与目录 `[bgm-N]` 不一致的 q: 行丢弃。
     pub fn attach(&self, data_dir: &Path, series: &mut [Value]) {
         let map = self.snapshot(data_dir);
-        if map.is_empty() {
-            return;
-        }
+        if map.is_empty() { return; }
         for s in series.iter_mut() {
             let name = s.get("name").and_then(Value::as_str).unwrap_or("");
-            if name.is_empty() {
-                continue;
+            if name.is_empty() { continue; }
+            let dir = s.get("dir").and_then(Value::as_str).unwrap_or("");
+            let key = key_of(name, dir);
+            let expected_sid = bgm_sid_of(dir).filter(|&v| v > 0);
+            let mut row_opt = map.get(&key);
+            if row_opt.is_none() && expected_sid.is_none() && season_no_for(name) == 0 {
+                row_opt = map.get(&legacy_key_of(name));
             }
-            let Some(row) = map.get(&key_of(name)) else { continue };
+            let Some(row) = row_opt else { continue };
+            if let Some(exp) = expected_sid {
+                if row.get("sid").and_then(Value::as_u64).unwrap_or(0) != exp { continue; }
+            }
+            let row_season = row.get("season_no").and_then(Value::as_u64).unwrap_or(0) as u32;
+            if row_season > 0 && row_season != season_no_for(name) { continue; }
             let score = row.get("score").and_then(Value::as_f64).unwrap_or(0.0);
-            let tags = row
-                .get("tags")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
+            let tags = row.get("tags").and_then(Value::as_array).cloned().unwrap_or_default();
             if let Some(o) = s.as_object_mut() {
-                if score > 0.0 {
-                    o.insert("score".into(), json!(score));
-                }
-                /* 标签与分数同一个开关：详情卡左栏直接读，不再单独请求。 */
-                if !tags.is_empty() {
-                    o.insert("tags".into(), Value::Array(tags));
-                }
+                if score > 0.0 { o.insert("score".into(), json!(score)); }
+                if !tags.is_empty() { o.insert("tags".into(), Value::Array(tags)); }
                 for f in ["desc", "year", "kind"] {
-                    if let Some(v) = row.get(f).and_then(Value::as_str) {
-                        fill_str_if_empty(o, f, v);
-                    }
+                    if let Some(v) = row.get(f).and_then(Value::as_str) { fill_str_if_empty(o, f, v); }
                 }
                 if let Some(sid) = row.get("sid").and_then(Value::as_u64).filter(|&v| v > 0) {
                     o.insert("bgmSid".into(), json!(sid));
                 }
-                if let Some(eps) = row.get("bgmEps").and_then(Value::as_u64) {
-                    o.insert("bgmEps".into(), json!(eps));
-                }
-                if let Some(aired) = row.get("bgmAired").and_then(Value::as_u64) {
-                    o.insert("bgmAired".into(), json!(aired));
-                }
+                if let Some(eps) = row.get("bgmEps").and_then(Value::as_u64) { o.insert("bgmEps".into(), json!(eps)); }
+                if let Some(aired) = row.get("bgmAired").and_then(Value::as_u64) { o.insert("bgmAired".into(), json!(aired)); }
                 if let Some(fin) = row.get("bgmFinished").and_then(Value::as_bool) {
-                    o.insert("bgmFinished".into(), json!(fin));
+                    let already = o.get("bgmFinished").and_then(Value::as_bool).unwrap_or(false);
+                    o.insert("bgmFinished".into(), json!(already || fin));
                 }
             }
         }
     }
-    /// 按番名查 Bangumi 条目（搜索页在线看面板用）：标签 + 分数 + 封面。
-    ///
-    /// 缓存里有就直接回（0 网络）；没有就现查一次并落缓存。查不到也不覆盖旧分数。
+    /// 按番名查 Bangumi 条目：与 warm 共用 TTL；过期重取失败才回退旧值。
     pub async fn subject(&self, state: &Arc<AppState>, name: &str) -> Value {
         let name = name.trim();
-        if name.is_empty() {
-            return json!({"ok": false, "error": "没给番名"});
-        }
-        let key = key_of(name);
+        if name.is_empty() { return json!({"ok": false, "error": "没给番名"}); }
+        let t = now();
+        let key = key_of(name, "");
+        let locked = is_manual_locked(&state.data_dir, name, "");
         let map = self.snapshot(&state.data_dir);
         let cached = map.get(&key).cloned();
         if let Some(row) = cached.as_ref() {
-            if row.get("tags").is_some_and(Value::is_array)
+            if row_positive_fresh(row, t) && row.get("tags").is_some_and(Value::is_array)
                 && row.get("bgmMetaV").and_then(Value::as_u64).unwrap_or(0) >= BGM_META_V
             {
-                return json!({
-                    "ok": true, "sid": row.get("sid"), "score": row.get("score"),
-                    "tags": row.get("tags"), "cover": row.get("cover"),
-                    "desc": row.get("desc").cloned().unwrap_or_else(|| json!("")),
-                    "year": row.get("year").cloned().unwrap_or_else(|| json!("")),
-                    "kind": row.get("kind").cloned().unwrap_or_else(|| json!("")),
-                    "bgmEps": row.get("bgmEps").cloned().unwrap_or_else(|| json!(0)),
-                    "bgmAired": row.get("bgmAired").cloned().unwrap_or_else(|| json!(0)),
-                    "bgmFinished": row.get("bgmFinished").cloned().unwrap_or_else(|| json!(false)),
-                });
+                return subject_json_ok(row);
+            }
+            if row_notfound_cooling(row, t) {
+                return if row_has_positive(row) { subject_json_ok(row) }
+                else { json!({"ok": false, "error": "Bangumi 没找到这一部"}) };
             }
         }
         match self.fetch_one(state, name, "").await {
-            Some(m) => {
-                let row = json!({
-                    "sid": m.sid, "score": m.score, "tags": m.tags, "cover": m.cover,
-                    "desc": m.desc, "year": m.year, "kind": m.kind,
-                    "bgmEps": m.bgm_eps, "bgmAired": m.bgm_aired, "bgmFinished": m.bgm_finished,
-                    "bgmMetaV": BGM_META_V,
-                    "at": now(), "name": name,
-                });
-                self.remember(&state.data_dir, &key, row);
+            FetchOutcome::Found(m) => {
+                let row = merge_meta_keep_finished(cached.as_ref(), meta_row(&m, name, t));
+                if !locked { self.remember(&state.data_dir, &key, row); }
                 json!({
                     "ok": true, "sid": m.sid, "score": m.score, "tags": m.tags,
                     "cover": m.cover, "desc": m.desc, "year": m.year, "kind": m.kind,
                     "bgmEps": m.bgm_eps, "bgmAired": m.bgm_aired, "bgmFinished": m.bgm_finished,
                 })
             }
-            None => match cached {
-                Some(row) => json!({
-                    "ok": true, "sid": row.get("sid"), "score": row.get("score"),
-                    "tags": row.get("tags").cloned().unwrap_or_else(|| json!([])),
-                    "cover": row.get("cover"),
-                    "desc": row.get("desc").cloned().unwrap_or_else(|| json!("")),
-                    "year": row.get("year").cloned().unwrap_or_else(|| json!("")),
-                    "kind": row.get("kind").cloned().unwrap_or_else(|| json!("")),
-                }),
+            FetchOutcome::NotFound => {
+                if !locked {
+                    let row = notfound_row(cached.as_ref(), name, t);
+                    self.remember(&state.data_dir, &key, row);
+                }
+                match cached.as_ref().filter(|r| row_has_positive(r)) {
+                    Some(row) => subject_json_ok(row),
+                    None => json!({"ok": false, "error": "Bangumi 没找到这一部"}),
+                }
+            }
+            FetchOutcome::NetworkFail => match cached.as_ref().filter(|r| row_has_positive(r)) {
+                Some(row) => subject_json_ok(row),
                 None => json!({"ok": false, "error": "Bangumi 没找到这一部"}),
             },
         }
     }
-    /// 后台补：缺分 / 过期的一部部查。
-    ///
-    /// 只在 `/api/anime/list` 里调；内部有 busy 守卫，连续刷列表不会起第二轮。
+    /// 后台补：手填保护区跳过；notfound 3 天负缓存 vs network_fail 短冷却。
     pub fn warm(self: &Arc<Self>, state: &Arc<AppState>, series: &[Value]) {
         let map = self.snapshot(&state.data_dir);
         let t = now();
         let mut todo: Vec<(String, String, String)> = Vec::new();
         for s in series {
             let name = s.get("name").and_then(Value::as_str).unwrap_or("").trim();
-            if name.is_empty() {
-                continue;
-            }
-            let key = key_of(name);
-            let fresh = map.get(&key).map(|row| {
-                let at = row.get("at").and_then(Value::as_f64).unwrap_or(0.0);
-                let sc = row.get("score").and_then(Value::as_f64).unwrap_or(0.0);
-                let has_tags = row.get("tags").is_some_and(Value::is_array);
-                let meta_v = row.get("bgmMetaV").and_then(Value::as_u64).unwrap_or(0);
-                let finished = row.get("bgmFinished").and_then(Value::as_bool).unwrap_or(false);
-                let ttl = if sc <= 0.0 {
-                    TTL_ZERO
-                } else if finished {
-                    TTL_OK
-                } else {
-                    TTL_AIRING
-                };
-                has_tags && meta_v >= BGM_META_V && t - at < ttl
-            }) == Some(true);
-            if fresh {
-                continue;
-            }
+            if name.is_empty() { continue; }
             let dir = s.get("dir").and_then(Value::as_str).unwrap_or("").to_string();
+            if is_manual_locked(&state.data_dir, name, &dir) { continue; }
+            let key = key_of(name, &dir);
+            let fresh = map.get(&key).map(|row| row_fresh(row, t)).unwrap_or(false);
+            if fresh { continue; }
             todo.push((key, name.to_string(), dir));
         }
-
         {
             let mut w = self.warm.lock().unwrap_or_else(|e| e.into_inner());
-            if w.busy {
-                /* 已经在跑：只更新"还要补几部"，别起第二轮。 */
-                w.pending = todo.len();
-                return;
-            }
-            if todo.is_empty() {
-                *w = Warm::default();
-                return;
-            }
+            if w.busy { w.pending = todo.len(); return; }
+            if todo.is_empty() { *w = Warm::default(); return; }
             *w = Warm { busy: true, pending: todo.len(), ..Warm::default() };
         }
-
         let me = Arc::clone(self);
         let st = Arc::clone(state);
         tokio::spawn(async move {
@@ -490,42 +650,20 @@ impl ScoreService {
                 {
                     let mut w = me.warm.lock().unwrap_or_else(|e| e.into_inner());
                     w.pending = w.pending.saturating_sub(1);
-                    if got.is_some() {
-                        w.done += 1;
-                    } else {
-                        w.miss += 1;
-                    }
+                    if matches!(&got, FetchOutcome::Found(_)) { w.done += 1; } else { w.miss += 1; }
                 }
-                match got {
-                    Some(m) => me.remember(
-                        &st.data_dir,
-                        &key,
-                        json!({
-                            "sid": m.sid, "score": m.score, "tags": m.tags, "cover": m.cover,
-                            "desc": m.desc, "year": m.year, "kind": m.kind,
-                            "bgmEps": m.bgm_eps, "bgmAired": m.bgm_aired, "bgmFinished": m.bgm_finished,
-                            "bgmMetaV": BGM_META_V,
-                            "at": now(), "name": name,
-                        }),
-                    ),
-                    /* 查不到也要落一条：否则每次开列表都重查同一部，断网时等于把列表
-                       刷成慢动作。**已有分数/简介要保住** —— 这次可能只是补标签时断网，
-                       不能把 8.2 冲成 0。 */
-                    None => {
-                        let old = map.get(&key);
-                        let mut fallback = old
-                            .and_then(Value::as_object)
-                            .cloned()
-                            .unwrap_or_default();
-                        fallback.entry("sid".to_string()).or_insert_with(|| json!(0));
-                        fallback.entry("score".to_string()).or_insert_with(|| json!(0.0));
-                        fallback.entry("tags".to_string()).or_insert_with(|| json!([]));
-                        fallback.entry("desc".to_string()).or_insert_with(|| json!(""));
-                        fallback.entry("year".to_string()).or_insert_with(|| json!(""));
-                        fallback.entry("kind".to_string()).or_insert_with(|| json!(""));
-                        fallback.insert("at".into(), json!(now()));
-                        fallback.insert("name".into(), json!(name));
-                        me.remember(&st.data_dir, &key, Value::Object(fallback))
+                if !is_manual_locked(&st.data_dir, &name, &dir) {
+                    let old = me.snapshot(&st.data_dir).get(&key).cloned().or_else(|| map.get(&key).cloned());
+                    match got {
+                        FetchOutcome::Found(m) => {
+                            let row = merge_meta_keep_finished(old.as_ref(), meta_row(&m, &name, now()));
+                            me.remember(&st.data_dir, &key, row);
+                        }
+                        FetchOutcome::NotFound => {
+                            let row = notfound_row(old.as_ref(), &name, now());
+                            me.remember(&st.data_dir, &key, row);
+                        }
+                        FetchOutcome::NetworkFail => {}
                     }
                 }
                 tokio::time::sleep(Duration::from_millis(GAP_MS)).await;
@@ -535,5 +673,138 @@ impl ScoreService {
             w.pending = 0;
         });
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+    use std::sync::{Arc, Barrier};
+
+    fn tmp(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("mh-scores-{}-{}", tag, std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// DS-08：并发 remember 写不同 key，磁盘含所有新 key 及旧 key。
+    #[test]
+    fn remember_concurrent_keeps_all_keys() {
+        let d = tmp("concurrent");
+        let svc = Arc::new(ScoreService::new());
+        svc.remember(&d, "q:old", json!({"score": 1.0}));
+        let n = 8usize;
+        let barrier = Arc::new(Barrier::new(n));
+        let mut hs = Vec::new();
+        for i in 0..n {
+            let svc = Arc::clone(&svc);
+            let d = d.clone();
+            let b = Arc::clone(&barrier);
+            hs.push(std::thread::spawn(move || {
+                b.wait();
+                for _ in 0..5 {
+                    svc.remember(&d, &format!("q:k{i}"), json!({"score": i as f64}));
+                }
+            }));
+        }
+        for h in hs {
+            h.join().unwrap();
+        }
+        let raw: Value =
+            serde_json::from_slice(&std::fs::read(d.join(SCORE_FILE)).unwrap()).unwrap();
+        let obj = raw.as_object().unwrap();
+        assert!(obj.contains_key("q:old"), "旧 key 应保留");
+        for i in 0..n {
+            assert!(obj.contains_key(&format!("q:k{i}")), "缺 key {i}");
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// DS-08：读失败/坏文件不缓存空 map，恢复后可重读到数据。
+    #[test]
+    fn snapshot_read_fail_does_not_cache_empty() {
+        let d = tmp("fail");
+        let svc = ScoreService::new();
+        // 先放坏文件（读失败）
+        std::fs::write(d.join(SCORE_FILE), b"{bad json").unwrap();
+        let empty = svc.snapshot(&d);
+        assert!(empty.is_empty(), "坏文件应返回空");
+        // 未缓存空：恢复好文件后应能重读到数据
+        let good = serde_json::to_vec(&json!({"q:a": {"score": 8.0}})).unwrap();
+        std::fs::write(d.join(SCORE_FILE), good).unwrap();
+        let again = svc.snapshot(&d);
+        assert!(again.contains_key("q:a"), "读失败不应缓存空 map，恢复后应重读");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// WB2 阻断项：写盘失败不静默吞掉——注入写失败闭包，断言不 panic、返回 false（未落盘）、
+    /// 且不伪造落盘文件（缓存里的新 key 不被误当已落盘）。
+    #[test]
+    fn remember_write_failure_is_not_silently_swallowed() {
+        let d = tmp("writefail");
+        let svc = ScoreService::new();
+        // 注入始终失败的写闭包（确定性，不依赖真实权限/磁盘故障/墙钟）
+        let ok = svc.remember_with(&d, "q:x", json!({"score": 5.0}), |_p, _v| {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::Other,
+                "injected write failure",
+            ))
+        });
+        assert!(!ok, "写失败必须返回 false，不能当成功");
+        // 不 panic，且未伪造落盘文件（未被误当已落盘）
+        assert!(
+            !d.join(SCORE_FILE).exists(),
+            "写失败不应伪造落盘文件"
+        );
+        // 后续正常写入仍可用
+        let ok2 = svc.remember_with(&d, "q:y", json!({"score": 6.0}), |p, v| {
+            mh_core::atomic::atomic_json(p, v, Some(1))
+        });
+        assert!(ok2, "正常写盘应返回 true");
+        let raw: Value =
+            serde_json::from_slice(&std::fs::read(d.join(SCORE_FILE)).unwrap()).unwrap();
+        assert!(raw.get("q:y").is_some(), "正常写入应落盘");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+    #[test]
+    fn key_of_separates_seasons_and_prefers_bgm_dir_sid() {
+        assert_ne!(key_of("某番 第一季", ""), key_of("某番 第三季", ""));
+        assert_ne!(key_of("某番 第六季", ""), key_of("某番", ""));
+        assert_eq!(key_of("某番", "D:/x/某番 [bgm-123]"), "sid:123");
+    }
+
+    #[test]
+    fn ttl_follows_finished_state_and_settled_is_not_permanent() {
+        let airing = json!({"score": 8.0, "tags": [], "bgmMetaV": BGM_META_V, "at": 100.0, "bgmFinished": false});
+        assert!(row_positive_fresh(&airing, 100.0 + TTL_AIRING - 1.0));
+        assert!(!row_positive_fresh(&airing, 100.0 + TTL_AIRING));
+        let done = json!({"score": 8.0, "tags": [], "bgmMetaV": BGM_META_V, "at": 100.0, "bgmFinished": true});
+        assert!(row_positive_fresh(&done, 100.0 + TTL_OK - 1.0));
+        assert!(!row_positive_fresh(&done, 100.0 + TTL_OK), "完结态 30 天后仍应刷新");
+    }
+
+    #[test]
+    fn finished_is_monotonic_and_notfound_cools_down() {
+        let old = json!({"bgmFinished": true, "bgmEps": 12, "bgmAired": 12});
+        let merged = merge_meta_keep_finished(Some(&old), json!({"bgmFinished": false, "bgmEps": 0}));
+        assert_eq!(merged.get("bgmFinished").and_then(Value::as_bool), Some(true));
+        assert_eq!(merged.get("bgmEps").and_then(Value::as_u64), Some(12));
+        let nf = notfound_row(Some(&old), "某番 第六季", 100.0);
+        assert!(row_fresh(&nf, 100.0 + TTL_NOTFOUND - 1.0));
+        assert!(!row_fresh(&nf, 100.0 + TTL_NOTFOUND));
+    }
+
+    #[test]
+    fn manual_binding_locks_auto_and_returns_sid() {
+        let d = tmp("manual-bind");
+        std::fs::write(d.join("anime_bind.json"),
+            "{\"某番\":{\"sid\":42,\"source\":\"manual\",\"at\":1}}".as_bytes()).unwrap();
+        assert_eq!(manual_sid(&d, "某番", ""), Some(42));
+        assert!(is_manual_locked(&d, "某番 第三季", ""));
+        assert_eq!(manual_sid(&d, "别的番", ""), None);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
 }
 

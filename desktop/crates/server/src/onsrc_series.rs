@@ -352,6 +352,9 @@ impl Pool {
     }
 
     /// 季度关系缓存：同一部番的各季标题。
+    ///
+    /// META-03：sid 优先级 manual 绑定 > 旧版 `anime_bgm_series.json.root`，
+    /// 与 `anime_scores::sid_for` 对齐，避免标题池仍带过期旧根条目号。
     fn from_series(&mut self, data_dir: &std::path::Path) {
         let series = Self::read(data_dir, "anime_bgm_series.json");
         let Some(map) = series.as_object() else {
@@ -361,13 +364,21 @@ impl Pool {
             let Some(items) = row.get("items").and_then(Value::as_array) else {
                 continue;
             };
+            let root = row.get("root").and_then(Value::as_u64).filter(|&v| v > 0);
             for it in items {
+                let cn = it.get("name_cn").and_then(Value::as_str).unwrap_or("");
+                let jp = it.get("name").and_then(Value::as_str).unwrap_or("");
+                let title = if cn.trim().is_empty() { jp } else { cn };
+                let sid = crate::anime_scores::manual_sid_of(data_dir, title, "")
+                    .or(root)
+                    .map(|n| n.to_string())
+                    .unwrap_or_default();
                 self.add(
-                    it.get("name_cn").and_then(Value::as_str).unwrap_or(""),
-                    it.get("name").and_then(Value::as_str).unwrap_or(""),
+                    cn,
+                    jp,
                     "",
                     it.get("cover").and_then(Value::as_str).unwrap_or(""),
-                    "",
+                    &sid,
                     "",
                 );
             }

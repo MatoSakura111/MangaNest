@@ -107,7 +107,15 @@ window.MHFINDER_SEARCH = function (C) {
           /* 面板已收 / 词已换 / 渲染代次变了：整份丢掉，晚到的响应不许覆盖新搜索。
              只有 S.RES_Q 还属于这一份时才回收状态，别把新搜索的占位一起清掉。 */
           if (gen !== S.OS_GEN || token !== RENDER_TOKEN || q !== S.SEARCH_Q) {
-            if (S.RES_Q === q) { RES_BUSY = false; S.RES_Q = ''; }
+            if (q === S.SEARCH_Q && gen === S.OS_GEN) {
+              /* FE-10: same-word search bumped RENDER_TOKEN; if nothing is in flight, resend instead of hanging */
+              if (!searchCtrl) {
+                if (S.RES_Q === q) { RES_BUSY = false; S.RES_Q = ''; }
+                ensureResources(q, false);
+              }
+            } else if (S.RES_Q === q && !searchCtrl) {
+              RES_BUSY = false; S.RES_Q = '';
+            }
             return;
           }
           RES_BUSY = false;
@@ -120,7 +128,15 @@ window.MHFINDER_SEARCH = function (C) {
           if (my !== WARM_SEQ) return;
           warmCtrl = null;
           warmQ = '';
-          if (S.RES_Q !== q) return;   /* 新搜索已经接管这一格，别替它收尾 */
+          if (S.RES_Q !== q) return;
+          if (token !== RENDER_TOKEN) {
+            if (!searchCtrl && q === S.SEARCH_Q && gen === S.OS_GEN) {
+              RES_BUSY = false;
+              S.RES_Q = '';
+              ensureResources(q, false);
+            }
+            return;
+          }   /* 新搜索已经接管这一格，别替它收尾 */
           RES_BUSY = false;
           S.RES_Q = '';
           if (isAbortErr(e)) return;

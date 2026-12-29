@@ -29,7 +29,7 @@ pub const UNSUPPORTED_ARCH: &[&str] = &[".lzh", ".arj", ".z01"];
 /// 拆卷是锦上添花，不该因为一条正则让书架打不开。
 pub(super) static VOL_RE: Lazy<Option<Regex>> = Lazy::new(|| {
     match Regex::new(
-        r"(?i)(第\s*\d+[^\s/]{0,4}[話话章集回卷]|ch(?:apter)?\s*\.?\s*\d+|ep(?:isode)?\s*\.?\s*\d+)",
+        r"(?i)(第\s*\d+(?:\.\d+)?[^\s/]{0,4}[話话章集回卷]|s\d{1,2}\s*e\d{1,3}|ch(?:apter)?\s*\.?\s*\d+(?:\.\d+)?|ep(?:isode)?\s*\.?\s*\d+(?:\.\d+)?|\d+(?:\.\d+)?\s*[話话章集回卷]|\b(?:sp|ova|oad)\d*\b|特别篇|特別篇)",
     ) {
         Ok(re) => Some(re),
         Err(e) => {
@@ -97,7 +97,21 @@ pub struct ScanResult {
 pub(super) fn vol_label(name: &str) -> String {
     if let Some(m) = VOL_RE.as_ref().and_then(|re| re.captures(name)) {
         let s = m.get(1).map(|x| x.as_str()).unwrap_or("");
-        return s.split_whitespace().collect::<String>();
+        let compact = s.split_whitespace().collect::<String>();
+        if !compact.starts_with('第') {
+            if let Some(last) = compact.chars().last() {
+                if matches!(last, '話' | '话' | '章' | '集' | '回' | '卷') {
+                    let rest = &compact[..compact.len() - last.len_utf8()];
+                    if !rest.is_empty()
+                        && rest.chars().all(|c| c.is_ascii_digit() || c == '.')
+                        && rest.chars().any(|c| c.is_ascii_digit())
+                    {
+                        return rest.to_string();
+                    }
+                }
+            }
+        }
+        return compact;
     }
     // ^[\(\[]?(\d{1,3})[\)\]]?[_\-\s.、]*
     let b = name.as_bytes();

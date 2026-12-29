@@ -342,6 +342,7 @@ pub async fn post_finish(
     match finish_job(&state.online_dl, &root, &job_id, &cfg) {
         Ok(v) => {
             state.library.invalidate_all();
+            state.covers.invalidate_all(&state);
             Json(v).into_response()
         }
         Err(e) => {

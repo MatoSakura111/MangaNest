@@ -350,62 +350,91 @@ impl Downloads {
     // ---------------------------------------------------------------- 三种落地
     pub(super) fn land_folder(&self, job_id: u64, job: &Job, src: &str) -> Result<(), Stop> {
         let out = free_path(&Path::new(&job.dest).join(safe_name(&job.title)));
-        std::fs::create_dir_all(&out).map_err(|e| Stop::Failed(format!("建目录失败：{e}")))?;
+        // 先写同卷临时目录，全部成功再原子改名成最终目录：崩在写页途中只会留下
+        // `.part-dir-*` 临时物，扫描器会跳过，不会把半截图集当正片入库。
+        let tmp = temp_sibling(&out, job_id, true);
+        if tmp.exists() {
+            let _ = std::fs::remove_dir_all(&tmp);
+        }
+        std::fs::create_dir_all(&tmp).map_err(|e| Stop::Failed(format!("建临时目录失败：{e}")))?;
         self.patch(job_id, |it| it.out = out.to_string_lossy().to_string());
-        let list = pages::page_list(src, &[], &job.path).map_err(Stop::Failed)?;
-        if list.is_empty() {
-            return Err(Stop::Failed("这本书里没有图片".to_string()));
+        let res = (|| -> Result<(), Stop> {
+            let list = pages::page_list(src, &[], &job.path).map_err(Stop::Failed)?;
+            if list.is_empty() {
+                return Err(Stop::Failed("这本书里没有图片".to_string()));
+            }
+            self.patch(job_id, |it| it.pages = list.len());
+            let mut used: HashSet<String> = HashSet::new();
+            for (n, p) in list.iter().enumerate() {
+                self.stop()?;
+                let data = pages::read_page(src, &p.src).ok_or_else(|| {
+                    Stop::Failed(format!("第 {} 页读不出来（文件可能坏了）", n + 1))
+                })?;
+                let name = page_name(&mut used, &p.name, n, &data);
+                std::fs::write(tmp.join(&name), &data)
+                    .map_err(|e| Stop::Failed(format!("写第 {} 页失败：{e}", n + 1)))?;
+                self.tick(job_id, job, n + 1);
+            }
+            Ok(())
+        })();
+        if let Err(e) = res {
+            let _ = std::fs::remove_dir_all(&tmp);
+            return Err(e);
         }
-        self.patch(job_id, |it| it.pages = list.len());
-        let mut used: HashSet<String> = HashSet::new();
-        for (n, p) in list.iter().enumerate() {
-            self.stop()?;
-            let data = pages::read_page(src, &p.src)
-                .ok_or_else(|| Stop::Failed(format!("第 {} 页读不出来（文件可能坏了）", n + 1)))?;
-            let name = page_name(&mut used, &p.name, n, &data);
-            std::fs::write(out.join(&name), &data)
-                .map_err(|e| Stop::Failed(format!("写第 {} 页失败：{e}", n + 1)))?;
-            self.tick(job_id, job, n + 1);
-        }
-        Ok(())
+        mh_core::atomic::atomic_rename(&tmp, &out).map_err(|e| {
+            let _ = std::fs::remove_dir_all(&tmp);
+            Stop::Failed(format!("图集落盘失败：{e}"))
+        })
     }
     pub(super) fn land_zip(&self, job_id: u64, job: &Job, src: &str) -> Result<(), Stop> {
         let out = free_path(&Path::new(&job.dest).join(format!("{}.zip", safe_name(&job.title))));
         self.patch(job_id, |it| it.out = out.to_string_lossy().to_string());
         // 本来就是 zip 且不是分话书 → 原样复制（不重打包，保留原压缩与文件名）
         if !job.path.contains('#') && media::arch_kind(src) == "zip" {
-            self.copy_file(job_id, src, &out)?;
-            return Ok(());
+            return self.copy_file(job_id, src, &out);
         }
-        let list = pages::page_list(src, &[], &job.path).map_err(Stop::Failed)?;
-        if list.is_empty() {
-            return Err(Stop::Failed("这本书里没有图片".to_string()));
-        }
-        self.patch(job_id, |it| it.pages = list.len());
-        let f =
-            std::fs::File::create(&out).map_err(|e| Stop::Failed(format!("建 zip 失败：{e}")))?;
-        let mut zw = zip::ZipWriter::new(f);
-        // STORED：漫画页已经是 JPEG，deflate 只会白烧 CPU
-        let opts = zip::write::SimpleFileOptions::default()
-            .compression_method(zip::CompressionMethod::Stored);
-        let mut used: HashSet<String> = HashSet::new();
-        for (n, p) in list.iter().enumerate() {
-            self.stop()?;
-            let data = pages::read_page(src, &p.src)
-                .ok_or_else(|| Stop::Failed(format!("第 {} 页读不出来（文件可能坏了）", n + 1)))?;
-            let name = page_name(&mut used, &p.name, n, &data);
-            zw.start_file(name, opts)
-                .map_err(|e| Stop::Failed(format!("写 zip 失败：{e}")))?;
-            {
-                use std::io::Write;
-                zw.write_all(&data)
-                    .map_err(|e| Stop::Failed(format!("写 zip 失败：{e}")))?;
+        // 重建 zip 也先写同卷 `.part` 临时文件，刷盘成功后再原子改名。
+        let tmp = temp_sibling(&out, job_id, false);
+        let res = (|| -> Result<(), Stop> {
+            let list = pages::page_list(src, &[], &job.path).map_err(Stop::Failed)?;
+            if list.is_empty() {
+                return Err(Stop::Failed("这本书里没有图片".to_string()));
             }
-            self.tick(job_id, job, n + 1);
+            self.patch(job_id, |it| it.pages = list.len());
+            let f = std::fs::File::create(&tmp)
+                .map_err(|e| Stop::Failed(format!("建 zip 失败：{e}")))?;
+            let mut zw = zip::ZipWriter::new(f);
+            // STORED：漫画页已经是 JPEG，deflate 只会白烧 CPU
+            let opts = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Stored);
+            let mut used: HashSet<String> = HashSet::new();
+            for (n, p) in list.iter().enumerate() {
+                self.stop()?;
+                let data = pages::read_page(src, &p.src).ok_or_else(|| {
+                    Stop::Failed(format!("第 {} 页读不出来（文件可能坏了）", n + 1))
+                })?;
+                let name = page_name(&mut used, &p.name, n, &data);
+                zw.start_file(name, opts)
+                    .map_err(|e| Stop::Failed(format!("写 zip 失败：{e}")))?;
+                {
+                    use std::io::Write;
+                    zw.write_all(&data)
+                        .map_err(|e| Stop::Failed(format!("写 zip 失败：{e}")))?;
+                }
+                self.tick(job_id, job, n + 1);
+            }
+            let _ = zw.finish().map_err(|e| Stop::Failed(format!("收尾 zip 失败：{e}")))?;
+            sync_file(&tmp).map_err(|e| Stop::Failed(format!("落盘 zip 失败：{e}")))?;
+            Ok(())
+        })();
+        if let Err(e) = res {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e);
         }
-        zw.finish()
-            .map_err(|e| Stop::Failed(format!("收尾 zip 失败：{e}")))?;
-        Ok(())
+        mh_core::atomic::atomic_rename(&tmp, &out).map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            Stop::Failed(format!("压缩包落盘失败：{e}"))
+        })
     }
 }
 
@@ -414,76 +443,100 @@ impl Downloads {
         let out = free_path(&Path::new(&job.dest).join(format!("{}.pdf", safe_name(&job.title))));
         self.patch(job_id, |it| it.out = out.to_string_lossy().to_string());
         if !job.path.contains('#') && media::arch_kind(src) == "pdf" {
-            self.copy_file(job_id, src, &out)?;
-            return Ok(());
+            return self.copy_file(job_id, src, &out);
         }
-        let list = pages::page_list(src, &[], &job.path).map_err(Stop::Failed)?;
-        if list.is_empty() {
-            return Err(Stop::Failed("这本书里没有图片".to_string()));
-        }
-        self.patch(job_id, |it| it.pages = list.len());
-        let f =
-            std::fs::File::create(&out).map_err(|e| Stop::Failed(format!("建 PDF 失败：{e}")))?;
-        let mut w = PdfWriter::new(f).map_err(|e| Stop::Failed(format!("建 PDF 失败：{e}")))?;
-        for (n, p) in list.iter().enumerate() {
-            self.stop()?;
-            let data = pages::read_page(src, &p.src)
-                .ok_or_else(|| Stop::Failed(format!("第 {} 页读不出来（文件可能坏了）", n + 1)))?;
-            // 已经是标准 JPEG 就直塞（不重压）；否则按原尺寸重编成 JPEG
-            let jpg = match jpeg_info(&data) {
-                Some((_, _, 1)) | Some((_, _, 3)) => data,
-                _ => render::to_jpeg(&data, u32::MAX, 92)
-                    .ok_or_else(|| Stop::Failed(format!("第 {} 页转不成 JPEG", n + 1)))?,
-            };
-            let (wpx, hpx, comps) = jpeg_info(&jpg)
-                .ok_or_else(|| Stop::Failed(format!("第 {} 页不是能用的 JPEG", n + 1)))?;
-            if !w
-                .add_jpeg(&jpg, wpx, hpx, comps)
-                .map_err(|e| Stop::Failed(format!("写 PDF 失败：{e}")))?
-            {
-                return Err(Stop::Failed(format!("第 {} 页塞不进 PDF", n + 1)));
+        let tmp = temp_sibling(&out, job_id, false);
+        let res = (|| -> Result<(), Stop> {
+            let list = pages::page_list(src, &[], &job.path).map_err(Stop::Failed)?;
+            if list.is_empty() {
+                return Err(Stop::Failed("这本书里没有图片".to_string()));
             }
-            self.tick(job_id, job, n + 1);
+            self.patch(job_id, |it| it.pages = list.len());
+            let f = std::fs::File::create(&tmp)
+                .map_err(|e| Stop::Failed(format!("建 PDF 失败：{e}")))?;
+            let mut w = PdfWriter::new(f).map_err(|e| Stop::Failed(format!("建 PDF 失败：{e}")))?;
+            for (n, p) in list.iter().enumerate() {
+                self.stop()?;
+                let data = pages::read_page(src, &p.src).ok_or_else(|| {
+                    Stop::Failed(format!("第 {} 页读不出来（文件可能坏了）", n + 1))
+                })?;
+                // 已经是标准 JPEG 就直塞（不重压）；否则按原尺寸重编成 JPEG
+                let jpg = match jpeg_info(&data) {
+                    Some((_, _, 1)) | Some((_, _, 3)) => data,
+                    _ => render::to_jpeg(&data, u32::MAX, 92)
+                        .ok_or_else(|| Stop::Failed(format!("第 {} 页转不成 JPEG", n + 1)))?,
+                };
+                let (wpx, hpx, comps) = jpeg_info(&jpg)
+                    .ok_or_else(|| Stop::Failed(format!("第 {} 页不是能用的 JPEG", n + 1)))?;
+                if !w
+                    .add_jpeg(&jpg, wpx, hpx, comps)
+                    .map_err(|e| Stop::Failed(format!("写 PDF 失败：{e}")))?
+                {
+                    return Err(Stop::Failed(format!("第 {} 页塞不进 PDF", n + 1)));
+                }
+                self.tick(job_id, job, n + 1);
+            }
+            w.finish().map_err(|e| Stop::Failed(format!("收尾 PDF 失败：{e}")))?;
+            sync_file(&tmp).map_err(|e| Stop::Failed(format!("落盘 PDF 失败：{e}")))?;
+            Ok(())
+        })();
+        if let Err(e) = res {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e);
         }
-        w.finish()
-            .map_err(|e| Stop::Failed(format!("收尾 PDF 失败：{e}")))?;
-        Ok(())
+        mh_core::atomic::atomic_rename(&tmp, &out).map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            Stop::Failed(format!("PDF 落盘失败：{e}"))
+        })
     }
     /// 原样复制（本来就是包的书）。分块写，顺带报字节进度、每块之间可取消。
     pub(super) fn copy_file(&self, job_id: u64, src: &str, out: &Path) -> Result<(), Stop> {
         use std::io::{Read, Write};
-        self.patch(job_id, |it| {
-            it.pages = 1;
-            it.done = 0;
-        });
-        let total = std::fs::metadata(src).map(|m| m.len()).unwrap_or(0).max(1);
-        let mut r =
-            std::fs::File::open(src).map_err(|e| Stop::Failed(format!("读源文件失败：{e}")))?;
-        let mut w =
-            std::fs::File::create(out).map_err(|e| Stop::Failed(format!("写目标文件失败：{e}")))?;
-        let mut buf = vec![0u8; 1 << 20];
-        let mut got: u64 = 0;
-        loop {
-            self.stop()?;
-            let n = r
-                .read(&mut buf)
-                .map_err(|e| Stop::Failed(format!("读源文件失败：{e}")))?;
-            if n == 0 {
-                break;
-            }
-            w.write_all(&buf[..n])
+        let tmp = temp_sibling(out, job_id, false);
+        let res = (|| -> Result<(), Stop> {
+            self.patch(job_id, |it| {
+                it.pages = 1;
+                it.done = 0;
+            });
+            let total = std::fs::metadata(src).map(|m| m.len()).unwrap_or(0).max(1);
+            let mut r =
+                std::fs::File::open(src).map_err(|e| Stop::Failed(format!("读源文件失败：{e}")))?;
+            let mut w = std::fs::File::create(&tmp)
                 .map_err(|e| Stop::Failed(format!("写目标文件失败：{e}")))?;
-            got += n as u64;
+            let mut buf = vec![0u8; 1 << 20];
+            let mut got: u64 = 0;
+            loop {
+                self.stop()?;
+                let n = r
+                    .read(&mut buf)
+                    .map_err(|e| Stop::Failed(format!("读源文件失败：{e}")))?;
+                if n == 0 {
+                    break;
+                }
+                w.write_all(&buf[..n])
+                    .map_err(|e| Stop::Failed(format!("写目标文件失败：{e}")))?;
+                got += n as u64;
+                self.patch(job_id, |it| {
+                    it.bytes = got;
+                    it.done = usize::from(got >= total);
+                });
+            }
+            w.sync_all()
+                .map_err(|e| Stop::Failed(format!("落盘目标文件失败：{e}")))?;
             self.patch(job_id, |it| {
                 it.bytes = got;
-                it.done = usize::from(got >= total);
+                it.done = 1;
             });
+            Ok(())
+        })();
+        if let Err(e) = res {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e);
         }
-        self.patch(job_id, |it| {
-            it.bytes = got;
-            it.done = 1;
-        });
-        Ok(())
+        mh_core::atomic::atomic_rename(&tmp, out).map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            Stop::Failed(format!("目标文件落盘失败：{e}"))
+        })
     }
     pub(super) fn tick(&self, job_id: u64, job: &Job, done: usize) {
         let total = self.job(job_id).map(|j| j.pages).unwrap_or(job.pages);
@@ -516,6 +569,30 @@ impl Downloads {
     }
 }
 
+/// 同卷临时路径：`.{最终名}.part-<job_id>` / `.part-dir-<job_id>`。
+/// 与最终名同目录（同卷），保证写完后 `atomic_rename` 只做目录项改名，不跨盘复制。
+fn temp_sibling(final_path: &Path, job_id: u64, is_dir: bool) -> std::path::PathBuf {
+    let name = final_path
+        .file_name()
+        .map(|x| x.to_string_lossy().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "out".to_string());
+    let tag = if is_dir { "part-dir" } else { "part" };
+    let tmp_name = format!(".{name}.{tag}-{job_id}");
+    match final_path.parent() {
+        Some(p) => p.join(tmp_name),
+        None => std::path::PathBuf::from(tmp_name),
+    }
+}
+
+/// 刷盘：把已写完的文件句柄 flush + fsync，确保 rename 前数据真正落盘。
+fn sync_file(p: &Path) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut f = std::fs::OpenOptions::new().write(true).open(p)?;
+    f.flush()?;
+    f.sync_all()
+}
+
 pub(super) fn refs_of(v: Option<&Value>) -> Vec<(usize, String)> {
     let mut out: Vec<(usize, String)> = v
         .and_then(Value::as_object)
@@ -535,5 +612,24 @@ pub(super) fn refs_of(v: Option<&Value>) -> Vec<(usize, String)> {
         .unwrap_or_default();
     out.sort_by_key(|(no, _)| *no);
     out
+}
+
+#[cfg(test)]
+mod atomic_land_tests {
+    use super::*;
+
+    #[test]
+    fn temp_sibling_uses_part_marks_in_same_dir() {
+        let f = std::path::Path::new("D:/lib/我的书 (2).zip");
+        let t = temp_sibling(f, 7, false);
+        assert_eq!(t.parent(), f.parent(), "临时物必须与最终名同目录同卷");
+        assert_eq!(
+            t.file_name().unwrap().to_string_lossy(),
+            ".我的书 (2).zip.part-7"
+        );
+
+        let d = temp_sibling(std::path::Path::new("D:/lib/我的书"), 7, true);
+        assert_eq!(d.file_name().unwrap().to_string_lossy(), ".我的书.part-dir-7");
+    }
 }
 

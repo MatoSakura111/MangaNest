@@ -22,6 +22,13 @@ use serde_json::Value;
 mod part_a;
 mod part_b;
 mod tests;
+pub mod identity;
+pub mod title;
 pub use part_a::*;
 pub use part_b::*;
 pub use tests::*;
+// 02 §B 权威解析/身份接口（PKG-06 新增）。仅导出无同名冲突的新符号：
+// `episode_of`/`name_key`/`clean_name` 旧实现仍在 part_a/part_b，待 PKG-07/25 迁移后退役，
+// 新调用点请用 `anime::title::episode_of` / `anime::identity::name_key`。
+pub use identity::card_key;
+pub use title::{parse_title, season_normalize, ParsedTitle, TitleKind};

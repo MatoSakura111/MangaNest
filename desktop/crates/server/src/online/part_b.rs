@@ -238,7 +238,7 @@ impl Online {
             hdr.push(("Referer".into(), referer.to_string()));
         }
         let out = match self
-            .outbound_with_proxy(&route.proxy, "GET", url, hdr, None, 20, src)
+            .outbound_with_proxy_limit(&route.proxy, "GET", url, hdr, None, 20, src, IMG_BODY_LIMIT)
             .await
         {
             Ok(o) if o.status < 400 => o,

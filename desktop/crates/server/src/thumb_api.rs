@@ -8,7 +8,7 @@
 //! 2. **`stamp` 取 mtime+size**：文件换了键就变，不会回旧封面。
 //! 3. **取不到首图回 404 + 一句人话**，不是空白图。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
 
@@ -42,7 +42,7 @@ fn first_image_of(target: &Path, start: usize, pdf: &crate::pdf::PdfCache) -> Op
             .modified()
             .ok()
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|d| d.as_secs())
+            .map(|d| d.as_nanos())
             .unwrap_or(0);
         let mime = media_mime(&data, p);
         return Some(FirstImage {
@@ -62,7 +62,7 @@ fn first_image_of(target: &Path, start: usize, pdf: &crate::pdf::PdfCache) -> Op
             .modified()
             .ok()
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|d| d.as_secs())
+            .map(|d| d.as_nanos())
             .unwrap_or(0);
         return Some(FirstImage {
             mime: media_mime(&data, target),
@@ -78,7 +78,7 @@ fn first_image_of(target: &Path, start: usize, pdf: &crate::pdf::PdfCache) -> Op
             .modified()
             .ok()
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|d| d.as_secs())
+            .map(|d| d.as_nanos())
             .unwrap_or(0);
         return Some(FirstImage {
             data,
@@ -95,7 +95,7 @@ fn first_image_of(target: &Path, start: usize, pdf: &crate::pdf::PdfCache) -> Op
         .modified()
         .ok()
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|d| d.as_secs())
+        .map(|d| d.as_nanos())
         .unwrap_or(0);
     Some(FirstImage {
         mime: media_mime(&data, Path::new(name)),
@@ -130,10 +130,82 @@ fn size_param(q: &std::collections::HashMap<String, String>) -> u32 {
         .unwrap_or(THUMB_SIZE)
 }
 
-/// 目录首图元数据快缓存：`(dir_norm, start) -> (dir_mtime_secs, first_img_path, stamp)`。
+/// 目录首图元数据缓存条目：命中时需同时校验目录 mtime 与首图精确 mtime/长度。
+struct DirFirstEntry {
+    dir_mtime: u64,
+    path: PathBuf,
+    file_mtime: u128,
+    file_len: u64,
+    stamp: String,
+}
+
+/// 目录首图元数据快缓存：`(dir_norm, start) -> DirFirstEntry`。
 /// 命中缩略图缓存时彻底避免重扫目录与读取 5-10MB 原图。
-static DIR_FIRST_CACHE: LazyLock<Mutex<HashMap<(String, usize), (u64, PathBuf, String)>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
+const DIR_FIRST_CACHE_MAX: usize = 2048;
+
+/// 目录首图元数据 LRU：满容量时只淘汰最久未访问项，不清空整表；手动 invalidate_all 仍全清。
+struct DirFirstCache {
+    map: HashMap<(String, usize), DirFirstEntry>,
+    order: VecDeque<(String, usize)>,
+    max_items: usize,
+}
+
+impl DirFirstCache {
+    fn new(max_items: usize) -> Self {
+        Self {
+            map: HashMap::new(),
+            order: VecDeque::new(),
+            max_items,
+        }
+    }
+
+    fn promote(&mut self, key: &(String, usize)) {
+        if self.order.back() == Some(key) {
+            return;
+        }
+        if let Some(pos) = self.order.iter().position(|k| k == key) {
+            if let Some(k) = self.order.remove(pos) {
+                self.order.push_back(k);
+            }
+        }
+    }
+
+    fn get(&mut self, key: &(String, usize)) -> Option<&DirFirstEntry> {
+        if !self.map.contains_key(key) {
+            return None;
+        }
+        self.promote(key);
+        self.map.get(key)
+    }
+
+    fn insert(&mut self, key: (String, usize), val: DirFirstEntry) {
+        if self.map.contains_key(&key) {
+            self.map.insert(key.clone(), val);
+            self.promote(&key);
+            return;
+        }
+        while self.map.len() >= self.max_items {
+            let Some(old) = self.order.pop_front() else {
+                break;
+            };
+            self.map.remove(&old);
+        }
+        self.order.push_back(key.clone());
+        self.map.insert(key, val);
+    }
+
+    fn clear(&mut self) {
+        self.map.clear();
+        self.order.clear();
+    }
+
+    fn len(&self) -> usize {
+        self.map.len()
+    }
+}
+
+static DIR_FIRST_CACHE: LazyLock<Mutex<DirFirstCache>> =
+    LazyLock::new(|| Mutex::new(DirFirstCache::new(DIR_FIRST_CACHE_MAX)));
 
 fn mtime_secs(md: &std::fs::Metadata) -> u64 {
     md.modified()
@@ -143,25 +215,50 @@ fn mtime_secs(md: &std::fs::Metadata) -> u64 {
         .unwrap_or(0)
 }
 
+fn mtime_nanos(md: &std::fs::Metadata) -> u128 {
+    md.modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos())
+        .unwrap_or(0)
+}
+
+/// 清目录首图缓存（手动失效入口）：仍保持全清语义。
+pub(crate) fn invalidate_all() {
+    if let Ok(mut g) = DIR_FIRST_CACHE.lock() {
+        g.clear();
+    }
+}
+
 fn dir_first_meta(target: &Path, start: usize) -> Option<(PathBuf, String)> {
     let dir_mtime = std::fs::metadata(target).ok().map(|m| mtime_secs(&m)).unwrap_or(0);
     let ck = (norm_path(&target.to_string_lossy()), start);
-    if let Ok(g) = DIR_FIRST_CACHE.lock() {
-        if let Some((mt, p, st)) = g.get(&ck) {
-            if *mt == dir_mtime {
-                return Some((p.clone(), st.clone()));
+    if let Ok(mut g) = DIR_FIRST_CACHE.lock() {
+        if let Some(ent) = g.get(&ck) {
+            if ent.dir_mtime == dir_mtime {
+                if let Ok(md) = std::fs::metadata(&ent.path) {
+                    if mtime_nanos(&md) == ent.file_mtime && md.len() == ent.file_len {
+                        return Some((ent.path.clone(), ent.stamp.clone()));
+                    }
+                }
             }
         }
     }
     let imgs = media::list_images(target);
     let p = imgs.get(start).or_else(|| imgs.first())?.clone();
     let md = std::fs::metadata(&p).ok()?;
-    let stamp = format!("{}:{}", mtime_secs(&md), md.len());
+    let stamp = format!("{}:{}", mtime_nanos(&md), md.len());
     if let Ok(mut g) = DIR_FIRST_CACHE.lock() {
-        if g.len() > 2048 {
-            g.clear();
-        }
-        g.insert(ck, (dir_mtime, p.clone(), stamp.clone()));
+        g.insert(
+            ck,
+            DirFirstEntry {
+                dir_mtime,
+                path: p.clone(),
+                file_mtime: mtime_nanos(&md),
+                file_len: md.len(),
+                stamp: stamp.clone(),
+            },
+        );
     }
     Some((p, stamp))
 }
@@ -210,7 +307,7 @@ fn respond(
         }
     } else if target.is_file() {
         if let Ok(md) = std::fs::metadata(target) {
-            let stamp = format!("{}:{}", mtime_secs(&md), md.len());
+            let stamp = format!("{}:{}", mtime_nanos(&md), md.len());
             let key = cache_key(&norm_src, &stamp, size);
             if let Some(cached) = state.thumbs.get_cached(&key) {
                 return cached_jpeg_response(cached);
@@ -389,5 +486,46 @@ mod tests {
     fn mime_prefers_magic_bytes() {
         assert_eq!(media_mime(b"\xFF\xD8\xFF\xE0xx", Path::new("a.png")), "image/jpeg");
         assert_eq!(media_mime(b"\x89PNG\r\n\x1A\nxx", Path::new("a.jpg")), "image/png");
+    }
+
+    fn test_entry(tag: &str, dir_mtime: u64) -> DirFirstEntry {
+        DirFirstEntry {
+            dir_mtime,
+            path: PathBuf::from(tag),
+            file_mtime: 0,
+            file_len: 0,
+            stamp: format!("{tag}:0"),
+        }
+    }
+
+    #[test]
+    fn dir_first_cache_evicts_oldest_only_and_keeps_hot() {
+        let cases = [(None, "a", "b"), (Some("a"), "b", "a"), (Some("b"), "a", "b"), (Some("c"), "a", "c")];
+        for (touch, evicted, kept) in cases {
+            let mut c = DirFirstCache::new(3);
+            for k in ["a", "b", "c"] {
+                c.insert((k.into(), 0), test_entry(k, 1));
+            }
+            if let Some(t) = touch {
+                assert!(c.get(&(t.into(), 0)).is_some(), "热点必须命中: {t}");
+            }
+            c.insert(("d".into(), 0), test_entry("d", 1));
+            assert_eq!(c.len(), 3, "超容量只淘汰部分，不清空整表");
+            assert!(!c.map.contains_key(&(evicted.into(), 0)), "最旧项淘汰: {evicted}");
+            assert!(c.map.contains_key(&(kept.into(), 0)), "热点项保留: {kept}");
+        }
+    }
+
+    #[test]
+    fn invalidate_all_still_clears_whole_dir_cache() {
+        if let Ok(mut g) = DIR_FIRST_CACHE.lock() {
+            g.insert(("invalidate-a".into(), 0), test_entry("a", 1));
+            g.insert(("invalidate-b".into(), 0), test_entry("b", 1));
+            assert!(g.len() >= 2);
+        }
+        invalidate_all();
+        if let Ok(g) = DIR_FIRST_CACHE.lock() {
+            assert_eq!(g.len(), 0, "手动 invalidate_all 仍然全清");
+        }
     }
 }

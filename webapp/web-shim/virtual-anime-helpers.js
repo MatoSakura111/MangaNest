@@ -1,9 +1,21 @@
 /** 子模块：mhvapi_anime_helpers.js（从 virtual-api.js 拆分）：动画进度判定 / 最远观看 / 续播比较辅助函数。 */
 window.MHVAPI_ANIME_HELPERS = function (C) {
   'use strict';
-    var animeIsEpDone = function (pos, dur, flag) {
+    var _animeIsEpDoneFallback = function (pos, dur, flag) {
       if (flag) return true;
-      return dur > 60 && pos >= 0 && ((pos / dur) >= 0.90 || (dur - pos) <= 90);
+      if (!(dur > 0) || !(pos >= 0)) return false;
+      if (dur > 60) return ((pos / dur) >= 0.90 || (dur - pos) <= 90);
+      return pos > 0 && ((pos / dur) >= 0.95 || (dur - pos) <= 3);
+    };
+    /* PL-12 / SRC-02：与 virtual-routes-anime1.js 的 isEpDone（MHWEB.animeIdentity.isEpDone）同源，
+       运行期优先薄代理调用它，避免 helper 侧再维护一套阈值；未装配 MHWEB 的孤立测试走同式回退。 */
+    var animeIsEpDone = function (pos, dur, flag) {
+      var mh = (C && C.MHWEB) || (typeof window !== 'undefined' ? window.MHWEB : null);
+      var id = mh && mh.animeIdentity;
+      if (id && typeof id.isEpDone === 'function' && id.isEpDone !== animeIsEpDone) {
+        return id.isEpDone(pos, dur, flag);
+      }
+      return _animeIsEpDoneFallback(pos, dur, flag);
     };
     var animeFurthestOnline = function (rec) {
       var bestEp = Number(rec && rec.ep) || 0;

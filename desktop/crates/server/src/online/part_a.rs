@@ -4,6 +4,9 @@ pub(super) const MAX_BYTES: usize = 8 * 1024 * 1024;
 
 pub(super) const IMG_LIMIT: u64 = 120 * 1024 * 1024;
 
+/// 单张图片出网响应体上限（流式限读，防超大响应撑爆内存）。
+pub(super) const IMG_BODY_LIMIT: usize = 32 * 1024 * 1024;
+
 pub(super) const MAX_HOPS: usize = 5;
 
 /// 与现版 `netproxy.UA` 一致。有些源站按 UA 分流。
@@ -28,6 +31,27 @@ pub(super) fn s_of(v: Option<&Value>) -> String {
         Some(Value::String(x)) => x.trim().to_string(),
         Some(Value::Null) | None => String::new(),
         Some(other) => other.to_string(),
+    }
+}
+
+/// 先写同目录临时文件再原子改名，避免脚本写到一半留下坏文件。
+pub(super) fn write_atomic_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    mh_core::atomic::atomic_bytes(path, bytes)
+}
+
+/// 同 key 冲突且未显式覆盖时，按 `key-1`、`key-2`… 找第一个可用 key。
+pub(super) fn next_available_key(base: &str, exists: impl Fn(&str) -> bool) -> String {
+    for n in 1..=999u32 {
+        let c = format!("{base}-{n}");
+        if valid_key(&c) && !exists(&c) {
+            return c;
+        }
+    }
+    let fallback = format!("{base}-{}", now());
+    if valid_key(&fallback) {
+        fallback
+    } else {
+        fallback.chars().take(64).collect()
     }
 }
 
@@ -196,7 +220,7 @@ impl Online {
             let Ok(js) = std::fs::read_to_string(self.seed_dir.join(&file)) else {
                 continue;
             };
-            if std::fs::write(self.src_dir.join(format!("{key}.js")), &js).is_err() {
+            if write_atomic_file(&self.src_dir.join(format!("{key}.js")), js.as_bytes()).is_err() {
                 continue;
             }
             let meta = meta_of(&js);
@@ -228,6 +252,7 @@ impl Online {
         if !self.seed_dir.is_dir() {
             return 0;
         }
+        let _g = self.io_lock.lock().unwrap_or_else(|e| e.into_inner());
         let rows = self.seed_rows();
         let mut data = self.read();
         let mut n = 0;
@@ -258,7 +283,7 @@ impl Online {
             let Ok(js) = std::fs::read_to_string(self.seed_dir.join(&file)) else {
                 continue;
             };
-            if std::fs::write(self.src_dir.join(format!("{key}.js")), &js).is_err() {
+            if write_atomic_file(&self.src_dir.join(format!("{key}.js")), js.as_bytes()).is_err() {
                 continue;
             }
             let meta = meta_of(&js);
@@ -347,10 +372,17 @@ impl Online {
             if !all && !keys.iter().any(|k| k == &key) {
                 continue;
             }
+            if let Some(have) = data["items"].get(&key) {
+                let have_ver = s_of(have.get("version"));
+                let seed_ver = s_of(row.get("version"));
+                if !have_ver.is_empty() && ver_tuple(&have_ver).gt(&ver_tuple(&seed_ver)) {
+                    continue;
+                }
+            }
             let Ok(js) = std::fs::read_to_string(self.seed_dir.join(&file)) else {
                 continue;
             };
-            if std::fs::write(self.src_dir.join(format!("{key}.js")), &js).is_err() {
+            if write_atomic_file(&self.src_dir.join(format!("{key}.js")), js.as_bytes()).is_err() {
                 continue;
             }
             let meta = meta_of(&js);
@@ -484,26 +516,68 @@ impl Online {
                 "error": "这份脚本里没有 `class X extends ComicSource`，可能不是漫画源"
             });
         }
-        if let Err(e) = std::fs::write(self.src_dir.join(format!("{}.js", meta.key)), &text) {
+        let _g = self.io_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let src_url = url.clone();
+        let new_hash = sha1_hex(&text);
+        let mut data = self.read();
+        let old_item = data["items"].get(&meta.key).cloned();
+        let old_builtin = old_item
+            .as_ref()
+            .and_then(|v| v.get("builtin"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let old_url = old_item
+            .as_ref()
+            .map(|v| s_of(v.get("url")))
+            .unwrap_or_default();
+        let old_hash = self.source_js(&meta.key).map(|s| sha1_hex(&s));
+        let source_differs = old_item.is_some()
+            && (old_url != src_url || old_hash.as_deref() != Some(new_hash.as_str()));
+        let overwrite = spec
+            .get("overwrite")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let mut actual_key = meta.key.clone();
+        if old_item.is_some() {
+            if old_builtin || source_differs {
+                if !overwrite {
+                    return json!({
+                        "ok": false,
+                        "error": "源 key 已存在（内置源或来源不同），如需覆盖请显式传 overwrite:true"
+                    });
+                }
+            } else if !overwrite {
+                actual_key = next_available_key(&meta.key, |k| {
+                    data["items"].get(k).is_some()
+                        || self.src_dir.join(format!("{k}.js")).exists()
+                });
+            }
+        }
+        if old_item.is_some() && actual_key == meta.key && source_differs {
+            self.clear_source_state(&actual_key);
+        }
+        if let Err(e) =
+            write_atomic_file(&self.src_dir.join(format!("{actual_key}.js")), text.as_bytes())
+        {
             return json!({"ok": false, "error": format!("脚本写不进去：{e}")});
         }
-        let _g = self.io_lock.lock().unwrap_or_else(|e| e.into_inner());
-        let mut data = self.read();
         let item = json!({
-            "name": if meta.name.is_empty() { meta.key.clone() } else { meta.name },
+            "name": if meta.name.is_empty() { actual_key.clone() } else { meta.name.clone() },
             "version": meta.version,
             "cls": meta.cls,
             "description": s_of(spec.get("description")),
-            "url": url,
+            "url": src_url,
+            "hash": new_hash,
             "at": now(),
+            "builtin": old_builtin,
         });
         if let Some(items) = data["items"].as_object_mut() {
-            items.insert(meta.key.clone(), item.clone());
+            items.insert(actual_key.clone(), item.clone());
         }
         self.write(&data);
         let mut out = item;
         if let Some(o) = out.as_object_mut() {
-            o.insert("key".into(), json!(meta.key));
+            o.insert("key".into(), json!(actual_key));
         }
         url.clear();
         json!({"ok": true, "item": out})
@@ -564,6 +638,34 @@ impl Online {
             "count": items.len(), "url": url
         })
     }
+    /// 清掉某源的全部本地持久化状态：kv、备份、cookie 罐与图片缓存（换源/删源防凭据继承）。
+    pub(super) fn clear_source_state(&self, key: &str) {
+        let mut all = self.kv_all();
+        if all.remove(key).is_some() {
+            if let Err(e) =
+                mh_core::atomic::atomic_json(&self.kv_path, &Value::Object(all), Some(1))
+            {
+                tracing::warn!(error = %e, key = %key, "清在线源 kv 失败");
+            }
+        }
+        let mut bak = self.backup_load();
+        if bak.remove(key).is_some() {
+            if let Err(e) =
+                mh_core::atomic::atomic_json(&self.backup_path(), &Value::Object(bak), Some(1))
+            {
+                tracing::warn!(error = %e, key = %key, "清在线源备份 kv 失败");
+            }
+        }
+        self.jars
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(key);
+        let cover = format!("{}.img", sha1_hex(key));
+        for d in self.fav_dirs() {
+            let _ = std::fs::remove_file(d.join(&cover));
+        }
+        let _ = self.purge_cache();
+    }
     pub fn remove_many(&self, keys: &[String]) -> Value {
         let _g = self.io_lock.lock().unwrap_or_else(|e| e.into_inner());
         let mut data = self.read();
@@ -576,6 +678,7 @@ impl Online {
                 items.remove(k);
             }
             let _ = std::fs::remove_file(self.src_dir.join(format!("{k}.js")));
+            self.clear_source_state(k);
             gone += 1;
         }
         let left = data["items"].as_object().map(|o| o.len()).unwrap_or(0);
@@ -595,6 +698,7 @@ impl Online {
         }
         self.write(&data);
         let _ = std::fs::remove_file(self.src_dir.join(format!("{key}.js")));
+        self.clear_source_state(key);
         json!({"ok": true})
     }
     // ---------------------------------------------------------------- 小账本
@@ -607,5 +711,103 @@ impl Online {
             .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
             .and_then(|v| v.as_object().cloned())
             .unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("mh_pkg16_{}_{}", std::process::id(), tag));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::create_dir_all(&dir);
+        dir
+    }
+
+    #[tokio::test]
+    async fn install_rejects_builtin_overwrite_until_forced() {
+        let data = tmp_dir("inst");
+        let home = data.join("home");
+        let online = Online::with_home(&data, data.join("seed-missing"), home);
+        let old_js = "class X extends ComicSource {\n key = \"copy_manga\"\n name = \"Old\"\n version = \"1.0.0\"\n}\n";
+        let new_js = "class X extends ComicSource {\n key = \"copy_manga\"\n name = \"New\"\n version = \"2.0.0\"\n}\n";
+        let _ = std::fs::write(data.join("online/src/copy_manga.js"), old_js);
+        online.write(&json!({
+            "repos": [],
+            "items": {"copy_manga": {"name": "Old", "version": "1.0.0", "cls": "X", "url": "", "at": 1, "builtin": true}}
+        }));
+        let cfg: Map<String, Value> = Map::new();
+        let base = Map::from_iter([("text".to_string(), json!(new_js))]);
+        let denied = online.install(&cfg, &base).await;
+        assert_eq!(denied["ok"], false);
+        assert_eq!(
+            std::fs::read_to_string(data.join("online/src/copy_manga.js")).unwrap_or_default(),
+            old_js
+        );
+        let mut forced = base.clone();
+        forced.insert("overwrite".to_string(), json!(true));
+        let ok = online.install(&cfg, &forced).await;
+        assert_eq!(ok["ok"], true);
+        let after = online.read();
+        assert_eq!(s_of(after["items"]["copy_manga"].get("version")), "2.0.0");
+        assert_eq!(after["items"]["copy_manga"]["builtin"], true);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[tokio::test]
+    async fn install_source_change_clears_kv_and_cookies() {
+        let data = tmp_dir("swap");
+        let home = data.join("home");
+        let online = Online::with_home(&data, data.join("seed-missing"), home);
+        let old_js = "class X extends ComicSource {\n key = \"srcx\"\n name = \"V1\"\n version = \"1.0.0\"\n}\n";
+        let new_js = "class X extends ComicSource {\n key = \"srcx\"\n name = \"V2\"\n version = \"2.0.0\"\n}\n";
+        let cfg: Map<String, Value> = Map::new();
+        let mut first = Map::new();
+        first.insert("text".into(), json!(old_js));
+        assert_eq!(online.install(&cfg, &first).await["ok"], true);
+        assert_eq!(online.kv_set("srcx", &json!({"token": "secret"}))["ok"], true);
+        online.save_cookies(
+            "srcx",
+            "https://example.com/",
+            &[("Set-Cookie".to_string(), "sid=1; Path=/".to_string())],
+        );
+        assert!(!online.cookie_header("srcx", "https://example.com/").is_empty());
+        let mut second = Map::new();
+        second.insert("text".into(), json!(new_js));
+        second.insert("overwrite".into(), json!(true));
+        assert_eq!(online.install(&cfg, &second).await["ok"], true);
+        assert!(online.kv_get("srcx").as_object().is_some_and(|o| o.is_empty()));
+        assert!(online.cookie_header("srcx", "https://example.com/").is_empty());
+        assert_eq!(online.remove("srcx")["ok"], true);
+        assert_eq!(online.remove("srcx")["ok"], false);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn install_seed_does_not_downgrade_newer_local() {
+        let data = tmp_dir("seedinst");
+        let seed = tmp_dir("seeddir");
+        let home = data.join("home");
+        let _ = std::fs::write(
+            seed.join("index.json"),
+            r#"[{"key":"copy_manga","fileName":"cm.js","name":"Seed","version":"1.0.0","description":""}]"#,
+        );
+        let seed_js = "class X extends ComicSource {\n key = \"copy_manga\"\n name = \"Seed\"\n version = \"1.0.0\"\n}\n";
+        let _ = std::fs::write(seed.join("cm.js"), seed_js);
+        let online = Online::with_home(&data, seed.clone(), home);
+        let mut dv = online.read();
+        dv["items"]["copy_manga"]["version"] = json!("9.0.0");
+        online.write(&dv);
+        let marker = "// newer local\n";
+        let _ = std::fs::write(data.join("online/src/copy_manga.js"), marker);
+        let res = online.install_seed(&["copy_manga".to_string()], false);
+        assert_eq!(res["installed"], 0);
+        assert_eq!(
+            std::fs::read_to_string(data.join("online/src/copy_manga.js")).unwrap_or_default(),
+            marker
+        );
+        let _ = std::fs::remove_dir_all(&data);
+        let _ = std::fs::remove_dir_all(&seed);
     }
 }

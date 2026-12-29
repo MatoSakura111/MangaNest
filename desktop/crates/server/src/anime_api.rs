@@ -174,13 +174,20 @@ pub async fn get_frame(
 }
 
 /// `POST /api/anime/progress` —— 保存本地/在线动画观看进度（位置、时长、是否看完）。
+///
+/// 同步 fs + per-store 锁在 `spawn_blocking` 内执行：不占 tokio worker、锁不跨 `.await`。
 pub async fn post_progress(
     State(state): State<Arc<AppState>>,
     axum::Json(body): axum::Json<Map<String, Value>>,
 ) -> Response {
     let flush = body.get("flushSync").and_then(Value::as_bool).unwrap_or(false)
         || body.get("done").and_then(Value::as_bool).unwrap_or(false);
-    let out = crate::anime_service::save_watch_progress(&state.data_dir, &body);
+    let data_dir = state.data_dir.clone();
+    let out = tokio::task::spawn_blocking(move || {
+        crate::anime_service::save_watch_progress(&data_dir, &body)
+    })
+    .await
+    .unwrap_or_else(|e| json!({"ok": false, "error": format!("保存进度线程失败: {e}")}));
     if out.get("ok").and_then(Value::as_bool) == Some(true) {
         state.sync.mark_dirty(flush);
     }
@@ -193,7 +200,13 @@ pub async fn post_progress_manage(
     axum::Json(body): axum::Json<Map<String, Value>>,
 ) -> Response {
     let cfg = state.config();
-    let out = state.anime.manage_watch_progress(&cfg, &state.data_dir, &body);
+    let anime = Arc::clone(&state.anime);
+    let data_dir = state.data_dir.clone();
+    let out = tokio::task::spawn_blocking(move || {
+        anime.manage_watch_progress(&cfg, &data_dir, &body)
+    })
+    .await
+    .unwrap_or_else(|e| json!({"ok": false, "error": format!("管理进度线程失败: {e}")}));
     if out.get("ok").and_then(Value::as_bool) == Some(true) {
         state.sync.mark_dirty(true);
     }
@@ -282,6 +295,13 @@ pub(crate) fn strip_bgm_tag(name: &str) -> String {
     t.to_string()
 }
 
+/// 只有内嵌播放器真正打开才允许标记已看（PL-08：外置 `embedded:false/progressSupported:false` 不计进度）。
+fn open_marks_seen(got: &Value) -> bool {
+    got.get("ok").and_then(Value::as_bool) == Some(true)
+        && got.get("embedded").and_then(Value::as_bool) == Some(true)
+        && got.get("progressSupported").and_then(Value::as_bool) != Some(false)
+}
+
 /// `POST /api/anime/open  {path}` —— 交给播放器，并记下"看过这一集"。
 ///
 /// 2026-11-23 改口径：**内嵌失败就报错，不再静默回落外置播放器**。
@@ -357,7 +377,7 @@ pub async fn post_open(
         crate::host::HostKind::Headless => {
             let plugins = crate::anime_plugins::dir(&state);
             let got = mh_core::anime_player::open_ep(&path, &cfg, Some(plugins.as_path()));
-            if got.get("ok").and_then(Value::as_bool) == Some(true) {
+            if open_marks_seen(&got) {
                 let full = std::path::absolute(&path)
                     .map(|p| p.to_string_lossy().to_string())
                     .unwrap_or_else(|_| path.clone());
@@ -764,5 +784,33 @@ mod tests {
         assert_eq!(calls[0].1[0].get("kind"), Some(&json!("file")));
         assert_eq!(calls[0].1[0].get("start"), Some(&json!(0.0)));
         assert_eq!(calls[0].1[0].get("title"), Some(&json!("Frieren · 第 2 话")));
+    }
+
+    #[tokio::test]
+    async fn post_progress_maps_corrupt_ledger_to_ok_false() {
+        let tmp = TempDir::new("progress-corrupt");
+        let state = make_state(&tmp, json!({}), Arc::new(NullHost));
+        std::fs::write(tmp.data().join("anime.json"), b"{ broken").unwrap();
+        let mut body = Map::new();
+        body.insert("path".into(), json!("F:/lib/某番/第01话.mp4"));
+        body.insert("pos".into(), json!(30.0));
+        body.insert("duration".into(), json!(100.0));
+        let got = body_json(post_progress(State(state), axum::Json(body)).await).await;
+        assert_eq!(got.get("ok"), Some(&json!(false)), "损坏账本必须 ok:false：{got}");
+        let err = got.get("error").and_then(Value::as_str).unwrap_or("");
+        assert!(
+            err.contains("损坏") || err.contains("隔离") || err.contains("anime.json"),
+            "错误应说明损坏/隔离：{err}"
+        );
+    }
+
+    #[test]
+    fn external_open_result_never_marks_seen() {
+        let ext = json!({"ok": true, "embedded": false, "progressSupported": false});
+        assert!(!open_marks_seen(&ext), "外置播放器不计进度、不标已看");
+        let embedded = json!({"ok": true, "embedded": true, "progressSupported": true});
+        assert!(open_marks_seen(&embedded), "内嵌播放器保持原已看路径");
+        let missing_flag = json!({"ok": true});
+        assert!(!open_marks_seen(&missing_flag), "未声明内嵌不得标已看");
     }
 }

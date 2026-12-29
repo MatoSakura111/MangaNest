@@ -298,8 +298,15 @@ function readerTrackSize(im, p) {
     if (p && im.src && im.src.indexOf("blob:") === 0 && !im.dataset.blobRetry) {
       im.dataset.blobRetry = "1";
       im.dataset.pf = "";
+      /* READ-04：坏 blob 已经写进缓存桶，先把它踢掉再重取一次 ——
+         否则 readerByteLoad 仍命中同一个坏 blob，错误重试永远在死循环里裂图。 */
+      try { readerByteDrop(readerCacheKey(p)); } catch (e) { }
       readerByteLoad(p).then(function (u) {
-        if (u && im.parentNode) im.src = u;
+        if (u && im.parentNode) { im.src = u; return; }
+        if (im.parentNode) {
+          im.classList.add("rfail"); im.title = "点击重试";
+          im.style.cursor = "pointer"; im.src = readerFailSrc();
+        }
       });
       return;
     }
@@ -310,6 +317,10 @@ function readerTrackSize(im, p) {
       im.src = readerState.fallback[readerPageIndex(p)];
       return;
     }
+    /* READ-05：非在线页最终仍失败时给「可点重试」的失败占位，
+       不再只剩一个无反馈的裂图（之前仅 readerInvalidateFrame）。 */
+    im.classList.add("rfail"); im.title = "点击重试";
+    im.style.cursor = "pointer"; im.src = readerFailSrc();
     readerInvalidateFrame();
   });
 }

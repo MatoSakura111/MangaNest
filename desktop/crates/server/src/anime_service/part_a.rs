@@ -209,68 +209,49 @@ impl AnimeService {
         let blocked = blocked_all(cfg, data_dir);
         let loose = loose_dirs(cfg, data_dir);
         let series = anime::group(&idx.files, &blocked, &loose);
+        ensure_anime_migrated(data_dir);
         let doc = read_anime_doc(data_dir);
         let seen_obj = doc.get("seen").and_then(Value::as_object);
         let watch_obj = doc.get("watch").and_then(Value::as_object);
         let mut by_key: HashMap<String, Value> = HashMap::new();
         for s in &series {
-            let mut furthest_idx: Option<usize> = None;
-            let mut latest_at: Option<String> = None;
-            for (i, ep) in s.eps.iter().enumerate() {
-                let w_at = watch_obj
-                    .and_then(|m| get_path_entry(m, &ep.path))
-                    .and_then(|v| v.get("at"))
-                    .and_then(Value::as_str);
-                let s_at = seen_obj
-                    .and_then(|m| get_path_entry(m, &ep.path))
-                    .and_then(Value::as_str);
-                let at = match (w_at, s_at) {
-                    (Some(a), Some(b)) => Some(if a >= b { a } else { b }),
-                    (Some(a), None) => Some(a),
-                    (None, Some(b)) => Some(b),
-                    (None, None) => None,
-                };
-                if let Some(at) = at {
-                    let prev_numbered = furthest_idx.map(|pi| s.eps[pi].e > 0).unwrap_or(false);
-                    if furthest_idx.is_none() || ep.e > 0 || !prev_numbered {
-                        furthest_idx = Some(i);
-                    }
-                    if latest_at.as_ref().map(|b| at > b.as_str()).unwrap_or(true) {
-                        latest_at = Some(at.to_string());
-                    }
-                }
-            }
-            let (Some(idx_ep), Some(at)) = (furthest_idx, latest_at) else {
+            let Some((idx_ep, a_pos, a_dur, a_done, latest_ms)) =
+                pick_local_anchor(s, watch_obj, seen_obj)
+            else {
                 continue;
             };
+            let at = iso_from_ms(latest_ms);
             let ep = &s.eps[idx_ep];
-            let w = watch_obj.and_then(|m| get_path_entry(m, &ep.path));
-            let pos = w.and_then(|v| v.get("pos")).and_then(Value::as_f64).unwrap_or(0.0);
-            let dur = w.and_then(|v| v.get("duration")).and_then(Value::as_f64).unwrap_or(0.0);
-            let done = w.and_then(|v| v.get("done")).and_then(Value::as_bool).unwrap_or(false)
-                || is_ep_done(pos, dur, false);
+            let pos = a_pos;
+            let dur = a_dur;
+            let done = a_done;
             let next_ep = if done {
                 s.eps.get(idx_ep + 1).filter(|n| ep.e == 0 || n.e > 0)
             } else {
                 None
             };
+            let bgm_sid = bgm_sid_from_dir(&s.dir)
+                .max(bgm_sid_from_dir(&s.name))
+                .max(cached_bgm_sid(data_dir, &s.name));
+            let kind = anime::title::parse_title(&s.name).kind;
             let item = if let Some(next) = next_ep {
                 json!({
-                    "online": false, "dir": s.dir, "name": s.name, "path": next.path,
+                    "online": false, "sourceKind": "local", "bgmSid": bgm_sid,
+                    "dir": s.dir, "name": s.name, "path": next.path,
                     "ep": next.e, "s": next.s, "label": ep_label(next),
                     "count": s.count, "at": at, "pos": 0.0, "duration": 0.0,
                     "done": false, "nextUp": true, "fromLabel": ep_label(ep),
                 })
             } else {
                 json!({
-                    "online": false, "dir": s.dir, "name": s.name, "path": ep.path,
+                    "online": false, "sourceKind": "local", "bgmSid": bgm_sid,
+                    "dir": s.dir, "name": s.name, "path": ep.path,
                     "ep": ep.e, "s": ep.s, "label": ep_label(ep),
                     "count": s.count, "at": at, "pos": pos, "duration": dur,
                     "done": done, "nextUp": false,
                 })
             };
-            let nk = anime::name_key(&s.name);
-            let k = if nk.is_empty() { s.dir.clone() } else { nk };
+            let k = anime::identity::card_key(&s.name, &s.dir, bgm_sid, kind);
             merge_resume_item(&mut by_key, k, item);
         }
 
@@ -280,9 +261,10 @@ impl AnimeService {
         let mut items: Vec<Value> = by_key
             .into_iter()
             .filter_map(|(k, mut item)| {
-                let at = item.get("at").and_then(Value::as_str).unwrap_or("");
-                if let Some(hat) = hidden_obj.and_then(|m| m.get(&k)).and_then(Value::as_str) {
-                    if !hat.is_empty() && hat >= at {
+                let at_ms = item.get("at").map(parse_time_ms).unwrap_or(0);
+                if let Some(hat) = hidden_obj.and_then(|m| m.get(&k)) {
+                    let hat_ms = parse_time_ms(hat);
+                    if hat_ms > 0 && hat_ms >= at_ms {
                         return None;
                     }
                 }
@@ -302,10 +284,9 @@ impl AnimeService {
             let pa = a["pinned"].as_bool().unwrap_or(false);
             let pb = b["pinned"].as_bool().unwrap_or(false);
             pb.cmp(&pa).then_with(|| {
-                b["at"]
-                    .as_str()
-                    .unwrap_or("")
-                    .cmp(a["at"].as_str().unwrap_or(""))
+                let am = a.get("at").map(parse_time_ms).unwrap_or(0);
+                let bm = b.get("at").map(parse_time_ms).unwrap_or(0);
+                bm.cmp(&am)
             })
         });
         items.truncate(limit.max(1));
@@ -319,55 +300,166 @@ impl AnimeService {
         body: &Map<String, Value>,
     ) -> Value {
         let action = body.get("action").and_then(Value::as_str).unwrap_or("").trim();
-        if action == "set_finished_many" {
-            let mut doc = read_anime_doc(data_dir);
-            if !doc.is_object() {
-                doc = json!({});
-            }
-            let at = iso_now();
-            let res = apply_finished_many_action(&mut doc, body, &at);
-            write_anime_doc(data_dir, &doc);
-            return res;
+        const KNOWN: &[&str] = &[
+            "set_finished_many", "pin", "hide", "unhide", "reset", "set_finished", "set_ep",
+            "mark_all",
+        ];
+        if !KNOWN.contains(&action) {
+            return json!({"ok": false, "error": "不支持的操作类型"});
         }
         let name = body.get("name").and_then(Value::as_str).unwrap_or("").trim();
         let dir = body.get("dir").and_then(Value::as_str).unwrap_or("").trim();
-        let nk = anime::name_key(name);
-        let skey = if !nk.is_empty() { nk } else { anime::norm_key(dir) };
-        if skey.is_empty() {
+        let body_bgm = body.get("bgmSid").and_then(|v| v.as_u64()).filter(|&x| x > 0).unwrap_or(0);
+        let bgm_sid = body_bgm.max(bgm_sid_from_dir(dir)).max(bgm_sid_from_dir(name));
+        let kind = anime::title::parse_title(name).kind;
+        let computed_key = if !name.is_empty() || !dir.is_empty() {
+            anime::identity::card_key(name, dir, bgm_sid, kind)
+        } else {
+            String::new()
+        };
+        // PKG-08：请求体显式传 key 时优先命中现有桶（对合并卡操作不会找错桶），匹不到再回落 name/dir 算出的 card_key。
+        let key_hit = {
+            let probe = read_anime_doc(data_dir);
+            body.get("key")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .filter(|bk| {
+                    ["onlineWatch", "seriesDone", "resumeHidden", "resumePinned"]
+                        .iter()
+                        .any(|f| {
+                            probe
+                                .get(*f)
+                                .and_then(Value::as_object)
+                                .map(|m| m.contains_key(*bk))
+                                .unwrap_or(false)
+                        })
+                })
+                .map(str::to_string)
+        };
+        // 显式 key 未命中现有桶但请求没给 name/dir 时，直接以该 key 作卡 key；否则回落 computed_key。
+        let skey = key_hit.unwrap_or_else(|| {
+            if computed_key.is_empty() {
+                body.get("key")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .unwrap_or("")
+                    .to_string()
+            } else {
+                computed_key.clone()
+            }
+        });
+        if action != "set_finished_many" && skey.is_empty() {
             return json!({"ok": false, "error": "缺少番剧标识"});
         }
         let idx = self.index(data_dir);
         let blocked = blocked_all(cfg, data_dir);
         let loose = loose_dirs(cfg, data_dir);
-        let local_ser = anime::group(&idx.files, &blocked, &loose).into_iter().find(|s| {
-            (!dir.is_empty() && anime::norm_key(&s.dir) == anime::norm_key(dir))
-                || (!name.is_empty() && anime::name_key(&s.name) == anime::name_key(name))
-        });
-
-        let mut doc = read_anime_doc(data_dir);
-        if !doc.is_object() {
-            doc = json!({});
-        }
-        let at = iso_now();
-        let res = match action {
-            "pin" => apply_pin_action(&mut doc, &skey, &at),
-            "hide" => apply_hide_action(&mut doc, &skey, &at),
-            "unhide" => apply_unhide_action(&mut doc, &skey),
-            "reset" => apply_reset_action(&mut doc, &skey, local_ser.as_ref()),
-            "set_finished" => apply_finished_action(&mut doc, &skey, body, &at),
-            "set_ep" | "mark_all" => apply_set_ep_action(
-                &mut doc,
-                &skey,
-                action == "mark_all",
-                body,
-                local_ser.as_ref(),
-                &at,
-            ),
-            _ => return json!({"ok": false, "error": "不支持的操作类型"}),
+        // DS-11：本地系列只按 dir 完全相等命中，绝不因 name_key 撞名误清同键另一侧。
+        let local_ser = if !dir.is_empty() {
+            anime::group(&idx.files, &blocked, &loose).into_iter().find(|s| {
+                anime::norm_key(&s.dir) == anime::norm_key(dir)
+            })
+        } else {
+            None
         };
-        write_anime_doc(data_dir, &doc);
-        res
+        let recs = online_records(data_dir);
+        let at = iso_now();
+        // 同一把 per-store 写锁内：迁移(幂等) → 严格读 → 改 → 原子写；Io/Corrupt 时 Err 绝不覆盖真账本。
+        let res = with_anime_write(data_dir, |root| {
+            if action == "reset" || action == "set_finished_many" {
+                if let Err(e) = backup_anime_pre(data_dir, action) {
+                    return json!({"ok": false, "error": format!("备份 anime.json 失败，已中止 {action}: {e}")});
+                }
+            }
+            migrate_anime_root(root, &recs);
+            let mut doc_val = Value::Object(root.clone());
+            let out = match action {
+                "set_finished_many" => apply_finished_many_action(&mut doc_val, body, &at),
+                "pin" => apply_pin_action(&mut doc_val, &skey, &at),
+                "hide" => apply_hide_action(&mut doc_val, &skey, &at),
+                "unhide" => apply_unhide_action(&mut doc_val, &skey),
+                "reset" => apply_reset_action(
+                    &mut doc_val,
+                    &skey,
+                    local_ser.as_ref(),
+                    reset_scope(body, "online"),
+                ),
+                "set_finished" => apply_finished_action(&mut doc_val, &skey, body, &at),
+                "set_ep" | "mark_all" => apply_set_ep_action(
+                    &mut doc_val,
+                    &skey,
+                    action == "mark_all",
+                    body,
+                    local_ser.as_ref(),
+                    &at,
+                ),
+                _ => json!({"ok": false, "error": "不支持的操作类型"}),
+            };
+            if let Value::Object(m) = doc_val {
+                *root = m;
+            }
+            out
+        });
+        match res {
+            Ok(v) => v,
+            Err(e) => e.to_error_json(),
+        }
     }
+}
+
+/// 本地系列主锚点选取（PL-03 / 02 §D）：返回 `(ep_idx, pos, dur, done, latest_ms)`。
+/// 不能只看「有 at 的最大集号」：前一集已看但未完成、新集只有 0:06 这类低于阈值的小进度时保持前一集；
+/// 只有新集已完播 / 达到 max(60s, 5%·dur) / 前一集已完播 / 新集仅为「看过」而前集毫无进度时才推进。
+fn pick_local_anchor(
+    s: &anime::Series,
+    watch_obj: Option<&Map<String, Value>>,
+    seen_obj: Option<&Map<String, Value>>,
+) -> Option<(usize, f64, f64, bool, i64)> {
+    let mut anchor: Option<(usize, f64, f64, bool)> = None;
+    let mut latest_ms = 0i64;
+    for (i, ep) in s.eps.iter().enumerate() {
+        let w = watch_obj.and_then(|m| get_path_entry(m, &ep.path));
+        let w_ms = w.and_then(|v| v.get("at")).map(parse_time_ms).unwrap_or(0);
+        let s_ms = seen_obj
+            .and_then(|m| get_path_entry(m, &ep.path))
+            .map(parse_time_ms)
+            .unwrap_or(0);
+        let at_ms = w_ms.max(s_ms);
+        if at_ms <= 0 {
+            continue;
+        }
+        if at_ms > latest_ms {
+            latest_ms = at_ms;
+        }
+        let pos = w.and_then(|v| v.get("pos")).and_then(Value::as_f64).unwrap_or(0.0);
+        let dur = w.and_then(|v| v.get("duration")).and_then(Value::as_f64).unwrap_or(0.0);
+        let done = w.and_then(|v| v.get("done")).and_then(Value::as_bool).unwrap_or(false)
+            || is_ep_done(pos, dur, false);
+        let has_watch = w.is_some();
+        match anchor {
+            None => anchor = Some((i, pos, dur, done)),
+            Some((ai, ap, ad, adone)) => {
+                let a_no = s.eps[ai].e;
+                let no = ep.e;
+                if no > a_no {
+                    let threshold = if dur > 0.0 { 60.0f64.max(0.05 * dur) } else { 60.0 };
+                    let seen_only = !has_watch || (pos <= 0.0 && dur <= 0.0 && !done);
+                    let anchor_progress = ap > 0.0 || ad > 0.0;
+                    if done || adone || pos >= threshold || (seen_only && !anchor_progress) {
+                        anchor = Some((i, pos, dur, done));
+                    }
+                } else if no == a_no {
+                    anchor = Some((ai, ap.max(pos), if dur > 0.0 { dur } else { ad }, adone || done));
+                }
+            }
+        }
+    }
+    if latest_ms <= 0 {
+        return None;
+    }
+    let (idx_ep, pos, dur, done) = anchor?;
+    Some((idx_ep, pos, dur, done, latest_ms))
 }
 
 impl AnimeService {

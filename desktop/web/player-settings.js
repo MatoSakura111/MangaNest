@@ -244,29 +244,41 @@
         + '。超分细档在播放器「增强」里改，两边同步。';
     }
 
-    function write(patch, then) {
+    function pdEnhancePayload(cfg) {
+      return { mode: cfg.frameMode, super: cfg.superRes, tier: cfg.tier, rifeBackend: cfg.rifeBackend };
+    }
+    function pdTogglePayload(cfg) {
+      return { frameMode: cfg.frameMode, superRes: cfg.superRes, tier: cfg.tier, rifeBackend: cfg.rifeBackend };
+    }
+
+    function write(then) {
       if (window.MHPLAYER && window.MHPLAYER.isOpen && window.MHPLAYER.isOpen()) {
-        window.manganest.api.mh_player_enhance(patch).then(function () {
+        var enhanceApi = window.manganest && window.manganest.api;
+        if (!enhanceApi || typeof enhanceApi.mh_player_enhance !== 'function') {
           if (then) then();
-        }).catch(function (e) {
+          return;
+        }
+        try {
+          enhanceApi.mh_player_enhance(pdEnhancePayload(cfg)).then(function () {
+            if (then) then();
+          }).catch(function (e) {
+            if (window.console && console.warn) console.warn('[player-settings] enhance failed:', e);
+            if (window.toast) toast('切换动画画质失败：' + ((e && e.message) || e), 4500);
+            if (then) then();
+          });
+        } catch (e) {
           if (window.console && console.warn) console.warn('[player-settings] enhance failed:', e);
+          if (window.toast) toast('切换动画画质失败：' + ((e && e.message) || e), 4500);
           if (then) then();
-        });
+        }
       } else {
-        post('/api/anime/plugins/toggle', patch)
+        post('/api/anime/plugins/toggle', pdTogglePayload(cfg))
           .then(function () { if (then) then(); })
           .catch(function (e) {
-            if (window.toast) toast('切换动画画质失败：' + ((e && e.message) || e));
+            if (window.toast) toast('切换动画画质失败：' + ((e && e.message) || e), 4500);
             if (then) then();
           });
       }
-    }
-
-    function patch() {
-      return {
-        mode: cfg.frameMode, super: cfg.superRes, tier: cfg.tier,
-        rifeBackend: cfg.rifeBackend
-      };
     }
 
     frameSw.onchange = function () {
@@ -275,20 +287,20 @@
       if (!frameSw.checked) cfg.frameMode = 'off';
       else if (cfg.frameMode === 'off') cfg.frameMode = 'rife';
       paint();
-      write(patch());
+      write();
     };
 
     if (backendSel) backendSel.onchange = function () {
       cfg.rifeBackend = String(backendSel.value || 'auto');
       paint();
-      write(patch());
+      write();
     };
 
     superSw.onchange = function () {
       cfg.superRes = superSw.checked;
       paint();
       var go = function () {
-        write(patch());
+        write();
       };
       if (!cfg.superRes) { go(); return; }
       /* 第一次开超分：先把该档 shader 装上，装不上就别把开关点亮 */

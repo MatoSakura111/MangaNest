@@ -431,6 +431,39 @@ function readerSaveProgress() {
   } catch (e) { /* 进度丢了不致命 */ }
 }
 
+/* READ-03：壳窗口关闭（Tauri 标题栏 ✕ / Alt+F4）与切后台不走 readerClose，
+   1000ms 防抖里最后一次翻页会丢（MHSYNC.flushSync 只 flush 云端同步、不写 /api/progress）。
+   这里在页面卸载/隐藏时用 sendBeacon 把待写进度兜底发出去；在线源不写本地书库账本。
+   （init/boot.js、cloud-restore.js 不在本包白名单，故防御落在 nav.js，见报告移交。） */
+function readerFlushProgressBeacon() {
+  if (typeof readerState === "undefined" || !readerState || !readerState.bookId) return false;
+  if (readerState.online) return false;
+  if (readerProgressTimer) { clearTimeout(readerProgressTimer); readerProgressTimer = null; }
+  var payload = { bookId: readerState.bookId, page: readerState.cur,
+    total: readerState.total || (readerState.pages && readerState.pages.length) || 0,
+    at: new Date().toISOString() };
+  try {
+    if (typeof navigator !== "undefined" && navigator && typeof navigator.sendBeacon === "function"
+        && typeof Blob === "function") {
+      var body = new Blob([JSON.stringify(payload)], { type: "application/json" });
+      if (navigator.sendBeacon("/api/progress", body)) return true;
+    }
+  } catch (e) { /* 兜底失败不致命，回退同步 post */ }
+  try { post("/api/progress", payload); } catch (e) { }
+  return false;
+}
+function readerBindProgressFlush() {
+  if (typeof window === "undefined" || typeof document === "undefined") return;
+  if (window.__readerFlushBound) return;
+  window.__readerFlushBound = true;
+  window.addEventListener("pagehide", readerFlushProgressBeacon);
+  window.addEventListener("beforeunload", readerFlushProgressBeacon);
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState === "hidden") readerFlushProgressBeacon();
+  });
+}
+readerBindProgressFlush();
+
 function readerSchedulePreload() {
   if (readerPreloadTimer) clearTimeout(readerPreloadTimer);
   readerPreloadTimer = setTimeout(function () {
@@ -506,14 +539,17 @@ function readerPrefetchPump() {
     while (st.active < conc && st.at < st.queue.length) {
       var p = st.queue[st.at++];
       st.active++;
+      /* READ-01：旧代（tok 已变）的在途请求回来时**绝不能**再动 st.active ——
+         以前先 -- 再判 token，切章后 6 个旧回调把新代 active 扣成 -6，
+         新代 pump 一次放出远超并发上限的请求。改成先判 token，旧代直接丢弃。 */
       readerByteLoad(p).then(function (u) {
-        st.active--;
         if (tok !== st.token) return;
+        st.active--;
         if (u) st.done++; else st.fail++;
         pump();
       }, function () {
-        st.active--;
         if (tok !== st.token) return;
+        st.active--;
         st.fail++;
         pump();
       });

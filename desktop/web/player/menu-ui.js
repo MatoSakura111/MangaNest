@@ -6,13 +6,19 @@ window.MHPD_MENU_UI = function (C) {
   /* --------------------------------------------------------------- 抽屉 */
 
   /** 抽屉内容签名：这些字段没变就不用重画。 */
+  function tracksLoading() {
+    var ph = S.st && S.st.phase;
+    return !S.st || ph === 'opening' || ph === 'loading' || ph === 'idle';
+  }
+
   function menuSig() {
-    if (!S.menu || !S.st) return '';
+    if (!S.menu) return '';
+    if (!S.st) return (S.menu === 'sub' || S.menu === 'audio') ? [S.menu, 'loading'].join('|') : '';
     var s = S.st;
     var sig = function (type) {
       return C.tracks(type).map(function (t) { return t.id + (t.selected ? '*' : ''); }).join(',');
     };
-    return [S.menu, s.sid, s.aid, s.subDelay, s.subScale, s.subPos,
+    return [S.menu, s.phase || '', s.sid, s.aid, s.subDelay, s.subScale, s.subPos,
       s.frameMode, s.frameGen, s.frameActive, s.frameHeight,
       s.rifeBackend, s.rifeBackendReason, s.frameBad, s.slow, s.buffering, s.superRes, s.srActive, s.tier,
       S.dm ? [S.dm.cfg.enabled, S.dm.items.length, S.dm.source, S.dm.cfg.area, S.dm.cfg.shieldBottom,
@@ -95,10 +101,11 @@ window.MHPD_MENU_UI = function (C) {
     }
     if (kind === 'sub') {
       var sn = C.tracks('sub').length;
-      return { icon: ICON.subs, title: '字幕', badge: sn ? (sn + ' 轨') : '外挂', on: false };
+      return { icon: ICON.subs, title: '字幕', badge: sn ? (sn + ' 轨') : (tracksLoading() ? '加载中' : '无'), on: false };
     }
     if (kind === 'audio') {
-      return { icon: ICON.audio, title: '音轨', badge: C.tracks('audio').length + ' 轨', on: false };
+      var an = C.tracks('audio').length;
+      return { icon: ICON.audio, title: '音轨', badge: an ? (an + ' 轨') : (tracksLoading() ? '加载中' : '0 轨'), on: false };
     }
     if (kind === 'enh') {
       if (window.MHWEB) return { icon: ICON.spark, title: '栏外观', badge: '', on: false };
@@ -492,7 +499,8 @@ window.MHPD_MENU_UI = function (C) {
       var emptyCard = card(box, isSub ? '内嵌字幕' : '音轨列表');
       var e = document.createElement('div');
       e.className = 'pdnote';
-      e.textContent = isSub ? '当前视频没有内嵌字幕，可在下方加载外挂字幕。' : '当前视频只有一条默认音轨。';
+      e.textContent = tracksLoading() ? '轨道加载中…'
+        : (isSub ? '当前视频没有内嵌字幕，可在下方加载外挂字幕。' : '当前视频只有一条默认音轨。');
       emptyCard.appendChild(e);
     } else {
       var c1 = card(box, isSub ? '字幕轨' : '音轨', list.length + ' 轨');
@@ -517,7 +525,7 @@ window.MHPD_MENU_UI = function (C) {
           C.host('mh_player_cmd', 'sid', 'no').then(function () {
             C.rememberTrackChoice('sub', { off: true });
             return C.tick();
-          }).catch(function () { });
+          }).catch(function (err) { C.say('切换字幕失败：' + ((err && err.message) || err), 4200); });
         }, { icon: ICON.off });
       }
     }

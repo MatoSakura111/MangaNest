@@ -17,10 +17,11 @@
 //!   POST /api/update/download   → 启动后台下载，立即返回
 //!   GET  /api/update/progress   → { phase, received, total, done, path, error }
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::response::{IntoResponse, Response};
 use serde_json::{json, Value};
 
@@ -259,7 +260,10 @@ fn job_json(j: &UpdateJob) -> Value {
 ///
 /// 未配置仓库 slug 时回 `ok:false, error:"发布仓库未配置"`，前端据此把按钮
 /// 显示成「打开发布页」而不是假装成功 —— 编一个空结果比报错更坏。
-pub async fn get_check(State(state): State<Arc<AppState>>) -> Response {
+pub async fn get_check(
+    State(state): State<Arc<AppState>>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
     let Some(slug) = repo_slug(&state) else {
         return axum::Json(json!({
             "ok": false,
@@ -345,7 +349,9 @@ pub async fn get_check(State(state): State<Arc<AppState>>) -> Response {
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
-    let asset = pick_asset(&body);
+    let edition = q.get("edition").map(String::as_str).unwrap_or("");
+    let asset = pick_asset_for(&body, edition);
+    let portable_asset = pick_portable_asset(&body);
     axum::Json(json!({
         "ok": true,
         "current": current,
@@ -354,10 +360,32 @@ pub async fn get_check(State(state): State<Arc<AppState>>) -> Response {
         "notes": notes,
         "pageUrl": page,
         "asset": asset,
+        "portableAsset": portable_asset,
     }))
     .into_response()
 }
-/// 取 Release 里那个安装包（`MangaNest_*_setup.exe`）。
+
+/// 从 edition 文案判断是否便携/自用渠道（发布端同时提供自用版 zip 与安装版 setup）。
+fn is_portable_edition(raw: &str) -> bool {
+    let low = raw.to_ascii_lowercase();
+    raw.contains("自用") || raw.contains("便携") || raw.contains("纯净") || low.contains("portable")
+}
+
+fn asset_json(a: &Value, name: &str) -> Value {
+    let digest = a
+        .get("digest")
+        .and_then(Value::as_str)
+        .and_then(parse_sha256)
+        .unwrap_or_default();
+    json!({
+        "name": name,
+        "url": a.get("browser_download_url").and_then(Value::as_str).unwrap_or(""),
+        "size": a.get("size").and_then(Value::as_u64).unwrap_or(0),
+        "sha256": digest,
+    })
+}
+
+/// 取 Release 里那个安装版安装包（`MangaNest_*_setup.exe`）。
 ///
 /// 单独成函数的原因和 `check` 分开：`check` 已经够长（体积闸门 120 行硬线），
 /// 而这段是纯解析、无 IO。
@@ -367,23 +395,40 @@ fn pick_asset(body: &Value) -> Value {
     };
     for a in list {
         let name = a.get("name").and_then(Value::as_str).unwrap_or("");
-        let low = name.to_lowercase();
-        // 只认安装包：附件里可能还有 zip / 便携版，随手取第一个会下错东西。
+        let low = name.to_ascii_lowercase();
+        // 安装版只认 setup.exe：附件里还有 zip / 便携版，随手取第一个会下错东西。
         if low.ends_with(".exe") && low.contains("setup") {
-            let digest = a
-                .get("digest")
-                .and_then(Value::as_str)
-                .and_then(parse_sha256)
-                .unwrap_or_default();
-            return json!({
-                "name": name,
-                "url": a.get("browser_download_url").and_then(Value::as_str).unwrap_or(""),
-                "size": a.get("size").and_then(Value::as_u64).unwrap_or(0),
-                "sha256": digest,
-            });
+            return asset_json(a, name);
         }
     }
     Value::Null
+}
+
+/// 取自用版/便携版 zip（按 edition 分渠道，UPD-01/05）。
+fn pick_portable_asset(body: &Value) -> Value {
+    let Some(list) = body.get("assets").and_then(Value::as_array) else {
+        return Value::Null;
+    };
+    for a in list {
+        let name = a.get("name").and_then(Value::as_str).unwrap_or("");
+        let low = name.to_ascii_lowercase();
+        let portable_name = low.contains("portable")
+            || name.contains("自用")
+            || name.contains("便携")
+            || name.contains("绿色");
+        if low.ends_with(".zip") && portable_name {
+            return asset_json(a, name);
+        }
+    }
+    Value::Null
+}
+
+fn pick_asset_for(body: &Value, edition: &str) -> Value {
+    if is_portable_edition(edition) {
+        pick_portable_asset(body)
+    } else {
+        pick_asset(body)
+    }
 }
 
 /// `GET /api/update/progress` —— 下载进度（前端 500ms 轮询一次）。
@@ -416,17 +461,20 @@ pub async fn post_download(
     } else {
         raw_digest
     };
-    let expected_sha256 = if raw_digest.is_empty() {
-        None
-    } else {
-        match parse_sha256(&raw_digest) {
-            Some(h) => Some(h),
-            None => {
-                return crate::json_err(
-                    axum::http::StatusCode::BAD_REQUEST,
-                    "sha256 校验值格式无效",
-                );
-            }
+    // UPD-02：完整性不 fail-open —— 缺校验值直接拒绝下载。
+    if raw_digest.is_empty() {
+        return crate::json_err(
+            axum::http::StatusCode::BAD_REQUEST,
+            "安装包缺校验值，已拒绝",
+        );
+    }
+    let expected_sha256 = match parse_sha256(&raw_digest) {
+        Some(h) => h,
+        None => {
+            return crate::json_err(
+                axum::http::StatusCode::BAD_REQUEST,
+                "sha256 校验值格式无效",
+            );
         }
     };
     let version = s(body.get("version"));
@@ -444,6 +492,13 @@ pub async fn post_download(
             }
         }
     }
+    // UPD-03：下载/安装前先做一次数据安全备份；备份失败直接取消更新，不静默放行。
+    if let Err(e) = mh_core::dataguard::make_backup(&state.data_dir, "before-update") {
+        return crate::json_err(
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            format!("更新前备份失败，已取消更新：{e}"),
+        );
+    }
     set_job(&state, |j| {
         j.phase = "download".into();
         j.received = 0;
@@ -456,7 +511,7 @@ pub async fn post_download(
     let url_str = parsed_url.to_string();
     tokio::spawn(async move {
         if let Err(e) =
-            download_into(&st, &url_str, &name, &version, expected_sha256.as_deref()).await
+            download_into(&st, &url_str, &name, &version, &expected_sha256).await
         {
             set_job(&st, |j| {
                 j.phase = "error".into();
@@ -480,7 +535,7 @@ async fn download_into(
     url: &str,
     name: &str,
     version: &str,
-    expected_sha256: Option<&str>,
+    expected_sha256: &str,
 ) -> Result<(), String> {
     let dir = download_dir();
     std::fs::create_dir_all(&dir).map_err(|e| format!("建下载目录失败：{e}"))?;
@@ -515,7 +570,7 @@ async fn download_stream_to_part(
     state: &Arc<AppState>,
     url: &str,
     part: &std::path::Path,
-    expected_sha256: Option<&str>,
+    expected_sha256: &str,
 ) -> Result<u64, String> {
     use sha2::{Digest, Sha256};
     use tokio::io::AsyncWriteExt;
@@ -554,11 +609,10 @@ async fn download_stream_to_part(
     if got < 1024 * 1024 {
         return Err("下载到的文件太小，可能不是安装包".into());
     }
-    if let Some(want) = expected_sha256 {
-        let actual = sha256_hex(&hasher.finalize());
-        if actual != want {
-            return Err("安装包 SHA-256 校验失败，已丢弃".into());
-        }
+    // UPD-02：必须严格匹配 expected_sha256（缺失校验值已在 post_download 拒绝）。
+    let actual = sha256_hex(&hasher.finalize());
+    if actual != expected_sha256 {
+        return Err("安装包 SHA-256 校验失败，已丢弃".into());
     }
     Ok(got)
 }
@@ -648,5 +702,26 @@ mod tests {
         );
         assert!(parse_sha256("sha256:1234").is_none());
         assert!(parse_sha256(&"z".repeat(64)).is_none());
+        assert!(parse_sha256("").is_none());
+    }
+
+    #[test]
+    fn asset_picker_splits_installer_and_portable_channels() {
+        let digest = format!("sha256:{}", "b".repeat(64));
+        let body = json!({
+            "assets": [
+                {"name": "MangaNest_0.1.7_自用版.zip", "browser_download_url": "https://github.com/o/r/releases/download/v0.1.7/portable.zip", "size": 50, "digest": digest},
+                {"name": "MangaNest_0.1.7_x64-setup.exe", "browser_download_url": "https://github.com/o/r/releases/download/v0.1.7/setup.exe", "size": 70, "digest": digest}
+            ]
+        });
+        let inst = pick_asset_for(&body, "clean");
+        assert_eq!(inst["name"], "MangaNest_0.1.7_x64-setup.exe");
+        assert_eq!(inst["sha256"], "b".repeat(64));
+        let portable = pick_asset_for(&body, "自用版");
+        assert_eq!(portable["name"], "MangaNest_0.1.7_自用版.zip");
+        assert!(is_portable_edition("自用版"));
+        assert!(!is_portable_edition("clean"));
+        let no_digest = json!({"assets": [{"name": "MangaNest_0.1.7_x64-setup.exe", "browser_download_url": "https://github.com/o/r/releases/download/v0.1.7/setup.exe"}]});
+        assert_eq!(pick_asset(&no_digest)["sha256"], "");
     }
 }

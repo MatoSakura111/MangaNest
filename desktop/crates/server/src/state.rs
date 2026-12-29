@@ -8,7 +8,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value};
 
@@ -201,6 +201,7 @@ impl AppState {
         // 不设全局超时（上传/下载都是长请求），连接池给够。
         let http = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
+            .read_timeout(Duration::from_secs(30))
             .pool_max_idle_per_host(16)
             .build()
             // Client 实现了 Default：极端情况下退回默认配置，
@@ -222,6 +223,8 @@ impl AppState {
         let sync = Arc::new(crate::sync_api::SyncRuntime::new(&data_dir));
 
         let online_dl = Arc::new(crate::online_dl::OnlineDl::new(&data_dir));
+        let cfg_now = store.config();
+        crate::onsrc_http::set_http_proxy(&mh_core::store::s(cfg_now.get("httpProxy")));
         Arc::new(Self {
             web_root,
             data_dir,

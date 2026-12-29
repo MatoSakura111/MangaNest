@@ -10,6 +10,7 @@
 const CFG_KEYS = () => FIELDS.concat(SECRETS).filter(k => $(k));
 const cfgsnap = {};
 let unsavedCount = 0;
+let _cfgSaving = false;
 
 window.MHSET_DIRTY = function () {
   return {
@@ -47,33 +48,70 @@ function showSaveNote(kind, html) {
   el.hidden = false;
 }
 
+function buildConfigSaveBody(before, getVal, verifyChecked) {
+  const body = {};
+  const changedFields = [];
+  FIELDS.forEach(k => {
+    if (k === 'verifyUploads') return;
+    const v = getVal(k);
+    if (v === undefined) return;
+    if (String(v).trim() !== (before[k] || '')) {
+      changedFields.push(k);
+      body[k] = String(v).trim();
+    }
+  });
+  const verifyChanged = !!verifyChecked !== !!before.__verify;
+  if (verifyChanged) body.verifyUploads = !!verifyChecked;
+  const has = k => Object.prototype.hasOwnProperty.call(body, k);
+  if (has('maxImagesPerPage')) body.maxImagesPerPage = parseInt(body.maxImagesPerPage || '300', 10) || 300;
+  if (has('pageBudgetBytes')) body.pageBudgetBytes = parseInt(body.pageBudgetBytes || '61440', 10) || 61440;
+  if (has('batchGapSec')) {
+    body.batchGapSec = parseFloat(body.batchGapSec || '3');
+    if (!isFinite(body.batchGapSec) || body.batchGapSec < 0) body.batchGapSec = 3;
+  }
+  if (has('uploadConcurrency')) {
+    body.uploadConcurrency = parseInt(body.uploadConcurrency || '4', 10);
+    if (!isFinite(body.uploadConcurrency) || body.uploadConcurrency < 1) body.uploadConcurrency = 4;
+    body.uploadConcurrency = Math.min(8, body.uploadConcurrency);
+  }
+  if (has('verifyConcurrency')) {
+    body.verifyConcurrency = parseInt(body.verifyConcurrency || '8', 10);
+    if (!isFinite(body.verifyConcurrency) || body.verifyConcurrency < 1) body.verifyConcurrency = 8;
+  }
+  if (has('minSendIntervalSec')) {
+    body.minSendIntervalSec = parseFloat(body.minSendIntervalSec || '0.5');
+    if (!isFinite(body.minSendIntervalSec) || body.minSendIntervalSec < 0) body.minSendIntervalSec = 0.5;
+  }
+  SECRETS.forEach(k => { const v = getVal(k); if (v !== undefined && String(v).trim()) body[k] = String(v).trim(); });
+  return {
+    body: body,
+    changedFields: changedFields,
+    secretsFilled: SECRETS.filter(k => !!String(getVal(k) || '').trim()),
+    verifyChanged: verifyChanged,
+  };
+}
+
 async function saveConfig() {
   const before = { ...cfgsnap };
-  const body = {};
-  FIELDS.forEach(k => { if ($(k)) body[k] = $(k).value.trim(); });
-  const changedFields = FIELDS.filter(k => $(k) && body[k] !== (before[k] || ''));
-  const secretsFilled = SECRETS.filter(k => $(k) && $(k).value.trim());
-  const verifyChanged = $('verifyUploads').checked !== before.__verify;
-
-  body.verifyUploads = $('verifyUploads').checked;
-  body.maxImagesPerPage = parseInt(body.maxImagesPerPage || '300', 10) || 300;
-  body.pageBudgetBytes = parseInt(body.pageBudgetBytes || '61440', 10) || 61440;
-  body.batchGapSec = parseFloat(body.batchGapSec || '3');
-  if (!isFinite(body.batchGapSec) || body.batchGapSec < 0) body.batchGapSec = 3;
-
-  body.uploadConcurrency = parseInt(body.uploadConcurrency || '4', 10);
-  if (!isFinite(body.uploadConcurrency) || body.uploadConcurrency < 1) body.uploadConcurrency = 4;
-  body.uploadConcurrency = Math.min(8, body.uploadConcurrency);
-  body.verifyConcurrency = parseInt(body.verifyConcurrency || '8', 10);
-  if (!isFinite(body.verifyConcurrency) || body.verifyConcurrency < 1) body.verifyConcurrency = 8;
-  body.minSendIntervalSec = parseFloat(body.minSendIntervalSec || '0.5');
-  if (!isFinite(body.minSendIntervalSec) || body.minSendIntervalSec < 0) body.minSendIntervalSec = 0.5;
-  SECRETS.forEach(k => { const v = $(k) ? $(k).value.trim() : ''; if (v) body[k] = v; });
+  const built = buildConfigSaveBody(before, k => ($(k) ? $(k).value : undefined),
+    $('verifyUploads') ? $('verifyUploads').checked : false);
+  const body = built.body;
+  const changedFields = built.changedFields;
+  const secretsFilled = built.secretsFilled;
+  const verifyChanged = built.verifyChanged;
+  const ICO_OK = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.2 8.4l3.1 3.1 6.5-6.8"/></svg>';
+  const ICO_INFO = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M8 5.2v3.2M8 10.8h.01"/></svg>';
+  const ICO_BAD = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.2 4.2l7.6 7.6M11.8 4.2l-7.6 7.6"/></svg>';
+  if (!Object.keys(body).length) {
+    showSaveNote('warn', ICO_INFO + '<span>无改动</span>');
+    toast('没有检测到改动');
+    return;
+  }
 
   const btn = $('saveCfg');
-  const oldText = btn.textContent;
-  btn.disabled = true;
-  btn.textContent = '正在保存…';
+  const oldText = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = '正在保存…'; }
+  _cfgSaving = true;
   try {
     const res = await post('/api/config', body);
     SECRETS.forEach(k => { if ($(k)) $(k).value = ''; });
@@ -90,9 +128,6 @@ async function saveConfig() {
       telegraphToken: 'Telegraph 访问令牌（可留空）', tgBotToken: 'Telegram 机器人 Token',
     }[k] || k)).join('、'));
     if (verifyChanged) parts.push('改了上传校验开关');
-    const ICO_OK = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.2 8.4l3.1 3.1 6.5-6.8"/></svg>';
-    const ICO_INFO = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M8 5.2v3.2M8 10.8h.01"/></svg>';
-    const ICO_BAD = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.2 4.2l7.6 7.6M11.8 4.2l-7.6 7.6"/></svg>';
     if (parts.length) {
       showSaveNote('ok', ICO_OK + '<span>已保存</span>');
       if (window.MHSYNC && (body.tgToken !== undefined || body.tgChannel !== undefined || body.tgChatId !== undefined || body.tgImgBase !== undefined || body.tgUploadBase !== undefined)) {
@@ -108,8 +143,8 @@ async function saveConfig() {
     showSaveNote('bad', ICO_BAD + '<span>保存失败</span>');
     toast('保存失败：' + e.message, 4500);
   } finally {
-    btn.disabled = false;
-    btn.textContent = oldText;
+    _cfgSaving = false;
+    if (btn) { btn.disabled = false; btn.textContent = oldText; }
   }
 }
 
@@ -468,7 +503,14 @@ function setAniCtxAll(show) {
   return saveAniCtxPick();
 }
 
-async function loadConfig() {
+async function loadConfig(opts) {
+  const preserveDirty = !!(opts && opts.preserveDirty);
+  const dirtyKeys = new Set();
+  if (preserveDirty) {
+    FIELDS.forEach(k => {
+      if ($(k) && cfgsnap[k] !== undefined && $(k).value !== cfgsnap[k]) dirtyKeys.add(k);
+    });
+  }
   const { config: c } = await (window.MHCFG ? MHCFG.get() : api('/api/config'));
  /*：右键菜单那张勾选表跟配置一起刷 —— 它读的是同一个 config
      （config.ctxHidden，隐藏名单）。 */
@@ -476,6 +518,7 @@ async function loadConfig() {
   renderAniCtxPick(c.aniCtxHidden);
   FIELDS.forEach(k => {
     if (!$(k)) return;
+    if (preserveDirty && dirtyKeys.has(k)) return;
     $(k).value = (c[k] === undefined || c[k] === null) ? '' : c[k];
   });
   syncMangaSrcNote(mangaSrcList(c).length);
@@ -513,7 +556,9 @@ if ($('readingPref') && !['local', 'cloud'].includes($('readingPref').value)) {
 if ($('startTab') && !['lib', 'anime', 'look', 'dl', 'set'].includes($('startTab').value)) {
   $('startTab').value = 'lib';
 }
-  $('verifyUploads').checked = !!c.verifyUploads;
+  if (!(preserveDirty && $('verifyUploads') && $('verifyUploads').checked !== cfgsnap.__verify)) {
+    $('verifyUploads').checked = !!c.verifyUploads;
+  }
   SECRETS.forEach(k => {
     const st = $(k + 'State');
     // Telegraph 的 token 可以**自动回填**（匿名建页时 Telegraph 会给一个新账号，
@@ -552,7 +597,14 @@ if ($('startTab') && !['lib', 'anime', 'look', 'dl', 'set'].includes($('startTab
     PREF.load(c);
     syncLibViewUI();
   } catch (e) { }
-  snapshotConfig();
+  if (preserveDirty) {
+    FIELDS.forEach(k => {
+      if ($(k)) cfgsnap[k] = String((c[k] === undefined || c[k] === null) ? '' : c[k]);
+    });
+    cfgsnap.__verify = !!c.verifyUploads;
+  } else {
+    snapshotConfig();
+  }
   markDirty();
   // P1 多仓库：频道列表跟着配置一起刷（频道保存后 main 的三元组会被后端同步回
   // telegram 那组的三个旧键，所以这里必须重读一次）。
@@ -567,6 +619,25 @@ if ($('startTab') && !['lib', 'anime', 'look', 'dl', 'set'].includes($('startTab
   if (typeof RUNSTORE !== 'undefined' && RUNSTORE.load) {
     try { RUNSTORE.load(true); } catch (e) { }
   }
+}
+
+/* UI-06：外部（其它窗口/云端恢复/其它模块）改配置 → 无脏输入的重填，有脏输入只更新基线不覆盖输入；
+   切回设置页签时也重读一次。自己保存引起的 mh:configchange 由 _cfgSaving 抑制，避免重复/竞争。 */
+function refreshSettingsFromConfig() {
+  if (_cfgSaving) return;
+  loadConfig({ preserveDirty: true }).catch(function (e) {
+    if (window.console && console.warn) console.warn('[settings] config reload failed:', e);
+  });
+}
+if (typeof window !== 'undefined' && window.addEventListener) {
+  window.addEventListener('mh:configchange', refreshSettingsFromConfig);
+}
+if (typeof document !== 'undefined' && document.addEventListener) {
+  document.addEventListener('click', function (ev) {
+    var t = ev && ev.target;
+    var b = t && t.closest && t.closest('nav button[data-tab="set"], .ws-tab');
+    if (b) refreshSettingsFromConfig();
+  }, true);
 }
 
 

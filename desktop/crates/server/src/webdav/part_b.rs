@@ -3,7 +3,9 @@ use super::*;
 pub async fn fetch_bytes(cfg: &Map<String, Value>, vpath: &str) -> Result<(Vec<u8>, String), String> {
     let (mount, url) = resolve_vpath(cfg, vpath).ok_or_else(|| "找不到对应的 WebDAV 挂载点".to_string())?;
     let proxy = cfg.get("httpProxy").and_then(Value::as_str).unwrap_or("");
-    let mut req = client_for_proxy(proxy, false).get(&url);
+    let cl = client_for_proxy_checked(proxy, false)
+        .map_err(|e| format!("WebDAV 代理配置无效：{e}"))?;
+    let mut req = cl.get(&url);
     if let Some(auth) = auth_header(&mount) {
         req = req.header(header::AUTHORIZATION, auth);
     }
@@ -145,7 +147,9 @@ pub(super) fn etag_from_headers(headers: &reqwest::header::HeaderMap) -> String 
 /// 仅查询 WebDAV 对象版本标签（`HEAD`）；不存在返回 `Ok(None)`。
 pub async fn head_etag(mount: &Mount, rel: &str, proxy: &str) -> Result<Option<String>, String> {
     let url = join_remote_url(&mount.url, rel);
-    let mut req = client_for_proxy(proxy, false).head(&url);
+    let cl = client_for_proxy_checked(proxy, false)
+        .map_err(|e| format!("WebDAV 代理配置无效：{e}"))?;
+    let mut req = cl.head(&url);
     if let Some(auth) = auth_header(mount) {
         req = req.header(header::AUTHORIZATION, auth);
     }
@@ -166,7 +170,9 @@ pub async fn get_text_with_etag(
     proxy: &str,
 ) -> Result<Option<(String, String)>, String> {
     let url = join_remote_url(&mount.url, rel);
-    let mut req = client_for_proxy(proxy, false).get(&url);
+    let cl = client_for_proxy_checked(proxy, false)
+        .map_err(|e| format!("WebDAV 代理配置无效：{e}"))?;
+    let mut req = cl.get(&url);
     if let Some(auth) = auth_header(mount) {
         req = req.header(header::AUTHORIZATION, auth);
     }
@@ -194,7 +200,11 @@ pub(super) async fn ensure_parent_dir(mount: &Mount, rel: &str, proxy: &str) {
         return;
     };
     let dir_url = join_remote_url(&mount.url, dir);
-    let mut req = client_for_proxy(proxy, false).request(mkcol, &dir_url);
+    let Ok(cl) = client_for_proxy_checked(proxy, false) else {
+        tracing::warn!("WebDAV 代理配置无效，跳过建目录");
+        return;
+    };
+    let mut req = cl.request(mkcol, &dir_url);
     if let Some(auth) = auth_header(mount) {
         req = req.header(header::AUTHORIZATION, auth);
     }
@@ -222,7 +232,9 @@ pub async fn put_text_conditional(
 ) -> Result<String, crate::cloud::s3::PutError> {
     ensure_parent_dir(mount, rel, proxy).await;
     let url = join_remote_url(&mount.url, rel);
-    let mut req = client_for_proxy(proxy, false)
+    let cl = client_for_proxy_checked(proxy, false)
+        .map_err(|e| crate::cloud::s3::PutError::Other(format!("WebDAV 代理配置无效：{e}")))?;
+    let mut req = cl
         .put(&url)
         .header(header::CONTENT_TYPE, "application/json; charset=utf-8")
         .body(text.to_string());
@@ -260,7 +272,13 @@ pub async fn get_stream(
         return (StatusCode::NOT_FOUND, "WebDAV 路径无效").into_response();
     };
     let proxy = cfg.get("httpProxy").and_then(Value::as_str).unwrap_or("");
-    let mut req = client_for_proxy(proxy, true).get(&url);
+    let cl = match client_for_proxy_checked(proxy, true) {
+        Ok(c) => c,
+        Err(e) => {
+            return (StatusCode::BAD_GATEWAY, format!("WebDAV 代理配置无效：{e}")).into_response()
+        }
+    };
+    let mut req = cl.get(&url);
     if let Some(auth) = auth_header(&mount) {
         req = req.header(header::AUTHORIZATION, auth);
     }

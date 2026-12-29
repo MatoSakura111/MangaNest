@@ -101,6 +101,59 @@ pub async fn get_veil_js(State(state): State<Arc<AppState>>) -> Response {
 }
 
 /// `POST /api/config` —— 合并保存，**没有键白名单**（C3）。
+fn reset_proxy_clients(state: &AppState, patch: &Map<String, Value>) {
+    crate::cloud::proxy::invalidate();
+    crate::webdav::invalidate_cache();
+    crate::webdav::clear_proxy_clients();
+    state.online.clear_clients();
+    crate::cloud::clear_client_pool();
+    let new_proxy = patch
+        .get("httpProxy")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    crate::onsrc_http::set_http_proxy(new_proxy);
+}
+
+/// 缓存位置校验：先合并 patch 再校验，不许是根，也不许放在库目录里。
+fn validate_cache_root(prev_cfg: &Map<String, Value>, patch: &Map<String, Value>) -> Result<(), Response> {
+    let Some(cache) = patch
+        .get("cacheRoot")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+    else {
+        return Ok(());
+    };
+    if let Some(why) = roots::reject_reason(cache) {
+        return Err(json_err(
+            StatusCode::BAD_REQUEST,
+            json!({"ok": false, "key": "cacheRoot",
+                   "error": format!("缓存位置不能用：{why}（{cache}）")}),
+        ));
+    }
+    let mut merged = prev_cfg.clone();
+    for (k, v) in patch {
+        merged.insert(k.clone(), v.clone());
+    }
+    let mut libs: Vec<String> = Vec::new();
+    if let Some(m) = merged.get("mangaRoot").and_then(Value::as_str) {
+        libs.push(m.to_string());
+    }
+    for k in ["animeRoot", "animeSources"] {
+        match merged.get(k) {
+            Some(Value::Array(a)) => libs.extend(a.iter().filter_map(|v| v.as_str().map(str::to_string))),
+            Some(Value::String(s)) if !s.is_empty() => libs.push(s.clone()),
+            _ => {}
+        }
+    }
+    if let Some(why) = roots::cache_root_conflict(cache, &libs) {
+        return Err(json_err(
+            StatusCode::BAD_REQUEST,
+            json!({"ok": false, "key": "cacheRoot", "error": why}),
+        ));
+    }
+    Ok(())
+}
+
 pub async fn post_config(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
     let patch = match parse_object(&body) {
         Ok(m) => m,
@@ -131,40 +184,8 @@ pub async fn post_config(State(state): State<Arc<AppState>>, body: Bytes) -> Res
         .trim()
         .to_string();
 
-    // 缓存位置：先合并 patch 再校验，不许是根，也不许放在库目录里
-    if let Some(cache) = patch
-        .get("cacheRoot")
-        .and_then(Value::as_str)
-        .filter(|s| !s.trim().is_empty())
-    {
-        if let Some(why) = roots::reject_reason(cache) {
-            return json_err(
-                StatusCode::BAD_REQUEST,
-                json!({"ok": false, "key": "cacheRoot",
-                       "error": format!("缓存位置不能用：{why}（{cache}）")}),
-            );
-        }
-        let mut merged = prev_cfg.clone();
-        for (k, v) in &patch {
-            merged.insert(k.clone(), v.clone());
-        }
-        let mut libs: Vec<String> = Vec::new();
-        if let Some(m) = merged.get("mangaRoot").and_then(Value::as_str) {
-            libs.push(m.to_string());
-        }
-        for k in ["animeRoot", "animeSources"] {
-            match merged.get(k) {
-                Some(Value::Array(a)) => libs.extend(a.iter().filter_map(|v| v.as_str().map(str::to_string))),
-                Some(Value::String(s)) if !s.is_empty() => libs.push(s.clone()),
-                _ => {}
-            }
-        }
-        if let Some(why) = roots::cache_root_conflict(cache, &libs) {
-            return json_err(
-                StatusCode::BAD_REQUEST,
-                json!({"ok": false, "key": "cacheRoot", "error": why}),
-            );
-        }
+    if let Err(resp) = validate_cache_root(&prev_cfg, &patch) {
+        return resp;
     }
 
     let old_sub = state
@@ -179,10 +200,22 @@ pub async fn post_config(State(state): State<Arc<AppState>>, body: Bytes) -> Res
         .get("animeOnsrcSubscription")
         .and_then(Value::as_str)
         .map(|s| s.trim().to_string());
-    let cfg = state.store.save_config(&patch);
+    // 保存配置要落盘（fsync）：放阻塞线程池，别卡 async worker；错误不吞。
+    let store_for_save = Arc::clone(&state.store);
+    let patch_for_save = patch.clone();
+    let cfg = match tokio::task::spawn_blocking(move || store_for_save.save_config(&patch_for_save))
+        .await
+    {
+        Ok(v) => v,
+        Err(e) => {
+            return json_err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"ok": false, "error": format!("保存配置失败：{e}")}),
+            )
+        }
+    };
     if patch.contains_key("httpProxy") {
-        crate::cloud::proxy::invalidate();
-        crate::webdav::invalidate_cache();
+        reset_proxy_clients(&state, &patch);
     }
     if let Some(new_root) = patch.get("mangaRoot").and_then(Value::as_str) {
         if new_root.trim() != old_manga_root {
@@ -217,7 +250,18 @@ pub async fn post_progress(State(state): State<Arc<AppState>>, body: Bytes) -> R
         Err(resp) => return resp,
     };
     let flush = patch.get("flushSync").and_then(Value::as_bool).unwrap_or(false);
-    let ok = state.store.set_progress(&patch);
+    // 进度写要落盘（fsync）：放阻塞线程池；错误不吞。
+    let store = Arc::clone(&state.store);
+    let patch_for_write = patch.clone();
+    let ok = match tokio::task::spawn_blocking(move || store.set_progress(&patch_for_write)).await {
+        Ok(v) => v,
+        Err(e) => {
+            return json_err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"ok": false, "error": format!("进度写入失败：{e}")}),
+            )
+        }
+    };
     if ok {
         state.sync.mark_dirty(flush);
     }

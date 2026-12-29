@@ -101,13 +101,17 @@ window.MHPD_CHAPTERS = function (C) {
     if (pref.sub) {
       var mSub = window.MHPlayerExtras.matchTrack(C.tracks('sub'), pref.sub);
       if (mSub && String(mSub.id) !== String(s.sid || '')) {
-        C.host('mh_player_cmd', 'sid', mSub.id).catch(function () { });
+        C.host('mh_player_cmd', 'sid', mSub.id).catch(function (e) {
+          C.say('恢复播放设置失败：' + ((e && e.message) || e), 3600);
+        });
       }
     }
     if (pref.audio) {
       var mAud = window.MHPlayerExtras.matchTrack(C.tracks('audio'), pref.audio);
       if (mAud && String(mAud.id) !== String(s.aid || '')) {
-        C.host('mh_player_cmd', 'aid', mAud.id).catch(function () { });
+        C.host('mh_player_cmd', 'aid', mAud.id).catch(function (e) {
+          if (window.console && console.warn) console.warn('[player] 恢复音轨失败：' + ((e && e.message) || e));
+        });
       }
     }
     if (typeof pref.subDelay === 'number' && Math.abs(pref.subDelay) > 0.01) {
@@ -191,7 +195,13 @@ window.MHPD_CHAPTERS = function (C) {
     if (S.nextCard !== 'showing') return;
     S.nextCard = 'dismissed';
     hideNextCard();
-    C.stepQueue(1);
+    S.lastEnded = true;
+    S.advancePending = true;
+    var q = S.queue;
+    var cur = (q && q.items && q.items[q.index]) || null;
+    if (q && q.items && cur) S.currentEpIdentity = String(cur.identity || '');
+    if (typeof C.requestAdvance === 'function') C.requestAdvance('card');
+    else C.stepQueue(1);
   }
 
   /** 「留在本集」/ Esc：本集不再弹，并取消 ended 时的自动下一集。 */

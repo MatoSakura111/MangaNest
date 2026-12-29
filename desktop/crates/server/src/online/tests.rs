@@ -569,10 +569,35 @@ mod tests {
     async fn url_allowed_respects_selfhost_and_proxy() {
         let data = tmp("urlallow");
         let online = Online::with_home(&data, PathBuf::from("definitely-not-here"), home(&data));
+
+        // 未登记源：即使 kv 显式配了自托管 host:port，也拒绝私网；has_proxy 不得跳过校验
+        assert_eq!(
+            online.kv_set("komga", &json!({"__settings": {"base_url": "http://192.168.1.5:25600"}}))["ok"],
+            true
+        );
+        assert!(!online.url_allowed("http://192.168.1.5:25600/api", "komga", false).await);
+        assert!(
+            !online.url_allowed("http://192.168.1.5:25600/api", "komga", true).await,
+            "代理模式不得跳过 DNS/私网校验"
+        );
+
+        // 已登记 + __settings 精确 host:port：放行该自托管地址；同主机不同 port / 其它 src 拒绝
+        online.write(&json!({"repos": [], "items": {"komga": {"builtin": true}}}));
         assert!(online.url_allowed("http://192.168.1.5:25600/api", "komga", false).await);
-        assert!(!online.url_allowed("http://169.254.169.254/latest/meta-data", "komga", false).await);
+        assert!(online.url_allowed_resolved("http://192.168.1.5:25600/api", "komga").await);
+        assert!(!online.url_allowed_resolved("http://192.168.1.5:9999/api", "komga").await);
+        assert!(!online.url_allowed_resolved("http://192.168.1.5:25600/api", "copy_manga").await);
         assert!(!online.url_allowed("http://192.168.1.5:25600/api", "copy_manga", true).await);
-        assert!(online.url_allowed("https://example.invalid/api", "copy_manga", true).await);
+
+        // 回环 / 链路本地 / 元数据 / 私网一律拦，公网放行（全部用 IP 字面量或 blocked_name，不触发真实 DNS）
+        assert!(!online.url_allowed("http://127.0.0.1:25600/api", "komga", false).await);
+        assert!(!online.url_allowed_resolved("http://127.0.0.1:25600/api", "komga").await);
+        assert!(!online.url_allowed_resolved("http://169.254.169.254/latest/meta-data", "komga").await);
+        assert!(!online.url_allowed_resolved("http://10.0.0.1/x", "copy_manga").await);
+        assert!(!online.url_allowed_resolved("http://localhost:25600/api", "komga").await);
+        assert!(!online.url_allowed_resolved("http://metadata.google.internal/latest", "komga").await);
+        assert!(online.url_allowed("https://8.8.8.8/api", "copy_manga", true).await);
+        assert!(online.url_allowed_resolved("https://8.8.8.8/api", "copy_manga").await);
         let _ = std::fs::remove_dir_all(&data);
     }
 }

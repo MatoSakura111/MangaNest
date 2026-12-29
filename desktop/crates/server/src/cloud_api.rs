@@ -1212,6 +1212,7 @@ async fn delete_objects_tracked(
 fn invalidate_after_delete(state: &Arc<AppState>, removed: usize) {
     crate::cloudlist::invalidate_cache(state);
     state.library.invalidate_all();
+    state.covers.invalidate_all(state);
     if removed > 0 {
         state.sync.mark_dirty(false);
     }

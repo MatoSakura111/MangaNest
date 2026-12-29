@@ -234,14 +234,30 @@ pub(super) fn map_task(t: &Value) -> Value {
     })
 }
 
-pub(super) fn add_opts(save: &str, only_files: Option<Vec<usize>>) -> AddTorrentOptions {
+pub(super) fn add_opts(
+    save: &str,
+    only_files: Option<Vec<usize>>,
+    overwrite: bool,
+) -> AddTorrentOptions {
     AddTorrentOptions {
         output_folder: Some(save.to_string()),
         only_files,
-        // 补缺集允许写已存在的文件（断点续传），否则 librqbit 默认拒写
-        overwrite: true,
+        // DS-20 F7：默认不覆盖已存在的同名文件，避免静默冲掉用户已整理好的文件。
+        // 断点续传/显式覆盖只能由上层在完成「预检 + 备份 + 用户确认」后传入 true。
+        overwrite,
         paused: false,
         ..Default::default()
+    }
+}
+
+#[cfg(test)]
+mod overwrite_tests {
+    use super::*;
+
+    #[test]
+    fn add_opts_defaults_to_no_overwrite() {
+        let o = add_opts("D:/x", None, false);
+        assert!(!o.overwrite, "默认不得静默覆盖同名文件");
     }
 }
 
@@ -271,7 +287,7 @@ pub async fn add_link(
         Err(e) => return json!({"ok": false, "error": e}),
     };
     add_doc!(
-        api.api_add_torrent(AddTorrent::from_url(u), Some(add_opts(save, only_files)))
+        api.api_add_torrent(AddTorrent::from_url(u), Some(add_opts(save, only_files, false)))
             .await
     )
 }
@@ -293,7 +309,7 @@ pub async fn add_bytes(
     add_doc!(
         api.api_add_torrent(
             AddTorrent::from_bytes(bytes),
-            Some(add_opts(save, only_files))
+            Some(add_opts(save, only_files, false))
         )
         .await
     )

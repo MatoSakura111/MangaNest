@@ -20,6 +20,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use std::sync::LazyLock as Lazy;
 use serde_json::{json, Map, Value};
@@ -275,20 +276,38 @@ pub fn move_book(store: &Store, path: &str, category: &str) -> Value {
     match crate::atomic::atomic_rename(&src, &dest) {
         Ok(()) => json!({"ok": true, "path": dest.to_string_lossy().to_string()}),
         Err(first) => {
-            // 跨盘 rename 会失败（ERROR_NOT_SAME_DEVICE）：退回复制 + 删除。
-            let ok = if src.is_dir() {
-                copy_dir_all(&src, &dest).is_ok()
+            // 跨盘 rename 会失败（ERROR_NOT_SAME_DEVICE）：先复制到目标同卷的
+            // `.moving-<id>` 临时位置，成功后再原子改名成最终名；失败只清临时物，
+            // 绝不把半成品留在最终名上、也不谎报 ok。
+            let tmp = move_temp_path(&dest);
+            let copied = if src.is_dir() {
+                copy_dir_all(&src, &tmp)
             } else {
-                std::fs::copy(&src, &dest).map(|_| ()).is_ok()
+                std::fs::copy(&src, &tmp).map(|_| ())
             };
-            if !ok {
-                return json!({"ok": false, "reason": "copy", "error": first.to_string()});
+            if let Err(e) = copied {
+                remove_path_best_effort(&tmp);
+                return json!({"ok": false, "reason": "copy", "error": format!("{first} / {e}")});
             }
-            let _ = if src.is_dir() {
+            if let Err(e) = crate::atomic::atomic_rename(&tmp, &dest) {
+                remove_path_best_effort(&tmp);
+                return json!({"ok": false, "reason": "rename", "error": e.to_string()});
+            }
+            // 目标已就位；源删不掉就回滚目标并如实报错（保留源路径，数据不丢）。
+            let removed = if src.is_dir() {
                 std::fs::remove_dir_all(&src)
             } else {
                 std::fs::remove_file(&src)
             };
+            if let Err(e) = removed {
+                remove_path_best_effort(&dest);
+                return json!({
+                    "ok": false,
+                    "reason": "source-remove",
+                    "error": e.to_string(),
+                    "path": src.to_string_lossy().to_string(),
+                });
+            }
             json!({"ok": true, "path": dest.to_string_lossy().to_string()})
         }
     }
@@ -506,13 +525,45 @@ fn unique_dest(dir: &Path, name: &str, is_dir: bool) -> PathBuf {
     dir.join(format!("{stem} (new){ext}"))
 }
 
+/// 跨盘移动用的临时路径：`.{最终名}.moving-<seq>`，与目标同卷（同父目录）。
+static MOVE_SEQ: AtomicU64 = AtomicU64::new(0);
+
+fn move_temp_path(dest: &Path) -> PathBuf {
+    let id = MOVE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let parent = dest
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("."));
+    let name = dest
+        .file_name()
+        .map(|x| x.to_string_lossy().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "moving".to_string());
+    parent.join(format!(".{name}.moving-{id}"))
+}
+
+fn remove_path_best_effort(p: &Path) {
+    let _ = if p.is_dir() {
+        std::fs::remove_dir_all(p)
+    } else if p.is_file() {
+        std::fs::remove_file(p)
+    } else {
+        Ok(())
+    };
+}
+
 fn copy_dir_all(src: &Path, dst: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dst)?;
     for ent in std::fs::read_dir(src)? {
         let ent = ent?;
         let ft = ent.file_type()?;
         if ft.is_symlink() {
-            continue; // 不跟链接/junction：会绕回自己
+            // 不跟链接/junction：会绕回自己；但也不能静默跳过——
+            // 记为复制失败，由上层回 ok:false（DS-20 F8：symlink 计入失败清单）。
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Other,
+                format!("跳过符号链接：{}", ent.path().to_string_lossy()),
+            ));
         }
         let to = dst.join(ent.file_name());
         if ft.is_dir() {
@@ -522,6 +573,21 @@ fn copy_dir_all(src: &Path, dst: &Path) -> std::io::Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod move_atomic_tests {
+    use super::*;
+
+    #[test]
+    fn move_temp_path_uses_moving_mark_and_same_dir() {
+        let d = Path::new("F:/Manga2/cat/book");
+        let t = move_temp_path(d);
+        assert_eq!(t.parent(), d.parent(), "临时物必须与最终名同目录同卷");
+        let name = t.file_name().unwrap().to_string_lossy().to_string();
+        assert!(name.starts_with(".book.moving-"), "got {name}");
+        assert_ne!(move_temp_path(d), t, "每次生成的临时名必须唯一");
+    }
 }
 
 fn push_note(notes: &mut Vec<String>, s: impl Into<String>) {

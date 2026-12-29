@@ -94,6 +94,9 @@ window.MHPLAYER = (function () {
 
   var S = {
     open: false,
+    closingP: null,
+    lastSnap: null,
+    lastSeekFlushPos: -1,
     full: false,
     root: null,
     wrap: null,
@@ -150,8 +153,20 @@ window.MHPLAYER = (function () {
     tipWantAt: 0,
     tipAt: 0,
     tipWant: false,
+    /* 新会话 / 换集：进度键带会话代次+mediaGen，首拍必发 POST。 */
     /* 片尾只触发一次自动下一集（ended 的上升沿） */
     lastEnded: false,
+    /* 切集在飞锁 / 当前集身份 / 切集原因（04A） */
+    advancePending: false,
+    currentEpIdentity: '',
+    switchReason: '',
+    /* 媒体代次：ensure/open/goQueue/close/setOnsrc 换媒体时递增 */
+    mediaGen: 0,
+    /* 会话代次：close 时递增 */
+    sessionSeq: 0,
+    /* 播放器会话代次：close 起手递增，旧 finish 不得清新会话 */
+    gen: 0,
+    closing: false,
     /* 片尾前 3 分钟只发一次“准备下一集”的钩子 */
     nearEndFired: false,
     /* 片尾连播卡：hidden → showing → dismissed，同一集只弹一次 */
@@ -231,7 +246,8 @@ window.MHPLAYER = (function () {
   var menuSig = C.menuSig, closeMenu = C.closeMenu, openMenu = C.openMenu, renderMenu = C.renderMenu,
       sec = C.sec, card = C.card, opt = C.opt, switchRow = C.switchRow, sliderRow = C.sliderRow;
   var tickNow = C.tickNow, smoothText = C.smoothText, paintTip = C.paintTip,
-      reportProgress = C.reportProgress, paint = C.paint, tick = C.tick, say = C.say,
+      reportProgress = C.reportProgress, flushProgress = C.flushProgress, resetProgress = C.resetProgress,
+      paint = C.paint, tick = C.tick, say = C.say,
       osd = C.osd, osdOff = C.osdOff, pushVol = C.pushVol, volUI = C.volUI, isPaused = C.isPaused;
   var maybePromptEnhanceOnce = C.maybePromptEnhanceOnce;
   var frameMode = C.frameMode, modeLabel = C.modeLabel, heightOf = C.heightOf, heightLabel = C.heightLabel,
@@ -265,7 +281,7 @@ window.MHPLAYER = (function () {
 
   function ensure() {
     if (!A) return Promise.reject(new Error('没有宿主桥：请从 MangaNest 桌面程序打开'));
-    if (S.open && S.wrap && document.contains(S.wrap)) {
+    if (!S.closing && S.open && S.wrap && document.contains(S.wrap)) {
       /* 宿主可能被更上层的弹层盖住了（详情卡上又开搜索页）：挪到最上层那一页，
          否则播放器在下面播、用户在上面看搜索页 —— 又是“视频在放但看不见”。 */
       var mods = document.querySelectorAll('.modal.anidetail, .modal.anifinder, .modal.tagpick');
@@ -278,8 +294,18 @@ window.MHPLAYER = (function () {
       if (go === false) return;
       /* 先读配置再 mount：mount 首次停靠时按 pdPeekDefault 决定左页默认收起/展开。 */
       return Promise.resolve(miniCfgLoad()).then(function () {
-        if (S.open) close(true);         // 壳被上一次的详情一起删了：重建
+        /* PL-01：旧会话必须等 close() 退场完成再 mount，禁止同拍重建。 */
+        var pre = Promise.resolve();
+        if (S.open || S.closing || S.root) pre = Promise.resolve(close(true));
+        return pre.then(function () {
+        S.gen = (S.gen || 0) + 1;
+        S.mediaGen = (S.mediaGen || 0) + 1;
+        S.advancePending = false;
+        S.currentEpIdentity = '';
+        S.switchReason = '';
         S.open = true;
+        /* 新会话：进度去重/队列复位（首拍必发 POST）。 */
+        if (resetProgress) resetProgress();
         /* 上一轮的状态一个都不能带进来：`S.vidShown` 还是 true 的话，
            第一拍 paint 就会在"视频窗还没建"的时候开洞 —— 那就是一块桌面。
            `S.r` 也要重读（换过预设/改过 --pd-r）。 */
@@ -334,6 +360,7 @@ window.MHPLAYER = (function () {
             if (r) { attachWithRect(r); return; }
             requestAnimationFrame(function () { attachWithRect(stageRect()); });
           });
+        });
         });
       });
     });
@@ -391,8 +418,24 @@ host.appendChild(root);
   /* 画中画小窗（设置/宿主/拖动/切标签缩还）已拆到 player/mini.js，见 C.onTabLeave 等。 */
 
   function close(silent) {
-    if (!S.open || S.closing) return;
-    reportProgress(true, !!(S.st && S.st.ended));
+    if (S.closing) return S.closingP || Promise.resolve();
+    if (!S.open) return Promise.resolve();
+    /* PL-01：会话代次。旧 finish 只清自己那一代，绝不碰新会话。 */
+    var gen = (S.gen = (S.gen || 0) + 1);
+    S.mediaGen = (S.mediaGen || 0) + 1;
+    S.advancePending = false;
+    S.currentEpIdentity = '';
+    S.switchReason = '';
+    var startedAt = Date.now();
+    /* PL-05：关闭前先取宿主最新位置/乐观 seek 并发出末笔（beacon/keepalive）。 */
+    var flushP = Promise.resolve(true);
+    try {
+      flushP = Promise.resolve(flushProgress ? flushProgress('close', {
+        doneOverride: !!(S.st && S.st.ended), beacon: true
+      }) : reportProgress(true, !!(S.st && S.st.ended)));
+    } catch (e) {
+      if (window.console && console.warn) console.warn('[player] close flush 失败：' + ((e && e.message) || e));
+    }
     if (window.MHSYNC && typeof window.MHSYNC.flushSync === 'function') {
       setTimeout(function () { window.MHSYNC.flushSync(); }, 80);
     }
@@ -440,6 +483,8 @@ host.appendChild(root);
     var cardClosed = S.cardClosed;
     var keepMini = S.mini;
     var wasFull = S.full;
+    if (keepMini && typeof C.syncMiniHost !== 'function') keepMini = false;
+    S.closingP = null;
     /* 回到哪一页：停靠态就是宿主本身；独立播放器浮在别页上时（.pdstandalone），
        被它盖住的最后一页才是用户要回去的详情/搜索页。 */
     var fadePage = (cardClosed || keepMini) ? null : wrap;
@@ -448,27 +493,29 @@ host.appendChild(root);
       fadePage = pages.length ? pages[pages.length - 1] : null;
     }
     var finished = false;
-    /* 收尾只在这里做：两段式退场期间 body.pd-vid、洞、背衬都必须留着，
-       否则视频画面先被背景层盖掉，收缩动画就等于没做。 */
-    function finish() {
-      if (finished) return;
-      finished = true;
+    var doneP = null;
+    function finishDone() {
+      if (doneP) return doneP;
+      /* finish 必须带起手 gen：代次已变（新会话已建立）则什么都不做。 */
+      if (gen !== S.gen) { doneP = Promise.resolve(); return doneP; }
       S.open = false;
       S.closing = false;
+      S.closingP = null;
       document.body.classList.remove('pd-open', 'pd-full', 'pd-bars-off', 'pd-vid');
       /* 洞和背板一起收：body 上的 pd-vid 摘掉之后背板就没了，五个变量留着也不会
          被谁读到，但**必须清**——否则下次开播放器、还没开洞的那几帧，
          洞会按上一轮的旧矩形先挖出来（R-S11 的残留态）。 */
       syncHole(null);
-      if (wasFull) host('mh_set_fullscreen', false).catch(function () { });
+      if (wasFull) host('mh_set_fullscreen', false).catch(function (e) { if (window.console && console.warn) console.warn('[player] 退出全屏失败：' + ((e && e.message) || e)); });
       /* 小窗态先让宿主把视频目标切回主窗并隐藏小窗，再 detach：
          走 mini.js 的单一串行队列，保证不会排在尚未完成的 enter 前面。 */
       if (keepMini) {
-        Promise.resolve(C.syncMiniHost()).then(function () {
-          host('mh_player_detach').catch(function () { });
+        doneP = Promise.resolve(C.syncMiniHost()).then(function () {
+          host('mh_player_detach').catch(function (e) { if (window.console && console.warn) console.warn('[player] detach 失败：' + ((e && e.message) || e)); });
         });
       } else {
-        host('mh_player_detach').catch(function () { });
+        host('mh_player_detach').catch(function (e) { if (window.console && console.warn) console.warn('[player] detach 失败：' + ((e && e.message) || e)); });
+        doneP = Promise.resolve();
       }
       if (root && root.parentNode) root.parentNode.removeChild(root);
       /* 停靠（详情卡 / 搜索页）只拆播放器，宿主弹层留着；
@@ -490,6 +537,7 @@ host.appendChild(root);
       S.miniTab = '';
       S.hostKind = '';
       S.sentVid = null;
+      if (resetProgress) resetProgress();
 
       /* 宿主（详情卡 / 搜索页）已经被"只关这一页"收起 → 播放器再关就整层退掉
          （页面早没了，留一个空的透明弹层在屏幕上没有任何意义）。
@@ -499,6 +547,17 @@ host.appendChild(root);
         document.dispatchEvent(new CustomEvent('mh-player-gone'));
       }
       syncRouter();
+      return doneP;
+    }
+    function finish() {
+      if (finished) return;
+      finished = true;
+      if (gen !== S.gen) return;
+      /* 末笔发出（或 150ms 宿主等待超时）之后才做 detach/清状态。 */
+      Promise.resolve(flushP).then(finishDone, function (e) {
+        if (window.console && console.warn) console.warn('[player] close 等待进度上报失败：' + ((e && e.message) || e));
+        return finishDone();
+      });
     }
     var noMotion = false;
     try {
@@ -521,12 +580,23 @@ host.appendChild(root);
     if (!shrink) {
       floatPage();
       finish();
-      return;
+      /* PL-01：瞬时关闭也置 closing 并返回可等待 Promise，防 ensure 同拍重建。 */
+      S.closing = true;
+      if (!S.closingP) {
+        S.closingP = Promise.resolve(flushP).then(finishDone, function (e) {
+          if (window.console && console.warn) console.warn('[player] close 退场失败：' + ((e && e.message) || e));
+          return finishDone();
+        });
+      }
+      return S.closingP;
     }
     /* ① 播放器壳先收：从 flex 里摘出来冻结原位（不摘的话详情页重排会带着它跳），
        160ms 向中心缩 + 下沉 20px。视频画面是 DComp 层，layoutOnce 每帧把舞台的
        新矩形发下去，画面跟着窗口一起缩 —— 不会"啪"一下消失。 */
     S.closing = true;
+    var resolveClose = null;
+    var closeP = new Promise(function (resolve) { resolveClose = resolve; });
+    S.closingP = closeP;
     var rr = root.getBoundingClientRect();
     root.style.position = 'fixed';
     root.style.left = rr.left + 'px';
@@ -540,6 +610,13 @@ host.appendChild(root);
     /* ② 壳已冻结，详情页现在重排不会带着它跳；浮入与壳收缩同一帧开始。 */
     floatPage();
     /* 播放器壳：160ms 向中心收 + 下沉 20px；视频 DComp 层靠 layoutOnce 跟几何。 */
+    /* close() 返回 Promise：退场完成且末笔已发出后 resolve。 */
+    var settleClose = function () {
+      Promise.resolve(flushP).then(finishDone).then(function () { resolveClose(); }, function (e) {
+        if (window.console && console.warn) console.warn('[player] close 退场失败：' + ((e && e.message) || e));
+        resolveClose();
+      });
+    };
     ANIM.tween(160, function (e) {
       /* 先读上一帧的布局再写 transform：写后立刻 getBoundingClientRect 会强制
          同步布局，160ms 里每帧都做一次，正是收回卡顿的来源。让 DComp 画面滞后
@@ -548,7 +625,8 @@ host.appendChild(root);
       var s = 1 - 0.94 * e;
       root.style.transform = 'translateY(' + (20 * e).toFixed(2) + 'px)'
         + ' scale(' + s.toFixed(4) + ')';
-    }, finish, ANIM.easeOutCubic);
+    }, function () { finish(); settleClose(); }, ANIM.easeOutCubic);
+    return closeP;
   }
 
 
@@ -596,6 +674,14 @@ host.appendChild(root);
     }
   }
 
+  /* PL-02/PL-09：换在线源/新集前递增媒体代次、换会话序号并复位进度去重与单飞队列。 */
+  function beginMediaSwitch() {
+    S.mediaGen = (S.mediaGen || 0) + 1;
+    S.currentEpIdentity = '';
+    S.lastSnap = null;
+    if (C.resetProgress) C.resetProgress();
+  }
+
   if (document && document.addEventListener) document.addEventListener('mh-pd-mini', onMiniCfgEvt);
   miniCfgLoad();
 
@@ -627,7 +713,11 @@ host.appendChild(root);
     /** 详情卡在 pd-peek（左边缘收起）与展开之间切换时同步视频窗矩形。 */
     watchLayout: function () { if (S.open) watchStart(); },
     /** 当前播放秒数（供换源保留进度 E6 使用）。 */
-    currentPos: function () { return (S.st && Number(S.st.pos) > 0) ? Number(S.st.pos) : 0; },
+    currentPos: function () {
+      var merged = C.mergePos ? C.mergePos(S.st && S.st.pos, S.optPos, S.optUntil) : null;
+      var p = merged ? merged.pos : (S.st && Number(S.st.pos));
+      return (p > 0) ? p : 0;
+    },
     /** 切集 / 换源后立刻刷新状态快照，不等 300ms 轮询。 */
     kickTick: function () { if (S.open) tick(); },
     /** 给 anime.js 的 Esc 栈用：播放器开着时由它先收一层。 */
@@ -637,6 +727,9 @@ host.appendChild(root);
     /** 上下栏：外部（设置页/测试）也能强制露一次。 */
     showBars: showBars,
     hideBars: hideBars,
+    /** 换在线源/新集前调用：媒体代次/会话序号切换。 */
+    beginMediaSwitch: beginMediaSwitch,
+    sessionSeq: function () { return Number(S.sessionSeq) || 0; },
     /** 在线源上下文：{title,ep,source,sources:[{id,label,icon}],pick(id)}。 */
     setOnsrc: SRC.setOnsrc,
     /** 手动换源 pending：目标源名 + 切换中；null = 还原。 */

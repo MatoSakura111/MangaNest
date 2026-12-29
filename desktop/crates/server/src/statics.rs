@@ -8,6 +8,7 @@
 
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, RwLock};
 
 use axum::body::Body;
@@ -20,11 +21,48 @@ use crate::state::AppState;
 struct CachedStatic {
     etag: String,
     body: axum::body::Bytes,
+    last_used: AtomicU64,
 }
 
 /// 静态资源内存缓存：按 `(path, etag)` 命中，冷重载免 75+ 次磁盘读与 HTML 垫片重拼。
 static STATIC_CACHE: LazyLock<RwLock<HashMap<PathBuf, CachedStatic>>> =
     LazyLock::new(|| RwLock::new(HashMap::new()));
+
+/// 容量上限与单次淘汰条数：超限只淘汰最旧的一批，不清空整表（避免下一批请求集中重读）。
+const STATIC_CACHE_MAX: usize = 256;
+const STATIC_CACHE_EVICT: usize = 32;
+static STATIC_TICK: AtomicU64 = AtomicU64::new(0);
+
+fn next_tick() -> u64 {
+    STATIC_TICK.fetch_add(1, Ordering::Relaxed)
+}
+
+fn insert_cached(
+    g: &mut HashMap<PathBuf, CachedStatic>,
+    key: PathBuf,
+    etag: &str,
+    body: axum::body::Bytes,
+) {
+    if !g.contains_key(&key) && g.len() >= STATIC_CACHE_MAX {
+        let evict = STATIC_CACHE_EVICT.min(g.len().saturating_sub(1));
+        let mut oldest: Vec<(u64, PathBuf)> = g
+            .iter()
+            .map(|(k, v)| (v.last_used.load(Ordering::Relaxed), k.clone()))
+            .collect();
+        oldest.sort_by_key(|(t, _)| *t);
+        for (_, k) in oldest.into_iter().take(evict) {
+            g.remove(&k);
+        }
+    }
+    g.insert(
+        key,
+        CachedStatic {
+            etag: etag.to_string(),
+            body,
+            last_used: AtomicU64::new(next_tick()),
+        },
+    );
+}
 
 /// 垫片脚本路径。
 pub const SHIM_PATH: &str = "/__mh_shim.js";
@@ -163,10 +201,12 @@ pub async fn serve(state: &AppState, url_path: &str, req_headers: &axum::http::H
     }
 
     let body_bytes = if let Some(tag) = etag.as_deref() {
-        STATIC_CACHE
-            .read()
-            .ok()
-            .and_then(|g| g.get(&file).filter(|c| c.etag == tag).map(|c| c.body.clone()))
+        STATIC_CACHE.read().ok().and_then(|g| {
+            g.get(&file).filter(|c| c.etag == tag).map(|c| {
+                c.last_used.store(next_tick(), Ordering::Relaxed);
+                c.body.clone()
+            })
+        })
     } else {
         None
     };
@@ -196,16 +236,7 @@ pub async fn serve(state: &AppState, url_path: &str, req_headers: &axum::http::H
         if let Some(tag) = etag.as_deref() {
             if prepared.len() <= 2 * 1024 * 1024 {
                 if let Ok(mut g) = STATIC_CACHE.write() {
-                    if g.len() > 256 {
-                        g.clear();
-                    }
-                    g.insert(
-                        file.clone(),
-                        CachedStatic {
-                            etag: tag.to_string(),
-                            body: prepared.clone(),
-                        },
-                    );
+                    insert_cached(&mut g, file.clone(), tag, prepared.clone());
                 }
             }
         }
@@ -277,6 +308,37 @@ mod tests {
     fn shim_prepends_when_no_head() {
         let out = inject_shim("<div>x</div>");
         assert!(out.starts_with("<script src="));
+    }
+
+    #[test]
+    fn static_cache_evicts_oldest_partial_not_all() {
+        let mut g: HashMap<PathBuf, CachedStatic> = HashMap::new();
+        for i in 0..STATIC_CACHE_MAX {
+            insert_cached(
+                &mut g,
+                PathBuf::from(format!("f{i}.js")),
+                "e",
+                axum::body::Bytes::from_static(b"x"),
+            );
+        }
+        assert_eq!(g.len(), STATIC_CACHE_MAX);
+        // 访问最旧项，刷新其最近使用时间
+        if let Some(c) = g.get(Path::new("f0.js")) {
+            c.last_used.store(next_tick(), Ordering::Relaxed);
+        }
+        insert_cached(
+            &mut g,
+            PathBuf::from("new.js"),
+            "e",
+            axum::body::Bytes::from_static(b"x"),
+        );
+        assert!(g.len() < STATIC_CACHE_MAX, "超限应淘汰部分而非保留全表");
+        assert!(g.len() > STATIC_CACHE_MAX / 2, "不得整表清空");
+        assert!(g.contains_key(Path::new("new.js")));
+        assert!(g.contains_key(Path::new("f0.js")), "最近访问项不应被淘汰");
+        assert!(!g.contains_key(Path::new("f1.js")), "最旧未访问项应被淘汰");
+        let last = PathBuf::from(format!("f{}.js", STATIC_CACHE_MAX - 1));
+        assert!(g.contains_key(&last), "最新项应保留");
     }
 
     #[test]

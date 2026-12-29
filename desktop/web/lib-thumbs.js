@@ -56,6 +56,9 @@ var LIBTHUMB = (function () {
      发完，肉眼无感，峰值削到 1/5。 */
   var BATCH = 7, GAP = 160, MAX_RETRY = 3;
   var timer = null, bound = false, sweepGen = 0;
+  /* MEM-04：离屏封面释放（IntersectionObserver，上下各留半屏缓冲；离屏只清 src，回视口按 data-src 回填）。 */
+  var RELEASE_MARGIN = '50% 0px';
+  var releaseIO = null;
   var timers = [];        // 所有挂起的分批 timer
   var pending = [];       // 已入选、还没重设 src 的图（等下一批）
   var burstGen = 0;       // 每次 stop()/watch() 递增，旧分批链看到就自杀
@@ -82,6 +85,59 @@ var LIBTHUMB = (function () {
   function near(img) {
     if (!img || !img.isConnected) return false;
     return img.offsetParent !== null;
+  }
+
+  /** 离屏释放：保存当前 src 到 data-src（状态存 data-*），清空 src 释放解码位图。 */
+  function releaseOne(img) {
+    if (!img || img.tagName !== 'IMG' || !img.getAttribute) return false;
+    var cur = img.getAttribute('src');
+    if (!cur) return false;
+    if (img.setAttribute) img.setAttribute('data-src', cur);
+    if (img.getAttribute('width') && img.getAttribute('data-w') == null && img.setAttribute) {
+      img.setAttribute('data-w', img.getAttribute('width'));
+    }
+    if (img.getAttribute('height') && img.getAttribute('data-h') == null && img.setAttribute) {
+      img.setAttribute('data-h', img.getAttribute('height'));
+    }
+    if (img.removeAttribute) img.removeAttribute('src');
+    else if (img.setAttribute) img.setAttribute('src', '');
+    else img.src = '';
+    return true;
+  }
+
+  /** 回填：从 data-src 恢复 src，滚回视口即可重新加载。 */
+  function restoreOne(img) {
+    if (!img || img.tagName !== 'IMG' || !img.getAttribute) return false;
+    if (img.getAttribute('src')) return false;
+    var saved = img.getAttribute('data-src');
+    if (!saved) return false;
+    img.loading = 'eager';
+    if (img.setAttribute) img.setAttribute('src', saved);
+    img.src = saved;
+    return true;
+  }
+
+  /** 每次 watch 重建观察器：旧观察器 disconnect 后不再持有被重绘移除的旧节点。 */
+  function stopRelease() {
+    if (releaseIO && releaseIO.disconnect) releaseIO.disconnect();
+    releaseIO = null;
+  }
+
+  function wireRelease(box) {
+    stopRelease();
+    if (typeof IntersectionObserver !== 'function' || !box || !box.querySelectorAll) return;
+    var imgs = box.querySelectorAll('img[data-act="img"]');
+    releaseIO = new IntersectionObserver(function (entries) {
+      for (var i = 0; i < entries.length; i++) {
+        var e = entries[i], img = e && e.target;
+        if (!img) continue;
+        if (e.isIntersecting) restoreOne(img);
+        else releaseOne(img);
+      }
+    }, { root: null, rootMargin: RELEASE_MARGIN });
+    for (var j = 0; j < imgs.length; j++) {
+      if (imgs[j] && releaseIO.observe) releaseIO.observe(imgs[j]);
+    }
   }
 
   function placeholder(img) {
@@ -195,8 +251,8 @@ var LIBTHUMB = (function () {
     return keep;
   }
 
-  /** 彻底停掉（离开页面 / 卸载）：挂起批次一律作废。 */
-  function stop() { clearBurst(false); }
+  /** 彻底停掉（离开页面 / 卸载）：挂起批次一律作废，离屏观察器断开。 */
+  function stop() { clearBurst(false); stopRelease(); }
 
   /** 渲染完调一次：重新排三次检查。box 一般是 #libContent。 */
   function watch(box) {
@@ -204,6 +260,7 @@ var LIBTHUMB = (function () {
        无损带进新一轮并立刻接上泵（不再白等 600ms），队列尾部的封面照样发得出去。 */
     var carry = clearBurst(true);
     if (!box) {
+      stopRelease();
       for (var c = 0; c < carry.length; c++) if (carry[c]) carry[c].__mhQueued = false;
       return;
     }
@@ -220,6 +277,7 @@ var LIBTHUMB = (function () {
       }, true);
     }
     if (carry.length) { pending = carry; pump(); }
+    wireRelease(box);
     var i = 0;
     (function step() {
       if (i >= PASSES.length) { timer = null; return; }

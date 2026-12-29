@@ -262,7 +262,7 @@ test('rail-resume cardOf/aniCardOf 走 coverImgHtml：卡片结构不变、漫�
     + ' src="/api/thumb/a1?w=320" alt="" loading="lazy" decoding="async">'));
   assert.equal((boxes.railResume.innerHTML.match(/w=320/g) || []).length, 1);
   assert.ok(boxes.aniResume.innerHTML.includes(
-    '<button class="rrcard anircard" type="button" data-ridx="0"'));
+    '<button class="rrcard anircard" type="button" data-key="local:D:/a"'));
   assert.ok(boxes.aniResume.innerHTML.includes(
     '<span class="rrpic"><img class="rrcov skel" width="300" height="400"'
     + ' src="/api/anime/cover?dir=D%3A%2Fa&amp;path=D%3A%2Fa%2F1.mkv&amp;w=320"'

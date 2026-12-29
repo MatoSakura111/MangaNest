@@ -385,8 +385,11 @@ function bindLook() {
       const img = await new Promise((res, rej) => {
         const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = dataUrl;
       });
-      // 压到 2560 宽，避免 config/bg 文件过大
-      let w = img.width, h = img.height, mx = 2560;
+      // 贴合窗口尺寸预缩（03 §C3.3）：CSS 宽 × 像素比，封顶 1920，避免 4K 原图常驻
+      const dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
+      const winW = (typeof window !== 'undefined' && window.innerWidth) || 1920;
+      const mx = Math.max(1, Math.min(Math.round(winW * dpr), 1920));
+      let w = img.width, h = img.height;
       if (w > mx) { h = Math.round(h * mx / w); w = mx; }
       const cv = document.createElement('canvas');
       cv.width = w; cv.height = h;
@@ -416,32 +419,54 @@ function bindLook() {
   /* ---- 移除背景图 ---- */
   const rm = $('removeBg');
   if (rm) rm.onclick = async () => {
-    bgImage = '';
-    await post('/api/bg', { dataUrl: '' }).catch(() => { });
-    var savedTint = '';
-    try { savedTint = localStorage.getItem('lookPresetBg') || ''; } catch (e) { }
-    var restoreBg = (typeof safeHex === 'function') ? safeHex(_bgPresetBg || savedTint, '') : (_bgPresetBg || savedTint);
-    if (restoreBg) look.bg = restoreBg;
-    syncLookControls();
-    saveLook(); applyLook(); syncBgUI();
-    toast('已移除背景图');
+    if (rm.disabled) return;
+    rm.disabled = true;
+    try {
+      const res = await post('/api/bg', { dataUrl: '' });
+      if (!res || res.ok === false || res.ok === 0) {
+        throw new Error((res && res.error) || '移除失败');
+      }
+      bgImage = '';
+      var savedTint = '';
+      try { savedTint = localStorage.getItem('lookPresetBg') || ''; } catch (e) { }
+      var restoreBg = (typeof safeHex === 'function') ? safeHex(_bgPresetBg || savedTint, '') : (_bgPresetBg || savedTint);
+      if (restoreBg) look.bg = restoreBg;
+      syncLookControls();
+      saveLook(); applyLook(); syncBgUI();
+      toast('已移除背景图');
+    } catch (e) {
+      toast('移除背景图失败：' + ((e && e.message) || e), 4500);
+    } finally {
+      rm.disabled = false;
+    }
   };
 
   /* ---- 纯色当背景（顺带清掉图片，否则图片会盖住纯色）---- */
   const pbc = $('pickBgColor');
   if (pbc) pbc.onclick = async () => {
+    if (pbc.disabled) return;
     const c = await appPickColor(look.bg);
     if (!c) return;
-    look.bg = c;
-    look.darkMode = lum(c) < 0.5;
-    look.tone = lum(c) < 0.5 ? 'dark' : 'light';
-    _bgPresetBg = c;
-    try { localStorage.setItem('lookPresetBg', _bgPresetBg); } catch (e) { }
-    if (look.autoAccent) look.accent = suggestAccent(c);
-    bgImage = '';
-    await post('/api/bg', { dataUrl: '' }).catch(() => { });
-    syncLookControls();
-    saveLook(); applyLook(); syncBgUI();
+    pbc.disabled = true;
+    try {
+      const res = await post('/api/bg', { dataUrl: '' });
+      if (!res || res.ok === false || res.ok === 0) {
+        throw new Error((res && res.error) || '清除背景图失败');
+      }
+      look.bg = c;
+      look.darkMode = lum(c) < 0.5;
+      look.tone = lum(c) < 0.5 ? 'dark' : 'light';
+      _bgPresetBg = c;
+      try { localStorage.setItem('lookPresetBg', _bgPresetBg); } catch (e) { }
+      if (look.autoAccent) look.accent = suggestAccent(c);
+      bgImage = '';
+      syncLookControls();
+      saveLook(); applyLook(); syncBgUI();
+    } catch (e) {
+      toast('设置纯色背景失败：' + ((e && e.message) || e), 4500);
+    } finally {
+      pbc.disabled = false;
+    }
   };
 
   /* ---- 强调色：手选后必须关掉自动，否则下次换底色就被覆盖 ---- */
@@ -509,11 +534,22 @@ function bindLook() {
     if (!await appConfirm(hasBg
       ? '恢复默认外观会同时移除当前背景图，确定继续？'
       : '恢复默认外观？')) return;
-    look = { ...LOOK_DEF };
-    bgImage = '';
-    await post('/api/bg', { dataUrl: '' }).catch(() => { });
-    saveLook(); syncLookControls(); applyLook(); syncBgUI();
-    toast('已恢复默认外观');
+    if (rl.disabled) return;
+    rl.disabled = true;
+    try {
+      const res = await post('/api/bg', { dataUrl: '' });
+      if (!res || res.ok === false || res.ok === 0) {
+        throw new Error((res && res.error) || '移除背景图失败');
+      }
+      look = { ...LOOK_DEF };
+      bgImage = '';
+      saveLook(); syncLookControls(); applyLook(); syncBgUI();
+      toast('已恢复默认外观');
+    } catch (e) {
+      toast('恢复默认外观失败：' + ((e && e.message) || e), 4500);
+    } finally {
+      rl.disabled = false;
+    }
   };
 }
 

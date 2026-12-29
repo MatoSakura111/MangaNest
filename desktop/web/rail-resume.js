@@ -10,7 +10,7 @@
   var MAX = 50;                 // 横向滚动最多展示 50 张竖版海报
   var seqM = 0;                 // 漫画请求序号（防乱序）
   var seqA = 0;                 // 动画请求序号（防乱序）
-  var ANI_ITEMS = [];           // 最近一次渲染的继续观看列表（供在线续播与右键操作回查）
+  var ANI_ITEMS = [];           // 最近一次成功渲染的继续观看列表（供点击/右键按 key 回查）
 
   /* ---------------- 漫画：继续阅读 ---------------- */
   function cardOf(it, i) {
@@ -43,30 +43,77 @@
   }
 
   /* ---------------- 动画：继续观看 ---------------- */
+  /* 卡片稳定标识：只用后端 DTO 的 key（或来源身份），绝不按标题重算合并键。 */
+  function aniKeyOf(it) {
+    if (!it) return '';
+    if (it.key) return String(it.key);
+    var pt = it.primaryTarget || (Array.isArray(it.targets) && it.targets[0]) || it;
+    if (pt.sourceKind === 'online' || pt.online || it.online) {
+      return 'online:' + String(pt.source || '') + ':' + String(pt.sid || pt.name || it.name || '');
+    }
+    return 'local:' + String(pt.dir || pt.path || it.dir || it.path || it.name || '');
+  }
+
+  function findAniByKey(key) {
+    if (!key) return null;
+    var k = String(key);
+    for (var i = 0; i < ANI_ITEMS.length; i++) {
+      if (aniKeyOf(ANI_ITEMS[i]) === k) return ANI_ITEMS[i];
+    }
+    return null;
+  }
+
+  function primaryTargetOf(it) {
+    if (!it) return null;
+    if (it.primaryTarget && typeof it.primaryTarget === 'object') return it.primaryTarget;
+    if (Array.isArray(it.targets) && it.targets.length) return it.targets[0];
+    return it;
+  }
+
+  function targetIsOnline(t) {
+    return !!(t && (t.sourceKind === 'online' || t.online === true));
+  }
+
+  function srcLabelOf(t) {
+    if (!t) return '';
+    var kind = targetIsOnline(t) ? '在线' : '本地';
+    var lbl = t.label || (Number(t.onlineEp || t.ep) > 0 ? ('第 ' + Number(t.onlineEp || t.ep) + ' 集') : '');
+    var extra = t.source ? (' · ' + t.source) : '';
+    return kind + (lbl ? (' · ' + lbl) : '') + extra;
+  }
+
   function aniCardOf(it, i) {
-    var cnt = Number(it.count) || 0;
-    var epNo = Number(it.ep) || 0;
+    var targets = (it && Array.isArray(it.targets)) ? it.targets : [];
+    var pt = primaryTargetOf(it);
+    var v = pt ? Object.assign({}, it, pt) : it;
+    var cnt = Number(v.count) || 0;
+    var epNo = Number(v.ep) || 0;
     var pct = cnt > 0 && epNo > 0
       ? Math.round((epNo / cnt) * 100)
-      : (Number(it.duration) > 0 && Number(it.pos) > 0
-        ? Math.round((Number(it.pos) / Number(it.duration)) * 100)
+      : (Number(v.duration) > 0 && Number(v.pos) > 0
+        ? Math.round((Number(v.pos) / Number(v.duration)) * 100)
         : 0);
-    if (it.done && cnt > 0 && epNo >= cnt) pct = 100;
+    if (v.done && cnt > 0 && epNo >= cnt) pct = 100;
     if (pct > 100) pct = 100;
     if (pct < 1) pct = 1;
-    var subText = (it.nextUp || it.done)
-      ? (it.label || '')
-      : (it.pos > 5 ? ((it.label || '') + ' · ' + fmtClock(it.pos)) : (it.label || ''));
-    var tipText = it.done
-      ? ((it.name || '') + ' · 已看完 ' + (it.label || ''))
-      : ((it.name || '') + ' · ' + subText);
-    var startSec = (it.nextUp || it.done) ? 0 : Math.floor(Number(it.pos) || 0);
-    var src = it.online
-      ? (it.cover
-        ? mhAnimeCoverSrc(it.cover, 320)
-        : (it.dir ? ('/api/anime/cover?dir=' + encodeURIComponent(it.dir) + '&w=320') : ''))
-      : ('/api/anime/cover?dir=' + encodeURIComponent(it.dir || '')
-        + '&path=' + encodeURIComponent(it.path || '') + '&w=320');
+    var subText = (v.nextUp || v.done)
+      ? (v.label || '')
+      : (Number(v.pos) > 5 ? ((v.label || '') + ' · ' + fmtClock(v.pos)) : (v.label || ''));
+    var dispName = it.displayTitle || v.name || it.name || '';
+    var tipText = v.done
+      ? (dispName + ' · 已看完 ' + (v.label || ''))
+      : (dispName + ' · ' + subText);
+    var startSec = (v.nextUp || v.done) ? 0 : Math.floor(Number(v.pos) || 0);
+    var isOnlinePrimary = targetIsOnline(pt) || (!pt && !!it.online);
+    var covUrl = it.coverUrl || '';
+    var src = covUrl
+      ? covUrl
+      : (isOnlinePrimary
+        ? (v.cover
+          ? mhAnimeCoverSrc(v.cover, 320)
+          : (v.dir ? ('/api/anime/cover?dir=' + encodeURIComponent(v.dir) + '&w=320') : ''))
+        : ('/api/anime/cover?dir=' + encodeURIComponent(v.dir || '')
+          + '&path=' + encodeURIComponent(v.path || '') + '&w=320'));
     var covHtml = src
       ? coverImgHtml(src, {
         cls: 'rrcov skel', width: 300, height: 400, alt: '',
@@ -74,24 +121,32 @@
         order: ['class', 'width', 'height', 'src', 'alt', 'loading', 'decoding'],
       })
       : '<span class="rrcov"></span>';
-    var info = cnt > 0 ? (subText + ' · 共' + cnt + ' 集') : subText;
+    var info = it.countLabel || (cnt > 0 ? (subText + ' · 共' + cnt + ' 集') : subText);
     if (info.length > 24) info = info.slice(0, 23) + '…';
     var pinHtml = it.pinned ? '<span class="rr-pin" aria-label="已置顶"></span>' : '';
-    return '<button class="rrcard anircard' + (it.pinned ? ' is-pinned' : '') + '" type="button" data-ridx="' + i + '"'
-      + ' data-path="' + escAttr(it.path || '') + '"'
+    var srcBtn = targets.length > 1
+      ? '<span class="rr-srcbtn" data-rsrc="1" title="选择来源" aria-label="选择来源">⌄</span>'
+      : '';
+    return '<button class="rrcard anircard' + (it.pinned ? ' is-pinned' : '') + '" type="button"'
+      + ' data-key="' + escAttr(aniKeyOf(it)) + '"'
+      + ' data-path="' + escAttr(v.path || it.path || '') + '"'
       + ' data-start="' + startSec + '"'
       + ' title="' + escAttr(tipText) + '">'
       + '<span class="rrpic">' + covHtml
       + '<span class="rrbar"><span style="width:' + pct + '%"></span></span>'
+      + srcBtn
       + '</span>'
       + '<span class="rrbody">'
-      + '<b>' + pinHtml + esc(it.name) + '</b>'
+      + '<b>' + pinHtml + esc(dispName) + '</b>'
       + '<i>' + esc(info) + '</i>'
       + '</span></button>';
   }
 
   /* ---------------- 横向海报条：滚轮横滑 + 鼠标拖拽 ---------------- */
   var railBound = (typeof WeakSet === 'function') ? new WeakSet() : null;
+  var railResizeBound = false;
+  var railReportMap = (typeof WeakMap === 'function') ? new WeakMap() : null;
+  var railReportList = [];
   var suppressClickUntil = 0;
 
   function nowMs() {
@@ -102,6 +157,30 @@
   function railScrollOf(target) {
     return (target && typeof target.querySelector === 'function')
       ? target.querySelector('.rrscroll') : null;
+  }
+
+  function railReportOf(sc) {
+    if (!sc) return null;
+    if (railReportMap) return railReportMap.get(sc) || null;
+    for (var i = 0; i < railReportList.length; i++) {
+      if (railReportList[i].sc === sc) return railReportList[i].fn;
+    }
+    return null;
+  }
+
+  /* 模块级单例 resize handler：只遍历当前 DOM 里存活的 .rrscroll，不保活旧节点。 */
+  function onRailResize() {
+    var boxes = [libBox, aniBox];
+    var seen = [];
+    for (var i = 0; i < boxes.length; i++) {
+      var b = boxes[i];
+      if (!b || typeof b.querySelector !== 'function') continue;
+      var sc = b.querySelector('.rrscroll');
+      if (!sc || seen.indexOf(sc) >= 0) continue;
+      seen.push(sc);
+      var fn = railReportOf(sc);
+      if (typeof fn === 'function') fn();
+    }
   }
 
   function bindRailScroll(sc) {
@@ -287,8 +366,11 @@
       flashX(380);
     }, { passive: true });
     reportXProgress();
-    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-      window.addEventListener('resize', function () { reportXProgress(); }, { passive: true });
+    if (railReportMap) railReportMap.set(sc, reportXProgress);
+    else railReportList.push({ sc: sc, fn: reportXProgress });
+    if (!railResizeBound && typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      railResizeBound = true;
+      window.addEventListener('resize', onRailResize, { passive: true });
     }
   }
 
@@ -309,15 +391,61 @@
     bindRailScroll(railScrollOf(target));
   }
 
-  function playResumeItem(item, startOverride) {
+  /* ---------------- FE-20：失败保留旧卡片，只加非阻塞错误横条 ---------------- */
+  function clearRailError(target) {
+    if (!target || typeof target.querySelector !== 'function') return;
+    var el = target.querySelector('.rrerr');
+    if (!el) return;
+    if (el.parentNode && typeof el.parentNode.removeChild === 'function') el.parentNode.removeChild(el);
+    else if (typeof el.remove === 'function') el.remove();
+  }
+
+  function showRailError(target, err) {
+    if (!target) return;
+    var msg = (err && err.message) ? err.message : String(err || '未知错误');
+    var el = (typeof target.querySelector === 'function') ? target.querySelector('.rrerr') : null;
+    if (!el && typeof document.createElement === 'function') {
+      el = document.createElement('div');
+      el.className = 'rrerr';
+      el.innerHTML = '<span class="rrerr-msg"></span>'
+        + '<button type="button" class="ghost small" data-rrretry="1">重试</button>';
+      if (typeof target.appendChild === 'function') target.appendChild(el);
+    }
+    if (!el) return;
+    var span = (typeof el.querySelector === 'function') ? el.querySelector('.rrerr-msg') : null;
+    if (span) span.textContent = '加载失败：' + msg;
+    target.hidden = false;
+  }
+
+  /* 把 DTO target 还原成播放/续播使用的条目（各源独立，不跨源换算集号）。 */
+  function playItemFor(card, target) {
+    var t = target || primaryTargetOf(card) || card;
+    var out = Object.assign({}, card, t);
+    out.name = card.displayTitle || card.name || t.name || '';
+    out.cover = t.cover || card.cover || '';
+    var isOnline = targetIsOnline(t);
+    out.online = isOnline;
+    out.sourceKind = isOnline ? 'online' : 'local';
+    if (isOnline) {
+      var onlineEp = Number(t.onlineEp != null ? t.onlineEp : (t.ep != null ? t.ep : card.onlineEp)) || 0;
+      out.ep = onlineEp;
+      out.onlineEp = onlineEp;
+    } else if (t.ep != null) {
+      out.ep = Number(t.ep) || 0;
+    }
+    return out;
+  }
+
+  function playResumeItem(item, startOverride, target) {
     if (!item) return;
-    var path = item.path || '';
+    var playItem = playItemFor(item, target);
+    var path = playItem.path || '';
     var start = (typeof startOverride === 'number')
       ? Math.max(0, Math.floor(startOverride))
-      : ((item.nextUp || item.done) ? 0 : Math.floor(Number(item.pos) || 0));
-    if (item.online || !path) {
+      : ((playItem.nextUp || playItem.done) ? 0 : Math.floor(Number(playItem.pos) || 0));
+    if (playItem.online || !path) {
       if (window.MHANIME && typeof MHANIME.resumeOnline === 'function') {
-        MHANIME.resumeOnline(item, { start: start });
+        MHANIME.resumeOnline(playItem, { start: start, ep: playItem.ep });
       }
       return;
     }
@@ -327,7 +455,9 @@
         if (!r || !r.ok || !r.url) return;
         window.open(r.url, '_blank');
         reload();
-      }).catch(function () { });
+      }).catch(function (e) {
+        if (window.toast) toast('打开失败：' + ((e && e.message) || e), 3200);
+      });
       return;
     }
     var dock = window.MHPLAYER;
@@ -336,50 +466,86 @@
       .then(function (r) {
         if (!r || !r.ok) return;
         reload();
-      }).catch(function () { });
+      }).catch(function (e) {
+        if (window.toast) toast('打开失败：' + ((e && e.message) || e), 3200);
+      });
+  }
+
+  /* ---------------- FE-12：管理操作串行队列 + 最新序号才广播 ---------------- */
+  var manageSeq = 0;
+  var manageBusy = 0;
+  var manageChain = Promise.resolve();
+
+  function setManageBusy(on) {
+    if (!rrCtx || typeof rrCtx.querySelectorAll !== 'function') return;
+    var btns = rrCtx.querySelectorAll('button[data-rract]');
+    Array.prototype.forEach.call(btns, function (b) { b.disabled = !!on; });
   }
 
   function manageProgress(item, payload, okMsg) {
+    if (!item) return Promise.resolve(null);
+    var seq = ++manageSeq;
+    var pt = primaryTargetOf(item) || item;
     var body = Object.assign({
-      name: item.name || '',
-      dir: item.dir || '',
-      count: Number(item.count) || 0,
-      cover: item.cover || '',
-      sid: item.sid || '',
-      source: item.source || '',
-      year: item.year || '',
-      subject: item.subject || '',
-      kind: item.kind || '',
-      status: item.status || '',
-      desc: item.desc || ''
+      key: item.key || '',
+      name: item.name || pt.name || '',
+      dir: item.dir || pt.dir || '',
+      bgmSid: Number(item.bgmSid || pt.bgmSid) || 0,
+      count: Number(item.count != null ? item.count : pt.count) || 0,
+      cover: item.cover || pt.cover || '',
+      sid: item.sid || pt.sid || '',
+      source: item.source || pt.source || '',
+      year: item.year || pt.year || '',
+      subject: item.subject || pt.subject || '',
+      kind: item.kind || pt.kind || '',
+      status: item.status || pt.status || '',
+      desc: item.desc || pt.desc || ''
     }, payload || {});
-    return post('/api/anime/progress/manage', body).then(function (r) {
-      if (!r || r.ok === false) {
-        if (window.toast) toast('操作失败：' + ((r && r.error) || '未知原因'), 3600);
+    var run = function () {
+      return post('/api/anime/progress/manage', body).then(function (r) {
+        if (!r || r.ok === false) {
+          if (window.toast) toast('操作失败：' + ((r && r.error) || '未知原因'), 3600);
+          return r;
+        }
+        /* 过期响应静默丢弃：不触发 reload / 广播 / 撤销栈 */
+        if (seq !== manageSeq) return r;
+        if (body.action === 'hide' && window.MHUNDO) {
+          MHUNDO.push({
+            label: '已从继续观看移出《' + (item.name || '') + '》',
+            group: 'resume-hide',
+            mergeLabel: function (c) { return '已从继续观看移出 ' + c + ' 部'; },
+            undo: function () { return manageProgress(item, { action: 'unhide' }, '已恢复到继续观看'); }
+          });
+        } else if (body.action === 'pin' && window.MHUNDO) {
+          MHUNDO.push({
+            label: r.pinned ? ('已置顶《' + (item.name || '') + '》') : ('已取消置顶《' + (item.name || '') + '》'),
+            undo: function () { return manageProgress(item, { action: 'pin' }, ''); }
+          });
+        } else if (okMsg && window.toast) {
+          toast(okMsg, 2600);
+        }
+        reload();
+        try { window.dispatchEvent(new CustomEvent('mh:anime-progress', { detail: Object.assign({}, body, r) })); } catch (e) { }
+        if (window.MHANIME && typeof MHANIME.reload === 'function') MHANIME.reload();
         return r;
-      }
-      if (body.action === 'hide' && window.MHUNDO) {
-        MHUNDO.push({
-          label: '已从继续观看移出《' + (item.name || '') + '》',
-          group: 'resume-hide',
-          mergeLabel: function (c) { return '已从继续观看移出 ' + c + ' 部'; },
-          undo: function () { return manage(item, { action: 'unhide' }, '已恢复到继续观看'); }
-        });
-      } else if (body.action === 'pin' && window.MHUNDO) {
-        MHUNDO.push({
-          label: r.pinned ? ('已置顶《' + (item.name || '') + '》') : ('已取消置顶《' + (item.name || '') + '》'),
-          undo: function () { return manage(item, { action: 'pin' }, ''); }
-        });
-      } else if (okMsg && window.toast) {
-        toast(okMsg, 2600);
-      }
-      reload();
-      try { window.dispatchEvent(new CustomEvent('mh:anime-progress', { detail: Object.assign({}, body, r) })); } catch (e) { }
-      if (window.MHANIME && typeof MHANIME.reload === 'function') MHANIME.reload();
-      return r;
-    }).catch(function (e) {
-      if (window.toast) toast('操作失败：' + ((e && e.message) || e), 3600);
+      }).catch(function (e) {
+        if (window.toast) toast('操作失败：' + ((e && e.message) || e), 3600);
+        return null;
+      });
+    };
+    manageBusy += 1;
+    setManageBusy(true);
+    var p = manageChain.then(run, run);
+    manageChain = p.then(function () {
+      manageBusy = Math.max(0, manageBusy - 1);
+      setManageBusy(manageBusy > 0);
+      return null;
+    }, function () {
+      manageBusy = Math.max(0, manageBusy - 1);
+      setManageBusy(manageBusy > 0);
+      return null;
     });
+    return p;
   }
 
   function copyTitle(text) {
@@ -551,7 +717,9 @@
         if (window.MHANIME && typeof MHANIME.checkAndFill === 'function') MHANIME.checkAndFill(it);
       } else if (act === 'reveal') {
         if (window.MHANIME && typeof MHANIME.revealDir === 'function') MHANIME.revealDir(it.dir, it.online);
-        else post('/api/reveal', { path: it.dir, ensure: !!it.online }).catch(function () { });
+        else post('/api/reveal', { path: it.dir, ensure: !!it.online }).catch(function (e) {
+          if (window.toast) toast('打开目录失败：' + ((e && e.message) || e), 3200);
+        });
       } else if (act === 'bgm') {
         if (window.MHANIME && typeof MHANIME.openBangumi === 'function') MHANIME.openBangumi(it);
       } else if (act === 'copy') {
@@ -570,6 +738,10 @@
         } else {
           doReset();
         }
+      } else if (act.indexOf('src:') === 0) {
+        var ti = Number(act.slice(4));
+        var targets = Array.isArray(it.targets) ? it.targets : [];
+        if (targets[ti]) playResumeItem(it, undefined, targets[ti]);
       }
     });
     return rrCtx;
@@ -580,9 +752,16 @@
     if (!item) return;
     var ico = function (n) { return window.ICON ? ICON.svg(n, 15) : ''; };
     var hasLocalDir = !!(item.dir && !item.online);
+    var targets = Array.isArray(item.targets) ? item.targets : [];
     var rows = [
       { id: 'play', icon: 'play', label: item.nextUp ? ('播放 ' + (item.label || '下一集')) : '继续播放' }
     ];
+    if (targets.length > 1) {
+      targets.forEach(function (t, ti) {
+        rows.push({ id: 'src:' + ti, icon: 'play', label: '来源：' + srcLabelOf(t) });
+      });
+      rows.push({ sep: true });
+    }
     if (!item.nextUp && !item.done && Number(item.pos) > 5) {
       rows.push({ id: 'restart_ep', icon: 'refresh', label: '从本集开头播放' });
     }
@@ -629,7 +808,7 @@
       if (rrCtxEscPop) { rrCtxEscPop(); rrCtxEscPop = null; }
       if (typeof escPush === 'function') rrCtxEscPop = escPush(hideRrCtx, { modal: true });
     };
-    var key = 'rr:' + String(ctxId || (item.dir || item.name || ''));
+    var key = 'rr:' + String(ctxId || item.key || item.dir || item.name || '');
     if (window.MHMOTION && window.MHMOTION.menuRequest) {
       window.MHMOTION.menuRequest(m, key, openMenu, function () { hideRrCtx(); });
     } else {
@@ -644,6 +823,12 @@
     ev.stopPropagation();
     ev.preventDefault();
   }, true);
+
+  function aniItemOfCardEl(b) {
+    if (!b) return null;
+    var k = b.getAttribute ? b.getAttribute('data-key') : '';
+    return findAniByKey(k);
+  }
 
   function onCtx(ev) {
     /* 漫画条目复用原生书库右键菜单（LIB.byId + showLibCtx / #ctxMenu），不走动画 #rrCtx */
@@ -662,20 +847,34 @@
     }
     var b = ev.target && ev.target.closest ? ev.target.closest('.anircard') : null;
     if (!b) return;
-    var ridx = Number(b.getAttribute('data-ridx'));
-    var item = (ridx >= 0 && ridx < ANI_ITEMS.length) ? ANI_ITEMS[ridx] : null;
+    var item = aniItemOfCardEl(b);
     if (!item) return;
     ev.preventDefault();
     ev.stopPropagation();
-    showRrCtx(ev.clientX, ev.clientY, item, 'idx:' + ridx);
+    /* 快照 item 交给菜单；列表重载不会让菜单回查新数组 */
+    showRrCtx(ev.clientX, ev.clientY, item, 'key:' + aniKeyOf(item));
   }
 
   function onClick(ev) {
+    var retry = ev.target && ev.target.closest ? ev.target.closest('[data-rrretry]') : null;
+    if (retry) { ev.preventDefault(); reload(); return; }
+    var srcBtn = ev.target && ev.target.closest ? ev.target.closest('.rr-srcbtn') : null;
+    if (srcBtn) {
+      var sb = srcBtn.closest ? srcBtn.closest('.anircard') : null;
+      var sit = aniItemOfCardEl(sb);
+      if (sit) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        var rect = (sb && typeof sb.getBoundingClientRect === 'function')
+          ? sb.getBoundingClientRect() : { left: 0, bottom: 0 };
+        showRrCtx(Number(rect.left) || 0, (Number(rect.bottom) || 0) + 4, sit, 'src:' + aniKeyOf(sit));
+      }
+      return;
+    }
     var b = ev.target && ev.target.closest ? ev.target.closest('.rrcard') : null;
     if (!b) return;
     if (b.classList.contains('anircard')) {
-      var ridx = Number(b.getAttribute('data-ridx'));
-      var item = (ridx >= 0 && ridx < ANI_ITEMS.length) ? ANI_ITEMS[ridx] : null;
+      var item = aniItemOfCardEl(b);
       if (item) playResumeItem(item);
       return;
     }
@@ -699,15 +898,16 @@
     var seq = ++seqM;
     var p;
     try { p = api('/api/reading/resume'); }
-    catch (e) { return; }
-    p.then(function (d) {
+    catch (e) { if (seq === seqM) showRailError(libBox, e); return; }
+    Promise.resolve(p).then(function (d) {
       if (seq !== seqM) return;
       var items = (d && d.items) || [];
+      clearRailError(libBox);
       paint(libBox, '继续阅读', items.slice(0, MAX).map(cardOf));
-    }).catch(function () {
+    }).catch(function (e) {
       if (seq !== seqM) return;
-      libBox.hidden = true;
-      libBox.innerHTML = '';
+      /* 失败不清空已显示卡片：保留旧 DOM，仅加错误横条 + 重试 */
+      showRailError(libBox, e);
     });
   }
 
@@ -716,17 +916,18 @@
     var seq = ++seqA;
     var p;
     try { p = api('/api/anime/resume'); }
-    catch (e) { return; }
-    p.then(function (d) {
+    catch (e) { if (seq === seqA) showRailError(aniBox, e); return; }
+    Promise.resolve(p).then(function (d) {
       if (seq !== seqA) return;
       var items = (d && d.items) || [];
+      clearRailError(aniBox);
       ANI_ITEMS = items.slice(0, MAX);
+      hideRrCtx();
       paint(aniBox, '继续观看', ANI_ITEMS.map(aniCardOf));
-    }).catch(function () {
+    }).catch(function (e) {
       if (seq !== seqA) return;
-      ANI_ITEMS = [];
-      aniBox.hidden = true;
-      aniBox.innerHTML = '';
+      /* 保留 ANI_ITEMS 与旧 DOM，仅显示非阻塞错误 */
+      showRailError(aniBox, e);
     });
   }
 

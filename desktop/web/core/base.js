@@ -652,3 +652,12 @@ window.MHLOAD = (function () {
   return { script: script, pinyin: pinyin, sortable: sortable };
 })();
 
+/* 可见时轮询：页面隐藏时跳过本轮回调，返回原生 interval ID，
+   原代码的 clearInterval(句柄) 一字不改即可正常停表；不另存注册表，不会泄漏或复活已停轮询。 */
+function mhVisibleEvery(fn, ms) {
+  return setInterval(function () {
+    if (typeof document !== 'undefined' && document.hidden) return;
+    return fn();
+  }, ms);
+}
+

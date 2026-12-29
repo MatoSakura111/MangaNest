@@ -211,14 +211,46 @@ function readerBindPrefUI() {
   }
 }
 
-var readerState = {
-  bookId: null, title: "", pages: [], total: 0,
-  cur: 0, mode: "vertical", open: false,
-  note: "", pageUrl: "", source: "",
-  zoom: 1, panX: 0, panY: 0,
-  sizes: {},
-  frame: null            /* readerFrameSize 的缓存，拖动时不再每帧量 offsetWidth */
-};
+function makeReaderState(init) {
+  var base = {
+    bookId: null, title: "", pages: [], total: 0,
+    cur: 0, mode: "vertical", open: false,
+    note: "", pageUrl: "", source: "",
+    zoom: 1, panX: 0, panY: 0,
+    sizes: {},
+    frame: null,           /* readerFrameSize 的缓存，拖动时不再每帧量 offsetWidth */
+    local: false, cloud: false, fallback: [],
+    loading: true, online: false, serial: false
+  };
+  if (init && typeof init === "object") Object.assign(base, init);
+  return base;
+}
+
+/* 原地重置：保留 readerState 同一个对象引用，字段集合严格等于 makeReaderState 的全集
+   （旧残留字段一并清掉）。session 的 readerOpen / readerOpenRemote 只走这里。 */
+function resetReaderState(initObj) {
+  var next = makeReaderState(initObj);
+  var rk;
+  for (rk in readerState) {
+    if (Object.prototype.hasOwnProperty.call(readerState, rk)) delete readerState[rk];
+  }
+  for (rk in next) {
+    if (Object.prototype.hasOwnProperty.call(next, rk)) readerState[rk] = next[rk];
+  }
+  return readerState;
+}
+
+var readerState = makeReaderState();
+
+/* 核心字段 setter：只写状态，不碰 DOM、不触发重绘/动画。 */
+function setReaderCur(i) { readerState.cur = i; }
+function setReaderPages(pages, total) {
+  readerState.pages = pages || [];
+  readerState.total = typeof total === "number" ? total : readerState.pages.length;
+}
+function setReaderMode(m) { readerState.mode = m; }
+function setReaderZoom(z) { readerState.zoom = z; }
+function setReaderPan(x, y) { readerState.panX = x; readerState.panY = y; }
 
 var readerWheelAt = 0;
 var readerPreloadTimer = null;

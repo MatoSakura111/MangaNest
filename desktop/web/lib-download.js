@@ -187,7 +187,7 @@ var _dlTimer = null;
 function watchDownload() {
   if (_dlTimer) clearInterval(_dlTimer);
   var n = 0;
-  _dlTimer = setInterval(async function () {
+  _dlTimer = mhVisibleEvery(async function () {
     n++;
     var s = null;
     try { s = await api('/api/status'); } catch (e) { }

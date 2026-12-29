@@ -384,9 +384,12 @@ function thumbCell(b) {
          data-act="img" 不是点击语义，是**封面自愈的钩子**：lib-thumbs.js 只扫
          `img[data-act="img"]`，没这个标记的图首帧卡在启动遮罩里就再也不会重试。 */
       slide = '<div class="tcslide" data-n="' + urls.length + '" data-i="0"'
-        + ' data-covers="' + escAttr(JSON.stringify(urls.slice(1))) + '">'
-        + '<img class="skel on" data-act="img" width="300" height="400" src="' + escAttr(urls[0])
-        + '" loading="lazy" decoding="async" alt="">'
+        + ' data-covers="' + escAttr(JSON.stringify(urls.slice(1).map(function (u) { return coverThumbSrc(u); }))) + '">'
+        + coverImgHtml(urls[0], {
+          cls: 'skel on', width: 300, height: 400, loading: 'lazy', decoding: 'async',
+          alt: '', dataAct: 'img',
+          order: ['class', 'data-act', 'width', 'height', 'src', 'loading', 'decoding', 'alt'],
+        })
         + '</div>';
     }
     /* 只有一卷有封面（其余卷后端没有图）：那就拿这一张当整张卡的封面 ——
@@ -396,7 +399,10 @@ function thumbCell(b) {
 
   var cover = m.thumb || setCover;
   var img = slide || (cover
-    ? '<img class="skel" width="300" height="400" src="' + escAttr(cover) + '" loading="lazy" decoding="async" alt="" data-act="img">'
+    ? coverImgHtml(cover, {
+      cls: 'skel', width: 300, height: 400, loading: 'lazy', decoding: 'async',
+      alt: '', dataAct: 'img',
+    })
     : archThumbPh(m, true));
  /* .9 合集：这一格代表"一套"而不是"一本"。
      只加一枚标记，**不动点击行为**（点卡照常阅读 → 开的就是第一卷）——

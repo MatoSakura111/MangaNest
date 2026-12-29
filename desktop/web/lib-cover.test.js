@@ -16,6 +16,9 @@ function loadCover(env) {
     window: {},
     encodeURIComponent,
     Number, String, Boolean, Math, Object,
+    escAttr: (s) => String(s == null ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;'),
     LIBPURE: { isContainerBook() { return false; } },
     LIB: { books: [], isQueued() { return false; } },
     LIBMERGE: { others() { return []; } },
@@ -145,6 +148,119 @@ test('applyThumbSize records MH_THUMB_W from column width x dpr', () => {
   ctx.applyThumbSize();
   assert.equal(vars['--thumb-cols'], '5');
   assert.equal(ctx.window.MH_THUMB_W, 187);
+});
+
+test('coverThumbSrc(u, w)：默认 280，显式 w=320 生效，已有 w= 不重复叠加', () => {
+  const s = loadCover();
+  assert.equal(s.coverThumbSrc('/api/thumb/12'), '/api/thumb/12?w=280');
+  assert.equal(s.coverThumbSrc('/api/thumb/12', 320), '/api/thumb/12?w=320');
+  assert.equal(s.coverThumbSrc('/api/thumbfile?path=x', 320), '/api/thumbfile?path=x&w=320');
+  assert.equal(s.coverThumbSrc('/api/thumb/12?w=320', 280), '/api/thumb/12?w=320');
+  assert.equal(s.coverThumbSrc('/api/thumb/12?w=180', 320), '/api/thumb/12?w=180');
+  assert.equal(s.coverThumbSrc('/api/thumb/12', 0), '/api/thumb/12?w=280');
+  assert.equal(s.coverThumbSrc('/api/thumb/12', 'abc'), '/api/thumb/12?w=280');
+  assert.equal(s.coverThumbSrc('https://cdn/x.jpg', 320), 'https://cdn/x.jpg');
+  assert.equal(s.coverThumbSrc('/api/anime/cover?dir=x&w=320', 320), '/api/anime/cover?dir=x&w=320');
+});
+
+test('coverImgHtml 默认属性顺序与书卡/列表行模板逐字符一致', () => {
+  const s = loadCover();
+  assert.equal(
+    s.coverImgHtml('/api/thumb/7', {
+      cls: 'skel', width: 300, height: 400, loading: 'lazy', decoding: 'async',
+      alt: '', dataAct: 'img',
+    }),
+    '<img class="skel" width="300" height="400" src="/api/thumb/7?w=280"'
+      + ' loading="lazy" decoding="async" alt="" data-act="img">');
+});
+
+test('coverImgHtml 自定义 order：合集轮播、云端卡/行、继续阅读/观看属性顺序原样保持', () => {
+  const s = loadCover();
+  assert.equal(
+    s.coverImgHtml('/api/thumb/9', {
+      cls: 'skel on', width: 300, height: 400, loading: 'lazy', decoding: 'async',
+      alt: '', dataAct: 'img',
+      order: ['class', 'data-act', 'width', 'height', 'src', 'loading', 'decoding', 'alt'],
+    }),
+    '<img class="skel on" data-act="img" width="300" height="400" src="/api/thumb/9?w=280"'
+      + ' loading="lazy" decoding="async" alt="">');
+  assert.equal(
+    s.coverImgHtml('https://img.test/a.jpg', {
+      cls: 'cloudthumb skel', loading: 'lazy', decoding: 'async', alt: '',
+      onerror: 'this.parentNode.hidden=true',
+      order: ['class', 'loading', 'decoding', 'alt', 'src', 'onerror'],
+    }),
+    '<img class="cloudthumb skel" loading="lazy" decoding="async" alt=""'
+      + ' src="https://img.test/a.jpg" onerror="this.parentNode.hidden=true">');
+  assert.equal(
+    s.coverImgHtml('/api/thumb/a1', {
+      cls: 'rrcov skel', width: 300, height: 400, w: 320, alt: '',
+      loading: 'lazy', decoding: 'async',
+      order: ['class', 'width', 'height', 'src', 'alt', 'loading', 'decoding'],
+    }),
+    '<img class="rrcov skel" width="300" height="400" src="/api/thumb/a1?w=320"'
+      + ' alt="" loading="lazy" decoding="async">');
+});
+
+test('coverImgHtml 属性值经 escAttr 转义：& / " / \' 不破坏属性边界', () => {
+  const s = loadCover();
+  assert.equal(
+    s.coverImgHtml('/api/thumbfile?path=A%20B&x=1', {
+      cls: 'skel', width: 300, height: 400, loading: 'lazy', decoding: 'async',
+      alt: '', w: 320,
+    }),
+    '<img class="skel" width="300" height="400"'
+      + ' src="/api/thumbfile?path=A%20B&amp;x=1&amp;w=320"'
+      + ' loading="lazy" decoding="async" alt="">');
+  assert.equal(
+    s.coverImgHtml('https://cdn/x.jpg?a="1"&b=2', {
+      cls: 'skel', loading: 'lazy', decoding: 'async', alt: '',
+      onerror: "this.style.display='none'",
+      order: ['class', 'loading', 'decoding', 'alt', 'src', 'onerror'],
+    }),
+    '<img class="skel" loading="lazy" decoding="async" alt=""'
+      + ' src="https://cdn/x.jpg?a=&quot;1&quot;&amp;b=2"'
+      + ' onerror="this.style.display=&#39;none&#39;">');
+});
+
+test('rail-resume cardOf/aniCardOf 走 coverImgHtml：卡片结构不变、漫画 w=320 不重复、动画 src 转义', async () => {
+  const boxes = {
+    railResume: { innerHTML: '', hidden: false, addEventListener() {}, querySelector: () => null },
+    aniResume: { innerHTML: '', hidden: false, addEventListener() {}, querySelector: () => null },
+  };
+  const api = (url) => Promise.resolve(url === '/api/reading/resume'
+    ? { items: [{ id: 'a1', title: '书A', page: 5, total: 10 }] }
+    : { items: [{ online: false, dir: 'D:/a', path: 'D:/a/1.mkv', name: '番', count: 2, ep: 1, pos: 0, label: '第1集' }] });
+  const sandbox = {
+    window: {}, document: {
+      hidden: false, readyState: 'complete', body: {},
+      getElementById: (id) => boxes[id] || null,
+      addEventListener() {},
+    },
+    encodeURIComponent, Number, String, Boolean, Math, Object, Array, JSON, Promise,
+    api, esc: (v) => String(v == null ? '' : v),
+    escAttr: (v) => String(v == null ? '' : v)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;'),
+  };
+  sandbox.window = sandbox;
+  sandbox.addEventListener = () => {};
+  sandbox.dispatchEvent = () => {};
+  vm.createContext(sandbox);
+  vm.runInContext(read('lib-cover.js'), sandbox);
+  vm.runInContext(read('rail-resume.js'), sandbox);
+  for (let i = 0; i < 6; i++) await Promise.resolve();
+  assert.match(boxes.railResume.innerHTML, /<button class="rrcard" type="button" data-id="a1"/);
+  assert.ok(boxes.railResume.innerHTML.includes(
+    '<span class="rrpic"><img class="rrcov skel" width="300" height="400"'
+    + ' src="/api/thumb/a1?w=320" alt="" loading="lazy" decoding="async">'));
+  assert.equal((boxes.railResume.innerHTML.match(/w=320/g) || []).length, 1);
+  assert.ok(boxes.aniResume.innerHTML.includes(
+    '<button class="rrcard anircard" type="button" data-ridx="0"'));
+  assert.ok(boxes.aniResume.innerHTML.includes(
+    '<span class="rrpic"><img class="rrcov skel" width="300" height="400"'
+    + ' src="/api/anime/cover?dir=D%3A%2Fa&amp;path=D%3A%2Fa%2F1.mkv&amp;w=320"'
+    + ' alt="" loading="lazy" decoding="async">'));
 });
 
 test('card grid CSS keeps offscreen cards skipped with an intrinsic height estimate', () => {

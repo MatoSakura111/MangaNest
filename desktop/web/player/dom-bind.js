@@ -5,7 +5,9 @@ window.MHPD_DOM = function (C) {
 
   /* ------------------------------------------------------------------ 基础 */
 
-  function host(name) {
+  /* 宿主桥调用唯一出口（全仓唯一实现，导出为 C.pdHostCall / C.host）：
+     宿主桥没有该方法、或宿主回 ok:false，一律 reject，绝不静默成功。 */
+  function pdHostCall(name) {
     if (!A || typeof A[name] !== 'function') {
       return Promise.reject(new Error('宿主桥没有 ' + name));
     }
@@ -314,10 +316,10 @@ window.MHPD_DOM = function (C) {
 
     $('pdPlay').onclick = function () {
       C.clickDrop();
-      host('mh_player_cmd', 'toggle').catch(function () { });
+      pdHostCall('mh_player_cmd', 'toggle').catch(function () { });
     };
     $('pdMute').onclick = function () {
-      host('mh_player_cmd', 'mute', !(S.st && S.st.mute)).catch(function () { });
+      pdHostCall('mh_player_cmd', 'mute', !(S.st && S.st.mute)).catch(function () { });
     };
     $('pdSubs').onclick = function () { C.openMenu('sub'); };
     $('pdSrc').onclick = function () { C.openMenu('src'); };
@@ -437,7 +439,8 @@ window.MHPD_DOM = function (C) {
   }
 
   return {
-    host: host, getJSON: getJSON, postJSON: postJSON, fmt: fmt, fill: fill, icon: icon,
+    /* C.host 是历史公开名，与 C.pdHostCall 同指上面的唯一实现。 */
+    host: pdHostCall, pdHostCall: pdHostCall, getJSON: getJSON, postJSON: postJSON, fmt: fmt, fill: fill, icon: icon,
     tracks: tracks, setQueue: setQueue, queueHas: queueHas, paintQueueBtn: paintQueueBtn,
     stepQueue: stepQueue, goQueue: goQueue, build: build, mount: mount, bind: bind,
     paintUnder: paintUnder, clearUnder: clearUnder, releaseDock: releaseDock

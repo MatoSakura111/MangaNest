@@ -132,6 +132,8 @@ function makeEnv({ tab = 'lib', apiItems = [], mangaItems = [] } = {}) {
     esc: (s) => String(s == null ? '' : s),
     escAttr: (s) => String(s == null ? '' : s),
     mhAnimeCoverSrc: () => '/api/anime/cover?dir=stub',
+    /* desktop/web/lib-cover.js 的真实全局，真页面里先于 rail-resume.js 加载 */
+    coverImgHtml: (src, opts) => '<img class="' + ((opts && opts.cls) || '') + '" src="' + String(src) + '" alt="">',
     api: (url) => Promise.resolve({
       items: String(url).includes('/api/anime/resume') ? apiItems : mangaItems,
     }),

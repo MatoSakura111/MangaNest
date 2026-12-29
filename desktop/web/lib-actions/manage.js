@@ -71,7 +71,7 @@ function libDeleteFlow(books, opts) {
   function pollCloudDelStatus(taskId, label) {
     return new Promise(function (resolve) {
       var netFails = 0, n = 0;
-      var t = setInterval(async function () {
+      var t = mhVisibleEvery(async function () {
         n++;
         try {
           var st = await api('/api/cloud/delete/status?id=' + encodeURIComponent(taskId));

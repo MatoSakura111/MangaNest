@@ -79,6 +79,9 @@ function runFlow(book, opts) {
   sandbox.window = sandbox;
   if (opts.bridge) sandbox.window.manganest = { api: opts.bridge };
   vm.createContext(sandbox);
+  // 生产同款 mhVisibleEvery（core/base.js 末尾）
+  const baseSrc = fs.readFileSync(path.join(WEB, 'core', 'base.js'), 'utf8');
+  vm.runInContext(baseSrc.slice(baseSrc.indexOf('function mhVisibleEvery(')), sandbox, { filename: 'core/base.js#mhVisibleEvery' });
   const src = fs.readFileSync(path.join(WEB, 'lib-actions', 'manage.js'), 'utf8');
   const start = src.indexOf('var _libDelBusy');
   const end = src.indexOf('/* ============================ 回收站');
@@ -134,4 +137,65 @@ test('轮询进行中时每秒刷新实时进度提示，完成后给出结果',
   assert.ok(progress, '应有实时进度提示含 50/251 与书名：' + r.toasts.join('|'));
   const last = r.toasts[r.toasts.length - 1] || '';
   assert.ok(last.includes('云端删除结束：成功'), '最后一条应为完成结果：' + last);
+});
+
+test('pollCloudDelStatus 页面隐藏时跳过轮询，不偷加 600 次超时计数，恢复可见后按原逻辑完成并清表', async () => {
+  const intervals = new Map();
+  let nextId = 1;
+  const cleared = [];
+  const toasts = [];
+  let apiCalls = 0;
+  let finished = false;
+  const sandbox = {
+    console, Promise, Array, Object, String, Number, Boolean, JSON, Error, RegExp,
+    encodeURIComponent, decodeURIComponent,
+    setInterval(fn, ms) { const id = nextId++; intervals.set(id, { fn, ms }); return id; },
+    clearInterval(id) { cleared.push(id); intervals.delete(id); },
+    document: { hidden: true },
+    toast: (m) => { toasts.push(String(m)); },
+    api: async () => {
+      apiCalls++;
+      return finished
+        ? { finished: true, success: true, done: 1, total: 1 }
+        : { finished: false, done: 1, total: 2 };
+    },
+  };
+  sandbox.window = sandbox;
+  vm.createContext(sandbox);
+  const baseSrc = fs.readFileSync(path.join(WEB, 'core', 'base.js'), 'utf8');
+  vm.runInContext(baseSrc.slice(baseSrc.indexOf('function mhVisibleEvery(')), sandbox, { filename: 'core/base.js#mhVisibleEvery' });
+  const src = fs.readFileSync(path.join(WEB, 'lib-actions', 'manage.js'), 'utf8');
+  const s1 = src.indexOf('function pollCloudDelStatus(');
+  const s2 = src.indexOf('async function runCloud(', s1);
+  assert.ok(s1 > 0 && s2 > s1, 'pollCloudDelStatus 应可定位');
+  vm.runInContext(src.slice(s1, s2), sandbox);
+
+  const pending = sandbox.pollCloudDelStatus('task-1', '书');
+  assert.equal(intervals.size, 1, '应创建 1 个轮询定时器');
+  const [id, rec] = [...intervals.entries()][0];
+  assert.equal(rec.ms, 1000, '轮询间隔保持 1000ms');
+
+  // 隐藏期间跑 700 次 tick（超过原 n>600 超时上限）：不得请求、不得超时结算、不得清表
+  for (let i = 0; i < 700; i++) rec.fn();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(apiCalls, 0, '隐藏时不得请求删除进度');
+  assert.equal(cleared.length, 0, '隐藏时不得触发 clearInterval');
+  assert.equal(intervals.has(id), true, '隐藏时不得清掉定时器');
+
+  // 隐藏 -> 可见的一次 tick 应正常刷新进度，计数只加 1（未因隐藏 tick 被判超时）
+  sandbox.document.hidden = false;
+  rec.fn();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(apiCalls, 1, '恢复可见后应正常拉取一次状态');
+  assert.ok(toasts.some((m) => m.includes('正在从云端删除') && m.includes('1/2')), '应发进度提示');
+  assert.equal(cleared.length, 0, '仅执行 1 次可见 tick 不应结算超时');
+
+  // 完成后走原 clearInterval(t) + resolve 逻辑
+  finished = true;
+  rec.fn();
+  const res = await pending;
+  assert.equal(res.finished, true);
+  assert.equal(apiCalls, 2);
+  assert.deepEqual(cleared, [id], '应通过原生 interval ID 清掉原定时器');
+  assert.equal(intervals.size, 0);
 });

@@ -17,6 +17,8 @@ var _cloudAfterPull = 0;   /* 下载结束后自动重列清单的定时器 */
 var _cloudDelJobs = {};
 var _cloudDelTimer = 0;
 var _cloudDelPollBusy = false;
+/* 上一次云端清单外层分组结构的签名：相同则原地 patch 各分组卡片，不重写整块 innerHTML。 */
+var _cloudLayoutSig = '';
 
 /** 云端清单的加载态（三点 + 一句），与书库 `.libload` 同一套。 */
 function cloudLoadingHtml() {
@@ -107,7 +109,8 @@ function cloudCounts(stores) {
    计数塞在按钮里、用 tabular-nums 对齐，不再是一颗孤零零的数字胶囊。 */
 function cloudTabHtml(key, label, n) {
   return '<button class="' + (key === _cloudLib ? 'on' : '') + '"'
-    + ' data-cloudlib="' + escAttr(key) + '" type="button" role="tab">'
+    + ' data-cloudlib="' + escAttr(key) + '" data-cloud-tab="' + escAttr(key)
+    + '" type="button" role="tab">'
     + escText(label) + '<b>' + n + '</b></button>';
 }
 
@@ -138,7 +141,8 @@ function cloudStoreMeta(s) {
 
 function cloudStoreBlock(s) {
   var head = '<div class="cloudstore"><b>' + escText(s.label) + '</b>'
-    + '<span class="csmeta">' + escText(cloudStoreMeta(s)) + '</span></div>';
+    + '<span class="csmeta" data-cloud-meta="s:' + escAttr(s.key) + '">'
+    + escText(cloudStoreMeta(s)) + '</span></div>';
   if (s.state === 'error') {
     return head + '<p class="hint bad">' + escText(s.error || '这个库连不上')
       + ' <button class="ghost small" data-cloudop="retry">重试</button></p>';
@@ -157,21 +161,22 @@ function cloudStoreBlock(s) {
       + '补上之后换电脑/重装也能认出书名。 <button class="ghost small" type="button"'
       + ' data-cloudop="backfill" data-store="' + escAttr(s.key) + '">写到云端</button></div>'
     : '';
+  var gattr = ' data-cloud-group="s:' + escAttr(s.key) + '"';
   return head + backRow + (PREF.libView === 'card'
-    ? '<div class="cloudlist">' + s.books.map(map).join('') + '</div>'
-    : '<div class="cloudgrid">' + s.books.map(map).join('') + '</div>');
+    ? '<div class="cloudlist"' + gattr + '>' + s.books.map(map).join('') + '</div>'
+    : '<div class="cloudgrid"' + gattr + '>' + s.books.map(map).join('') + '</div>');
 }
 
 function legacyBlock(list) {
   var head = '<div class="cloudstore"><b>Telegraph 页面</b>'
     + '<i>旧图床</i>'
-    + '<span class="csmeta">' + list.length + ' 部 · 图不在库里</span></div>'
+    + '<span class="csmeta" data-cloud-meta="legacy">' + list.length + ' 部 · 图不在库里</span></div>'
     + '<div class="libcloudsum tiny">这 ' + list.length + ' 本是以前传到 telegra.ph 的，'
     + '图片既不在 Telegram 频道也不在 R2/B2 桶里，所以不算「云端」。'
     + '要进库得在漫画选中它们、走一次上传。</div>';
   return head + (PREF.libView === 'card'
-    ? '<div class="cloudlist">' + list.map(function (b) { return cloudRow(b, ''); }).join('') + '</div>'
-    : '<div class="cloudgrid">' + list.map(function (b) { return cloudCard(b, ''); }).join('') + '</div>');
+    ? '<div class="cloudlist" data-cloud-group="legacy">' + list.map(function (b) { return cloudRow(b, ''); }).join('') + '</div>'
+    : '<div class="cloudgrid" data-cloud-group="legacy">' + list.map(function (b) { return cloudCard(b, ''); }).join('') + '</div>');
 }
 
 function cloudTitle(b) {
@@ -234,10 +239,13 @@ var CLOUD_PH = '<svg viewBox="0 0 16 16" aria-hidden="true">'
 
 function cloudCard(b, store) {
   var t = cloudTitle(b), src = cloudThumbSrc(b);
-  return '<div class="cloudcell' + (b.inLib ? ' inlib' : '') + '">'
+  return '<div class="cloudcell' + (b.inLib ? ' inlib' : '') + '" data-cid="' + escAttr(b.id) + '">'
     + '<div class="ccimg">'
-    + (src ? '<img class="skel" loading="lazy" decoding="async" alt="" src="' + escAttr(src) + '"'
-        + ' onerror="this.style.display=\'none\'">'
+    + (src ? coverImgHtml(src, {
+      cls: 'skel', loading: 'lazy', decoding: 'async', alt: '',
+      onerror: "this.style.display='none'",
+      order: ['class', 'loading', 'decoding', 'alt', 'src', 'onerror'],
+    })
       : '<span class="ccph">' + CLOUD_PH + '</span>')
  /* 卡片上**不贴库名**（用户：「我不想继续在漫画库里头搞更多标签了」）——
        分组标题已经写着这是哪个库了。 */
@@ -252,8 +260,11 @@ function cloudRow(b, store) {
   var t = cloudTitle(b), src = cloudThumbSrc(b);
   return '<div class="cloudrow' + (b.inLib ? ' inlib' : '') + '" data-cid="' + escAttr(b.id) + '">'
     + '<div class="cloudthumbwrap">'
-    + (src ? '<img class="cloudthumb skel" loading="lazy" decoding="async" alt="" src="' + escAttr(src) + '"'
-        + ' onerror="this.parentNode.hidden=true">' : '')
+    + (src ? coverImgHtml(src, {
+      cls: 'cloudthumb skel', loading: 'lazy', decoding: 'async', alt: '',
+      onerror: 'this.parentNode.hidden=true',
+      order: ['class', 'loading', 'decoding', 'alt', 'src', 'onerror'],
+    }) : '')
     + '</div>'
     + '<div class="cloudmain">'
     + '<div class="cloudtitle" title="' + escAttr(t) + '">' + escText(t) + '</div>'
@@ -283,23 +294,162 @@ function cloudOnboardHtml(stores) {
     + '全部放进书库</button></div>';
 }
 
+/* 云端卡片列表原地 patch：同 data-cid 且内容签名未变的节点原样复用（<img> 不重挂、不重新解码），
+   只替换变化项、移除消失项，并按新顺序归位。 */
+function patchCloudChildren(host, items, keyOf, htmlFn) {
+  if (!host) return;
+  var doc = host.ownerDocument || document;
+  var oldMap = {};
+  var kids = host.children || host.childNodes || [];
+  var i, el, key;
+  for (i = 0; i < kids.length; i++) {
+    key = kids[i].getAttribute && kids[i].getAttribute('data-cid');
+    if (key != null) oldMap[String(key)] = kids[i];
+  }
+  var keep = {};
+  var seq = [];
+  for (i = 0; i < items.length; i++) {
+    var item = items[i];
+    key = String(keyOf(item));
+    if (keep[key]) continue;
+    keep[key] = true;
+    var html = htmlFn(item);
+    el = oldMap[key];
+    if (el && el.getAttribute('data-cloud-sig') === html) {
+      seq.push(el);
+      continue;
+    }
+    var tmp = doc.createElement('div');
+    tmp.innerHTML = html;
+    var fresh = (tmp.children && tmp.children[0])
+      || (tmp.childNodes && tmp.childNodes[0]);
+    if (!fresh) continue;
+    fresh.setAttribute('data-cloud-sig', html);
+    seq.push(fresh);
+  }
+  kids = host.children || host.childNodes || [];
+  for (i = kids.length - 1; i >= 0; i--) {
+    if (seq.indexOf(kids[i]) < 0) host.removeChild(kids[i]);
+  }
+  var cur = host.children || host.childNodes || [];
+  var inOrder = cur.length === seq.length;
+  for (i = 0; inOrder && i < seq.length; i++) {
+    if (cur[i] !== seq[i]) inOrder = false;
+  }
+  if (!inOrder) {
+    for (i = 0; i < seq.length; i++) host.appendChild(seq[i]);
+  }
+}
+
+/* patch 后同步外层不变区域里的计数（库头、标签页计数、首启提示条数字），不重建外层 DOM。 */
+function syncCloudMeta(box, all, legacy, shown) {
+  if (!box || !box.querySelectorAll) return;
+  var live = all.filter(function (s) { return cloudStoreCount(s) > 0 || s.state === 'error'; });
+  var counts = {};
+  live.forEach(function (s) { counts[s.key] = cloudStoreCount(s); });
+  var total = cloudCounts(live).books + (legacy || []).length;
+  Array.prototype.forEach.call(box.querySelectorAll('[data-cloud-tab]'), function (el) {
+    var k = el.getAttribute('data-cloud-tab') || '';
+    var b = el.querySelector ? el.querySelector('b') : null;
+    if (b) b.textContent = String(k === '' ? total : (counts[k] || 0));
+  });
+  var metas = { legacy: (legacy || []).length + ' 部 · 图不在库里' };
+  shown.forEach(function (s) { metas['s:' + s.key] = cloudStoreMeta(s); });
+  Array.prototype.forEach.call(box.querySelectorAll('[data-cloud-meta]'), function (el) {
+    var k = el.getAttribute('data-cloud-meta') || '';
+    if (Object.prototype.hasOwnProperty.call(metas, k)) el.textContent = metas[k];
+  });
+  var ob = box.querySelector ? box.querySelector('.libcloudonboard .cogrow b') : null;
+  if (ob) ob.textContent = String(cloudImportables(shown).length);
+}
+
 function drawCloud(box) {
   var all = (_cloudData && _cloudData.stores) || [];
   var legacy = (_cloudData && _cloudData.legacy) || [];
   /* 「全部」只铺有内容的库，空库不占一整段高度；单独点某个空库标签时才显示空态。 */
   var live = all.filter(function (s) { return cloudStoreCount(s) > 0 || s.state === 'error'; });
   var shown = _cloudLib ? all.filter(function (s) { return s.key === _cloudLib; }) : live;
-  var html = '';
-  if (!all.length) {
-    html = '<p class="hint">还没有配置云端库，请先到设置里添加。</p>';
-  } else if (!shown.length && !legacy.length) {
-    html = '<p class="hint">云端库里还没有书。</p>';
-  } else {
-    html = cloudOnboardHtml(shown) + cloudTabs(all, legacy)
-      + shown.map(cloudStoreBlock).join('')
-      + (_cloudLib ? '' : (legacy.length ? legacyBlock(legacy) : ''));
+  var view = PREF.libView === 'card' ? 'card' : 'thumb';
+  var hasLegacy = !_cloudLib && legacy.length > 0;
+  var hasBody = !!(all.length && (shown.length || legacy.length));
+  var hasOnboard = cloudImportables(shown).length > 0;
+  var sig = view + '|' + (_cloudLib || '') + '|' + shown.map(function (s) {
+    return s.key + ':' + (s.state === 'error' ? 'e' : ((s.books && s.books.length) ? 'b' : '0'))
+      + ':' + (Number(s.backfillable) || 0);
+  }).join(',') + '|' + (hasLegacy ? 'L' : '') + (hasOnboard ? 'o' : '');
+  var groups = [];
+  if (hasBody) {
+    shown.forEach(function (s) {
+      if (s.state === 'error' || !s.books || !s.books.length) return;
+      groups.push({
+        id: 's:' + s.key, items: s.books, store: s.key,
+        htmlFn: function (b) { return view === 'card' ? cloudRow(b, s.key) : cloudCard(b, s.key); }
+      });
+    });
+    if (hasLegacy) {
+      groups.push({
+        id: 'legacy', items: legacy, store: '',
+        htmlFn: function (b) { return view === 'card' ? cloudRow(b, '') : cloudCard(b, ''); }
+      });
+    }
   }
-  box.innerHTML = html;
+  var patched = false;
+  if (hasBody && groups.length && sig === _cloudLayoutSig) {
+    var byGroup = {};
+    var kids = box.children || box.childNodes || [];
+    var gi;
+    for (gi = 0; gi < kids.length; gi++) {
+      var gid = kids[gi].getAttribute && kids[gi].getAttribute('data-cloud-group');
+      if (gid) byGroup[gid] = kids[gi];
+    }
+    patched = groups.every(function (g) { return !!byGroup[g.id]; });
+    if (patched) {
+      groups.forEach(function (g) {
+        patchCloudChildren(byGroup[g.id], g.items, function (b) { return b.id; }, g.htmlFn);
+      });
+    }
+  }
+  if (!patched) {
+    var html = '';
+    if (!all.length) {
+      html = '<p class="hint">还没有配置云端库，请先到设置里添加。</p>';
+    } else if (!shown.length && !legacy.length) {
+      html = '<p class="hint">云端库里还没有书。</p>';
+    } else {
+      html = cloudOnboardHtml(shown) + cloudTabs(all, legacy)
+        + shown.map(cloudStoreBlock).join('')
+        + (_cloudLib ? '' : (legacy.length ? legacyBlock(legacy) : ''));
+    }
+    box.innerHTML = html;
+    _cloudLayoutSig = hasBody ? sig : '';
+    if (hasBody && groups.length) {
+      var stamp = {};
+      var nk = box.children || box.childNodes || [];
+      var si;
+      for (si = 0; si < nk.length; si++) {
+        var sgid = nk[si].getAttribute && nk[si].getAttribute('data-cloud-group');
+        if (sgid) stamp[sgid] = nk[si];
+      }
+      groups.forEach(function (g) {
+        var host = stamp[g.id];
+        if (!host) return;
+        var sigs = {};
+        g.items.forEach(function (b) {
+          var k = String(b.id);
+          if (!Object.prototype.hasOwnProperty.call(sigs, k)) sigs[k] = g.htmlFn(b);
+        });
+        var ch = host.children || host.childNodes || [];
+        for (var ci = 0; ci < ch.length; ci++) {
+          var cid = ch[ci].getAttribute && ch[ci].getAttribute('data-cid');
+          if (cid != null && Object.prototype.hasOwnProperty.call(sigs, String(cid))) {
+            ch[ci].setAttribute('data-cloud-sig', sigs[String(cid)]);
+          }
+        }
+      });
+    }
+  } else {
+    syncCloudMeta(box, all, legacy, shown);
+  }
   bindCloudOps(box);
   if (window.SEG && SEG.all) SEG.all();     /* 新画的 .seg 要重新挂观察者 + 摆 thumb */
   var cnt = get('libCount');
@@ -307,7 +457,7 @@ function drawCloud(box) {
     var c = cloudCounts(all);
     cnt.textContent = '云端 ' + c.books + ' 部 · 本机已有 ' + c.have + ' 部';
   }
-  if (window.ANIM && ANIM.listIn) {
+  if (window.ANIM && ANIM.listIn && !patched) {
     ANIM.listIn(box, PREF.libView === 'card' ? '.cloudrow' : '.cloudcell');
   }
 }
@@ -514,7 +664,7 @@ async function pollCloudDelJobs() {
 
 /** 删完云端：云端清单与本机书库都要重画 —— 账本记录没了，本地那张卡也得消失。 */
 async function refreshAfterCloudDelete(box) {
-  try { _cloudData = null; } catch (e) { }
+  /* 不清空 _cloudData：fresh=true 本来就会强制重拉；保留旧画面等新数据回来后原地 patch，避免闪一下加载态。 */
   try { if (typeof loadLibrary === 'function') await loadLibrary(true); } catch (e) { }
   try {
     if (typeof LIB !== 'undefined' && LIB.cloudMode) {

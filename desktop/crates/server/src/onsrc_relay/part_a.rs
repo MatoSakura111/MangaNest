@@ -523,6 +523,32 @@ pub fn get_session(token: &str) -> Option<Arc<Session>> {
     Some(sess)
 }
 
+/// 测试专用：把会话按「刚用过」重新挂回注册表。
+///
+/// 单测并行跑时几十个用例共用同一个 12 格 LRU，本用例在等 permit / 等挂起的
+/// 单飞时自身不访问注册表，会被别的用例挤掉，随后 `serve` 就回 404
+/// （不是产品缺陷，是测试沙箱的串味）。调用它把名额重新拿回来，语义与
+/// [`new_session`] 的 LRU 淘汰保持完全一致（只淘汰最旧、不豁免任何断言）。
+#[cfg(test)]
+pub(super) fn revive_session(sess: &Arc<Session>) {
+    let mut reg = lock(registry());
+    reg.map.insert(sess.token.clone(), Arc::clone(sess));
+    reg.order.retain(|t| *t != sess.token);
+    reg.order.push_back(sess.token.clone());
+    while reg.order.len() > MAX_SESSIONS {
+        let Some(old) = reg.order.pop_front() else {
+            break;
+        };
+        if old == sess.token {
+            reg.order.push_back(old);
+            break;
+        }
+        if let Some(s) = reg.map.remove(&old) {
+            s.dead.store(true, Ordering::SeqCst);
+        }
+    }
+}
+
 /// 收掉一个会话（判失败 / 预热用，别让它占着名额）。
 pub fn drop_session(sess: &Arc<Session>) {
     sess.dead.store(true, Ordering::SeqCst);

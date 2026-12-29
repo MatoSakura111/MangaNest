@@ -5,10 +5,13 @@ window.MHPD_MINI = function (C) {
   'use strict';
   var S = C.S, $ = C.$;
 
-  function host(name, arg) {
-    var p;
-    try { p = arg === undefined ? C.host(name) : C.host(name, arg); } catch (e) { return Promise.resolve(null); }
-    return Promise.resolve(p).catch(function () { return null; });
+  /* 宿主桥统一走 C.pdHostCall（dom-bind.js 唯一实现；C.host 是同一函数的历史别名）。
+     小窗串行队列只关心成败，失败一律折成 null 继续收敛 —— 不让 reject 打断
+     enter / visible / leave 的时序。 */
+  /* 调用时再取：MHPD_MINI(C) 在 Object.assign 尚未把 dom-bind 的 host/pdHostCall
+     合并进 C 之前就会执行，不能在工厂阶段缓存引用；测试也会替换 C.host。 */
+  function pdHostCall(name, arg) {
+    return (C.pdHostCall || C.host)(name, arg);
   }
 
   /* ------------------------------------------------------- 小窗设置与 UI */
@@ -60,16 +63,16 @@ window.MHPD_MINI = function (C) {
     function step() {
       var on = wantMiniOn(), vis = wantMiniVis();
       if (hostActive && !on) {
-        return host('mh_player_mini_leave').then(function () { hostActive = false; hostVis = false; return step(); });
+        return pdHostCall('mh_player_mini_leave').catch(function () { return null; }).then(function () { hostActive = false; hostVis = false; return step(); });
       }
       if (on && !hostActive) {
-        return host('mh_player_mini_enter', { w: 320, h: 180 }).then(function (r) {
+        return pdHostCall('mh_player_mini_enter', { w: 320, h: 180 }).catch(function () { return null; }).then(function (r) {
           if (!r) return;
           hostActive = true; hostVis = null; return step();
         });
       }
       if (hostActive && hostVis !== vis) {
-        return host('mh_player_mini_visible', vis).then(function () { hostVis = vis; return step(); });
+        return pdHostCall('mh_player_mini_visible', vis).catch(function () { return null; }).then(function () { hostVis = vis; return step(); });
       }
       return Promise.resolve();
     }
@@ -167,7 +170,7 @@ window.MHPD_MINI = function (C) {
   window.__mhMiniAction = function (action) {
     if (action === 'toggle') {
       if (typeof C.clickDrop === 'function') C.clickDrop();
-      host('mh_player_cmd', 'toggle');
+      pdHostCall('mh_player_cmd', 'toggle').catch(function () { });
       return;
     }
     if (action === 'toggleAuto') { setMiniCfg(!S.pdMiniCfg); return; }

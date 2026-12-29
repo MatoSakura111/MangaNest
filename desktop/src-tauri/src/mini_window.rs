@@ -9,11 +9,14 @@
 //!     不抢焦点、不进任务栏/Alt-Tab；
 //!   · 建窗只在 setup 的 UI 主线程预建（`precreate`），运行期只碰 HWND；
 //!     其余 Win32 定位可直接在调用线程做；
-//!   · 隐藏/离开只 `ShowWindow(SW_HIDE)` 保留窗口与 WebView2 供复用；
+//!   · 隐藏/离开只 `ShowWindow(SW_HIDE)`；隐藏超过 `IDLE_DESTROY_SECS` 且仍是
+//!     「闲置」（不再给小窗供帧）时才销毁窗口回收 WebView2 renderer 内存，
+//!     下次 `open()` 经 `ensure_window` 按需重建；
 //!   · `CloseRequested` 一律拦截，用户只能通过页面按钮/主窗命令关闭播放器；
 //!   · 主窗关闭先 `destroy_if_any`（先同步隐藏再销毁），避免残留白块。
 
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU16, AtomicU64, Ordering};
+use std::sync::OnceLock;
 
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
@@ -47,6 +50,72 @@ static WANT_VISIBLE: AtomicBool = AtomicBool::new(false);
 /// 最近一次已执行的缩放请求序号（丢弃乱序旧包与超时重发包）。
 static LAST_SEQ: AtomicU64 = AtomicU64::new(0);
 static RESIZE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// `schedule_idle_destroy` 投递主线程销毁时要用 `AppHandle`（`precreate` 里存下）。
+static APP: OnceLock<AppHandle> = OnceLock::new();
+/// 隐藏代次令牌：每次隐藏都会换新值，旧定时器据此作废。
+static HIDE_GEN: AtomicU64 = AtomicU64::new(0);
+/// 隐藏后多久闲置就销毁窗口（秒）：回收常驻隐藏窗口的 WebView2 renderer。
+const IDLE_DESTROY_SECS: u64 = 15;
+
+/// 纯判定：只有「仍隐藏」且「隐藏代次没变（期间没重新打开）」才允许空闲销毁。
+fn hidden_idle_allowed(want_visible: bool, current_gen: u64, token: u64) -> bool {
+    !want_visible && current_gen == token
+}
+
+/// 在「小窗转为隐藏」处调用：换新代次并起一个后台定时线程，`IDLE_DESTROY_SECS`
+/// 后若还隐藏且代次未变，就把销毁投递到主线程（`destroy()` 必须在 UI 线程）。
+/// 抛线程失败只会失去这次回收机会，不影响隐藏本身。
+fn schedule_idle_destroy() {
+    let token = HIDE_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(IDLE_DESTROY_SECS));
+        let ready = |t: u64| {
+            hidden_idle_allowed(
+                WANT_VISIBLE.load(Ordering::SeqCst),
+                HIDE_GEN.load(Ordering::SeqCst),
+                t,
+            )
+        };
+        if !ready(token) {
+            return;
+        }
+        let Some(app) = APP.get().cloned() else {
+            return;
+        };
+        let app2 = app.clone();
+        /* 闭包里只做「再判一次 + 销毁」，**绝不在主线程回调里建窗**（会自等死锁）；
+           主循环已退出时 `run_on_main_thread` 直接报错，安静忽略。 */
+        let _ = app.run_on_main_thread(move || {
+            if !ready(token) {
+                return;
+            }
+            let hwnd = MINI_HWND.load(Ordering::SeqCst);
+            if !is_live(hwnd) {
+                MINI_HWND.store(0, Ordering::SeqCst);
+                return;
+            }
+            /* 只是临时隐藏但仍由小窗供帧（阅读器/全屏 `shell-full`）时不销毁，
+               否则会丢画面：下次显示不会走 `open()` 重建。 */
+            if crate::video_surface::target_hwnd() == hwnd {
+                return;
+            }
+            /* 先占住代次再动手：中途若有人 `open()` 会换代次，这里已无权销毁。 */
+            if HIDE_GEN
+                .compare_exchange(token, token + 1, Ordering::SeqCst, Ordering::SeqCst)
+                .is_err()
+            {
+                return;
+            }
+            MINI_HWND.store(0, Ordering::SeqCst);
+            unsafe {
+                let _ = ShowWindow(HWND(hwnd as *mut _), SW_HIDE);
+            }
+            if let Some(w) = app2.get_webview_window(LABEL) {
+                let _ = w.destroy();
+            }
+        });
+    });
+}
 
 /// 回填 HTTP 端口：小窗页面 URL 是 `http://127.0.0.1:{port}/mini.html`。
 pub fn set_port(port: u16) {
@@ -92,34 +161,54 @@ fn build_window(app: &AppHandle) -> Result<WebviewWindow, String> {
 /// `run_on_main_thread` 回调里调用会自等死锁（真机 8s 超时实测），所以建窗只在
 /// `setup` 里做一次；`open()` 只拿 HWND 走 Win32 定位/显隐。
 pub fn precreate(app: &AppHandle) -> Result<(), String> {
+    let _ = APP.set(app.clone());
     if let Some(w) = app.get_webview_window(LABEL) {
         let hwnd = hwnd_of(&w)?;
         apply_style(hwnd);
         MINI_HWND.store(hwnd, Ordering::SeqCst);
+        /*
+         * 预建的隐藏窗口若用户一直不开小窗，也要在闲置超时后回收（`APP.set` 已在
+         * 上面执行过，销毁定时器拿得到句柄）。真正 `open()` 时会换代次作废它。
+         */
+        if !WANT_VISIBLE.load(Ordering::SeqCst) {
+            schedule_idle_destroy();
+        }
         return Ok(());
     }
     let win = build_window(app)?;
     let hwnd = hwnd_of(&win)?;
     apply_style(hwnd);
     MINI_HWND.store(hwnd, Ordering::SeqCst);
+    if !WANT_VISIBLE.load(Ordering::SeqCst) {
+        schedule_idle_destroy();
+    }
     Ok(())
 }
 
-/// 取小窗 HWND（已预建或已缓存）。不再在建窗路径上做任何跨线程等待。
+/// 取小窗 HWND（已预建或已缓存）；空闲销毁后按需重建。
+/// 只从 HTTP handler 线程的 `open()` 进来（非主线程、非 `run_on_main_thread`
+/// 回调），`build()` 内部往主线程消息循环投递并等待，这条路径不会自等死锁。
 fn ensure_window(app: &AppHandle) -> Result<isize, String> {
     let stored = MINI_HWND.load(Ordering::SeqCst);
     if is_live(stored) {
+        /* `open()` 还要往下走几行才设 `WANT_VISIBLE=true`：这里先换代次，作废
+           可能正好到点的空闲销毁定时器，避免它把即将使用的窗口删掉。 */
+        HIDE_GEN.fetch_add(1, Ordering::SeqCst);
         return Ok(stored);
     }
-    let w = app
-        .get_webview_window(LABEL)
-        .ok_or_else(|| "小窗还没创建（precreate 未执行）".to_string())?;
+    MINI_HWND.store(0, Ordering::SeqCst);
+    let w = match app.get_webview_window(LABEL) {
+        Some(w) => w,
+        None => build_window(app)?,
+    };
     let hwnd = hwnd_of(&w)?;
     if !is_live(hwnd) {
         return Err("小窗句柄无效".into());
     }
     apply_style(hwnd);
     MINI_HWND.store(hwnd, Ordering::SeqCst);
+    /* 同上：刚重建好、`open()` 尚未设可见前，别让旧定时器把新窗口删了。 */
+    HIDE_GEN.fetch_add(1, Ordering::SeqCst);
     Ok(hwnd)
 }
 
@@ -267,6 +356,8 @@ pub fn open(app: &AppHandle, w: f64, h: f64) -> Result<(isize, f64, f64), String
     }
     MINI_HWND.store(hwnd, Ordering::SeqCst);
     WANT_VISIBLE.store(true, Ordering::SeqCst);
+    /* 换新代次：作废之前隐藏时起、可能还在睡的「空闲销毁」定时器。 */
+    HIDE_GEN.fetch_add(1, Ordering::SeqCst);
     let (aw, ah) = client_size(hwnd);
     LAST_SEQ.store(0, Ordering::SeqCst);
     let scale = css_scale(hwnd);
@@ -294,7 +385,8 @@ pub fn show() -> Result<(), String> {
     Ok(())
 }
 
-/// 离开小窗：隐藏窗口（保留窗口与 WebView2 供下次复用，不销毁）。
+/// 离开小窗：隐藏窗口（保留窗口与 WebView2 供下次复用，不销毁）；
+/// 隐藏后起空闲销毁定时器——闲置超时再回收，期间重新 `open()` 会自动作废它。
 pub fn leave() -> Result<(), String> {
     WANT_VISIBLE.store(false, Ordering::SeqCst);
     let hwnd = MINI_HWND.load(Ordering::SeqCst);
@@ -303,6 +395,7 @@ pub fn leave() -> Result<(), String> {
             let _ = ShowWindow(HWND(hwnd as *mut _), SW_HIDE);
         }
     }
+    schedule_idle_destroy();
     Ok(())
 }
 
@@ -409,6 +502,10 @@ pub fn set_visible(on: bool) -> Result<(), String> {
         }
         crate::video_surface::notify_render();
     }
+    if !on {
+        /* 隐藏也登记空闲销毁；真到点时若小窗仍是供帧目标（只是临时隐藏）会跳过。 */
+        schedule_idle_destroy();
+    }
     Ok(())
 }
 
@@ -453,6 +550,8 @@ pub fn cmd(app: &AppHandle, action: &str) -> Result<(), String> {
 /// 主窗关闭/销毁时收尾：先同步隐藏（防白块），再销毁小窗并复位目标。
 /// 不触发 `CloseRequested`（用 `destroy()`），不会走小窗的拦截逻辑。
 pub fn destroy_if_any(app: &AppHandle) {
+    /* 作废还在睡的空闲销毁定时器，避免退出阶段重复销毁。 */
+    HIDE_GEN.fetch_add(1, Ordering::SeqCst);
     let hwnd = MINI_HWND.swap(0, Ordering::SeqCst);
     WANT_VISIBLE.store(false, Ordering::SeqCst);
     if is_live(hwnd) {
@@ -465,5 +564,27 @@ pub fn destroy_if_any(app: &AppHandle) {
     }
     if crate::video_surface::target_hwnd() != 0 {
         crate::video_surface::set_target(0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::hidden_idle_allowed;
+
+    #[test]
+    fn new_hide_token_rejects_old_timer() {
+        /* 期间又隐藏过（代次换了）：旧定时器手里的 token 过期 → 不许销毁。 */
+        assert!(!hidden_idle_allowed(false, 8, 7));
+    }
+
+    #[test]
+    fn visible_again_rejects_destroy() {
+        /* 代次没变但窗口又被打开/显示 → 不许销毁。 */
+        assert!(!hidden_idle_allowed(true, 7, 7));
+    }
+
+    #[test]
+    fn still_hidden_same_token_allows_destroy() {
+        assert!(hidden_idle_allowed(false, 7, 7));
     }
 }

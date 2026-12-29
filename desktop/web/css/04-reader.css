@@ -58,6 +58,17 @@
   max-height:none;
   height:auto;
 }
+/* READEREVICT：条漫里被卸载位图的页（src 已摘）锁住卸载前的高度，版式 1px 不动。
+   --eh 是**未缩放**基准高度（卸载时按 r.height / 当前 --rzoom 存），这里再乘 --rzoom，
+   缩放变化时锁高档位等比跟随；.rstrip 靠 width + aspect-ratio 撑高，只锁宽不锁高。 */
+#readerBody.vertical .rpage.revicted{
+  height:calc(var(--eh,0) * 1px * var(--rzoom,1));
+  max-height:none;
+}
+#readerBody.vertical .rpage.rstrip.revicted{
+  width:calc(100% * var(--rzoom,1));
+  height:auto;
+}
 
 #readerBody.horizontal,#readerBody.spread{overflow:hidden}
 #readerTrack{

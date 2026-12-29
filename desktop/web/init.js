@@ -106,7 +106,7 @@ if ($('cancelBtn')) {
  *  再留一个 5 秒一次的后台静默检测（只在真停了的时候刷一下库，不打扰人）。 */
 function watchCancelStop(btn) {
   let n = 0;
-  const t = setInterval(async () => {
+  const t = mhVisibleEvery(async () => {
     n++;
     let s = null;
     try { s = await api('/api/status'); } catch (e) { }
@@ -136,7 +136,7 @@ function forceStopUI() {
   toast('停止请求发出 10 秒了，后台还没停 —— 界面先退出运行态，'
     + '不用关软件；它自己收尾完就没事了', 10000);
   let k = 0;
-  const t2 = setInterval(async () => {
+  const t2 = mhVisibleEvery(async () => {
     k++;
     let s = null;
     try { s = await api('/api/status'); } catch (e) { }

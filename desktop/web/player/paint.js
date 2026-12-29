@@ -18,6 +18,24 @@ window.MHPD_PAINT = function (C) {
 
   /* --------------------------------------------------------------- 绘制 */
 
+  /* 拍间脏检查小工具：一律和 DOM 现值实时比对，不用模块缓存 ——
+     零缓存失效风险，DOM 重建后天然不会漏更新。
+     paint() 每 300ms 全量跑一遍，未变化的文本/属性不再触发写操作与样式重算。 */
+  function setText(el, str) {
+    if (el && el.textContent !== str) el.textContent = str;
+  }
+  function setAttr(el, name, val) {
+    if (el && el.getAttribute(name) !== val) el.setAttribute(name, val);
+  }
+  function setBool(el, name, on) {
+    if (el && el[name] !== !!on) el[name] = !!on;
+  }
+  /* 图标：innerHTML 已与目标 SVG 一致就不再往下问（C.icon 自己也有 __ic 去重）。 */
+  function setIcon(el, svg) {
+    if (!el || el.innerHTML === svg) return;
+    C.icon(el, svg);
+  }
+
   /* 播放掉帧降档建议浮窗（D10：不抢焦点、不挡画面、5 秒自动淡出、同集同档不反复弹）。 */
   var degradeEl = null;
   var degradeTimer = 0;
@@ -116,9 +134,10 @@ window.MHPD_PAINT = function (C) {
     var paused = s.phase === 'paused' || s.phase === 'error' || ended;
     /* 暂停时方向键只步进、不进长按（见 web/player/input.js）。 */
     if (C.INPUT) C.fireInput(C.INPUT.setPaused(paused));
-    if ($('pdPlay')) {
-      C.icon($('pdPlay'), paused ? ICON.play : ICON.pause);
-      $('pdPlay').setAttribute('aria-label', paused ? '播放' : '暂停');
+    var playEl = $('pdPlay');
+    if (playEl) {
+      setIcon(playEl, paused ? ICON.play : ICON.pause);
+      setAttr(playEl, 'aria-label', paused ? '播放' : '暂停');
     }
 
     var dur = Number(s.duration) || 0;
@@ -143,35 +162,55 @@ window.MHPD_PAINT = function (C) {
     } else if (remain > 240) {
       S.nearEndFired = false;
     }
-    if ($('pdTime') && !S.dragSeek) $('pdTime').textContent = C.fmt(pos) + ' / ' + C.fmt(dur);
+    if ($('pdTime') && !S.dragSeek) setText($('pdTime'), C.fmt(pos) + ' / ' + C.fmt(dur));
     var seek = $('pdSeek');
     if (seek && !S.dragSeek) {
-      seek.disabled = dur <= 0;
-      if (dur > 0) { seek.max = String(dur); seek.value = String(Math.min(pos, dur)); }
-      else { seek.max = '1000'; seek.value = '0'; }
-      C.fill(seek);
+      setBool(seek, 'disabled', dur <= 0);
+      var seekMax = dur > 0 ? String(dur) : '1000';
+      var seekVal = dur > 0 ? String(Math.min(pos, dur)) : '0';
+      var seekDirty = false;
+      if (seek.max !== seekMax) { seek.max = seekMax; seekDirty = true; }
+      if (seek.value !== seekVal) { seek.value = seekVal; seekDirty = true; }
+      /* --fill / --p-num 只在数值真变了才重算，暂停时整拍零样式写入；
+         但首次绘制（或 DOM 重建后）即使 max/value 恰与初始属性相同也必须初始化一次。 */
+      if (seekDirty || !seek.__pdFilled) {
+        C.fill(seek);
+        seek.__pdFilled = true;
+      }
     }
     C.paintChaptersAndSkip(s, pos, dur);
     C.paintNextCard(s, pos, dur);
     C.maybeRestoreSeriesPrefs(s);
     var vol = Number(s.volume);
-    if ($('pdVol') && !isNaN(vol) && document.activeElement !== $('pdVol')) {
-      $('pdVol').value = String(Math.max(0, Math.min(100, vol / C.VOL_SCALE)));
-      C.fill($('pdVol'));
+    var volEl = $('pdVol');
+    if (volEl && !isNaN(vol) && document.activeElement !== volEl) {
+      var volVal = String(Math.max(0, Math.min(100, vol / C.VOL_SCALE)));
+      if (volEl.value !== volVal) {
+        volEl.value = volVal;
+        C.fill(volEl);
+        volEl.__pdFilled = true;
+      } else if (!volEl.__pdFilled) {
+        C.fill(volEl);
+        volEl.__pdFilled = true;
+      }
     }
-    if ($('pdFull')) {
-      C.icon($('pdFull'), S.full ? ICON.exit : ICON.full);
-      $('pdFull').setAttribute('aria-label', S.full ? '退出全屏' : '全屏');
+    var fullEl = $('pdFull');
+    if (fullEl) {
+      setIcon(fullEl, S.full ? ICON.exit : ICON.full);
+      setAttr(fullEl, 'aria-label', S.full ? '退出全屏' : '全屏');
     }
     if ($('pdPrev') || $('pdNext')) {
       var has = C.queueHas();
-      if ($('pdPrev')) $('pdPrev').disabled = !has || S.queue.index <= 0;
-      if ($('pdNext')) $('pdNext').disabled = !has || S.queue.index >= S.queue.items.length - 1;
+      var atFirst = !has || S.queue.index <= 0;
+      var atLast = !has || S.queue.index >= S.queue.items.length - 1;
+      setBool($('pdPrev'), 'disabled', atFirst);
+      setBool($('pdNext'), 'disabled', atLast);
     }
     C.paintQueueBtn();
-    if ($('pdMute')) {
-      C.icon($('pdMute'), s.mute ? ICON.mute : ICON.vol);
-      $('pdMute').setAttribute('aria-label', s.mute ? '取消静音' : '静音');
+    var muteEl = $('pdMute');
+    if (muteEl) {
+      setIcon(muteEl, s.mute ? ICON.mute : ICON.vol);
+      setAttr(muteEl, 'aria-label', s.mute ? '取消静音' : '静音');
     }
 
     var subN = C.tracks('sub').length;
@@ -194,15 +233,15 @@ window.MHPD_PAINT = function (C) {
 
     var subs = $('pdSubs');
     if (subs) {
-      subs.hidden = false;
+      setBool(subs, 'hidden', false);
       subs.classList.toggle('on', subOn);
-      subs.setAttribute('aria-label', subOn ? '字幕轨（开）' : '字幕轨');
+      setAttr(subs, 'aria-label', subOn ? '字幕轨（开）' : '字幕轨');
     }
     var audio = $('pdAudio');
     if (audio) {
-      audio.hidden = audN <= 1;
+      setBool(audio, 'hidden', audN <= 1);
       audio.classList.toggle('on', audioOn);
-      audio.setAttribute('aria-label', audN > 1 ? ('音轨 · ' + audN + ' 条') : '音轨');
+      setAttr(audio, 'aria-label', audN > 1 ? ('音轨 · ' + audN + ' 条') : '音轨');
     }
 
     var mode = String(s.frameMode || (s.frameGen ? 'rife' : 'off'));
@@ -213,10 +252,9 @@ window.MHPD_PAINT = function (C) {
     if ($('pdEnh')) {
       if (window.MHWEB) {
         $('pdEnh').classList.remove('on', 'risky');
-        var webEnhEl = $('pdEnhLabel');
-        if (webEnhEl) webEnhEl.textContent = '外观';
-        $('pdEnh').setAttribute('aria-label', '栏外观');
-        $('pdEnh').title = '栏不透明度与底色';
+        setText($('pdEnhLabel'), '外观');
+        setAttr($('pdEnh'), 'aria-label', '栏外观');
+        setAttr($('pdEnh'), 'title', '栏不透明度与底色');
       } else {
         $('pdEnh').classList.toggle('on', mode !== 'off' || srOn);
         /* 顶栏 chip 与抽屉同口径：只有明确 4K 源才标红。 */
@@ -229,25 +267,22 @@ window.MHPD_PAINT = function (C) {
            ⚠ 写 #pdEnhLabel（不是 .textContent）—— 否则闪电图标每次 tick 都被吃掉。 */
         var enhLabel = (mode !== 'off' || srOn)
           ? '增强 · ' + (mode !== 'off' ? C.modeLabel(mode) : '')
-            + (mode !== 'off' && srOn ? ' + ' : '') + (srOn ? String(s.tier || 'm').toUpperCase() : '')
+            + (mode !== 'off' && srOn ? ' + ' : '')
+            + (srOn ? String(s.tier || 'm').toUpperCase() : '')
           : '增强';
-        var enhEl = $('pdEnhLabel');
-        if (enhEl) enhEl.textContent = enhLabel;
-        $('pdEnh').setAttribute('aria-label',
+        setText($('pdEnhLabel'), enhLabel);
+        setAttr($('pdEnh'), 'aria-label',
           '画质增强：' + (mode === 'off' ? '不插帧' : C.modeLabel(mode)) + ' · Anime4K '
           + (srOn ? String(s.tier || 'm').toUpperCase() : (sr ? '未挂上' : '关'))
           + (ulOn ? '（UL 档不推荐使用）' : ''));
-        $('pdEnh').title = (sr && !srOn)
+        setAttr($('pdEnh'), 'title', (sr && !srOn)
           ? 'Anime4K 着色器没挂上（检查插件目录 / mpv 日志）'
           : ulOn
             ? 'UL 档不推荐使用：最吃 GPU，4K 片源容易掉帧。要清晰选 L，要稳选 M。'
-            : '增强侧边栏：插帧 / Anime4K 超分，栏不透明度与底色也在里面';
+            : '增强侧边栏：插帧 / Anime4K 超分，栏不透明度与底色也在里面');
       }
     }
-    if ($('pdFull')) {
-      C.icon($('pdFull'), S.full ? ICON.exit : ICON.full);
-      $('pdFull').setAttribute('aria-label', S.full ? '退出全屏' : '全屏');
-    }
+
 
     var qb = $('pdQueue');
     if (qb && !qb.hidden && !qb.title) qb.title = '选集（点击展开，可切换上/下集）';
@@ -267,9 +302,11 @@ window.MHPD_PAINT = function (C) {
     }
     var loading = s.ok !== false
       && (!s.phase || s.phase === 'idle' || s.phase === 'opening' || s.phase === 'loading');
-    /* 播到一半等缓存：后端 paused-for-cache（phase 仍是 playing）。
-       和起播 loading 分开 —— 视频窗保持可见，只在画面里露三点。 */
-    var buffering = !loading && !err && s.phase === 'playing' && s.buffering === true;
+    /* 播到一半等缓存：后端 paused-for-cache 为真时 phase 通常还是 playing，
+       断流自愈/退化时也可能落到 buffering。和起播 loading 分开 ——
+       视频窗保持可见，只在画面里露三点。 */
+    var buffering = !loading && !err && s.buffering === true
+      && (s.phase === 'playing' || s.phase === 'buffering');
     /* 起播期间**绝不自动转源**（实测：girigiri 还没出画面
        就被判成失败转去 age）。这里只记录首帧时间；是否允许转源由后端闸门
        决定（playing_at + 稳定期）。不再用"加载超过 N 秒"猜源坏了。 */

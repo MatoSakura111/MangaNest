@@ -282,7 +282,7 @@ function startImportPoll(jobs) {
   var tip = get('importTip');
   var sum = get('importSum');
   if (_importTimer) clearInterval(_importTimer);
-  _importTimer = setInterval(async function () {
+  _importTimer = mhVisibleEvery(async function () {
     var lines = [], left = 0;
     for (var i = 0; i < jobs.length; i++) {
       var j = jobs[i], st = {};

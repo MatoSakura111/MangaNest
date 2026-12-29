@@ -13,6 +13,7 @@
   user-select:none;-webkit-user-select:none;
   cursor:default;
 }
+html[data-glass="off"] #shell{-webkit-backdrop-filter:none;backdrop-filter:none;}
 #shell[hidden]{display:none}
 
 #shTopEdge{

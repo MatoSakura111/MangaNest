@@ -26,6 +26,10 @@ libloading = "0.8"
 image = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
+# WebView2 内存目标档（memory_policy.rs）：tauri 的 with_webview 只给到
+# ICoreWebView2Controller，往下取 ICoreWebView2_19 要用 wry/tauri 已带的这两个同版本 crate。
+webview2-com = "0.39"
+windows-core = "0.62"
 # 八向缩放自己写：frameless 窗口上系统的缩放循环不启动
 # ⚠ 必须改名：tauri 传递依赖里也有一个 `windows` 0.62，同名多版本会让
 # `windows::core` 的 trait 解析串版本（IFileOpenDialog 与 HWND 对不上）。

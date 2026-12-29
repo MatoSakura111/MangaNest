@@ -68,6 +68,7 @@
 #tab-look .ws-group{padding:0;border-radius:var(--radius-sm);}
 /* 有壁纸时给设置组一层走 token 的玻璃底，避免亮部壁纸文字透到数值下；模糊仍随 --glass-blur。 */
 body.has-bg #tab-look .ws-group{background:color-mix(in srgb,var(--surface-1) 82%,transparent);backdrop-filter:blur(var(--glass-blur,0px));}
+html[data-glass="off"] body.has-bg #tab-look .ws-group{-webkit-backdrop-filter:none;backdrop-filter:none;}
 /* 组内行分隔线 */
 #tab-look .ws-group > * + *{border-top:1px solid var(--hair);}
 

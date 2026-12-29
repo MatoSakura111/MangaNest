@@ -622,5 +622,327 @@ mod tests {
         assert_eq!(file_entry("https://x/a/01.MKV?x=1"), "file.mkv");
         assert_eq!(file_entry("https://x/a/play"), "file.mp4");
     }
+
+    /// 可编排的 mock 上游：同一路径的首个请求可以挂住 `first_delay_ms`，
+    /// 前 `fail_first` 次请求直接回 500，其余正常返回该路径的字节。
+    async fn start_scripted_upstream(
+        nsegs: usize,
+        first_delay_ms: u64,
+        fail_first: usize,
+    ) -> SegUpstream {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let hits = Arc::new(Mutex::new(Vec::<String>::new()));
+        let peak = Arc::new(AtomicUsize::new(0));
+        let stat = Arc::new(Mutex::new(Vec::<(String, usize)>::new()));
+        let hits_srv = Arc::clone(&hits);
+        let stat_srv = Arc::clone(&stat);
+        let stop = tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let hits = Arc::clone(&hits_srv);
+                let stat = Arc::clone(&stat_srv);
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 4096];
+                    let n = match stream.read(&mut buf).await {
+                        Ok(n) if n > 0 => n,
+                        _ => return,
+                    };
+                    let path = String::from_utf8_lossy(&buf[..n])
+                        .split_whitespace()
+                        .nth(1)
+                        .unwrap_or("/")
+                        .to_string();
+                    if path == "/index.m3u8" {
+                        let mut pl = String::from("#EXTM3U\n#EXT-X-TARGETDURATION:4\n");
+                        for i in 0..nsegs {
+                            pl.push_str(&format!("#EXTINF:4,\nseg{i}.ts\n"));
+                        }
+                        let resp = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            pl.len(),
+                            pl
+                        );
+                        let _ = stream.write_all(resp.as_bytes()).await;
+                        return;
+                    }
+                    let (first, seq) = {
+                        let mut st = lock(&stat);
+                        match st.iter_mut().find(|(p, _)| *p == path) {
+                            Some((_, n)) => {
+                                *n += 1;
+                                (false, *n)
+                            }
+                            None => {
+                                st.push((path.clone(), 1));
+                                (true, 1)
+                            }
+                        }
+                    };
+                    lock(&hits).push(path.trim_start_matches('/').to_string());
+                    if first && first_delay_ms > 0 {
+                        tokio::time::sleep(Duration::from_millis(first_delay_ms)).await;
+                    }
+                    if seq <= fail_first {
+                        let _ = stream
+                            .write_all(
+                                b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                            )
+                            .await;
+                        return;
+                    }
+                    let body = path.clone().into_bytes();
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = stream.write_all(resp.as_bytes()).await;
+                    let _ = stream.write_all(&body).await;
+                });
+            }
+        });
+        SegUpstream {
+            url: format!("http://{addr}/index.m3u8"),
+            hits,
+            peak,
+            stop,
+        }
+    }
+
+    /// 预读把单飞握在手里 10 秒不吐字节时，播放器请求也必须自己直连上游拿到分片。
+    ///
+    /// 单飞等待已收紧到 1.2 秒：播放器最多等这么久就 bypass 直连上游，
+    /// 实测约 1.3~2.5 秒交卷（以前是 4 秒 + 2 秒余量）。
+    #[tokio::test]
+    async fn player_is_not_stuck_by_hung_prefetch() {
+        let up = start_scripted_upstream(8, 10_000, 0).await;
+        let s = new_session("hung", &up.url, "");
+        prepare(&s).await.unwrap();
+        let pre = tokio::spawn({
+            let s = Arc::clone(&s);
+            async move { fetch_segment(&s, "r1").await }
+        });
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(
+            s.inflight_segs.lock().map(|m| m.contains_key("r1")).unwrap_or(false),
+            "预读应已占住 r1 的单飞"
+        );
+        /* 并行跑单测时 12 格会话 LRU 会被别的用例挤满，等挂起预读的这段时间本会话
+           可能已被淘汰；重新挂回注册表，避免 `serve` 因淘汰而非业务原因回 404。 */
+        revive_session(&s);
+        let started = std::time::Instant::now();
+        let served = tokio::time::timeout(Duration::from_secs(5), serve(&s.token, "r1")).await;
+        let elapsed = started.elapsed();
+        let (code, _ctype, body) = served.expect("播放器请求不能被挂住的预读拖到 5 秒以上");
+        assert_eq!(code, 200, "播放器应拿到自己直连上游的分片");
+        assert_eq!(body, b"/seg1.ts".to_vec());
+        assert!(
+            elapsed < Duration::from_secs(4),
+            "播放器等了 {elapsed:?}，单飞等待收紧到 1.2 秒后不该超过 4 秒"
+        );
+        pre.abort();
+        drop_session(&s);
+        up.stop.abort();
+    }
+
+    /// 上游名额（`seg_permits` = 2）全被占时，预读必须 1.5 秒左右安静放弃、
+    /// 不向上游发请求；名额一放开，播放器立刻能拿到片。
+    #[tokio::test]
+    async fn prefetch_gives_up_when_permits_are_taken_by_player() {
+        let up = start_seg_upstream(8, 0).await;
+        let s = new_session("permit", &up.url, "");
+        prepare(&s).await.unwrap();
+        let p1 = s.seg_permits.acquire().await.unwrap();
+        let p2 = s.seg_permits.acquire().await.unwrap();
+        let started = std::time::Instant::now();
+        let skipped =
+            tokio::time::timeout(Duration::from_secs(4), fetch_segment_inner(&s, "r1", true))
+                .await
+                .expect("预读不能在 permit 上无限等");
+        let elapsed = started.elapsed();
+        assert!(
+            skipped.map(|b| b.is_empty()).unwrap_or(false),
+            "拿不到空闲 permit 时预读应安静跳过（空字节），绝不报错"
+        );
+        assert!(
+            elapsed < Duration::from_millis(2500),
+            "预读应在约 1.5 秒放弃，实际 {elapsed:?}"
+        );
+        assert!(
+            lock(&up.hits).is_empty(),
+            "预读放弃时不许向上游发请求：{:?}",
+            lock(&up.hits)
+        );
+        assert!(
+            lock(&s.inflight_segs).is_empty(),
+            "预读放弃后单飞 Map 必须清干净"
+        );
+        drop(p1);
+        drop(p2);
+        /* 并行跑单测时别的用例会把 12 格会话 LRU 挤满，等待期间本会话会被淘汰；
+           这里重新挂回去再让播放器请求，否则 `serve` 只因注册表淘汰就回 404。 */
+        revive_session(&s);
+        let (code, _ctype, body) =
+            tokio::time::timeout(Duration::from_secs(5), serve(&s.token, "r1"))
+                .await
+                .expect("播放器请求不能被预读的放弃拖住");
+        assert_eq!(code, 200, "预读让位后播放器必须拿到片");
+        assert_eq!(body, vec![b'x'; 512]);
+        drop_session(&s);
+        up.stop.abort();
+    }
+
+    /// 预读让路循环必须有上限：播放器长期占着实时通道时约 3 秒就退出，不空转死循环。
+    #[tokio::test]
+    async fn prefetch_yield_loop_gives_up_within_a_few_seconds() {
+        let up = start_scripted_upstream(40, 0, 0).await;
+        let s = new_session("yield", &up.url, "");
+        prepare(&s).await.unwrap();
+        s.player_inflight.fetch_add(1, Ordering::SeqCst);
+        prefetch_head(&s);
+        let exited = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if !*lock(&s.warming) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await;
+        assert!(exited.is_ok(), "预读让路循环应在约 3 秒后退出，不能永久空转");
+        s.player_inflight.fetch_sub(1, Ordering::SeqCst);
+        drop_session(&s);
+        up.stop.abort();
+    }
+
+    /// 上游同一分片第一次 500、第二次正常：兜底重试必须救回 200，不向 mpv 抛 502。
+    #[tokio::test]
+    async fn transient_upstream_failure_is_retried_not_502() {
+        let up = start_scripted_upstream(8, 0, 1).await;
+        let s = new_session("flaky", &up.url, "");
+        prepare(&s).await.unwrap();
+        let served = tokio::time::timeout(Duration::from_secs(10), serve(&s.token, "r2"))
+            .await
+            .expect("serve 不能挂住");
+        assert_eq!(served.0, 200, "瞬时失败应被兜底重试救回，不该抛 502");
+        assert_eq!(served.2, b"/seg2.ts".to_vec());
+        drop_session(&s);
+        up.stop.abort();
+    }
+
+    /// 上游持续失败：有限次尝试后返回 502，单飞 Map 清干净，下一次请求不被残留项卡死。
+    #[tokio::test]
+    async fn persistent_upstream_failure_is_bounded_and_clears_flight_map() {
+        let up = start_scripted_upstream(8, 0, usize::MAX).await;
+        let s = new_session("dead", &up.url, "");
+        prepare(&s).await.unwrap();
+        let first = tokio::time::timeout(Duration::from_secs(10), serve(&s.token, "r3"))
+            .await
+            .expect("首轮失败后必须及时返回");
+        assert_eq!(first.0, 502);
+        assert!(lock(&s.inflight_segs).is_empty(), "失败后单飞 Map 必须清干净");
+        let second = tokio::time::timeout(Duration::from_secs(10), serve(&s.token, "r3"))
+            .await
+            .expect("第二次请求不能被残留的失败项卡住");
+        assert_eq!(second.0, 502);
+        assert!(lock(&s.inflight_segs).is_empty());
+        drop_session(&s);
+        up.stop.abort();
+    }
+
+    /// 缓存判定的构造器：206 + 一条 content-range 头 + 正文。
+    fn cached_range(
+        body: &'static [u8],
+        at: std::time::Instant,
+    ) -> crate::anime_onsrc::CachedRange {
+        crate::anime_onsrc::CachedRange {
+            status: 206,
+            heads: vec![(
+                axum::http::HeaderName::from_static("content-range"),
+                axum::http::HeaderValue::from_static("bytes 0-3/100"),
+            )],
+            body: axum::body::Bytes::from_static(body),
+            at,
+        }
+    }
+
+    /// 直链小 Range 缓存只吃「206 + 体积明确 ≤1.5MB」：200 全量、403 错误页、
+    /// 超大片、没给长度的流式块一律不缓存（缓存错响应比不缓存糟得多）。
+    #[test]
+    fn range_cache_accepts_only_small_partial_responses() {
+        use crate::anime_onsrc::should_cache_range;
+        assert!(should_cache_range(206, Some(1_000)), "小 206 必须缓存");
+        assert!(
+            should_cache_range(206, Some(1_500_000)),
+            "1.5MB 上限内仍是小元数据"
+        );
+        assert!(
+            !should_cache_range(206, Some(1_500_001)),
+            "超 1.5MB 是大流块，必须流式透传"
+        );
+        assert!(!should_cache_range(206, None), "没有长度不能缓存");
+        assert!(!should_cache_range(206, Some(0)), "空响应没必要缓存");
+        assert!(!should_cache_range(200, Some(100)), "200 全量响应不缓存");
+        assert!(!should_cache_range(403, Some(10)), "403 错误页绝不缓存");
+    }
+
+    /// 命中直接给内存字节并保留原状态码/响应头；不同 Range / 不同文件绝不串数据。
+    #[test]
+    fn range_cache_hits_without_mixing_ranges() {
+        use crate::anime_onsrc::{range_key, RangeCache};
+        let now = std::time::Instant::now();
+        let mut c = RangeCache::default();
+        let k1 = range_key("https://cdn/01.mp4", "https://ani/", "bytes=0-99");
+        let k2 = range_key("https://cdn/01.mp4", "https://ani/", "bytes=900-999");
+        let other = range_key("https://cdn/02.mp4", "https://ani/", "bytes=0-99");
+        assert_ne!(k1, k2, "不同 Range 必须是不同 key");
+        assert!(c.get(&k1, now).is_none(), "空缓存不能命中");
+        c.put(k1.clone(), cached_range(b"moov", now));
+        c.put(k2.clone(), cached_range(b"tail", now));
+        assert_eq!(
+            c.get(&k1, now).map(|x| x.body.to_vec()),
+            Some(b"moov".to_vec()),
+            "不同 Range 之间不能串数据"
+        );
+        assert_eq!(
+            c.get(&k2, now).map(|x| x.body.to_vec()),
+            Some(b"tail".to_vec())
+        );
+        let hit = c.get(&k1, now).expect("命中要给回缓存响应");
+        assert_eq!(hit.status, 206, "命中要保留原 206 状态码");
+        assert!(
+            hit.heads
+                .iter()
+                .any(|(k, _)| k.as_str() == "content-range"),
+            "命中要保留 content-range 等响应头"
+        );
+        assert!(c.get(&other, now).is_none(), "不同文件不能串数据");
+    }
+
+    /// 容量上限 16 条（超了淘汰最旧），TTL 60 秒（过期即清）。
+    #[test]
+    fn range_cache_caps_entries_and_expires() {
+        use crate::anime_onsrc::RangeCache;
+        let now = std::time::Instant::now();
+        let mut c = RangeCache::default();
+        for i in 0..20 {
+            c.put(format!("k{i}"), cached_range(b"x", now));
+        }
+        let (n, bytes) = c.stats();
+        assert_eq!(n, 16, "容量上限 16 条，实际 {n}");
+        assert_eq!(bytes, 16, "淘汰后占用字节要跟着减，实际 {bytes}");
+        assert!(c.get("k0", now).is_none(), "最旧的必须被淘汰");
+        assert!(c.get("k19", now).is_some(), "最新的必须留着");
+        let mut t = RangeCache::default();
+        let old = now
+            .checked_sub(std::time::Duration::from_secs(61))
+            .expect("61 秒前的时间点");
+        t.put("stale".into(), cached_range(b"x", old));
+        assert!(t.get("stale", now).is_none(), "超过 60 秒必须失效");
+        assert_eq!(t.stats().0, 0, "过期条目要顺手清掉");
+    }
 }
 

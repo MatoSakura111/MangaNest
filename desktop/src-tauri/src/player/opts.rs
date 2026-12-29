@@ -47,6 +47,9 @@ pub fn build(sync: Sync, rt: &Runtime) -> Vec<(String, String)> {
     put("demuxer-max-bytes", "128MiB");
     put("demuxer-max-back-bytes", "32MiB");
     put("network-timeout", "15");
+    /* 本地中继（127.0.0.1）绝不能被系统 http_proxy 环境变量拖去走代理：
+       内嵌 libmpv 拉的地址本来就是本机中继，空字符串 = 不进代理。 */
+    put("http-proxy", "");
     put("sid", "1");
     put("aid", "1");
     put("slang", "zh,chi,zho,chs,cht,sc,tc,en,eng,jpn,jp");
@@ -96,6 +99,8 @@ mod tests {
         assert_eq!(get(&o, "hr-seek"), Some("no"));
         assert_eq!(get(&o, "hr-seek-framedrop"), Some("yes"));
         assert_eq!(get(&o, "interpolation"), Some("no"));
+        // 本地中继禁代理：空串即"不走代理"，防系统 http_proxy 把 127.0.0.1 拖出去。
+        assert_eq!(get(&o, "http-proxy"), Some(""));
     }
 
     #[test]

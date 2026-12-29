@@ -157,3 +157,197 @@ test('paramsFor: detects deblock on 1:1 grid stats and lowers sharpen when deblo
   assert.ok(withBlock.sharpen < clean.sharpen, `block noise must lower sharpen: ${withBlock.sharpen} < ${clean.sharpen}`);
   assert.ok(stats.edgeRatio >= 0);
 });
+
+/* --------------------------------------------------------------------------
+   输出 canvas 后备内存释放：mock 浏览器环境（document / WebGL2 / createImageBitmap）
+   跑 enhanceBlob 真链路，断言 toBlob 拿到快照后输出 canvas 尺寸被归零。
+   -------------------------------------------------------------------------- */
+
+/* 合成统计用像素：8px 块噪 + 暗线 → blockiness 高且 edgeRatio 高，保证 level>0 */
+function statPixels(w, h) {
+  const d = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const bx = Math.floor(x / 8), by = Math.floor(y / 8);
+      let v = 128 + (((bx + by) & 1) ? 14 : -14);
+      if (x % 8 === 0) v -= 40;
+      if (x === (w >> 1) || x === (w >> 1) + 1) v = 20;
+      const i = (y * w + x) * 4;
+      d[i] = v; d[i + 1] = v; d[i + 2] = v; d[i + 3] = 255;
+    }
+  }
+  return d;
+}
+
+function fakeGL(o) {
+  const gl = {
+    NO_ERROR: 0, VERTEX_SHADER: 1, FRAGMENT_SHADER: 2, COMPILE_STATUS: 3, LINK_STATUS: 4,
+    TEXTURE_2D: 5, TEXTURE_MIN_FILTER: 6, TEXTURE_MAG_FILTER: 7,
+    TEXTURE_WRAP_S: 8, TEXTURE_WRAP_T: 9, LINEAR: 10, CLAMP_TO_EDGE: 11,
+    RGBA: 12, UNSIGNED_BYTE: 13, FRAMEBUFFER: 14, COLOR_ATTACHMENT0: 15,
+    FRAMEBUFFER_COMPLETE: 16, MAX_TEXTURE_SIZE: 17, TRIANGLES: 18, TEXTURE0: 19,
+    createShader: () => ({}),
+    shaderSource: () => { },
+    compileShader: () => { },
+    deleteShader: () => { },
+    getShaderParameter: () => true,
+    createProgram: () => ({}),
+    attachShader: () => { },
+    linkProgram: () => { },
+    deleteProgram: () => { },
+    getProgramParameter: () => true,
+    getUniformLocation: () => ({}),
+    createVertexArray: () => ({}),
+    bindVertexArray: () => { },
+    getParameter: (k) => (k === 17 ? 8192 : 1),
+    createTexture: () => ({}),
+    bindTexture: () => { },
+    texParameteri: () => { },
+    texImage2D: () => { },
+    deleteTexture: () => { },
+    createFramebuffer: () => ({}),
+    bindFramebuffer: () => { },
+    framebufferTexture2D: () => { },
+    deleteFramebuffer: () => { },
+    checkFramebufferStatus: () => 16,
+    viewport: () => { },
+    useProgram: () => { },
+    activeTexture: () => { },
+    uniform1i: () => { },
+    uniform2f: () => { },
+    uniform1f: () => { },
+    drawArrays: () => { },
+    disable: () => { },
+    pixelStorei: () => { },
+    getError: () => 0,
+    readPixels: (x, y, w, h, fmt, type, px) => { px.fill(o && o.alpha !== undefined ? o.alpha : 255); }
+  };
+  return gl;
+}
+
+function installFakeBrowser(o) {
+  const opts = o || {};
+  const canvases = [];
+  const saved = {
+    document: global.document,
+    createImageBitmap: global.createImageBitmap,
+    ImageData: global.ImageData
+  };
+
+  function makeCanvas() {
+    const cv = {
+      width: 0,
+      height: 0,
+      dimsAtBlob: null,
+      blobCalls: 0,
+      addEventListener: () => { },
+      getContext: (kind) => {
+        if (kind === 'webgl2') return opts.noGL ? null : fakeGL(opts);
+        if (kind === '2d') {
+          return {
+            drawImage: () => { },
+            putImageData: () => { },
+            getImageData: (x, y, w, h) => ({ data: statPixels(w, h) })
+          };
+        }
+        return null;
+      },
+      toBlob: (cb, type) => {
+        cv.blobCalls++;
+        cv.dimsAtBlob = [cv.width, cv.height];
+        cv.blobType = type;
+        if (opts.toBlobThrows) throw new Error('toBlob failed');
+        if (opts.toBlobNull) return cb(null);
+        cb(opts.outBlob || new Blob([new Uint8Array([7, 7, 7])], { type: type || 'image/jpeg' }));
+      }
+    };
+    canvases.push(cv);
+    return cv;
+  }
+
+  global.document = { createElement: (tag) => (tag === 'canvas' ? makeCanvas() : { style: {} }) };
+  global.createImageBitmap = async () => ({
+    width: 400, height: 600,
+    close: () => { }
+  });
+  global.ImageData = class FakeImageData {
+    constructor(data, w, h) { this.data = data; this.width = w; this.height = h; }
+  };
+
+  return {
+    canvases,
+    outCanvas: () => canvases.find((c) => c.blobCalls > 0) || null,
+    restore: () => {
+      if (saved.document === undefined) delete global.document; else global.document = saved.document;
+      if (saved.createImageBitmap === undefined) delete global.createImageBitmap; else global.createImageBitmap = saved.createImageBitmap;
+      if (saved.ImageData === undefined) delete global.ImageData; else global.ImageData = saved.ImageData;
+      MH._resetForTest();
+    }
+  };
+}
+
+test('enhanceBlob: releases the full-size output canvas once toBlob delivered the blob', async () => {
+  MH._resetForTest();
+  const env = installFakeBrowser({});
+  try {
+    const src = new Blob([new Uint8Array([1, 2, 3, 4])], { type: 'image/jpeg' });
+    const got = await MH.enhanceBlob(src, { enabled: true });
+    const out = env.outCanvas();
+    assert.ok(out, 'must have created an output canvas and called toBlob');
+    assert.deepEqual(out.dimsAtBlob, [400, 600], 'canvas must still be full size when toBlob takes its snapshot');
+    assert.equal(out.blobType, 'image/jpeg', 'opaque pixels keep the JPEG path');
+    assert.notEqual(got, src, 'success path must resolve to the enhanced blob');
+    assert.equal(got.type, 'image/jpeg');
+    assert.equal(out.width, 0, 'output canvas width must be reset to 0 to free the backing store');
+    assert.equal(out.height, 0, 'output canvas height must be reset to 0 to free the backing store');
+  } finally {
+    env.restore();
+  }
+});
+
+test('enhanceBlob: still releases the output canvas when toBlob throws', async () => {
+  MH._resetForTest();
+  const env = installFakeBrowser({ toBlobThrows: true });
+  try {
+    const src = new Blob([new Uint8Array([5, 6, 7])], { type: 'image/jpeg' });
+    const got = await MH.enhanceBlob(src, { enabled: true });
+    const out = env.outCanvas();
+    assert.ok(out, 'output canvas must have been created before the encode failure');
+    assert.deepEqual(out.dimsAtBlob, [400, 600]);
+    assert.equal(got, src, 'encode failure must degrade to the original blob');
+    assert.equal(out.width, 0, 'canvas backing store must be released on the throw path too');
+    assert.equal(out.height, 0);
+  } finally {
+    env.restore();
+  }
+});
+
+test('enhanceBlob: releases the output canvas when the encode callback yields null (alpha/PNG path)', async () => {
+  MH._resetForTest();
+  const env = installFakeBrowser({ toBlobNull: true, alpha: 180 });
+  try {
+    const src = new Blob([new Uint8Array([8, 9])], { type: 'image/png' });
+    const got = await MH.enhanceBlob(src, { enabled: true });
+    const out = env.outCanvas();
+    assert.ok(out, 'output canvas must have been created');
+    assert.equal(out.blobType, 'image/png', 'translucent pixels must use the PNG path');
+    assert.equal(got, src, 'null blob must degrade to the original blob');
+    assert.equal(out.width, 0, 'canvas backing store must be released when the callback returns null');
+    assert.equal(out.height, 0);
+  } finally {
+    env.restore();
+  }
+});
+
+test('enhanceBlob: no output canvas is left allocated when GL is unavailable', async () => {
+  MH._resetForTest();
+  const env = installFakeBrowser({ noGL: true });
+  try {
+    const src = new Blob([new Uint8Array([10])], { type: 'image/jpeg' });
+    const got = await MH.enhanceBlob(src, { enabled: true });
+    assert.equal(got, src, 'no GL2 must degrade to the original blob');
+    assert.equal(env.outCanvas(), null, 'must not encode through a full-size canvas at all');
+  } finally {
+    env.restore();
+  }
+});

@@ -137,6 +137,10 @@ function makePlayerHarness() {
   sandbox.addEventListener = () => {};
   sandbox.removeEventListener = () => {};
   vm.createContext(sandbox);
+  /* Z10：从 core/base.js 源码注入生产 mhVisibleEvery；沙箱 setInterval 仍是 mock 桩。 */
+  const baseSrc = read('core/base.js');
+  vm.runInContext(baseSrc.slice(baseSrc.indexOf('function mhVisibleEvery(')), sandbox,
+    { filename: 'core/base.js#mhVisibleEvery' });
 
   const realDom = loadDomBind(sandbox);
   const src = read('player-dock.js');

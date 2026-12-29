@@ -48,7 +48,7 @@ function readerGoPage(page, instant, dirHint) {
            但也不能硬切 —— 一次快到不像"翻页"的暗场过渡，是最短又看得见的方式。
        翻页（下一页 / 滚轮）走 readerStep，不经过这里，手感不受影响。 */
     var gap = Math.abs(page - readerState.cur);
-    readerState.cur = page;
+    setReaderCur(page);
     if (gap > 8) {
       readerJumpUntil = Date.now() + 400;
       readerJumpFlash(function () { readerScrollToCur(false); });
@@ -66,7 +66,7 @@ function readerGoPage(page, instant, dirHint) {
   var toScreen = readerScreenOf(page);
   var dir = dirHint || (toScreen > fromScreen ? 1 : (toScreen < fromScreen ? -1 : 0));
   var adjacent = Math.abs(toScreen - fromScreen) === 1;
-  readerState.cur = page;
+  setReaderCur(page);
   if (adjacent && !instant) {
     readerTrackPlace(true, dir);
     var track = readerEl("readerTrack");
@@ -139,6 +139,7 @@ function readerScrollToCur(smooth, ms) {
       for (var m = 0; m < kids.length; m++) {
         var e2 = kids[m];
         if (e2.tagName !== "IMG" || e2.naturalWidth) continue;
+        if (e2.dataset.pf === "2") continue;   /* 已卸载位图的页锁着自己的基准高，别被平均高改掉 */
         if (e2.style.minHeight !== avg) e2.style.minHeight = avg;
       }
       void body.offsetHeight;

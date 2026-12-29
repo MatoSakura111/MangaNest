@@ -171,6 +171,9 @@ function readerBootFade(layer) {
 function readerRenderBody() {
   var body = readerEl("readerBody");
   if (!body) return;
+  /* 重建 DOM 前先停掉上一轮的观察器（喂图 + 位图驻留两个），否则旧 io 还盯着
+     已经被丢掉的 img，切回单双页/换书时既白跑回调也漏着 DOM 引用。 */
+  readerLazyStop();
   body.innerHTML = "";
   body.className = readerIsVertical() ? "vertical"
                  : (readerIsDouble() ? "spread" : "horizontal");
@@ -198,7 +201,9 @@ function readerRenderBody() {
  /*：在线源的地址要现算（异步签名 / 加密图），不能在这一帧就写 src。
          交给 readerLazyFill 按视口喂 —— 一页一页解析，不会一次打 500 个请求。 */
       if (readerPageDeferred(pg) || readerEnhanceOn()) im.dataset.defer = "1";
-      else im.src = readerSrc(pg);
+      /* 直给的页同时标 pf=1：readerLazyFill 靠它判定「已经喂过」。
+         少这一行会把同一页再抓去 readerByteLoad —— 本地散图白白多 fetch 一次 + 换一次 src。 */
+      else { im.src = readerSrc(pg); im.dataset.pf = "1"; }
       readerTrackSize(im, pg);
       frag.appendChild(im);
     }
@@ -256,6 +261,10 @@ function readerTrackSize(im, p) {
   if (im.dataset.defer === "1") im.classList.add("rdefer");
   im.addEventListener("load", function () {
     im.classList.remove("rpending");
+    /* 位图驻留窗口化（READEREVICT）：恢复加载完成后立刻撤销锁高，回到自然高度。
+       故意不清 `_rRestoreAt`：冷却期还在，边界抖动那 2 秒内不许马上又被剥掉。 */
+    im.classList.remove("revicted");
+    if (im.style.getPropertyValue("--eh")) im.style.removeProperty("--eh");
     if (im.naturalWidth && im.naturalHeight) {
       readerState.sizes[key] = { w: im.naturalWidth, h: im.naturalHeight };
       im.style.aspectRatio = im.naturalWidth + " / " + im.naturalHeight;
@@ -322,7 +331,111 @@ function readerPageDeferred(p) {
   return !!(p && (p.arch || typeof p.resolve === "function" || typeof p.decrypt === "function"));
 }
 
+/* ---- 位图驻留窗口化（READEREVICT）：条漫滚几百页后 DOM 挂着几百个 <img>，
+   每个都和已解码位图绑着（一张竖图 4~8MB），内存一路涨到 0.5~1GB。
+   这里把**离开视口上下各 5 屏**的页从 DOM 上摘掉 src：位图释放，锁住原高度让版式
+   1px 不动；滚回来由 readerEvictRestore 补回（blob 还在缓存就同步赋，0 网络）。
+   跟 readerLazyIO 分工不同：那个只管「从没喂过的 deferred 页」，本观察器管所有页。 */
+var READER_EVICT_LIVE_MAX = 40;      /* 已加载页数量软上限：超过才按「离当前页最远」补卸 */
+var readerEvictIO = null;
+var readerEvictSweepAt = 0;
+
+function readerEvictStop() {
+  if (readerEvictIO) { try { readerEvictIO.disconnect(); } catch (e) { } readerEvictIO = null; }
+}
+
+/* 卸载一页：先锁高再摘 src。**绝不 revokeObjectURL** —— blob URL 留在
+   readerByteCache.map 里，滚回来直接重赋，0 网络 0 解码请求。 */
+function readerEvictDrop(im, body) {
+  if (!im || !im.parentNode) return;
+  if (im.dataset.pf !== "1") return;       /* 还没加载 / 已经卸过了 */
+  var src = im.getAttribute("src");
+  if (!src || !im.naturalWidth || !im.naturalHeight) return;  /* 没解码成功就摘，白白抖一次 */
+  if (im.classList.contains("rfail") || im.classList.contains("rpending")) return;
+  if (Number(im.dataset.idx) === (readerState && readerState.cur)) return;   /* 当前阅读页绝不卸 */
+  if (im._rRestoreAt && Date.now() - im._rRestoreAt < 2000) return;          /* 刚恢复的冷却期 */
+  var z = Number(readerState && readerState.zoom) || 1;
+  var h = 0;
+  try { h = im.getBoundingClientRect().height; } catch (e) { h = 0; }
+  /* --eh 存的是**未缩放**基准高度，CSS 里再乘 --rzoom：r.height 已经含了当前缩放，
+     先除 z 再让 CSS 乘 --rzoom，缩放变化时锁高档位随之等比走，不会双重缩放。 */
+  if (h > 40) im.style.setProperty("--eh", String(Math.round(h / z)));
+  im.style.aspectRatio = im.naturalWidth + " / " + im.naturalHeight;
+  im._rBlobUrl = src;                       /* 记下原 src，恢复时先用它（0 网络） */
+  im._rEvictTok = (im._rEvictTok || 0) + 1; /* 作废本页还在路上的恢复回调 */
+  im.dataset.pf = "2";
+  im.classList.add("revicted");
+  im.removeAttribute("src");
+  void body;
+}
+
+/* 恢复一页：能 0 网络就同步赋（blob 仍在缓存 / 本地直给 URL），被 LRU 淘汰才重取 */
+function readerEvictRestore(im) {
+  if (!im || !im.parentNode) return;
+  var p = readerState && readerState.pages && readerState.pages[Number(im.dataset.idx)];
+  if (!p) return;
+  var src = im._rBlobUrl || "";
+  var tok = (im._rEvictTok = (im._rEvictTok || 0) + 1);
+  im.dataset.pf = "1";          /* 先设回 1：load 监听/readerLazyFill 都按「已喂过」看待 */
+  im.dataset.blobRetry = "";
+  im.classList.remove("rfail");
+  im._rRestoreAt = Date.now();
+  if (!src) { im.src = readerSrc(p) || readerSrcOrig(p); return; }
+  if (src.indexOf("blob:") !== 0) { im.src = src; return; }   /* 本地/归档直给：HTTP 缓存兜底 */
+  var k = readerCacheKey(p);
+  if (k && readerByteCache.map.get(k) === src) { im.src = src; return; }   /* blob 还在：同步恢复 */
+  readerByteLoad(p).then(function (u) {
+    /* 路上又被卸掉了（pf 变 "2"）或换了 token：过期回调必须丢弃，绝不塞回已卸载页 */
+    if (!u || im.dataset.pf !== "1" || im._rEvictTok !== tok || !im.parentNode) return;
+    im.src = u;
+  }, function () { });
+}
+
+/* 数量兜底：已加载页超过 40 张时按「离当前阅读页最远」补卸（500ms 节流，不每帧扫） */
+function readerEvictSweep(body) {
+  if (!body) return;
+  var now = Date.now();
+  if (now - readerEvictSweepAt < 500) return;
+  readerEvictSweepAt = now;
+  var all = body.querySelectorAll("img.rpage"), live = [];
+  for (var i = 0; i < all.length; i++) {
+    if (all[i].dataset.pf === "1" && all[i].naturalWidth) live.push(all[i]);
+  }
+  if (live.length <= READER_EVICT_LIVE_MAX) return;
+  var cur = Number(readerState && readerState.cur) || 0;
+  live.sort(function (a, b) {
+    return Math.abs(Number(b.dataset.idx) - cur) - Math.abs(Number(a.dataset.idx) - cur);
+  });
+  for (var j = 0; j < live.length - READER_EVICT_LIVE_MAX; j++) readerEvictDrop(live[j], body);
+}
+
+/* 建本轮的卸载/恢复观察器（只建一次；readerLazyStop 里 disconnect 后置空，下一轮重建） */
+function readerEvictWatch(body, tok) {
+  if (!body || typeof IntersectionObserver !== "function") return;
+  var vh = body.clientHeight || (window && window.innerHeight) || 0;
+  var m = Math.max(4000, Math.round((vh || 800) * 5));   /* 上下各约 5 屏不卸 */
+  var rm = m + "px 0px " + m + "px 0px";
+  var io = new IntersectionObserver(function (rows) {
+    for (var i = 0; i < rows.length; i++) {
+      var im = rows[i] && rows[i].target;
+      if (!im || !im.parentNode) continue;
+      if (rows[i].isIntersecting) { if (im.dataset.pf === "2") readerEvictRestore(im); }
+      else readerEvictDrop(im, body);
+    }
+    readerEvictSweep(body);
+  }, { root: body, rootMargin: rm });
+  /* 同样等一帧再 observe：这一帧还没布局，所有 img 的 rect 都是 0，
+     会被判成「全在缓冲区外」而一进来就把整本卸干净。 */
+  requestAnimationFrame(function () {
+    if (tok !== readerLazyTok) { try { io.disconnect(); } catch (e) { } return; }
+    var all = body.querySelectorAll("img.rpage");
+    for (var i = 0; i < all.length; i++) io.observe(all[i]);
+    readerEvictIO = io;
+  });
+}
+
 function readerLazyStop() {
+  readerEvictStop();
   if (readerLazyIO) { try { readerLazyIO.disconnect(); } catch (e) { } readerLazyIO = null; }
 }
 
@@ -366,6 +479,9 @@ function readerLazyFill(body) {
   for (var a = 0; a < all.length; a++) {
     if (all[a].dataset.defer === "1") imgs.push(all[a]);
   }
+  /* 位图驻留观察器盯**所有页**（本地直给的页也挂着解码位图），
+     要在 `!imgs.length` 提前返回之前建，不然纯本地书根本没有回收。 */
+  readerEvictWatch(body, tok);
   if (!imgs.length) return;
   /* 首屏几张不等观察器：IntersectionObserver 要等一帧才回调，先看到一排空框很傻 */
   for (var s = 0; s < Math.min(6, imgs.length); s++) fire(imgs[s]);

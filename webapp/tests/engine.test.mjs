@@ -596,6 +596,7 @@ test('Mobile adaptation auto-detects phones, tablets (including iPadOS & Android
 test('Appearance applyLook always uses backgroundSize cover and never shrinks below viewport on any bgZoom', () => {
   const layerStyle = {};
   const htmlProps = new Map();
+  const htmlAttrs = new Map();
   const bodyProps = new Map();
   const bodyClasses = new Set();
   const sandbox = {
@@ -614,7 +615,10 @@ test('Appearance applyLook always uses backgroundSize cover and never shrinks be
     $: (id) => (id === 'bgLayer' ? { style: layerStyle } : null),
     localStorage: { getItem: () => null, setItem: () => { } },
     document: {
-      documentElement: { style: { setProperty: (k, v) => htmlProps.set(k, v) } },
+      documentElement: {
+        style: { setProperty: (k, v) => htmlProps.set(k, v) },
+        setAttribute: (k, v) => htmlAttrs.set(k, String(v)),
+      },
       body: {
         style: { setProperty: (k, v) => bodyProps.set(k, v) },
         classList: { toggle: (c, on) => (on ? bodyClasses.add(c) : bodyClasses.delete(c)) },
@@ -633,6 +637,14 @@ test('Appearance applyLook always uses backgroundSize cover and never shrinks be
   vm.runInContext('look.bgZoom = 95; look.scrimBlur = 0; applyLook();', sandbox);
   assert.equal(layerStyle.backgroundSize, 'cover');
   assert.equal(layerStyle.transform, 'none');
+  assert.equal(htmlAttrs.get('data-glass'), 'off');
+  assert.equal(htmlProps.get('--glass-blur'), '0px');
+
+  // Positive scrimBlur re-enables glass blur layer and restores blur var
+  vm.runInContext('look.scrimBlur = 16; applyLook();', sandbox);
+  assert.equal(htmlAttrs.get('data-glass'), 'on');
+  assert.equal(htmlProps.get('--glass-blur'), '16px');
+  vm.runInContext('look.scrimBlur = 0; applyLook();', sandbox);
 
   // bgZoom = 150 zooms cleanly from focal point on top of cover
   vm.runInContext('look.bgZoom = 150; look.bgPosX = 25; look.bgPosY = 75; applyLook();', sandbox);

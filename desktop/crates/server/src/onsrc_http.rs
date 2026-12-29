@@ -91,6 +91,10 @@ pub(crate) fn client() -> &'static reqwest::Client {
             .tcp_nodelay(true)
             // 显式关掉系统代理：这台机器的注册表里登记着一个死端口，读它只会超时
             .no_proxy()
+            /* 逐次读超时：直链 MP4 走 `Body::from_stream` 时上游连上却不再吐字节，
+               没有这一条会让 mpv 永久挂住。只掐「一个字节都没有」的静默读，
+               不是整文件总时长，大文件慢放不受影响。 */
+            .read_timeout(Duration::from_secs(20))
             .build()
             .unwrap_or_default()
     })
@@ -133,7 +137,11 @@ async fn gate(host: &str, gap: f64) -> Result<(), NetErr> {
             .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
             .clone()
     };
-    let _guard = lk.lock().await;
+    /* 队头阻塞保护：锁内要对同 host 的请求 `sleep` 让路（gap 最长数秒），
+       播放器拉 m3u8/分片绝不能排在别人后面干等几十秒；3 秒拿不到锁就直接放行。 */
+    let Ok(_guard) = tokio::time::timeout(Duration::from_secs(3), lk.lock()).await else {
+        return Ok(());
+    };
     if let Some(until) = lock(gate_ban()).get(host).copied() {
         let now = Instant::now();
         if until > now {

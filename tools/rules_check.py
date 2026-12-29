@@ -16,6 +16,8 @@
   - [Z6] desktop/web/css 同一规则块内重复定义同一属性（零容忍，必须原地合并为最终值）
   - [Z7] 跨 CSS 文件重复选择器只减不增、禁止扩散到新文件（基线集合比较）
   - [Z8] 禁止新增 part_x.rs 式按行数机械切分文件（按职责域命名子模块）
+  - [Z9] 禁止跨文件重复定义同名顶层全局函数、禁止 monkey-patch 覆盖已有函数（仅查新增行）
+  - [Z10] 测试沙箱禁止向 vm 裸传真实 setInterval/clearInterval（仅查新增行）
   - [RATCHET] fs::rename（atomic.rs 外）、.mh-mobile（desktop/web）、scrollbar-width: thin、
     裸 fetch(、keydown 监听、裸数字 z-index、allowlist 外 blur(max( 不得高于基线
   - 新增/修改 JS 语法错误（有 node 时）
@@ -246,18 +248,7 @@ def added_lines(path: Path, status_map: dict[str, tuple[str, str | None]] | None
         diff_args.append(old_rel)
     diff_args.append(rel)
     diff = git(*diff_args)
-    result = []
-    new_ln = 0
-    for line in diff.splitlines():
-        if line.startswith("@@"):
-            m = re.search(r"\+(\d+)", line)
-            new_ln = int(m.group(1)) - 1 if m else 0
-        elif line.startswith("+") and not line.startswith("+++"):
-            new_ln += 1
-            result.append((new_ln, line[1:]))
-        elif line.startswith("-") and not line.startswith("---"):
-            continue
-    return result
+    return parse_added_from_diff(diff)
 
 
 def _css_files() -> list[Path]:
@@ -459,6 +450,193 @@ def part_rs_problems(rel_paths: list[str], allowed: set[str]) -> list[str]:
     return out
 
 
+TOP_FUNCTION_DECL = re.compile(r"^(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(")
+GLOBAL_FN_REASSIGN = re.compile(r"^(?:\s*)(?:window\.)?([A-Za-z_$][\w$]*)\s*=\s*function\s*\(")
+WINDOW_ASSIGN_FN = re.compile(r"^\s*window\.([A-Za-z_$][\w$]*)\s*=\s*function\s*\(")
+REAL_TIMER_RAW = re.compile(
+    r"(?:^|[{,\s])(?:setInterval|clearInterval)\s*[,}]"
+    r"|(?:setInterval|clearInterval)\s*:\s*(?:setInterval|clearInterval)\s*[,}]"
+)
+TIMER_EXEMPT_TOKENS = ("=>", "function", "mock", "stub", "noop")
+WEB_JS_EXCLUDE_NAMES = {"pinyin.js"}
+
+
+def parse_added_from_diff(diff: str) -> list[tuple[int, str]]:
+    """从 -U0 统一 diff 提取新增行（+ 开头、排除 +++），返回 (新文件行号, 文本)（纯函数）。"""
+    result: list[tuple[int, str]] = []
+    new_ln = 0
+    for line in diff.splitlines():
+        if line.startswith("@@"):
+            m = re.search(r"\+(\d+)", line)
+            new_ln = int(m.group(1)) - 1 if m else 0
+        elif line.startswith("+") and not line.startswith("+++"):
+            new_ln += 1
+            result.append((new_ln, line[1:]))
+    return result
+
+
+def repo_top_function_map(texts: dict[str, str]) -> dict[str, set[str]]:
+    """顶层 function NAME( 声明 -> 定义它的文件相对路径集合（纯函数）。"""
+    out: dict[str, set[str]] = {}
+    for rel, text in texts.items():
+        for line in text.splitlines():
+            m = TOP_FUNCTION_DECL.match(line)
+            if m:
+                out.setdefault(m.group(1), set()).add(rel)
+    return out
+
+
+def _pre_existing_def_lines(lines: list[str], added_lns: set[int], name: str) -> list[int]:
+    fn = re.compile(rf"^(?:async\s+)?function\s+{re.escape(name)}\s*\(")
+    win = re.compile(rf"^\s*window\.{re.escape(name)}\s*=")
+    return [
+        i for i, line in enumerate(lines, 1)
+        if i not in added_lns and (fn.match(line) or win.match(line))
+    ]
+
+
+def monkey_patch_problems(rel: str, text: str, added: list[tuple[int, str]]) -> list[str]:
+    """[Z9] 禁止对已有函数外部重赋值/包装覆盖（只拦顶层 `NAME = function` 或 `window.NAME = function`，纯函数）。"""
+    problems: list[str] = []
+    lines = text.splitlines()
+    added_lns = {ln for ln, _ in added}
+    for ln, line in added:
+        stripped = line.strip()
+        if stripped.startswith(("//", "/*", "*")):
+            continue
+        m = WINDOW_ASSIGN_FN.match(line)
+        if m:
+            name = m.group(1)
+            if _pre_existing_def_lines(lines, added_lns, name):
+                problems.append(
+                    f"{rel}:{ln}: [Z9] 禁止对已有函数做外部重赋值/包装覆盖（monkey-patch）："
+                    f"请直接原地修改 function {name}(...) 函数体，新逻辑替换旧逻辑不留包装层"
+                )
+            continue
+        if line[:1].isspace():
+            continue
+        m = GLOBAL_FN_REASSIGN.match(line)
+        if m:
+            name = m.group(1)
+            if _pre_existing_def_lines(lines, added_lns, name):
+                problems.append(
+                    f"{rel}:{ln}: [Z9] 禁止对已有函数做外部重赋值/包装覆盖（monkey-patch）："
+                    f"请直接原地修改 function {name}(...) 函数体，新逻辑替换旧逻辑不留包装层"
+                )
+    return problems
+
+
+def test_timer_problems(rel: str, added: list[tuple[int, str]]) -> list[str]:
+    """[Z10] 测试沙箱禁止裸传真实 setInterval/clearInterval（会导致 node --test 挂死，纯函数）。"""
+    if not (rel.startswith("desktop/web/") and rel.endswith(".test.js")):
+        return []
+    problems: list[str] = []
+    for ln, line in added:
+        stripped = line.strip()
+        if stripped.startswith(("//", "/*", "*")):
+            continue
+        low = line.lower()
+        if any(tok in low for tok in TIMER_EXEMPT_TOKENS):
+            continue
+        if REAL_TIMER_RAW.search(line):
+            problems.append(
+                f"{rel}:{ln}: [Z10] 测试沙箱禁止传入真实 setInterval/clearInterval"
+                "（会导致 node --test 进程挂死不退出），请传 mock/no-op 定时器"
+                "（如 `setInterval: () => 0`）并在测试中显式验证清理调用"
+            )
+    return problems
+
+
+def added_patch_problems(
+    added_by_rel: dict[str, list[tuple[int, str]]],
+    file_texts: dict[str, str],
+    fn_map: dict[str, set[str]],
+) -> list[str]:
+    """[Z9/Z10] 仅针对 git diff 新增行的反补丁机检（纯函数）。"""
+    problems: list[str] = []
+    for rel in sorted(added_by_rel):
+        lines = added_by_rel[rel]
+        if rel.endswith(".test.js"):
+            problems.extend(test_timer_problems(rel, lines))
+            continue
+        if not (rel.startswith("desktop/web/") and rel.endswith(".js")):
+            continue
+        if rel.endswith(".min.js") or Path(rel).name in WEB_JS_EXCLUDE_NAMES:
+            continue
+        for ln, line in lines:
+            m = TOP_FUNCTION_DECL.match(line)
+            if not m:
+                continue
+            name = m.group(1)
+            files = fn_map.get(name, set())
+            if len(files) > 1 and rel in files:
+                others = ", ".join(sorted(files - {rel}))
+                problems.append(
+                    f"{rel}:{ln}: [Z9] 禁止跨文件重复定义同名全局函数 {name}（同时定义于 {others}）："
+                    "请原地修改已有定义或改名分域"
+                )
+        text = file_texts.get(rel)
+        if text is not None:
+            problems.extend(monkey_patch_problems(rel, text, lines))
+    return problems
+
+
+def _web_js_for_dup_scan() -> list[Path]:
+    return [
+        p for p in _iter_files(("desktop/web",), (".js",))
+        if not p.name.endswith(".test.js")
+        and not p.name.endswith(".min.js")
+        and p.name not in WEB_JS_EXCLUDE_NAMES
+    ]
+
+
+def _current_web_fn_texts() -> dict[str, str]:
+    return {
+        p.relative_to(ROOT).as_posix(): p.read_text(encoding="utf-8", errors="ignore")
+        for p in _web_js_for_dup_scan()
+    }
+
+
+def _untracked_rels() -> list[str]:
+    try:
+        out = git("ls-files", "--others", "--exclude-standard")
+    except subprocess.CalledProcessError:
+        return []
+    return [line.strip().replace("\\", "/") for line in out.splitlines() if line.strip()]
+
+
+def lint_worktree_added() -> list[str]:
+    """只查工作区相对 HEAD 的新增行（含未跟踪新文件全部行）：[Z9] 重复全局函数 / monkey-patch、[Z10] 测试真定时器。"""
+    try:
+        out = git("diff", "HEAD", "--name-only", "--diff-filter=ACMR")
+    except subprocess.CalledProcessError:
+        return []
+    untracked = set(_untracked_rels())
+    rels = sorted({p.strip().replace("\\", "/") for p in out.splitlines() if p.strip()} | untracked)
+    added_by_rel: dict[str, list[tuple[int, str]]] = {}
+    file_texts: dict[str, str] = {}
+    for rel in rels:
+        if not rel.endswith(".js"):
+            continue
+        p = ROOT / rel
+        if not p.is_file():
+            continue
+        if rel in untracked:
+            try:
+                text = p.read_text(encoding="utf-8")
+            except UnicodeDecodeError:
+                continue
+            added_by_rel[rel] = list(enumerate(text.splitlines(), 1))
+        else:
+            diff = git("diff", "HEAD", "-U0", "--no-color", "--", rel)
+            added_by_rel[rel] = parse_added_from_diff(diff)
+        file_texts[rel] = p.read_text(encoding="utf-8", errors="ignore")
+    if not added_by_rel:
+        return []
+    texts = _current_web_fn_texts()
+    return added_patch_problems(added_by_rel, file_texts, repo_top_function_map(texts))
+
+
 def lint_invariants() -> list[str]:
     """低成本全仓结构红线（<50ms），--full 与 --staged 均执行。"""
     problems: list[str] = []
@@ -566,6 +744,20 @@ def lint_staged() -> list[str]:
             except subprocess.CalledProcessError:
                 pass
         problems.extend(staged_cross_file_problems(head_texts, staged_texts, changed_css_rels))
+
+    changed_js_rels = sorted(
+        {p.relative_to(ROOT).as_posix() for p in staged_files() if p.suffix == ".js" and p.is_file()}
+    )
+    if changed_js_rels:
+        added_by_rel: dict[str, list[tuple[int, str]]] = {}
+        file_texts: dict[str, str] = {}
+        for rel in changed_js_rels:
+            p = ROOT / rel
+            added_by_rel[rel] = added_lines(p, status_map)
+            file_texts[rel] = p.read_text(encoding="utf-8", errors="ignore")
+        problems.extend(
+            added_patch_problems(added_by_rel, file_texts, repo_top_function_map(_current_web_fn_texts()))
+        )
     return problems
 
 
@@ -681,12 +873,14 @@ def count_full() -> dict:
     }
 
 
-def lint_full(check_node: bool = True) -> list[str]:
+def lint_full(check_node: bool = True, worktree: bool = False) -> list[str]:
     if not BASELINE.exists():
         return [f"缺少基线文件 {BASELINE.relative_to(ROOT)}"]
     base = json.loads(BASELINE.read_text(encoding="utf-8"))
     now = count_full()
     problems = lint_invariants()
+    if worktree:
+        problems.extend(lint_worktree_added())
     if now["important_css"] > base.get("important_css", 0):
         problems.append(f"[Z4] !important 增加：{base.get('important_css')} -> {now['important_css']}")
     if now["user_dated_comments"] > base.get("user_dated_comments", 0):
@@ -740,8 +934,12 @@ def main() -> int:
     g.add_argument("--staged", action="store_true", help="只查暂存区新增内容")
     g.add_argument("--full", action="store_true", help="全库计数与基线比较")
     ap.add_argument("--no-node", action="store_true", help="跳过内置 node --check（供 verify.py 避免重复执行）")
+    ap.add_argument("--worktree", action="store_true", help="--full 时附加检查工作区相对 HEAD 新增行（Z9/Z10 反补丁机检）")
     args = ap.parse_args()
-    problems = lint_staged() if args.staged else lint_full(check_node=not args.no_node)
+    if args.worktree:
+        problems = lint_full(check_node=not args.no_node, worktree=True)
+    else:
+        problems = lint_staged() if args.staged else lint_full(check_node=not args.no_node)
     if problems:
         print("规则闸门未通过：", file=sys.stderr)
         for p in problems:

@@ -15,6 +15,7 @@
 
 mod host_impl;
 mod libmpv;
+mod memory_policy;
 mod mini_window;
 mod pick_folder;
 mod update_host;
@@ -334,6 +335,8 @@ fn make_window(
             tauri::WindowEvent::CloseRequested { .. } => {
                 on_close_requested(&ev_win, &ev_store, &ev_state);
             }
+            /* 焦点变化切 WebView2 内存档（失焦 Low / 回焦 Normal，见 memory_policy）。 */
+            tauri::WindowEvent::Focused(f) => crate::memory_policy::on_focus(&ev_win, *f),
             /* 拖边框 / 最大化 / 还原都走这里，700ms 节流（见 win_state）。 */
             tauri::WindowEvent::Resized(_) => {
                 crate::win_state::save(&ev_win, &ev_store, false);

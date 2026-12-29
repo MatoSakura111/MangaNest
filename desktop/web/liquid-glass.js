@@ -189,6 +189,8 @@
   }
 
   function onMutations(muts) {
+    /* Hidden window: nothing to paint or FLIP; visibilitychange repaints below. */
+    if (document.hidden) return;
     var added = 0;
     var removed = 0;
     for (var i = 0; i < muts.length; i++) {
@@ -243,6 +245,11 @@
   }
 
   window.addEventListener('load', function () { paintAllRanges(document); });
+
+  /* Ranges inserted while the window was hidden were skipped by onMutations. */
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden) paintAllRanges(document);
+  });
 
   window.MHLiquidGlass = {
     refresh: function () { paintAllRanges(document); }

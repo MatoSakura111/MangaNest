@@ -17,6 +17,7 @@
   animation:mhundoIn var(--t-mid) var(--ease-out) both;
   transition:transform var(--t-mid) var(--ease-out);
 }
+html[data-glass="off"] .mhundo-item{-webkit-backdrop-filter:none;backdrop-filter:none;}
 .mhundo-item.mhundo-drag{
   transition:none;
 }

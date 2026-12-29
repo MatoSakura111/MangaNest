@@ -19,7 +19,11 @@
     return '<button class="rrcard" type="button" data-id="' + esc(it.id) + '"'
       + ' title="' + esc(it.title) + '">'
       + '<span class="rrpic">'
-      + '<img class="rrcov skel" width="300" height="400" src="/api/thumb/' + encodeURIComponent(it.id) + '?w=320" alt="" loading="lazy" decoding="async">'
+      + coverImgHtml('/api/thumb/' + encodeURIComponent(it.id), {
+        cls: 'rrcov skel', width: 300, height: 400, w: 320, alt: '',
+        loading: 'lazy', decoding: 'async',
+        order: ['class', 'width', 'height', 'src', 'alt', 'loading', 'decoding'],
+      })
       + '<span class="rrbar"><span style="width:' + pct + '%"></span></span>'
       + '</span>'
       + '<span class="rrbody">'
@@ -64,7 +68,11 @@
       : ('/api/anime/cover?dir=' + encodeURIComponent(it.dir || '')
         + '&path=' + encodeURIComponent(it.path || '') + '&w=320');
     var covHtml = src
-      ? '<img class="rrcov skel" width="300" height="400" src="' + src + '" alt="" loading="lazy" decoding="async">'
+      ? coverImgHtml(src, {
+        cls: 'rrcov skel', width: 300, height: 400, alt: '',
+        loading: 'lazy', decoding: 'async',
+        order: ['class', 'width', 'height', 'src', 'alt', 'loading', 'decoding'],
+      })
       : '<span class="rrcov"></span>';
     var info = cnt > 0 ? (subText + ' · 共' + cnt + ' 集') : subText;
     if (info.length > 24) info = info.slice(0, 23) + '…';

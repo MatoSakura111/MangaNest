@@ -160,7 +160,7 @@ function readerSyncCurFromScroll() {
     if (top <= mid) pick = i; else break;
   }
   if (pick !== readerState.cur) {
-    readerState.cur = pick;
+    setReaderCur(pick);
     readerUpdatePos();
     readerScheduleSave();
   }
@@ -286,6 +286,8 @@ function readerBuildMenu() {
       ev.stopPropagation();
       readerPref.enhance = !readerPref.enhance;
       readerPrefSave('readerEnhance', readerPref.enhance ? '1' : '0');
+      /* 只留当前开关那一套桶，另一套大图立刻 revoke（不等 readerClose） */
+      readerByteKeepSwitchBucket();
       readerApplyEnhanceMenuState();
       readerRefreshEnhanceNow();
     };
@@ -420,9 +422,9 @@ function readerSetMode(m) {
   m = readerNormMode(m);
   if (!m || m === readerState.mode) return;
   var keepPage = readerState.cur;
-  readerState.mode = m;
-  readerState.zoom = 1;
-  readerState.panX = 0; readerState.panY = 0;
+  setReaderMode(m);
+  setReaderZoom(1);
+  setReaderPan(0, 0);
  /*：**必须带 bookId** —— 后端 set_progress 见到空 bookId 会整条丢弃
      （含 readerMode），这就是"切了双页、下次打开又变回条漫"的真正原因。
      同时写一份 localStorage：下一次打开的第一帧就能用对模式，不用等接口。 */

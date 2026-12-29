@@ -435,6 +435,10 @@ test('5) player-dock.js 真函数：onTabLeave 缩成小窗(isMini)，onTabEnter
   sandbox.removeEventListener = () => {};
   sandbox.MHCFG = { get: () => Promise.resolve({ config: { pdMini: true } }) };
   vm.createContext(sandbox);
+  /* Z10：从 core/base.js 源码注入生产 mhVisibleEvery；沙箱 setInterval 仍是 mock 桩。 */
+  const baseSrc = read('core/base.js');
+  vm.runInContext(baseSrc.slice(baseSrc.indexOf('function mhVisibleEvery(')), sandbox,
+    { filename: 'core/base.js#mhVisibleEvery' });
 
   /* 真实 releaseDock/dom-bind 接口 */
   vm.runInContext(read('player/dom-bind.js'), sandbox);

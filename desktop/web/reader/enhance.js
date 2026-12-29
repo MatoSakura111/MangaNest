@@ -497,12 +497,20 @@
       var out = document.createElement('canvas');
       out.width = w;
       out.height = h;
-      var ctx2 = out.getContext('2d');
-      if (!ctx2) return blob;
-      var img = new ImageData(new Uint8ClampedArray(px.buffer), w, h);
-      ctx2.putImageData(img, 0, 0);
-      var made = await _canvasToBlob(out, hasAlpha ? 'image/png' : 'image/jpeg', T.JPEG_QUALITY);
-      return made || blob;
+      /* 输出 canvas 的后备位图是 w*h*4 字节（2K~3K 图约 30~40MB）。
+         toBlob 在调用瞬间已快照像素，等回调/异常返回后立刻把尺寸归零，
+         让后备存储马上释放，不等 GC（多张图排队时不叠加内存峰值）。 */
+      try {
+        var ctx2 = out.getContext('2d');
+        if (!ctx2) return blob;
+        var img = new ImageData(new Uint8ClampedArray(px.buffer), w, h);
+        ctx2.putImageData(img, 0, 0);
+        var made = await _canvasToBlob(out, hasAlpha ? 'image/png' : 'image/jpeg', T.JPEG_QUALITY);
+        return made || blob;
+      } finally {
+        out.width = 0;
+        out.height = 0;
+      }
     } catch (e) {
       return blob;
     } finally {

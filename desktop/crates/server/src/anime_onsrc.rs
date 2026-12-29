@@ -303,9 +303,19 @@ pub async fn get_hls(
 ///
 /// ⚠ 这里**不能**加整请求超时：reqwest 的 `timeout` 覆盖正文，长片放到 60 秒
 /// 就会被掐断。连不上由 client 的 `connect_timeout` 兜。
+///
+/// ★ 小 Range（mp4 尾部 `moov` 这类元数据）走 60 秒内存缓存：mpv 起播和每次 seek
+/// 都要重新读它，命中即毫秒级返回，省掉 0.5~1.5 秒的上游往返。大 Range 流式块
+/// 一个字节都不读进内存，照旧边收边发。
 async fn direct_file(up: &str, referer: &str, range: Option<String>) -> Response {
+    let key = range.as_ref().map(|r| range_key(up, referer, r));
+    if let Some(k) = &key {
+        if let Some(hit) = lock(range_cache()).get(k, std::time::Instant::now()) {
+            return range_out(hit.status, &hit.heads, axum::body::Body::from(hit.body));
+        }
+    }
     let mut rb = crate::onsrc_http::client().get(up).header("referer", referer);
-    if let Some(r) = range {
+    if let Some(r) = &range {
         rb = rb.header("range", r);
     }
     let resp = match rb.send().await {
@@ -319,24 +329,168 @@ async fn direct_file(up: &str, referer: &str, range: Option<String>) -> Response
         }
     };
     let status = resp.status();
-    let mut out = Response::builder().status(status.as_u16());
-    for h in [
-        "content-type",
-        "content-length",
-        "content-range",
-        "accept-ranges",
-        "last-modified",
-        "etag",
-    ] {
-        if let Some(v) = resp.headers().get(h) {
-            out = out.header(h, v);
+    let heads: Vec<(axum::http::HeaderName, axum::http::HeaderValue)> = RANGE_HEADS
+        .iter()
+        .filter_map(|h| {
+            resp.headers()
+                .get(*h)
+                .map(|v| (axum::http::HeaderName::from_static(h), v.clone()))
+        })
+        .collect();
+    let len = resp
+        .headers()
+        .get("content-length")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.parse::<u64>().ok());
+    if let (true, Some(k)) = (should_cache_range(status.as_u16(), len), key) {
+        return match resp.bytes().await {
+            Ok(b) => {
+                lock(range_cache()).put(
+                    k,
+                    CachedRange {
+                        status: status.as_u16(),
+                        heads: heads.clone(),
+                        body: b.clone(),
+                        at: std::time::Instant::now(),
+                    },
+                );
+                range_out(status.as_u16(), &heads, axum::body::Body::from(b))
+            }
+            Err(e) => (
+                axum::http::StatusCode::BAD_GATEWAY,
+                format!("取直链失败：{e}"),
+            )
+                .into_response(),
+        };
+    }
+    range_out(
+        status.as_u16(),
+        &heads,
+        axum::body::Body::from_stream(resp.bytes_stream()),
+    )
+}
+
+/// 透传时原样带回的响应头（缓存命中时同样从缓存里还原这几条）。
+const RANGE_HEADS: [&str; 6] = [
+    "content-type",
+    "content-length",
+    "content-range",
+    "accept-ranges",
+    "last-modified",
+    "etag",
+];
+
+/// 小 Range 缓存寿命：mp4 `moov` 这类元数据一分钟内不会变。
+const RANGE_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(60);
+/// 最多 16 条（mpv 起播 + 几次 seek 够用）。
+const RANGE_CACHE_ENTRIES: usize = 16;
+/// 单条响应体上限 1.5MB：再大就是流式视频块了，不进内存。
+const RANGE_CACHE_BODY_MAX: u64 = 1_500_000;
+/// 总字节上限 16MB，压住整机内存。
+const RANGE_CACHE_BYTES_MAX: usize = 16 * 1024 * 1024;
+
+/// 缓存身份 = 上游地址 + Referer + `Range` 头：不同 Range 绝不会串数据。
+pub(crate) fn range_key(up: &str, referer: &str, range: &str) -> String {
+    format!("{up}|{referer}|{range}")
+}
+
+/// 只有「206 + 体积明确 ≤1.5MB」才值得缓存。
+///
+/// 200 全量、403 错误页、超大片、没给 Content-Length 的流式块一律 false ——
+/// 缓存错响应比不缓存糟得多。
+pub(crate) fn should_cache_range(status: u16, len: Option<u64>) -> bool {
+    status == 206 && matches!(len, Some(n) if n > 0 && n <= RANGE_CACHE_BODY_MAX)
+}
+
+#[derive(Clone)]
+pub(crate) struct CachedRange {
+    pub(crate) status: u16,
+    pub(crate) heads: Vec<(axum::http::HeaderName, axum::http::HeaderValue)>,
+    pub(crate) body: Bytes,
+    pub(crate) at: std::time::Instant,
+}
+
+/// 简易 LRU：按插入顺序排队，上限 16 条 / 16MB / 60 秒，超了从最旧的开始丢。
+pub(crate) struct RangeCache {
+    order: std::collections::VecDeque<(String, CachedRange)>,
+    bytes: usize,
+}
+
+impl Default for RangeCache {
+    fn default() -> Self {
+        Self {
+            order: std::collections::VecDeque::new(),
+            bytes: 0,
         }
     }
-    let body = axum::body::Body::from_stream(resp.bytes_stream());
+}
+
+impl RangeCache {
+    /// 命中且未过期 → 取出并挪到队尾（最近使用）。
+    pub(crate) fn get(&mut self, key: &str, now: std::time::Instant) -> Option<CachedRange> {
+        self.prune(now);
+        let pos = self.order.iter().position(|(k, _)| k == key)?;
+        let item = self.order.remove(pos)?;
+        let got = item.1.clone();
+        self.order.push_back(item);
+        Some(got)
+    }
+
+    pub(crate) fn put(&mut self, key: String, val: CachedRange) {
+        if let Some(pos) = self.order.iter().position(|(k, _)| *k == key) {
+            if let Some((_, old)) = self.order.remove(pos) {
+                self.bytes = self.bytes.saturating_sub(old.body.len());
+            }
+        }
+        self.bytes += val.body.len();
+        self.order.push_back((key, val));
+        while self.order.len() > RANGE_CACHE_ENTRIES || self.bytes > RANGE_CACHE_BYTES_MAX {
+            let Some((_, old)) = self.order.pop_front() else {
+                break;
+            };
+            self.bytes = self.bytes.saturating_sub(old.body.len());
+        }
+    }
+
+    /// 条数与占用字节（测试与容量核对用）。
+    pub(crate) fn stats(&self) -> (usize, usize) {
+        (self.order.len(), self.bytes)
+    }
+
+    /// TTL 是统一的，插入顺序即时间顺序：过期的一定排在最前面。
+    fn prune(&mut self, now: std::time::Instant) {
+        while let Some((_, v)) = self.order.front() {
+            if now.saturating_duration_since(v.at) <= RANGE_CACHE_TTL {
+                break;
+            }
+            let Some((_, old)) = self.order.pop_front() else {
+                break;
+            };
+            self.bytes = self.bytes.saturating_sub(old.body.len());
+        }
+    }
+}
+
+fn range_cache() -> &'static std::sync::Mutex<RangeCache> {
+    static C: std::sync::OnceLock<std::sync::Mutex<RangeCache>> = std::sync::OnceLock::new();
+    C.get_or_init(|| std::sync::Mutex::new(RangeCache::default()))
+}
+
+/// 按原状态码 + 原响应头把正文发回去（命中缓存与透传共用一套头）。
+fn range_out(
+    status: u16,
+    heads: &[(axum::http::HeaderName, axum::http::HeaderValue)],
+    body: axum::body::Body,
+) -> Response {
+    let mut out = Response::builder().status(status);
+    for (k, v) in heads {
+        out = out.header(k, v);
+    }
     out.body(body).unwrap_or_else(|_| {
         (axum::http::StatusCode::BAD_GATEWAY, "直链回包没法转发").into_response()
     })
 }
+
 
 /// 由 `serve()` 在 bind 之后回填端口（中继地址要用）。
 pub fn set_port(state: &AppState, port: u16) {

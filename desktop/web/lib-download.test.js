@@ -9,6 +9,10 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const SRC = fs.readFileSync(path.join(__dirname, 'lib-download.js'), 'utf8');
+// 生产同款 mhVisibleEvery（定义在 core/base.js 末尾），测试沙箱不另写等价副本
+const BASE_SRC = fs.readFileSync(path.join(__dirname, 'core', 'base.js'), 'utf8');
+const MH_VISIBLE_SRC = BASE_SRC.slice(BASE_SRC.indexOf('function mhVisibleEvery('));
+if (!MH_VISIBLE_SRC.includes('function mhVisibleEvery(')) throw new Error('core/base.js 缺少 mhVisibleEvery');
 
 function makeSandbox(opts) {
   const o = opts || {};
@@ -57,6 +61,7 @@ function makeSandbox(opts) {
   };
   ctx.globalThis = ctx;
   vm.createContext(ctx);
+  vm.runInContext(MH_VISIBLE_SRC, ctx, { filename: 'core/base.js#mhVisibleEvery' });
   vm.runInContext(SRC, ctx, { filename: 'lib-download.js' });
   return { ctx, posts, toasts, bridgeCalls };
 }
@@ -123,4 +128,68 @@ test('没有落点且目录选择被取消时给出明确提示，不发请求',
   await sb.ctx.libDownload(['1'], { format: 'pdf', dest: '', remember: false });
   assert.equal(sb.posts.length, 0);
   assert.ok(sb.toasts.some((t) => t.indexOf('已取消') >= 0));
+});
+
+test('watchDownload 页面隐藏时跳过 /api/status 轮询且不偷加超时计数，恢复可见后正常跟踪与停表', async () => {
+  const intervals = new Map();
+  let nextId = 1;
+  const cleared = [];
+  let apiCalls = 0;
+  let loadCalls = 0;
+  let running = true;
+  const toasts = [];
+  const ctx = {
+    console, Promise, Error, String, Math, Object, Array, Number, JSON,
+    setTimeout: () => 1, clearTimeout: () => {},
+    setInterval(fn, ms) { const id = nextId++; intervals.set(id, { fn, ms }); return id; },
+    clearInterval(id) { cleared.push(id); intervals.delete(id); },
+    document: { hidden: true },
+    window: { manganest: { api: {} } },
+    get: () => null,
+    toast: (msg) => { toasts.push(String(msg)); },
+    ask: async () => true,
+    pickFolder: async () => '',
+    post: async () => ({ ok: true }),
+    api: async () => {
+      apiCalls++;
+      return { download: { running, items: [], message: '下载结束：成功 1 本' } };
+    },
+    loadLibrary: () => { loadCalls++; },
+    MHDL: {},
+  };
+  ctx.globalThis = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(MH_VISIBLE_SRC, ctx, { filename: 'core/base.js#mhVisibleEvery' });
+  vm.runInContext(SRC, ctx, { filename: 'lib-download.js' });
+
+  ctx.watchDownload();
+  assert.equal(intervals.size, 1, '应创建 1 个轮询定时器');
+  const [id, rec] = [...intervals.entries()][0];
+  assert.equal(rec.ms, 700, '轮询间隔保持 700ms');
+
+  // 隐藏期间跑 200 次 tick（超过原 n>170 上限）：不得请求、不得停表、不得把任务判超时
+  for (let i = 0; i < 200; i++) rec.fn();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(apiCalls, 0, '隐藏时不得请求 /api/status');
+  assert.equal(intervals.has(id), true, '隐藏时不得清掉定时器');
+  assert.equal(cleared.length, 0, '隐藏时不得触发 clearInterval');
+  assert.equal(loadCalls, 0, '隐藏时不得误判结束去刷新书架');
+
+  // 恢复可见：第 1 次 tick 仍正常执行（计数未被隐藏 tick 偷加），任务未结束时定时器继续存活
+  ctx.document.hidden = false;
+  rec.fn();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(apiCalls, 1, '恢复可见后应正常拉取一次状态');
+  assert.equal(intervals.has(id), true, '任务仍在跑，定时器保持存活');
+
+  // 任务结束：原 clearInterval(_dlTimer) 逻辑照常停表并刷新
+  running = false;
+  rec.fn();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(apiCalls, 2);
+  assert.deepEqual(cleared, [id], '应通过原生 interval ID 清掉原定时器');
+  assert.equal(intervals.size, 0);
+  assert.equal(loadCalls, 1, '结束后刷新书架');
+  assert.ok(toasts.some((t) => t.includes('下载结束')), '结束后 toast 结果');
+  assert.equal(ctx._dlTimer, null, '句柄归零');
 });

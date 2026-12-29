@@ -12,6 +12,47 @@
 var LIB_COVER_W_FALLBACK = 300;
 var LIB_COVER_W_BUCKETS = [180, 240, 300, 360, 420];
 
+/* 书架封面缩略图请求宽度：只对同源 /api/thumb* 追加 ?w=（后端 clamp 48..420）。
+   420px 位图面积是书架卡片实际需求的两倍多。列表行与网格卡共用这一份实现，
+   全仓唯一（反补丁 Z4/Z6：不在 render.js / lib-view.js 里各存一份）。 */
+var COVER_THUMB_W = 280;
+
+/* 统一封面 <img> 工厂 —— 全项目唯一实现（书卡、列表行、云端卡/行、继续阅读/观看）。
+   URL 统一过 coverThumbSrc(src, opts.w)，属性值统一过 escAttr 转义；
+   opts.order 控制属性输出顺序，保证与既有模板逐字符一致。
+   字段：cls / width / height / loading / decoding / alt(默认 '') / dataAct / onerror / w / order。 */
+function coverImgHtml(src, opts) {
+  opts = opts || {};
+  var vals = {
+    'class': opts.cls,
+    width: opts.width == null ? null : String(opts.width),
+    height: opts.height == null ? null : String(opts.height),
+    src: coverThumbSrc(src, opts.w),
+    loading: opts.loading,
+    decoding: opts.decoding,
+    alt: opts.alt == null ? '' : String(opts.alt),
+    'data-act': opts.dataAct,
+    onerror: opts.onerror,
+  };
+  var order = opts.order || ['class', 'width', 'height', 'src', 'loading', 'decoding', 'alt', 'data-act', 'onerror'];
+  var out = '<img';
+  for (var i = 0; i < order.length; i++) {
+    var k = order[i];
+    if (vals[k] == null) continue;
+    out += ' ' + k + '="' + escAttr(vals[k]) + '"';
+  }
+  return out + '>';
+}
+
+function coverThumbSrc(u, w) {
+  var s = u == null ? '' : String(u);
+  if (s.indexOf('/api/thumb') !== 0) return s;
+  if (/[?&]w=/.test(s)) return s;
+  var n = Number(w);
+  var ww = (n > 0) ? Math.round(n) : COVER_THUMB_W;
+  return s + (s.indexOf('?') >= 0 ? '&' : '?') + 'w=' + ww;
+}
+
 /** 给服务端缩略图 URL 选固定档位宽度：相邻几像素归到同一档，保证 URL 稳定命中缓存。 */
 function libCoverThumbWidth() {
   var w = (typeof window !== 'undefined' && window.MH_THUMB_W) ? Number(window.MH_THUMB_W) : 0;

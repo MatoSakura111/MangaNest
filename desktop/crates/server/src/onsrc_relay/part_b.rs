@@ -163,7 +163,27 @@ impl Drop for SegFlightGuard<'_> {
     }
 }
 
+/// 预读最多等多久拿到上游名额；拿不到就放弃这一片，把位置让给播放器。
+const PREFETCH_PERMIT_WAIT: Duration = Duration::from_millis(1500);
+
+/// 播放器实时请求的入口（`serve` 与测试用）：永远正常排队拿上游名额。
 pub(super) async fn fetch_segment(sess: &Arc<Session>, name: &str) -> Result<Vec<u8>, NetErr> {
+    fetch_segment_inner(sess, name, false).await
+}
+
+/// 拉一段分片。`is_prefetch` 只影响「等上游名额的耐心」：
+/// 后台预读 1.5 秒拿不到空闲名额就安静跳过（返回空字节），
+/// 播放器实时请求照旧排队 —— 上游分段并发仍由 `seg_permits`（2）硬锁死。
+pub(super) async fn fetch_segment_inner(
+    sess: &Arc<Session>,
+    name: &str,
+    is_prefetch: bool,
+) -> Result<Vec<u8>, NetErr> {
+    /* 单飞等待绝不允许无超时：预读卡住时 mpv 会连续几十秒甚至永久停住。
+       最多等 1.2 秒：预读马上好的直接吃现成缓存（省一次上游下载），
+       超过 1.2 秒未完成就把 bypass 打开，下一轮**不再回 `m.get` 重等**，
+       直接自己走 Fetch 去上游拉，保证实时播放请求一定能拿到字节。 */
+    let mut bypass = false;
     loop {
         if let Some(hit) = sess.cache_get(name) {
             return Ok(hit);
@@ -171,8 +191,11 @@ pub(super) async fn fetch_segment(sess: &Arc<Session>, name: &str) -> Result<Vec
         enum Action {
             Wait(watch::Receiver<bool>),
             Fetch(watch::Sender<bool>),
+            Direct,
         }
-        let action = {
+        let action = if bypass {
+            Action::Direct
+        } else {
             let mut m = lock(&sess.inflight_segs);
             if let Some(tx) = m.get(name) {
                 Action::Wait(tx.subscribe())
@@ -184,17 +207,34 @@ pub(super) async fn fetch_segment(sess: &Arc<Session>, name: &str) -> Result<Vec
         };
         let tx = match action {
             Action::Wait(mut rx) => {
-                let _ = rx.wait_for(|done| *done).await;
-                continue;
+                let waited = tokio::time::timeout(
+                    Duration::from_millis(1200),
+                    rx.wait_for(|done| *done),
+                )
+                .await;
+                match waited {
+                    /* 预读已落地：回循环开头读缓存 */
+                    Ok(Ok(_)) => continue,
+                    /* 超时或预读失败：不回单飞 Map，下一轮直连上游 */
+                    _ => {
+                        bypass = true;
+                        continue;
+                    }
+                }
             }
-            Action::Fetch(tx) => tx,
+            Action::Fetch(tx) => Some(tx),
+            /* 绕过单飞直接拉：不进 `inflight_segs`（免得覆盖别人的条目）、
+               不占 `inflight` 计数，只靠自己取 `seg_permits` 上游许可。 */
+            Action::Direct => None,
         };
-        sess.inflight.fetch_add(1, Ordering::SeqCst);
-        let _guard = SegFlightGuard {
-            sess,
-            name: name.to_string(),
-            tx,
-        };
+        let _guard = tx.map(|tx| {
+            sess.inflight.fetch_add(1, Ordering::SeqCst);
+            SegFlightGuard {
+                sess,
+                name: name.to_string(),
+                tx,
+            }
+        });
         if let Some(hit) = sess.cache_get(name) {
             return Ok(hit);
         }
@@ -202,10 +242,20 @@ pub(super) async fn fetch_segment(sess: &Arc<Session>, name: &str) -> Result<Vec
         let Some(url) = url else {
             return Err(NetErr::Other("没有这个分段".into()));
         };
-        let Ok(_permit) = sess.seg_permits.acquire().await else {
-            return Err(NetErr::Other("分段并发信号量已关闭".into()));
+        let _permit = if is_prefetch {
+            /* 预读绝不强占播放器名额：1.5 秒抢不到空闲 permit 就安静放弃本轮这一片，
+               既不报错给任何人（后台活），也不留任何残留状态（guard 随函数返回 Drop）。 */
+            match tokio::time::timeout(PREFETCH_PERMIT_WAIT, sess.seg_permits.acquire()).await {
+                Ok(Ok(p)) => p,
+                _ => return Ok(Vec::new()),
+            }
+        } else {
+            match sess.seg_permits.acquire().await {
+                Ok(p) => p,
+                Err(_) => return Err(NetErr::Other("分段并发信号量已关闭".into())),
+            }
         };
-        let body = crate::onsrc_http::net_segment(&url, Some(&sess.referer), 20).await?;
+        let body = crate::onsrc_http::net_segment(&url, Some(&sess.referer), 8).await?;
         if !body.is_empty() {
             sess.cache_put(name, body.clone());
         }
@@ -253,6 +303,7 @@ async fn run_ahead(sess: Arc<Session>) {
     let _warming = WarmingGuard { sess: sess.as_ref() };
     let mut failed: HashSet<String> = HashSet::new();
     let mut last_from = usize::MAX;
+    let mut yield_rounds: u32 = 0;
     loop {
         if sess.dead.load(Ordering::SeqCst) {
             break;
@@ -278,10 +329,18 @@ async fn run_ahead(sess: Arc<Session>) {
         if sess.player_inflight.load(Ordering::SeqCst) > 0
             || sess.inflight.load(Ordering::SeqCst) >= 2
         {
+            /* 让路也要有上限：连续 37 轮（37 × 80ms ≈ 3 秒）还没轮到预读就结束本轮，
+               别把后台任务永久钉在 sleep 循环里；下一次 schedule_ahead 会重新起预读。 */
+            yield_rounds += 1;
+            if yield_rounds >= 37 {
+                break;
+            }
             tokio::time::sleep(Duration::from_millis(80)).await;
             continue;
         }
-        if fetch_segment(&sess, &todo[0]).await.is_err() {
+        yield_rounds = 0;
+        /* 预读走带短超时的分支：抢不到上游名额就跳过，不占播放器的位置。 */
+        if fetch_segment_inner(&sess, &todo[0], true).await.is_err() {
             failed.insert(todo[0].clone());
         }
     }
@@ -351,7 +410,14 @@ pub async fn serve(token: &str, name: &str) -> (u16, &'static str, Vec<u8>) {
     if let Some(idx) = sess.seg_index(name) {
         sess.ahead_from.store(idx + 1, Ordering::SeqCst);
     }
-    match fetch_segment(&sess, name).await {
+    /* 首轮失败后兜底重试一次：预读抢占/上游瞬时抖动不该直接把 502 甩给 mpv 断流。
+       上一轮的 SegFlightGuard 已 Drop 并从单飞 Map 摘除，这里重新发起的是干净的一轮 Fetch。 */
+    let mut fetched = fetch_segment(&sess, name).await;
+    if fetched.is_err() {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        fetched = fetch_segment(&sess, name).await;
+    }
+    match fetched {
         Ok(body) => {
             /* 入口已按本次请求更新游标；完成后只唤醒任务，避免乱序完成把新游标改回旧段。 */
             schedule_ahead(&sess);

@@ -309,7 +309,9 @@ window.MHPLAYER = (function () {
         S.bars = true;
         paintBars();
         showBars();
-        S.timer = setInterval(tick, 300);
+        /* 窗口隐藏/最小化时不空转拉状态（mhVisibleEvery 内建 document.hidden 闸门），
+           可见时仍是 300ms 一拍，响应不变。 */
+        S.timer = mhVisibleEvery(tick, 300);
         /* 窗口缩放：stage 尺寸变化由 ResizeObserver 接住；"尺寸不变、位置变了"
            由 mount 里那条 window resize 接住；窗口整体移动由宿主的跟随线程接住。 */
         return new Promise(function (resolve, reject) {

@@ -54,7 +54,11 @@ async function readerOpen(bookId, hint) {
   /* 尺寸缓存按书留着（readerSizeCache）：重开同一本书时排版一次就对，
      不会「先两页并排、再突然重排」。 */
   if (!readerSizeCache[bookId]) readerSizeCache[bookId] = {};
-  readerState = {
+  /* 换书 / 换卷：上一本的 K:/L:/A: blob 先 revoke 清空再开新书，
+     否则旧 key 常驻 LRU（48 条 / 180MB 上限）白挤掉新书要用的窗口。
+     与 readerClose 的清理同一条函数，幂等。 */
+  readerByteClear();
+  resetReaderState({
     bookId: bookId, title: "", pages: [], total: 0, cur: 0,
     mode: readerNormMode(readerLastMode) || "vertical",
     open: true,
@@ -63,7 +67,7 @@ async function readerOpen(bookId, hint) {
     sizes: readerSizeCache[bookId],
     local: false, cloud: false, fallback: [],
     loading: true
-  };
+  });
  /* ★ 告诉后端"阅读器开着"。
      看书是长时间没请求的（盯一页 30 秒很正常），后端光看空闲时间会在翻页前
      把图换出去 —— 下一张图现换回来，观感就是进入/翻页"卡一下、闪一下"。
@@ -111,10 +115,9 @@ async function readerOpen(bookId, hint) {
  /*：给每页补上它在书里的序号（后端只按序号决定要不要缓存）。
      后端返回的 pages 只有 {local}/{arch}/{url}，没有 pg —— 顺序就是页序。 */
   dd.pages.forEach(function (p, i) { if (p && p.pg == null) p.pg = i; });
-  readerState.pages = dd.pages;
-  readerState.total = dd.pages.length;      /* ← 别再信 d.total（那是去重前的数） */
+  setReaderPages(dd.pages);
   readerPageMap = dd.map;
-  readerState.mode = mode;
+  setReaderMode(mode);
   readerState.note = d.note || "";
   readerState.pageUrl = d.pageUrl || "";
   readerState.source = d.source || "";
@@ -131,11 +134,11 @@ async function readerOpen(bookId, hint) {
   if (isFinite(pg) && pg > 0 && readerPageMap && readerPageMap[pg] != null) {
     pg = readerPageMap[pg];
   }
-  if (isFinite(pg) && pg > 0 && pg < readerState.total) readerState.cur = pg;
+  if (isFinite(pg) && pg > 0 && pg < readerState.total) setReaderCur(pg);
  /* .9 合集换卷：方向决定从哪一页开始（向后=第一页；向前=最后一页）。
      ⚠ 必须放在"恢复上次进度"之后 —— 否则换到新卷会跳回它上次读到的一半。 */
-  if (readerForcePage === "last") readerState.cur = Math.max(0, readerState.total - 1);
-  else if (readerForcePage === 0) readerState.cur = 0;
+  if (readerForcePage === "last") setReaderCur(Math.max(0, readerState.total - 1));
+  else if (readerForcePage === 0) setReaderCur(0);
   readerForcePage = null;
 
   readerRender();                       /* ② wasOpen=true → 不重播进场，只换内容 */
@@ -189,7 +192,9 @@ async function readerOpenRemote(opts) {
   readerVolTipHide();
   if (typeof readerVolPopShow === "function") readerVolPopShow(false);
   readerPreRemote = true;
-  readerState = {
+  /* 在线切章 / 换话：先清上一章的 blob，别让签名过期的 key 占着 LRU */
+  readerByteClear();
+  resetReaderState({
     bookId: key, title: opts.title || "", pages: [], total: 0, cur: 0,
     mode: readerNormMode(readerLastMode) || "vertical",
     open: true, note: opts.note || "", pageUrl: "", source: "online",
@@ -197,7 +202,7 @@ async function readerOpenRemote(opts) {
     sizes: (readerSizeCache[key] = readerSizeCache[key] || {}),
     local: false, cloud: false, fallback: [],
     loading: !!pages.length, online: true, serial: !!opts.serial
-  };
+  });
   readerOnlineClose = (typeof opts.onClose === "function") ? opts.onClose : null;
   readerOnlineProgress = (typeof opts.onProgress === "function") ? opts.onProgress : null;
   /* 在线源也是阅读器会话：同样报告 + 续租（否则看书时会被当成"没人用"回收） */
@@ -208,8 +213,7 @@ async function readerOpenRemote(opts) {
   /* 同本地书：设置项开着就先挂层再进真全屏 */
   if (readerPref.full) { try { readerEnterFull(); } catch (e) { } }
   if (!readerState.open) return;        /* 中途被关掉 */
-  readerState.pages = pages;
-  readerState.total = pages.length;
+  setReaderPages(pages);
   readerState.note = opts.note || "";
   readerState.loading = pages.length > 0;
   /* 起始页优先消费换章方向 readerForcePage，其次用历史 initialPage，最后回退 localStorage */
@@ -225,7 +229,7 @@ async function readerOpenRemote(opts) {
   } else {
     try { pg = parseInt(localStorage.getItem("readerOnlinePage:" + key), 10) || 0; } catch (e) { pg = 0; }
   }
-  if (pg > 0 && pg < pages.length) readerState.cur = pg;
+  if (pg > 0 && pg < pages.length) setReaderCur(pg);
   readerRender();                       /* ② 回填内容，不重播进场 */
   readerSyncVolUI();
   readerVolPlayAnim();

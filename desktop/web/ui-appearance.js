@@ -393,6 +393,10 @@ function applyLook() {
   // --card-blur / --img-blur 已彻底作废。
   const blurY = numOr(look.scrimBlur, LOOK_DEF.scrimBlur);
   r.setProperty('--glass-blur', blurY + 'px');
+  var glassRoot = document.documentElement;
+  if (glassRoot && glassRoot.setAttribute) {
+    glassRoot.setAttribute('data-glass', blurY > 0 ? 'on' : 'off');
+  }
   // 遮罩：一条双极轴，0.2 = 原图，左白右黑（见 scrimSpec）。
   // 两个色号变量都写成同一个值 —— 亮/暗两条 CSS 规则各读各的，不会再出现
   // "浅色主题永远是白雾"那种左右不对称。

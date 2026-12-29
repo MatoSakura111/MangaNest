@@ -79,10 +79,30 @@ function readerByteDrop(k) {
   try { URL.revokeObjectURL(u); } catch (e) { }
 }
 
+/* 切换画质增强开关：另一套后缀（|enh1 vs 无后缀）的 blob 全部 revoke 出桶，
+   避免增强前后两套大图同时常驻。**只在用户点开关那一刻调一次**：
+   绝不放进 readerByteLoad 落地回调 —— 在途请求按发起时的开关快照入桶，
+   落地即清会把刚回来的图误删（mid-flight 契约靠这个）。 */
+function readerByteKeepSwitchBucket() {
+  var enh = readerEnhanceOn();
+  readerByteCache.order.slice().forEach(function (k) {
+    if (/\|enh\d+$/.test(k) === enh) return;
+    readerByteDrop(k);
+  });
+}
+
+/* 本地散图 + 未开增强：不入 blob 桶，直接透传 HTTP 地址（peek 与 load 共用此判定） */
+function readerBytePassThrough(p, enh) {
+  if (enh === undefined) enh = readerEnhanceOn();
+  return !!(p && p.local && !enh);
+}
+
 /* 同步命中探测：重建槽位（翻页收尾 readerTrackSettle → readerTrackFill）时，
    如果还走 readerByteLoad 的 Promise 链，新 <img> 会有一帧没有 src = 空白一闪，
    界面看到的就是"翻完页画面跳一下"。这里给一条同步快路径：命中直接返回 blobURL。 */
 function readerCachePeek(p) {
+  /* 本地散图 + 未开增强：本来就不入 blob 桶，直接同步给 HTTP 地址（无空帧） */
+  if (readerBytePassThrough(p)) return readerSrcOrig(p);
   var k = readerCacheKey(p);
   if (!k) return "";
   var u = readerByteCache.map.get(k);
@@ -351,6 +371,10 @@ function readerByteLoad(p) {
      途中用户切开关也不会把增强图写进原图桶（或反之）——取图与入桶一气呵成。 */
   var enhNow = readerEnhanceOn();
   var k = readerCacheKey(p, enhNow);
+  /* 本地散图 + 未开增强：/api/reader/page 直接返回原图字节，且带 Cache-Control
+     （private, max-age=600 / 86400），交给浏览器 HTTP 缓存最省 —— 不再 fetch 成
+     blob 常驻 LRU（省一次网络 + 一份常驻内存）。开了增强仍走下面的 blob+enhance 链。 */
+  if (readerBytePassThrough(p, enhNow)) return Promise.resolve(readerSrcOrig(p) || "");
   if (!k) {
     /* 没有缓存键：能 resolve 的先解析再预热，其余照旧交给浏览器图片缓存 */
     if (p && typeof p.resolve === "function") {

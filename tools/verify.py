@@ -511,7 +511,8 @@ def rust_pkg_for(rel: str) -> str | None:
 def changed_steps(allow_missing: bool = False) -> list[tuple[str, list[str], Path]]:
     """日常微循环（<2s）：静态红线 + 改动 JS 语法；绝不跑全量 node 测试 / cargo / E2E。"""
     steps: list[tuple[str, list[str], Path]] = [
-        ("rules", py("rules_check.py", "--full", "--no-node"), ROOT),
+        ("rules", py("rules_check.py", "--full", "--no-node", "--worktree"), ROOT),
+        ("rs_size", py("rs_size_check.py"), ROOT),
     ]
     js = [
         str(p) for p in changed_files()
@@ -532,6 +533,7 @@ def milestone_steps(allow_missing: bool = False) -> tuple[list[tuple[str, list[s
         ("freevar", py("freevar_check.py"), ROOT),
         ("rules", py("rules_check.py", "--full", "--no-node"), ROOT),
         ("rules-test", py("test_rules_check.py"), ROOT),
+        ("rs_size", py("rs_size_check.py"), ROOT),
     ]
     if any(p.startswith("tools/") and p.endswith((".ps1", ".py")) for p in changed):
         steps.append(("deploy-test", py("test_deploy_codeonly.py"), ROOT))
@@ -570,7 +572,6 @@ def milestone_steps(allow_missing: bool = False) -> tuple[list[tuple[str, list[s
             cmd.extend(["-p", pkg])
         cmd.append("--lib")
         steps.append(("rs-test-" + "-".join(pkgs), cmd, ROOT / "desktop"))
-        steps.append(("rs_size", py("rs_size_check.py"), ROOT))
         steps.append(("rs_panic", py("rs_panic_audit.py", "--strict"), ROOT))
     if tauri_touched:
         # Tauri 壳无 lib target，单独 --bin 跑避免 generate_context 并发写资源冲突。

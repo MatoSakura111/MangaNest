@@ -48,14 +48,15 @@ pub(super) fn append_online_resume(data_dir: &Path, doc: &Value, by_key: &mut Ha
                 .or_else(|| keep_rec.and_then(|kr| kr.get("eps")).and_then(Value::as_u64))
                 .unwrap_or(0);
             let dir_v = pick_str(src, "dir");
+            let nm = src.get("name").and_then(Value::as_str).unwrap_or("").trim();
+            let disp = if nm.is_empty() { name } else { nm };
             let bgm_sid = src
                 .get("bgmSid")
                 .and_then(Value::as_u64)
                 .or_else(|| rec_obj.get("bgmSid").and_then(Value::as_u64))
                 .or_else(|| keep_rec.and_then(|kr| kr.get("bgmSid")).and_then(Value::as_u64))
-                .unwrap_or(0);
-            let nm = src.get("name").and_then(Value::as_str).unwrap_or("").trim();
-            let disp = if nm.is_empty() { name } else { nm };
+                .unwrap_or(0)
+                .max(cached_bgm_sid(data_dir, disp));
             let kind = anime::title::parse_title(disp).kind;
             let key = if !disp.is_empty() {
                 anime::identity::card_key(disp, &dir_v, bgm_sid, kind)

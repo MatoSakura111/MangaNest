@@ -265,8 +265,11 @@ test('rail-resume cardOf/aniCardOf 走 coverImgHtml：卡片结构不变、漫�
     '<button class="rrcard anircard" type="button" data-key="local:D:/a"'));
   assert.ok(boxes.aniResume.innerHTML.includes(
     '<span class="rrpic"><img class="rrcov skel" width="300" height="400"'
+    + ' alt="" loading="eager" decoding="async"'
     + ' src="/api/anime/cover?dir=D%3A%2Fa&amp;path=D%3A%2Fa%2F1.mkv&amp;w=320"'
-    + ' alt="" loading="lazy" decoding="async">'));
+    + ' data-fbdir="D:/a" onerror="rrCoverError(this)">'));
+  assert.ok(boxes.aniResume.innerHTML.includes('data-fbdir="D:/a"'));
+  assert.equal(typeof sandbox.rrCoverError, 'function');
 });
 
 test('card grid CSS keeps offscreen cards skipped with an intrinsic height estimate', () => {

@@ -486,6 +486,151 @@ mod tests {
         let _ = std::fs::remove_dir_all(&data);
     }
 
+    /// 真机案例（Bug 1）：「无职转生 第三季」本地卡与「无职转生Ⅲ 到了异世界就拿出真本事」
+    /// 在线卡必须都经评分缓存 `anime_scores.json` 解析到同一个 Bangumi sid=501963，
+    /// 合并成 1 张续播卡且各源进度独立保留、本地封面不被远程 cover 顶掉。
+    ///
+    /// 键格式与真机 `data/anime_scores.json` 逐字一致：`q:{name_key}|s3|zh`（第三季两种写法都命中）。
+    #[test]
+    fn cached_bgm_sid_mushoku_s3_merges_local_and_online_resume() {
+        let data = tmp("bgm-sid-501963");
+        seed_mushoku_scores(&data);
+
+        assert_eq!(cached_bgm_sid(&data, "无职转生 第三季"), 501963, "本地「第三季」应解析到 501963");
+        assert_eq!(
+            cached_bgm_sid(&data, "无职转生Ⅲ 到了异世界就拿出真本事"),
+            501963,
+            "在线「Ⅲ 到了异世界…」应解析到 501963"
+        );
+        assert_eq!(
+            cached_bgm_sid(&data, "无职转生 第二季"),
+            400000,
+            "第二季应取自身 sid，不跨季串号"
+        );
+        assert_ne!(
+            cached_bgm_sid(&data, "无职转生 第二季"),
+            501963,
+            "第二季绝不能误判成第三季的 501963"
+        );
+
+        // —— 走 resume 真实组装路径：本地卡（有 eps + 缓存补 501963）+ 在线卡（bgmSid=0，靠 cached 补 501963）——
+        seed_mushoku_index_and_doc(&data);
+
+        let svc = AnimeService::new();
+        let got = svc.resume_items(&Map::new(), &data, 10);
+        let items = got["items"].as_array().unwrap();
+        assert_eq!(items.len(), 1, "同一 bgm sid 的本地+在线必须合成 1 张续播卡，不得裂成两张");
+        let card = &items[0];
+        assert_eq!(card["key"].as_str(), Some("bgm:501963"), "合并卡键必须是 bgm:501963");
+        let targets = card["targets"].as_array().unwrap();
+        assert_eq!(targets.len(), 2, "本地/在线各保留一个独立 target");
+        let t_local = targets.iter().find(|t| t["sourceKind"] == "local").expect("缺本地 target");
+        let t_online = targets.iter().find(|t| t["sourceKind"] == "online").expect("缺在线 target");
+        assert_eq!(t_local["ep"].as_u64(), Some(2), "本地进度必须保留（第 2 集）");
+        assert!(
+            t_local["path"].as_str().unwrap_or("").contains("第02话"),
+            "本地路径必须保留"
+        );
+        assert!(
+            t_local
+                .get("cover")
+                .and_then(Value::as_str)
+                .map(|s| s.trim().is_empty())
+                .unwrap_or(true),
+            "本地 target 封面不得收远程图（应走 /api/anime/cover?dir=）"
+        );
+        assert_eq!(t_online["ep"].as_u64(), Some(3), "在线进度必须保留（不被本地卡吞掉）");
+        assert_eq!(
+            t_online["cover"].as_str(),
+            Some("https://www.akianime.cc/upload/mushoku_s3.jpg"),
+            "在线远程封面只留在在线 target"
+        );
+        assert_eq!(t_online["sid"].as_str(), Some("27119"));
+        assert_eq!(t_online["source"].as_str(), Some("girigiri"));
+        assert_eq!(
+            t_online["bgmSid"].as_u64(),
+            Some(501963),
+            "在线源 bgmSid=0 时由 cached_bgm_sid 补成 501963"
+        );
+        // 本地 at 更晚 → 主卡为本地；顶层 cover 为空，前端回落到本地封面接口，不被远程图顶掉。
+        assert_eq!(card["primaryTarget"]["sourceKind"].as_str(), Some("local"));
+        assert!(
+            card.get("cover")
+                .and_then(Value::as_str)
+                .map(|s| s.trim().is_empty())
+                .unwrap_or(true),
+            "本地主卡顶层 cover 必须为空，不被远程封面覆盖"
+        );
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    /// 写真机同款 `anime_scores.json`：第三季两种写法都落到 501963，第二季独立 400000。
+    fn seed_mushoku_scores(data: &Path) {
+        let local_name = "无职转生 第三季";
+        let online_name = "无职转生Ⅲ 到了异世界就拿出真本事";
+        // 用与线上缓存同一套 key 生成规则构造沙盒键，并逐字校验与真机文件一致（防 normalize 漂移）。
+        let s_local = anime::title::parse_title(local_name).season.unwrap_or(1);
+        let s_online = anime::title::parse_title(online_name).season.unwrap_or(1);
+        let k_local = format!("q:{}|s{}|zh", anime::name_key(local_name), s_local);
+        let k_online = format!("q:{}|s{}|zh", anime::name_key(online_name), s_online);
+        assert_eq!(k_local, "q:无职转生 第三季|s3|zh", "本地键应与真机缓存一致");
+        assert_eq!(
+            k_online, "q:无职转生ⅲ 到了异世界就拿出真本事|s3|zh",
+            "在线键应与真机缓存一致（Ⅲ 归一为小写罗马数字 ⅲ）"
+        );
+        // 第二季一条独立键（sid 不同）：验证季号隔离，绝不串到第三季的 501963。
+        let k_s2 = format!("q:{}|s2|zh", anime::name_key("无职转生 第二季"));
+        let mut scores = Map::new();
+        scores.insert(k_local, json!({"sid": 501963}));
+        scores.insert(k_online, json!({"sid": 501963}));
+        scores.insert(k_s2, json!({"sid": 400000}));
+        std::fs::write(
+            data.join("anime_scores.json"),
+            serde_json::to_vec(&Value::Object(scores)).unwrap(),
+        )
+        .unwrap();
+    }
+
+    /// 写本地第三季三集索引 + 真机同款 anime.json（本地看第 2 集、在线看第 3 集）。
+    fn seed_mushoku_index_and_doc(data: &Path) {
+        let mut files = Vec::new();
+        for (i, mtime) in [(1u32, 1_700_000_000i64), (2, 1_700_000_100), (3, 1_700_000_200)] {
+            files.push(AnimeFile {
+                path: format!("F:/lib/无职转生 第三季/第{i:02}话.mp4"),
+                name: format!("第{i:02}话.mp4"),
+                size: 30 * 1024 * 1024,
+                mtime,
+                tag: "字幕组".into(),
+                series: String::new(),
+            });
+        }
+        anime::save_index(&data.join("anime_index.json"), &files).unwrap();
+        std::fs::write(
+            data.join("anime.json"),
+            serde_json::to_vec(&json!({
+                "_schema": 2,
+                "seen": { "F:/lib/无职转生 第三季/第02话.mp4": "2026-12-30T12:00:00" },
+                "watch": {
+                    "F:/lib/无职转生 第三季/第02话.mp4": {
+                        "pos": 100.0, "duration": 1440.0, "done": false, "at": "2026-12-30T12:00:00"
+                    }
+                },
+                "onlineWatch": {
+                    "无职转生ⅲ 到了异世界就拿出真本事": {
+                        "name": "无职转生Ⅲ 到了异世界就拿出真本事",
+                        "ep": 3, "label": "第 3 集",
+                        "pos": 6.0, "duration": 100.0, "done": false,
+                        "count": 14, "at": "2026-12-29T12:00:00",
+                        "cover": "https://www.akianime.cc/upload/mushoku_s3.jpg",
+                        "sid": "27119", "source": "girigiri"
+                    }
+                }
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    }
+
     #[test]
     fn manage_watch_progress_supports_custom_ep_pin_hide_and_reset() {
         let data = tmp("resume-manage");

@@ -237,7 +237,15 @@ fn merge_card_into(dst: &mut Value, donor: &Value) {
     if empty(o, "sid") && !d_sid.is_empty() {
         fills.push(("sid", &d_sid));
     }
-    if empty(o, "cover") && !d_cover.is_empty() {
+    // 本地卡主封面保持由本地 `/api/anime/cover` 决定，远程封面单独记 `onlineCover`（供详情/在线源使用），
+    // 避免前端看到 cover 非空改走远程 pic 代理导致本地卡显示错图/防盗链破图。
+    let dst_is_local = o.get("online").and_then(Value::as_bool).unwrap_or(false) == false
+        && o.get("eps").and_then(Value::as_array).map(|a| !a.is_empty()).unwrap_or(false);
+    if dst_is_local {
+        if empty(o, "onlineCover") && !d_cover.is_empty() {
+            fills.push(("onlineCover", &d_cover));
+        }
+    } else if empty(o, "cover") && !d_cover.is_empty() {
         fills.push(("cover", &d_cover));
     }
     if empty(o, "year") && !d_year.is_empty() {
@@ -332,10 +340,11 @@ mod merge_bgm_tests {
             Some("F:\\AAA动漫集散地\\无职转生 第三季"),
             "保留本地目录"
         );
+        assert_eq!(c["cover"].as_str(), None, "本地卡主封面保持走本地封面接口，不被远程图 URL 顶掉");
         assert_eq!(
-            c["cover"].as_str(),
+            c["onlineCover"].as_str(),
             Some("https://www.akianime.cc/upload/a.jpg"),
-            "本地空封面用在线封面补上"
+            "在线封面保留到 onlineCover 备用"
         );
         assert_eq!(c["source"].as_str(), Some("girigiri"), "在线来源并入");
         assert_eq!(c["sid"].as_str(), Some("27119"));
@@ -1468,18 +1477,60 @@ pub(super) fn cached_bgm_sid(data_dir: &Path, name: &str) -> u64 {
     if name.is_empty() {
         return 0;
     }
-    let key = format!("q:{}", anime::name_key(name));
     let Ok(raw) = std::fs::read(data_dir.join("anime_scores.json")) else {
         return 0;
     };
     let Ok(doc) = serde_json::from_slice::<Value>(&raw) else {
         return 0;
     };
-    doc.get(key.as_str())
-        .and_then(|row| row.get("sid"))
-        .and_then(Value::as_u64)
-        .filter(|&v| v > 0)
-        .unwrap_or(0)
+    let Some(map) = doc.as_object() else { return 0 };
+    let parsed = anime::title::parse_title(name);
+    let season = parsed.season.unwrap_or(1).to_string();
+    // 1) 精确新键 `q:{name_key}|s{season}|zh`（与 anime_scores::key_of 同构，name_key 保留季词再剥集号）。
+    // 评分缓存 key_of 的 name_key 来自 clean_name+去尾标点（非 identity::name_key 剥季版），依次尝试几种键。
+    let base_nk = anime::name_key(name);
+    let exact = format!("q:{base_nk}|s{season}|zh");
+    let row_sid = |key: &str| -> Option<u64> {
+        map.get(key)
+            .and_then(|row| row.get("sid"))
+            .and_then(Value::as_u64)
+            .filter(|&v| v > 0)
+    };
+    if let Some(sid) = row_sid(&exact) {
+        return sid;
+    }
+    // 2) 同季号且剥季基名前缀吻合的正缓存 sid（兼容「无职转生 第三季」↔「无职转生Ⅲ 到了…」同季别名）。
+    let base_norm = anime::title::normalize_key(&anime::identity::name_key(name));
+    if base_norm.is_empty() {
+        return 0;
+    }
+    let mut best: Option<u64> = None;
+    for (k, row) in map {
+        if !k.starts_with("q:") {
+            continue;
+        }
+        let rest = &k[2..];
+        let key_name = rest.split('|').next().unwrap_or(rest).trim();
+        let s_from_key = rest
+            .split('|')
+            .find_map(|part| part.strip_prefix('s').and_then(|n| n.parse::<u64>().ok()));
+        let key_s = s_from_key.unwrap_or_else(|| {
+            anime::title::season_normalize(key_name).unwrap_or(1) as u64
+        });
+        if key_s.to_string() != season {
+            continue;
+        }
+        let kn_norm = anime::title::normalize_key(&anime::identity::name_key(key_name));
+        let matches_name = !kn_norm.is_empty()
+            && (kn_norm.starts_with(&base_norm) || base_norm.starts_with(&kn_norm));
+        if !matches_name {
+            continue;
+        }
+        if let Some(sid) = row.get("sid").and_then(Value::as_u64).filter(|&v| v > 0) {
+            best = Some(best.map_or(sid, |b| b.min(sid)));
+        }
+    }
+    best.unwrap_or(0)
 }
 
 /// 续播项的来源身份：本地按绝对路径，在线按 source+sid（缺则名字）。同身份才算同一 target。
@@ -1542,6 +1593,22 @@ fn refresh_resume_card(card: &mut Value) {
         ] {
             if let Some(v) = primary.get(f) {
                 o.insert(f.to_string(), v.clone());
+            }
+        }
+        // 总集数取桶内各源最大值（同作品同季合并卡，避免本地磁盘只下 1 集时把总集数盖成「共1集」）；
+        // 本地目录 dir 若 primary 为空则回填非空 dir，保证封面可回落到本地封面接口。
+        let max_count = targets
+            .iter()
+            .filter_map(|t| t.get("count").and_then(Value::as_u64))
+            .max()
+            .unwrap_or(0);
+        if max_count > 0 {
+            o.insert("count".into(), json!(max_count));
+        }
+        let dir_empty = o.get("dir").and_then(Value::as_str).unwrap_or("").is_empty();
+        if dir_empty {
+            if let Some(d) = targets.iter().filter_map(|t| t.get("dir").and_then(Value::as_str)).find(|s| !s.is_empty()) {
+                o.insert("dir".into(), json!(d));
             }
         }
     }

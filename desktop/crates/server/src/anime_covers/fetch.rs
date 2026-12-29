@@ -58,15 +58,17 @@ impl CoverService {
             )
         };
 
-        let has_mirror = murl.is_some() && mirror_ok;
-        let has_origin = ourl.is_some() && origin_ok;
+        // 全局链路熔断只约束 Bangumi/海外云传输链路；源站图床直连拉取不被其它源的超时连坐。
+        let global_guard = is_cloud_image_host(url) || murl.is_some();
+        let has_mirror = murl.is_some() && (!global_guard || mirror_ok);
+        let has_origin = ourl.is_some() && (!global_guard || origin_ok);
         if !has_mirror && !has_origin {
             return None;
         }
 
         // 双线程竞速：开 VPN 时原站先回、没开时镜像先回，先成功者胜。
         // 竞速期间另一条请求被 drop（reqwest 会取消），不记失败。
-        if race && has_mirror && has_origin {
+        if race && global_guard && has_mirror && has_origin {
             let (Some(mu), Some(ou)) = (murl.as_deref(), ourl.as_deref()) else {
                 return None;
             };
@@ -80,7 +82,7 @@ impl CoverService {
         }
 
         // 已知网络走向：按 prefer 单发，失败再换另一条（3s + 5s = 8s 上限）。
-        let order = if prefer == Pick::Origin {
+        let order = if prefer == Pick::Origin && global_guard {
             [Pick::Origin, Pick::Mirror]
         } else {
             [Pick::Mirror, Pick::Origin]
@@ -158,15 +160,12 @@ impl CoverService {
         所以源站图走 `onsrc_http::net_image`（浏览器 UA + 免校验 + no_proxy），
         Bangumi / 镜像仍走云传输。 */
         if let Some(r) = referer_of(url) {
-            let body = crate::onsrc_http::net_image(url, Some(&r), SRC_IMAGE_TIMEOUT_SECS)
+            let furl = super::url::fetchable_url(url);
+            let body = crate::onsrc_http::net_image(&furl, Some(&r), SRC_IMAGE_TIMEOUT_SECS)
                 .await
-                .map_err(|e| {
-                    /* net_image 的 HTTP 错误带 "HTTP 404" 前缀；其余（连不上 / 超时）才算链路。 */
-                    if e.starts_with("HTTP ") {
-                        FetchFail::Content
-                    } else {
-                        FetchFail::Down
-                    }
+                .map_err(|_e| {
+                    /* 已登记的源站图床拉取失败同样只算 Content：不让单源防盗链挂掉整屏封面。 */
+                    FetchFail::Content
                 })?;
             if body.is_empty() || core_covers::is_image(&body).is_empty() {
                 return Err(FetchFail::Content);
@@ -179,15 +178,13 @@ impl CoverService {
         /* 未注册的通用公网图床（如 mdzypic.com）：直连浏览器 UA + 免校验拉取（不带系统
            代理），比走云传输更快更稳。海外图床（bgm/anibt/anilist）仍走下面的云传输。 */
         if !is_cloud_image_host(url) {
-            let refr = generic_referer(url);
-            let body = crate::onsrc_http::net_image(url, refr.as_deref(), SRC_IMAGE_TIMEOUT_SECS)
+            let furl = super::url::fetchable_url(url);
+            let refr = generic_referer(&furl);
+            let body = crate::onsrc_http::net_image(&furl, refr.as_deref(), SRC_IMAGE_TIMEOUT_SECS)
                 .await
-                .map_err(|e| {
-                    if e.starts_with("HTTP ") {
-                        FetchFail::Content
-                    } else {
-                        FetchFail::Down
-                    }
+                .map_err(|_e| {
+                    // 单张源站图片拉不到只是这张图的问题（Content），不触发全局 Down 熔断连坐其它封面。
+                    FetchFail::Content
                 })?;
             if body.is_empty() || core_covers::is_image(&body).is_empty() {
                 return Err(FetchFail::Content);

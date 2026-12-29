@@ -47,17 +47,28 @@ window.MHANIME_CARDS = function (AC) {
     return { pct: Math.min(100, (idx + 1) / total * 100), label: '看到 ' + AC.labelOf(s.eps[idx]) };
   }
 
+  function nodeKeyOf(s) {
+    if (s && s.dir) return 'd:' + s.dir;
+    if (s && (s.sid || s.source)) return 'o:' + (s.source || '') + ':' + (s.sid || '');
+    return 'n:' + String((s && s.name) || '');
+  }
+
+  function localCoverUrlOf(s, w) {
+    var first = s && s.eps && s.eps[0] ? s.eps[0].path : '';
+    if (!s || (!s.dir && !first)) return '';
+    return '/api/anime/cover?dir=' + encodeURIComponent(s.dir || '')
+      + (first ? ('&path=' + encodeURIComponent(first)) : '') + '&w=' + (w || 320);
+  }
+
   function coverOf(s) {
-    var first = s.eps && s.eps[0] ? s.eps[0].path : '';
-    /* 进度线已删（用户明确从未需要）：封面只留 BGM 分角标，保持干净。 */
     var badge = scoreBadge(s);
- /*：「只在线上看」的番没有本地视频可抽帧，封面直接用源站那张
-       （走 /api/anime/pic 代理，和在线看面板同一张图）。没有就还是灰块。 */
-    var src = safeImgUrl(s.online
-      ? (s.cover ? mhAnimeCoverSrc(s.cover, 240) : '')
-      : (s.cover ? mhAnimeCoverSrc(s.cover, 240)
-         : ('/api/anime/cover?dir=' + encodeURIComponent(s.dir)
-            + (first ? ('&path=' + encodeURIComponent(first)) : '') + '&w=400')));
+    /* 本地卡（有本地 eps）始终走本地封面接口（目录封面→Bangumi 映射/搜索→首集内嵌），
+       不用被合并进来的在线 cover 覆盖本地卡；纯在线卡用源站 cover 并在失败时回落本地目录封面。 */
+    var hasLocal = !s.online && ((s.eps && s.eps.length > 0) || s.dir);
+    var localUrl = localCoverUrlOf(s, 400);
+    var src = safeImgUrl(hasLocal
+      ? localUrl
+      : (s.cover ? mhAnimeCoverSrc(s.cover, 240) : localUrl));
     if (!src) return '<div class="anicov">' + badge + '</div>';
     /* 图失败了**不要 remove** —— 后台正在一部部补封面（anime.warm_covers），
        隔几秒再试就能拿到。以前一失败就 remove，界面看到的就是永久色块
@@ -133,7 +144,7 @@ window.MHANIME_CARDS = function (AC) {
     /* BGM 分不再进信息行：它是封面左下角的小图标（scoreBadge）。 */
     return '<div class="thumbcell anicell' + (AC.SELSET[s.dir] ? ' sel' : '')
       + (onlyPend ? ' pendcell' : '')
-      + '" data-dir="' + escAttr(s.dir) + '" data-csig="' + escAttr(cardSig(s)) + '"'
+      + '" data-dir="' + escAttr(s.dir) + '" data-nkey="' + escAttr(nodeKeyOf(s)) + '" data-csig="' + escAttr(cardSig(s)) + '"'
       + (onlyPend ? ' data-qbh="' + escAttr(pend.hash || '') + '"' : '')
       + ' aria-label="' + escAttr(s.name) + '">'
       + '<label class="check chk cellchk" title="选中这一部">'
@@ -173,14 +184,16 @@ window.MHANIME_CARDS = function (AC) {
       `.librow` + `.rowchk` + `.librthumb` + `.librinfo > .librline`。
       这样字号、行高、悬停、选中态全部自动继承，不用写一条新样式。 */
   function rowOf(s) {
-    var first = s.eps && s.eps[0] ? s.eps[0].path : '';
-    var thumbSrc = safeImgUrl(s.online
-      ? (s.cover ? mhAnimeCoverSrc(s.cover, 108) : '')
-      : (s.cover ? mhAnimeCoverSrc(s.cover, 108)
-         : (first ? ('/api/anime/cover?dir=' + encodeURIComponent(s.dir)
-            + '&path=' + encodeURIComponent(first) + '&w=108') : '')));
+    var localUrl = localCoverUrlOf(s, 108);
+    var hasLocal = !s.online && ((s.eps && s.eps.length > 0) || s.dir);
+    var thumbSrc = safeImgUrl(hasLocal
+      ? localUrl
+      : (s.cover ? mhAnimeCoverSrc(s.cover, 108) : localUrl));
+    var fallbackDir = (!hasLocal && s.dir) ? s.dir : '';
     var thumb = thumbSrc
-      ? '<img class="skel" src="' + escAttr(thumbSrc) + '" data-src="' + escAttr(thumbSrc) + '" width="300" height="400" loading="lazy" decoding="async"'
+      ? '<img class="skel" src="' + escAttr(thumbSrc) + '" data-src="' + escAttr(thumbSrc) + '"'
+        + (fallbackDir ? ' data-fbdir="' + escAttr(fallbackDir) + '"' : '')
+        + ' width="300" height="400" loading="lazy" decoding="async"'
         + ' onload="this.classList.add(\'skeldone\');this.parentNode.classList.add(\'ok\')"'
         + ' onerror="aniCoverRetry(this)" alt="">'
       : '<span class="thumbph"></span>';
@@ -188,7 +201,7 @@ window.MHANIME_CARDS = function (AC) {
     var pend = pendOf(s);
     var onlyPend = pend && !s.count;
     return '<div class="librow' + (AC.SELSET[s.dir] ? ' sel' : '') + (onlyPend ? ' pendcell' : '')
-      + '" data-dir="' + escAttr(s.dir) + '" data-csig="' + escAttr(cardSig(s)) + '"'
+      + '" data-dir="' + escAttr(s.dir) + '" data-nkey="' + escAttr(nodeKeyOf(s)) + '" data-csig="' + escAttr(cardSig(s)) + '"'
       + (onlyPend ? ' data-qbh="' + escAttr(pend.hash || '') + '"' : '') + '>'
       + '<label class="check chk rowchk" title="选中这一部">'
       + '<input type="checkbox" data-asel' + (AC.SELSET[s.dir] ? ' checked' : '') + '><span></span></label>'
@@ -282,12 +295,12 @@ window.MHANIME_CARDS = function (AC) {
     });
     var cur = {};
     Array.prototype.slice.call(wrap.children).forEach(function (c) {
-      var d = c.getAttribute && c.getAttribute('data-dir');
-      if (d) cur[d] = c; else wrap.removeChild(c);
+      var k = (c.getAttribute && (c.getAttribute('data-nkey') || c.getAttribute('data-dir'))) || '';
+      if (k) cur[k] = c; else wrap.removeChild(c);
     });
     var keep = {};
-    list.forEach(function (s) { keep[s.dir] = 1; });
-    Object.keys(cur).forEach(function (d) { if (!keep[d]) wrap.removeChild(cur[d]); });
+    list.forEach(function (s) { keep[nodeKeyOf(s)] = 1; });
+    Object.keys(cur).forEach(function (k) { if (!keep[k]) wrap.removeChild(cur[k]); });
     if (!list.length) {
       wrap.removeAttribute('aria-busy');
       return;
@@ -312,7 +325,7 @@ window.MHANIME_CARDS = function (AC) {
       } else {
         for (; i < end; i++) {
           var s = list[i];
-          var node = cur[s.dir];
+          var node = cur[nodeKeyOf(s)];
           var sig = cardSig(s);
           if (node && node.getAttribute('data-csig') === sig) {
             if (wrap.children[i] !== node) wrap.insertBefore(node, wrap.children[i] || null);

@@ -23,6 +23,10 @@ pub async fn get_cover(
         .get("w")
         .and_then(|w| w.parse::<u32>().ok())
         .map(|w| w.clamp(48, 480));
+    let fresh = q.get("retry").map(|v| v == "1" || v == "true").unwrap_or(false);
+    if fresh {
+        state.covers.clear_cover_fail_for_dir(&dir, &path);
+    }
     let got = if dir.trim().is_empty() {
         state.covers.video_cover(&state, &path).await
     } else {

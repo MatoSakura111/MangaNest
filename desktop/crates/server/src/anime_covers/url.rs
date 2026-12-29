@@ -147,6 +147,23 @@ pub(super) fn host_of(url: &str) -> Option<String> {
 ///
 /// 2026-11-26 实测：`/r/480` 一律 400（68B），`/r/200` 200 OK（约 0.7s），
 /// `/r/400` 实测 200 OK（原图路径 403）。绝不能再拼 `/r/480`。
+/// 规范化待拉取地址：百度 gimg 代理域名 `https://gimgN.baidu.com` 实测 TLS 握手失败，
+/// 其原生 `http://gimgN.baidu.com` 稳定 200；对其余非 Bangumi http(s) 原样返回。
+pub(super) fn fetchable_url(url: &str) -> String {
+    let u = url.trim();
+    let lower = u.to_ascii_lowercase();
+    /* 只把 scheme 的 `https://` 换成 `http://`，**主机名一个字符都不能少**：
+       `https://gimg2.baidu.com/...` → `http://gimg2.baidu.com/...`。
+       早期按 `https://gimg` 前缀切片会把 `gimg` 一起切掉，得到 `http://2.baidu.com`
+       （主机名残缺，必 404），故这里只切 scheme 长度 8。 */
+    if let Some(rest) = lower.strip_prefix("https://") {
+        if rest.starts_with("gimg") && rest.contains(".baidu.com") {
+            return format!("http://{}", &u["https://".len()..]);
+        }
+    }
+    u.to_string()
+}
+
 pub(super) fn mirror_url(url: &str, width: u32) -> Option<String> {
     let host = host_of(url)?;
     if !(host.ends_with("bgm.tv") || host.ends_with("anibt.net")) {
@@ -222,6 +239,31 @@ pub(super) fn canonical_cover_url(url: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fetchable_url_keeps_gimg_host_and_only_switches_scheme() {
+        let cases = [
+            (
+                "https://gimg2.baidu.com/img/a.jpg?x=1",
+                "http://gimg2.baidu.com/img/a.jpg?x=1",
+            ),
+            (
+                "http://gimg2.baidu.com/img/a.jpg?x=1",
+                "http://gimg2.baidu.com/img/a.jpg?x=1",
+            ),
+            (
+                "https://www.akianime.cc/upload/a.webp",
+                "https://www.akianime.cc/upload/a.webp",
+            ),
+            (
+                "https://lain.bgm.tv/r/400/pic/cover/l/2a/f7/248175_2w4zT.jpg",
+                "https://lain.bgm.tv/r/400/pic/cover/l/2a/f7/248175_2w4zT.jpg",
+            ),
+        ];
+        for (input, want) in cases {
+            assert_eq!(fetchable_url(input), want, "input={input}");
+        }
+    }
 
     #[test]
     fn canonical_cover_url_merges_mirror_level_r_and_tracking() {

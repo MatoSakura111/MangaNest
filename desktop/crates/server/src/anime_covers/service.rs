@@ -112,6 +112,14 @@ impl CoverService {
         nonempty_file(&p)
     }
     /// COV-01：失效全部封面派生缓存（内存热缓存 + anime_covers/*.img + 封面搜索缓存）。
+    pub fn clear_cover_fail_for_dir(&self, dir: &str, path: &str) {
+        let _ = (dir, path);
+        let mut n = self.net.lock().unwrap_or_else(|e| e.into_inner());
+        n.fails.clear();
+        n.mirror_down = 0.0;
+        n.origin_down = 0.0;
+        *self.down_until.lock().unwrap_or_else(|e| e.into_inner()) = 0.0;
+    }
     pub fn invalidate_all(&self, state: &AppState) {
         self.hot.lock().unwrap_or_else(|e| e.into_inner()).clear();
         let dir = Self::cache_dir(state);
@@ -148,9 +156,20 @@ impl CoverService {
         let cache_path = |sig: &str| {
             Self::cache_dir(state).join(format!("{base_key}_{}.img", core_covers::cache_key(sig)))
         };
-        // 0) 目录级封面图：用户自己挑的门面，优先于任何旧 .img 缓存
-        if !first_ep.trim().is_empty() {
-            if let Some((blob, mime)) = core_covers::folder_cover(Path::new(first_ep)) {
+        // 本地目录封面图（cover.jpg/poster.jpg/folder.jpg）优先。
+        let folder_cover_at = |p: &Path| -> Option<(Vec<u8>, &'static str)> {
+            for name in ["cover.jpg", "poster.jpg", "folder.jpg"] {
+                if let Ok(blob) = std::fs::read(p.join(name)) {
+                    let mime = core_covers::is_image(&blob);
+                    if !mime.is_empty() {
+                        return Some((blob, mime));
+                    }
+                }
+            }
+            None
+        };
+        if Path::new(dir).is_dir() {
+            if let Some((blob, mime)) = folder_cover_at(Path::new(dir)) {
                 let sig = format!("d:{}", super::model::dir_cover_stamp(dir));
                 write_img(&cache_path(&sig), &blob);
                 return Some((blob, mime.to_string()));
@@ -194,10 +213,25 @@ impl CoverService {
                 return Some((blob, mime));
             }
         }
-        // 3) 兜底：首集内嵌封面
+        // 3) 兜底：首集内嵌封面 / 目录内第一张视频内嵌图（dir 有值但 first_ep 为空时也找得到）
         if !first_ep.trim().is_empty() {
             if let Some((blob, mime)) = core_covers::embedded_cover(Path::new(first_ep)) {
                 tracing::info!(name = lookup, "封面：首集内嵌");
+                write_img(&cache_path("embedded"), &blob);
+                return Some((blob, mime.to_string()));
+            }
+        }
+        let local_first = std::fs::read_dir(dir).ok().and_then(|rd| {
+            let mut vids: Vec<PathBuf> = rd.filter_map(|e| e.ok().map(|x| x.path()))
+                .filter(|p| p.is_file() && matches!(
+                    p.extension().and_then(|s| s.to_str()).map(|s| s.to_ascii_lowercase()).as_deref(),
+                    Some("mkv" | "mp4" | "webm" | "avi" | "mov")
+                )).collect();
+            vids.sort();
+            vids.into_iter().next()
+        });
+        if let Some(vf) = local_first {
+            if let Some((blob, mime)) = core_covers::embedded_cover(&vf) {
                 write_img(&cache_path("embedded"), &blob);
                 return Some((blob, mime.to_string()));
             }
@@ -285,7 +319,9 @@ impl CoverService {
         width: u32,
         fresh: bool,
     ) -> Option<(Vec<u8>, String)> {
-        let url = url.trim();
+        // 先归一到实际可拉取地址（如百度 gimg 的 https 转 http），保证缓存键与拉取地址一致。
+        let url_norm = super::url::fetchable_url(url);
+        let url = url_norm.as_str();
         if !allowed_host(url) {
             return None;
         }

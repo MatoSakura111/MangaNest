@@ -105,24 +105,32 @@
       : (dispName + ' · ' + subText);
     var startSec = (v.nextUp || v.done) ? 0 : Math.floor(Number(v.pos) || 0);
     var isOnlinePrimary = targetIsOnline(pt) || (!pt && !!it.online);
-    var covUrl = it.coverUrl || '';
-    var src = covUrl
-      ? covUrl
-      : (isOnlinePrimary
-        ? (v.cover
-          ? mhAnimeCoverSrc(v.cover, 320)
-          : (v.dir ? ('/api/anime/cover?dir=' + encodeURIComponent(v.dir) + '&w=320') : ''))
-        : ('/api/anime/cover?dir=' + encodeURIComponent(v.dir || '')
-          + '&path=' + encodeURIComponent(v.path || '') + '&w=320'));
+    // 合并卡若本地有目录则本地封面优先（最稳，不走远程图床防盗链/熔断）；
+    // 纯在线卡用远程 cover，onerror 时自动回退本地 dir 封面并重试，绝不裸破图。
+    var hasLocalDir = !isOnlinePrimary && (v.path || v.dir);
+    var localCoverUrl = v.dir
+      ? ('/api/anime/cover?dir=' + encodeURIComponent(v.dir)
+        + (hasLocalDir && v.path ? ('&path=' + encodeURIComponent(v.path)) : '') + '&w=320')
+      : '';
+    var src = hasLocalDir
+      ? localCoverUrl
+      : (v.cover
+        ? mhAnimeCoverSrc(v.cover, 320)
+        : (localCoverUrl || (it.coverUrl || '')));
     var covHtml = src
-      ? coverImgHtml(src, {
-        cls: 'rrcov skel', width: 300, height: 400, alt: '',
-        loading: 'lazy', decoding: 'async',
-        order: ['class', 'width', 'height', 'src', 'alt', 'loading', 'decoding'],
-      })
+      ? '<img class="rrcov skel" width="300" height="400" alt="" loading="eager" decoding="async"'
+        + ' src="' + escAttr(src) + '"'
+        + (v.dir ? ' data-fbdir="' + escAttr(v.dir) + '"' : '')
+        + ' onerror="rrCoverError(this)">'
       : '<span class="rrcov"></span>';
-    var info = it.countLabel || (cnt > 0 ? (subText + ' · 共' + cnt + ' 集') : subText);
-    if (info.length > 24) info = info.slice(0, 23) + '…';
+    // 精简副文本：只保留「集数标签 · 共N集」，去掉会把「共170集」截成「共1…」的长串和硬 slice。
+    var epLabel = v.label || ('第 ' + epNo + ' 集');
+    var shortLabel = String(epLabel).replace(/\s+/g, '');
+    var timeTail = (!v.nextUp && !v.done && Number(v.pos) > 5)
+      ? (' · ' + fmtClock(v.pos)) : '';
+    var info = it.countLabel || (cnt > 0
+      ? (shortLabel + timeTail + ' · 共' + cnt + '集')
+      : (shortLabel + timeTail));
     var pinHtml = it.pinned ? '<span class="rr-pin" aria-label="已置顶"></span>' : '';
     var srcBtn = targets.length > 1
       ? '<span class="rr-srcbtn" data-rsrc="1" title="选择来源" aria-label="选择来源">⌄</span>'
@@ -141,6 +149,45 @@
       + '<i>' + esc(info) + '</i>'
       + '</span></button>';
   }
+
+  /* 继续观看封面自愈：① 有本地目录先回落本地封面接口；② 带 retry=1（绕过后端负缓存）最多重试 5 次。
+     不用 display:none 隐藏，避免永远破图却像空白卡。 */
+  function rrCoverErrorImpl(img) {
+    if (!img || !img.getAttribute) return;
+    var n = parseInt(img.getAttribute('data-rrtry') || '0', 10) || 0;
+    var fb = img.getAttribute('data-fbdir') || '';
+    var fbUsed = img.getAttribute('data-fbused') || '';
+    var localU = fb
+      ? '/api/anime/cover?dir=' + encodeURIComponent(fb) + '&w=320'
+      : '';
+    if (localU && fbUsed !== localU) {
+      img.setAttribute('data-fbused', localU);
+      img.setAttribute('data-rrtry', String(n));
+      img.src = localU + (localU.indexOf('?') >= 0 ? '&' : '?') + 'retry=1';
+      return;
+    }
+    if (n >= 5) return;
+    var raw = img.getAttribute('src') || '';
+    if (!raw) return;
+    raw = raw.replace(/([?&])(?:_r|retry)=[^&]*/g, '').replace(/[?&]$/, '');
+    img.setAttribute('data-rrtry', String(n + 1));
+    var timerFn = (typeof setTimeout === 'function') ? setTimeout : null;
+    var delay = 1500 * (n + 1);
+    var fire = function () {
+      if (!img.isConnected && typeof document !== 'undefined' && document.documentElement) {
+        var ok = document.documentElement.contains ? document.documentElement.contains(img) : true;
+        if (!ok) return;
+      }
+      img.src = raw + (raw.indexOf('?') >= 0 ? '&' : '?') + 'retry=1&_r=' + Date.now();
+    };
+    if (timerFn) {
+      var t = timerFn(fire, delay);
+      if (t && typeof t.unref === 'function') t.unref();
+    } else {
+      fire();
+    }
+  }
+  window.rrCoverError = rrCoverErrorImpl;
 
   /* ---------------- 横向海报条：滚轮横滑 + 鼠标拖拽 ---------------- */
   var railBound = (typeof WeakSet === 'function') ? new WeakSet() : null;
@@ -389,6 +436,16 @@
       + '<div class="rrscroll">' + cards.join('') + '</div>';
     target.hidden = false;
     bindRailScroll(railScrollOf(target));
+    // 渲染后巡检一次：凡已 complete 但 naturalWidth===0 的坏图立即触发一次自愈重拉（不依赖用户手动刷新）。
+    if (typeof target.querySelectorAll === 'function') {
+      var imgs = target.querySelectorAll('img.rrcov');
+      for (var i = 0; i < imgs.length; i++) {
+        var im = imgs[i];
+        if (im && im.complete && !im.naturalWidth && typeof rrCoverErrorImpl === 'function') {
+          rrCoverErrorImpl(im);
+        }
+      }
+    }
   }
 
   /* ---------------- FE-20：失败保留旧卡片，只加非阻塞错误横条 ---------------- */

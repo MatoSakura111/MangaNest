@@ -188,6 +188,15 @@
   window.aniCoverRetry = function (img) {
     var n = parseInt(img.getAttribute('data-try') || '0', 10);
     var box = img.parentNode;
+    /* 在线卡远程封面首次失败且有本地目录时，先回落本地目录封面（不闪破图图标） */
+    var fbDir = img.getAttribute('data-fbdir') || '';
+    if (fbDir && n === 0 && !img.getAttribute('data-fbused')) {
+      img.setAttribute('data-fbused', '1');
+      var fu = '/api/anime/cover?dir=' + encodeURIComponent(fbDir) + '&w=108';
+      img.setAttribute('data-src', fu);
+      img.src = fu;
+      return;
+    }
     if (box) {
       box.classList.remove('ok');
       box.classList.add('wait');

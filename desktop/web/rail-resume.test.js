@@ -567,6 +567,19 @@ test('FE-12: concurrent manage operations serialize and only latest seq broadcas
   assert.equal(env.mhReloadCalls, 1);
 });
 
+test('继续观看副文本完整显示「共170集」不被截断，本地卡封面走 /api/anime/cover?dir=', async () => {
+  const env = createEnv();
+  const item = simpleCard('bgm:170', '长番', { label: '第 101 集', count: 170, ep: 101, pos: 0 });
+  env.state.apiImpl = (url) => Promise.resolve(url === '/api/anime/resume' ? { ok: true, items: [item] } : { ok: true, items: [] });
+  env.sandbox.MHRESUME.reload();
+  await flush();
+  const html = env.aniBox.innerHTML;
+  assert.ok(html.includes('第101集'), '短集数标签去空格');
+  assert.ok(html.includes('共170集'), '完整显示共170集');
+  assert.equal(html.includes('共1…'), false, '不再截断成共1…');
+  assert.ok(html.includes('src="/api/anime/cover?dir='), '本地卡封面走本地封面接口');
+});
+
 test('FE-19: card/context actions resolve by data-key snapshot, not array index or replaced list', async () => {
   const env = createEnv();
   let items = [simpleCard('k:A', 'A'), simpleCard('k:B', 'B')];

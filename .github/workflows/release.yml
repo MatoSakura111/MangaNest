@@ -86,6 +86,14 @@ jobs:
           "AR_x86_64_pc_windows_gnu=$mingw\ar.exe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "MANGANEST_MINGW=$mingw" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          # 工作区在 desktop/Cargo.toml，target 目录为 desktop/target（含 x86_64-pc-windows-gnu 产物）
+          workspaces: |
+            desktop -> desktop/target
+          cache-on-failure: true
+
       - name: Pre-release test gate
         run: |
           python tools/verify.py --js

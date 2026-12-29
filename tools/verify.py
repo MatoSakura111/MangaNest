@@ -27,6 +27,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+_CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 
 # Windows 控制台与 CI 的默认代码页可能不是 UTF-8；输出中文前统一改掉，避免 UnicodeEncodeError。
 for _stream in (sys.stdout, sys.stderr):
@@ -76,6 +77,7 @@ def cargo_check(cwd: Path, env: dict[str, str]) -> tuple[bool, str]:
         p = subprocess.run(
             args, cwd=str(cwd), env=env, capture_output=True,
             text=True, encoding="utf-8", errors="replace",
+            creationflags=_CREATE_NO_WINDOW,
         )
         if p.returncode != 0:
             return False, ((p.stdout or "") + (p.stderr or "")).strip()
@@ -96,6 +98,7 @@ def run(
         p = subprocess.run(
             cmd, cwd=str(cwd), env=env, capture_output=True,
             text=True, encoding="utf-8", errors="replace",
+            creationflags=_CREATE_NO_WINDOW,
         )
     except FileNotFoundError:
         if allow_missing:
@@ -169,26 +172,87 @@ def js_steps(allow_missing: bool = False) -> list[tuple[str, list[str], Path]]:
     return steps
 
 
-def _check_one_js(f: str) -> str | None:
-    p = subprocess.run(
-        ["node", "--check", f], capture_output=True,
-        text=True, encoding="utf-8", errors="replace",
-    )
-    if p.returncode != 0:
-        return "%s\n%s" % (f, (p.stderr or "").strip())
-    return None
+_PKG_TYPE_CACHE: dict[Path, bool] = {}
+
+
+def _is_strong_esm(path: str) -> bool:
+    """与 node 一致：.mjs 或最近 package.json 标明 type=module 为明确 ESM。"""
+    p = Path(path)
+    if p.suffix == ".mjs":
+        return True
+    d = p.parent
+    while True:
+        pj = d / "package.json"
+        if pj.is_file():
+            cached = _PKG_TYPE_CACHE.get(pj)
+            if cached is None:
+                try:
+                    cached = json.loads(pj.read_text(encoding="utf-8")).get("type") == "module"
+                except (OSError, ValueError):
+                    cached = False
+                _PKG_TYPE_CACHE[pj] = cached
+            return cached
+        if d.parent == d:
+            return False
+        d = d.parent
+
+
+# 单进程批量语法检查：CJS 用 vm.compileFunction（与 node --check 的 CJS 包装一致，允许顶层 return），
+# 明确 ESM 用 SourceTextModule；其余 .js 先按 CJS 解析、失败再按 ESM 复检，
+# 对齐 Node 22 的 --experimental-detect-module 自动探测，严格度不低于逐个 node --check。
+_NODE_CHECK_SCRIPT = r"""
+const fs = require('fs');
+const vm = require('vm');
+const payload = JSON.parse(fs.readFileSync(0, 'utf8'));
+const bad = [];
+function fmt(e) { return (e && (e.stack || e.message)) || String(e); }
+for (const [f, strongEsm] of payload) {
+  try {
+    const src = fs.readFileSync(f, 'utf8');
+    if (strongEsm) {
+      new vm.SourceTextModule(src, { identifier: f });
+    } else {
+      try {
+        vm.compileFunction(src, ['exports', 'require', 'module', '__filename', '__dirname'], { filename: f });
+      } catch (cjsErr) {
+        try {
+          new vm.SourceTextModule(src, { identifier: f });
+        } catch (esmErr) {
+          bad.push({ file: f, error: fmt(esmErr || cjsErr) });
+        }
+      }
+    }
+  } catch (e) {
+    bad.push({ file: f, error: fmt(e) });
+  }
+}
+process.stdout.write(JSON.stringify(bad));
+"""
 
 
 def node_check_all(files: list[str]) -> tuple[bool, str]:
-    """并行逐个 node --check，返回 (是否全过, 汇总输出)。"""
+    """单进程批量检查全部 JS/MJS 语法，返回 (是否全过, 汇总输出)。"""
     if not files:
         return True, "无改动 JS，跳过"
-    workers = min(8, max(1, len(files)))
-    with ThreadPoolExecutor(max_workers=workers) as ex:
-        results = list(ex.map(_check_one_js, files))
-    bad = [r for r in results if r]
+    payload = [[str(Path(f).resolve()), _is_strong_esm(f)] for f in files]
+    try:
+        p = subprocess.run(
+            ["node", "--experimental-vm-modules", "--no-warnings", "-e", _NODE_CHECK_SCRIPT],
+            input=json.dumps(payload),
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            creationflags=_CREATE_NO_WINDOW,
+        )
+    except OSError as exc:
+        return False, "node 批量语法检查启动失败：%s" % exc
+    try:
+        bad = json.loads(p.stdout or "[]")
+    except ValueError:
+        detail = ((p.stderr or "") + (p.stdout or "")).strip() or "退出码 %d" % p.returncode
+        return False, "node 批量语法检查异常：%s" % detail
     if bad:
-        return False, "\n".join(bad)
+        return False, "\n".join("%s\n%s" % (b.get("file", ""), (b.get("error") or "").strip()) for b in bad)
+    if p.returncode != 0:
+        return False, ((p.stderr or "") + (p.stdout or "")).strip()
     return True, "检查 %d 个 JS，全部通过" % len(files)
 
 
@@ -198,6 +262,7 @@ def changed_files() -> list[Path]:
         ["git", "status", "--porcelain", "-uall"],
         cwd=str(ROOT), capture_output=True, text=True,
         encoding="utf-8", errors="replace",
+        creationflags=_CREATE_NO_WINDOW,
     )
     if p.returncode != 0:
         return []
@@ -306,6 +371,7 @@ def _run_lane_cmd(cmd: list[str], timeout: int = 240) -> tuple[int, str, float]:
             text=True,
             encoding="utf-8",
             errors="replace",
+            creationflags=_CREATE_NO_WINDOW,
         )
     except OSError as exc:
         return 127, "启动失败：%s" % exc, time.perf_counter() - t0
@@ -319,6 +385,7 @@ def _run_lane_cmd(cmd: list[str], timeout: int = 240) -> tuple[int, str, float]:
                 subprocess.run(
                     ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
                     capture_output=True, text=True, timeout=30,
+                    creationflags=_CREATE_NO_WINDOW,
                 )
             except Exception:
                 proc.kill()
@@ -346,6 +413,7 @@ def run_accept_parallel(skip_build: bool = False) -> int:
                 text=True,
                 encoding="utf-8",
                 errors="replace",
+                creationflags=_CREATE_NO_WINDOW,
             )
         except OSError as exc:
             print("[FAIL] 前置构建无法启动：%s" % exc)
@@ -418,7 +486,8 @@ def run_accept_parallel(skip_build: bool = False) -> int:
 
 def git_dir() -> Path:
     p = subprocess.run(["git", "rev-parse", "--git-dir"], cwd=str(ROOT),
-                       capture_output=True, text=True, encoding="utf-8")
+                       capture_output=True, text=True, encoding="utf-8",
+                       creationflags=_CREATE_NO_WINDOW)
     if p.returncode == 0 and p.stdout.strip():
         gd = Path(p.stdout.strip())
         return gd if gd.is_absolute() else (ROOT / gd).resolve()
@@ -433,10 +502,12 @@ def ensure_hooks() -> None:
         cur = subprocess.run(
             ["git", "config", "--local", "core.hooksPath"], cwd=str(ROOT),
             capture_output=True, text=True, encoding="utf-8",
+            creationflags=_CREATE_NO_WINDOW,
         ).stdout.strip()
         if cur != ".githooks":
             subprocess.run(["git", "config", "--local", "core.hooksPath", ".githooks"],
-                           cwd=str(ROOT), check=True, capture_output=True)
+                           cwd=str(ROOT), check=True, capture_output=True,
+                           creationflags=_CREATE_NO_WINDOW)
             print("[hooks] core.hooksPath -> .githooks（pre-commit 只做亚秒静态检查）")
     except (OSError, subprocess.SubprocessError):
         pass
@@ -469,7 +540,8 @@ def uncommitted_rel_paths() -> set[str]:
     rels: set[str] = set()
     for args in (["diff", "--name-only", "HEAD"], ["ls-files", "--others", "--exclude-standard"]):
         p = subprocess.run(["git", *args], cwd=str(ROOT), capture_output=True,
-                           text=True, encoding="utf-8", errors="replace")
+                           text=True, encoding="utf-8", errors="replace",
+                           creationflags=_CREATE_NO_WINDOW)
         for line in p.stdout.splitlines():
             if line.strip():
                 rels.add(line.strip().replace("\\", "/"))
@@ -620,7 +692,10 @@ def main() -> int:
     ap.add_argument("--quiet", action="store_true", help="只输出失败项与总结果")
     ap.add_argument("--accept-parallel", action="store_true", help="旧版并行移动 E2E / 截图验收（仅发版/移动专项使用）")
     ap.add_argument("--skip-build", action="store_true", help="与 --accept-parallel 搭配：跳过前置 webapp 构建")
+    ap.add_argument("--timing", action="store_true", help="额外输出阶段耗时（毫秒级），默认输出格式不变")
     args = ap.parse_args()
+    timing = args.timing or os.environ.get("VERIFY_TIMING") == "1"
+    t_collect_start = time.perf_counter()
 
     ensure_hooks()
     if args.accept_parallel:
@@ -652,6 +727,7 @@ def main() -> int:
     else:
         steps = changed_steps(allow_missing=args.allow_missing)
 
+    t_collect = time.perf_counter() - t_collect_start
     t_all = time.perf_counter()
     env = env_with_mingw()
     results: list[tuple[bool, str, float]] = []
@@ -673,6 +749,11 @@ def main() -> int:
         with ThreadPoolExecutor(max_workers=min(4, len(steps))) as ex:
             results = list(ex.map(lambda s: run_timed(s, env, args.allow_missing), steps))
 
+    if timing:
+        print(
+            "[timing] collect=%.3fs run=%.3fs" % (t_collect, time.perf_counter() - t_all),
+            file=sys.stderr,
+        )
     failed: list[tuple[str, str]] = []
     for s, (ok, out, dt) in zip(steps, results):
         name = s[0]

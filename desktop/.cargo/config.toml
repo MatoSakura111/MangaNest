@@ -12,5 +12,7 @@
 [build]
 target = "x86_64-pc-windows-gnu"
 
+# ⚠ 已实测：换成 rust-lld 会报 unable to find library -lkernel32（缺 MinGW CRT 搜索路径），
+#    故继续由 MinGW gcc 驱动 GNU ld；提速靠 Cargo.toml 的 thin LTO + codegen-units=16。
 [target.x86_64-pc-windows-gnu]
 rustflags = ["-C", "link-self-contained=no"]

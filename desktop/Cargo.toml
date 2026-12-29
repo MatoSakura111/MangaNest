@@ -37,10 +37,11 @@ hmac = "0.12"
 sha2 = "0.10"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp"] }
 
+# 构建提速：薄 LTO + 16 代码单元（原 fat LTO + 1 CU 增量重链 234s 单核磨）。
 [profile.release]
 opt-level = 3
-lto = "fat"
-codegen-units = 1
+lto = "thin"
+codegen-units = 16
 panic = "abort"
 strip = true
 
@@ -60,10 +61,15 @@ opt-level = 3
 opt-level = 3
 
 # 日常本机迭代专用：保持接近 release 的运行优化，避免 fat LTO 单代码单元拖慢链接。
-# 正式发版与对外交付仍使用上方 release（fat LTO / codegen-units = 1）。
+# 正式发版与对外交付仍使用上方 release（thin LTO / codegen-units = 16）。
 [profile.dev-opt]
 inherits = "release"
 opt-level = 2
 lto = "thin"
 codegen-units = 16
+incremental = true
+
+# 测试/dev 迭代提速：减少调试信息体积与链接耗时，保留增量编译。
+[profile.dev]
+debug = 1
 incremental = true

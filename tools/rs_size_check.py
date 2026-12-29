@@ -32,6 +32,11 @@ FORBIDDEN = [
     (re.compile(r"\btodo!\("), "todo!"),
     (re.compile(r"\bunimplemented!\("), "unimplemented!"),
 ]
+# 预编译合并探针：绝大多数行不含禁用词，先一次命中再按原顺序逐条判定，结果与原循环一致。
+FORBIDDEN_ANY = re.compile("|".join("(?:%s)" % pat.pattern for pat, _label in FORBIDDEN))
+TODO_WORD = re.compile(r"\b(TODO|FIXME)\b")
+TODO_MARK = re.compile(r"\((存疑#\d+|P\d[a-z]?|借\d+)\)")
+FN_START = re.compile(r"\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:const\s+)?fn\s+([A-Za-z0-9_]+)")
 
 # 允许出现禁用词的文件/区域
 ALLOW_FILES = {
@@ -83,7 +88,7 @@ def find_functions(lines):
     n = len(lines)
     while i < n:
         line = clean_lines[i]
-        m = re.match(r"\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:const\s+)?fn\s+([A-Za-z0-9_]+)", line)
+        m = FN_START.match(line)
         if not m:
             i += 1
             continue
@@ -140,19 +145,18 @@ def main():
 
         # 禁用词只在非测试区检查
         body = strip_tests(text, path)
-        base_offset = text[: len(body)].count("\n")
+        allow = rel in ALLOW_FILES
         for lineno, line in enumerate(body.splitlines(), 1):
-            if line.strip().startswith("//") or line.strip().startswith("///"):
+            if line.lstrip().startswith("//"):
                 continue
-            for pat, label in FORBIDDEN:
-                if pat.search(line) and rel not in ALLOW_FILES:
-                    violations.append(f"{rel}:{lineno}: 用了 {label}（非测试代码不许）")
+            if not allow and FORBIDDEN_ANY.search(line):
+                for pat, label in FORBIDDEN:
+                    if pat.search(line):
+                        violations.append(f"{rel}:{lineno}: 用了 {label}（非测试代码不许）")
 
         # 临时开关必须有到期标记
         for lineno, line in enumerate(lines, 1):
-            if re.search(r"\b(TODO|FIXME)\b", line) and not re.search(
-                r"\((存疑#\d+|P\d[a-z]?|借\d+)\)", line
-            ):
+            if TODO_WORD.search(line) and not TODO_MARK.search(line):
                 violations.append(f"{rel}:{lineno}: TODO/FIXME 缺标记（要写 (存疑#N) 或 (P<x>)）")
 
     print(f"扫描 {total_files} 个 .rs / {total_lines} 行 / {total_fns} 个函数")

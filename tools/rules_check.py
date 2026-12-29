@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -33,6 +34,25 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BASELINE = ROOT / "tools" / "rules_baseline.json"
+_CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
+
+# 单次运行内缓存文件内容/目录遍历，避免 count_full / invariants / worktree 重复读同一批文件。
+_TEXT_CACHE: dict[Path, str] = {}
+_FILES_CACHE: dict[tuple[tuple[str, ...], tuple[str, ...]], list[Path]] = {}
+
+
+def _read_text(p: Path) -> str:
+    try:
+        return _TEXT_CACHE[p]
+    except KeyError:
+        text = p.read_text(encoding="utf-8", errors="ignore")
+        _TEXT_CACHE[p] = text
+        return text
+
+
+def _reset_scan_caches() -> None:
+    _TEXT_CACHE.clear()
+    _FILES_CACHE.clear()
 
 PATCH_LAYER = re.compile(r"(?:-final|-late-fixes|-patch)\.css$", re.I)
 USER_COMMENT = re.compile(r"用户\s*20\d{2}[-年]|20\d{2}-\d{2}-\d{2}[（(]\s*用户")
@@ -54,6 +74,12 @@ RAW_FETCH = re.compile(r"(?<![\w$.])fetch\s*\(")
 SET_INTERVAL_RAW = re.compile(r"(?<![\w.])setInterval\s*\(")
 KEYDOWN_LISTENER = re.compile(r"""addEventListener\s*\(\s*['"]keydown['"]""")
 NUMERIC_Z_INDEX = re.compile(r"(?<!-)z-index\s*:\s*(-?\d+)")
+JS_LINE_COMBINED = re.compile(
+    r"(?P<fetch>(?<![\w$.])fetch\s*\()"
+    r"|(?P<timer>(?<![\w.])setInterval\s*\()"
+    r"|(?P<key>addEventListener\s*\(\s*['\"]keydown['\"])"
+)
+_WALK_SKIP_DIRS = {"dist", "node_modules", "vendor", "target"}
 
 PART_RS_NAME = re.compile(r"(?:^|/)part_[a-z]+\.rs$")
 CSS_BLOCK_RE = re.compile(r"([^{}@]+)\{([^{}]*)\}")
@@ -198,7 +224,105 @@ def git(*args: str) -> str:
         ["git", *args], cwd=ROOT, check=True, text=True,
         encoding="utf-8", errors="replace",
         stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        creationflags=_CREATE_NO_WINDOW,
     ).stdout
+
+
+def _has_node() -> bool:
+    try:
+        return subprocess.run(
+            ["node", "--version"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            creationflags=_CREATE_NO_WINDOW,
+        ).returncode == 0
+    except OSError:
+        return False
+
+
+_PKG_TYPE_CACHE: dict[Path, bool] = {}
+
+
+def _is_strong_esm(path: Path) -> bool:
+    """.mjs 或最近 package.json 标明 type=module 为明确 ESM，其余 .js 允许按 Node 自动探测复检。"""
+    if path.suffix == ".mjs":
+        return True
+    d = path.resolve().parent
+    while True:
+        pj = d / "package.json"
+        if pj.is_file():
+            cached = _PKG_TYPE_CACHE.get(pj)
+            if cached is None:
+                try:
+                    cached = json.loads(pj.read_text(encoding="utf-8")).get("type") == "module"
+                except (OSError, ValueError):
+                    cached = False
+                _PKG_TYPE_CACHE[pj] = cached
+            return cached
+        if d.parent == d:
+            return False
+        d = d.parent
+
+
+# 与 verify.py 相同的单进程批量语法检查：CJS 走 vm.compileFunction（等价 node --check 的
+# CommonJS 包装，允许顶层 return），ESM 走 SourceTextModule；非明确 ESM 的 .js 先 CJS
+# 解析失败再按 ESM 复检（对齐 Node 22 的模块语法自动探测），严格度不低于逐个 node --check。
+_NODE_CHECK_SCRIPT = r"""
+const fs = require('fs');
+const vm = require('vm');
+const payload = JSON.parse(fs.readFileSync(0, 'utf8'));
+const bad = [];
+function fmt(e) { return (e && (e.stack || e.message)) || String(e); }
+for (const [f, strongEsm] of payload) {
+  try {
+    const src = fs.readFileSync(f, 'utf8');
+    if (strongEsm) {
+      new vm.SourceTextModule(src, { identifier: f });
+    } else {
+      try {
+        vm.compileFunction(src, ['exports', 'require', 'module', '__filename', '__dirname'], { filename: f });
+      } catch (cjsErr) {
+        try {
+          new vm.SourceTextModule(src, { identifier: f });
+        } catch (esmErr) {
+          bad.push({ file: f, error: fmt(esmErr || cjsErr) });
+        }
+      }
+    }
+  } catch (e) {
+    bad.push({ file: f, error: fmt(e) });
+  }
+}
+process.stdout.write(JSON.stringify(bad));
+"""
+
+
+def node_syntax_failures(paths: list[Path]) -> list[tuple[str, str]]:
+    """批量 node 语法检查，返回 [(相对路径, 错误详情)]。"""
+    if not paths:
+        return []
+    payload = []
+    rel_by_abs: dict[str, str] = {}
+    for p in paths:
+        ap = str(p.resolve())
+        rel_by_abs[ap] = p.relative_to(ROOT).as_posix()
+        payload.append([ap, _is_strong_esm(p)])
+    r = subprocess.run(
+        ["node", "--experimental-vm-modules", "--no-warnings", "-e", _NODE_CHECK_SCRIPT],
+        input=json.dumps(payload), capture_output=True, text=True,
+        encoding="utf-8", errors="replace", creationflags=_CREATE_NO_WINDOW,
+    )
+    try:
+        bad = json.loads(r.stdout or "[]")
+    except ValueError:
+        detail = ((r.stderr or "") + (r.stdout or "")).strip() or f"退出码 {r.returncode}"
+        return [("<node>", detail)]
+    out: list[tuple[str, str]] = []
+    for b in bad:
+        f = b.get("file", "")
+        out.append((rel_by_abs.get(f, f), (b.get("error") or "").strip()))
+    if not out and r.returncode != 0:
+        detail = ((r.stderr or "") + (r.stdout or "")).strip() or f"退出码 {r.returncode}"
+        out.append(("<node>", detail))
+    return out
 
 
 def staged_files() -> list[Path]:
@@ -425,11 +549,11 @@ def current_keydown_files() -> list[str]:
     for p in _iter_files(("desktop/web", "webapp/web-shim"), (".js",)):
         if ".test." in p.name:
             continue
-        for line in p.read_text(encoding="utf-8", errors="ignore").splitlines():
+        for line in _read_text(p).splitlines():
             s = line.strip()
             if s.startswith(("//", "/*", "*")):
                 continue
-            if KEYDOWN_ANY.search(line):
+            if "key" in line and KEYDOWN_ANY.search(line):
                 out.append(p.relative_to(ROOT).as_posix())
                 break
     return out
@@ -592,7 +716,7 @@ def _web_js_for_dup_scan() -> list[Path]:
 
 def _current_web_fn_texts() -> dict[str, str]:
     return {
-        p.relative_to(ROOT).as_posix(): p.read_text(encoding="utf-8", errors="ignore")
+        p.relative_to(ROOT).as_posix(): _read_text(p)
         for p in _web_js_for_dup_scan()
     }
 
@@ -630,7 +754,7 @@ def lint_worktree_added() -> list[str]:
         else:
             diff = git("diff", "HEAD", "-U0", "--no-color", "--", rel)
             added_by_rel[rel] = parse_added_from_diff(diff)
-        file_texts[rel] = p.read_text(encoding="utf-8", errors="ignore")
+        file_texts[rel] = _read_text(p)
     if not added_by_rel:
         return []
     texts = _current_web_fn_texts()
@@ -667,7 +791,7 @@ def lint_invariants() -> list[str]:
 
     core_toml = ROOT / "desktop" / "crates" / "core" / "Cargo.toml"
     if core_toml.exists():
-        text = core_toml.read_text(encoding="utf-8", errors="ignore")
+        text = _read_text(core_toml)
         if CORE_TAURI_DEP.search(text):
             problems.append(
                 "[B4] desktop/crates/core/Cargo.toml 禁止依赖 tauri 窗口壳；窗口逻辑必须放在 desktop/src-tauri"
@@ -676,7 +800,7 @@ def lint_invariants() -> list[str]:
     css_dir = ROOT / "desktop" / "web" / "css"
     if css_dir.is_dir():
         for p in sorted(css_dir.glob("*.css")):
-            text = p.read_text(encoding="utf-8", errors="ignore")
+            text = _read_text(p)
             rel = p.relative_to(ROOT).as_posix()
             for token, msg in FORBIDDEN_CSS_TOKENS:
                 if token in text:
@@ -685,8 +809,8 @@ def lint_invariants() -> list[str]:
 
     for p in _css_files():
         rel = p.relative_to(ROOT).as_posix()
-        for ln, line in enumerate(p.read_text(encoding="utf-8", errors="ignore").splitlines(), 1):
-            if HTML_BODY.search(line):
+        for ln, line in enumerate(_read_text(p).splitlines(), 1):
+            if "html" in line and HTML_BODY.search(line):
                 problems.append(f"{rel}:{ln}: [Z4] 禁止 html body 权重战选择器")
 
     problems.extend(lint_docs_sync())
@@ -694,6 +818,7 @@ def lint_invariants() -> list[str]:
 
 
 def lint_staged() -> list[str]:
+    _reset_scan_caches()
     problems: list[str] = lint_invariants()
     status_map = staged_status_map()
     newly_added = added_files()
@@ -717,14 +842,9 @@ def lint_staged() -> list[str]:
     # JS 语法检查只跑改到的文件；没有 node 就明确跳过。
     js = [p for p in staged_files() if p.suffix == ".js" and p.exists()]
     if js:
-        node = subprocess.run(["node", "--version"], stdout=subprocess.DEVNULL,
-                              stderr=subprocess.DEVNULL).returncode == 0
-        if node:
-            for p in js:
-                r = subprocess.run(["node", "--check", str(p)],
-                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-                if r.returncode != 0:
-                    problems.append(f"{p.relative_to(ROOT).as_posix()}: node --check 失败\n{r.stderr.strip()}")
+        if _has_node():
+            for rel, detail in node_syntax_failures(js):
+                problems.append(f"{rel}: node --check 失败\n{detail}")
         else:
             print("[rules] 未找到 node，跳过 JS 语法检查", file=sys.stderr)
 
@@ -762,19 +882,25 @@ def lint_staged() -> list[str]:
 
 
 def _iter_files(bases: tuple[str, ...], exts: tuple[str, ...]) -> list[Path]:
+    key = (tuple(bases), tuple(exts))
+    hit = _FILES_CACHE.get(key)
+    if hit is not None:
+        return list(hit)
     out: list[Path] = []
     for base in bases:
         d = ROOT / base
         if not d.exists():
             continue
-        for p in sorted(d.rglob("*")):
-            if not p.is_file() or p.suffix not in exts:
-                continue
-            parts = p.relative_to(d).parts
-            if any(x in parts for x in ("dist", "node_modules", "vendor", "target")):
-                continue
-            out.append(p)
-    return out
+        found: list[Path] = []
+        for dp, dn, fn in os.walk(d):
+            dn[:] = [x for x in dn if x not in _WALK_SKIP_DIRS]
+            for name in fn:
+                p = Path(dp) / name
+                if p.suffix in exts:
+                    found.append(p)
+        out.extend(sorted(found))
+    _FILES_CACHE[key] = out
+    return list(out)
 
 
 def count_full() -> dict:
@@ -783,71 +909,94 @@ def count_full() -> dict:
         ("desktop/web", "desktop/src-tauri/src", "desktop/crates", "webapp", "extension"),
         tuple(CODE_EXTS),
     )
-    important = sum(p.read_text(encoding="utf-8", errors="ignore").count("!important") for p in css)
-    user = 0
-    for p in code_files:
-        user += len(USER_COMMENT.findall(p.read_text(encoding="utf-8", errors="ignore")))
+    important = sum(_read_text(p).count("!important") for p in css)
     patch = sorted(p.relative_to(ROOT).as_posix() for p in css if PATCH_LAYER.search(p.name))
 
+    # 一次遍历 code_files 同时完成用户日期注释与各子集的行级红线计数（语义与原分项循环逐一对应）。
+    user = 0
     fs_rename = 0
-    for p in _iter_files(("desktop/crates", "desktop/src-tauri/src"), (".rs",)):
+    mh_mobile = 0
+    raw_fetch = 0
+    keydown_listeners = 0
+    set_interval_raw = 0
+    for p in code_files:
+        text = _read_text(p)
+        user += len(USER_COMMENT.findall(text))
         rel = p.relative_to(ROOT).as_posix()
         if rel == ATOMIC_RS:
             continue
-        for line in p.read_text(encoding="utf-8", errors="ignore").splitlines():
-            if not line.strip().startswith("//") and FS_RENAME.search(line):
-                fs_rename += 1
-
-    mh_mobile = 0
-    for p in _iter_files(("desktop/web",), (".css", ".js", ".html")):
-        for line in p.read_text(encoding="utf-8", errors="ignore").splitlines():
-            s = line.strip()
-            if not s.startswith(("//", "/*", "*")) and ".mh-mobile" in line:
-                mh_mobile += 1
+        if p.suffix == ".rs" and rel.startswith(("desktop/crates/", "desktop/src-tauri/src/")):
+            for line in text.splitlines():
+                if "fs::rename" in line and not line.strip().startswith("//") and FS_RENAME.search(line):
+                    fs_rename += 1
+            continue
+        if rel.startswith("desktop/web/") and p.suffix in (".css", ".js", ".html"):
+            is_js = p.suffix == ".js"
+            check_set_interval = is_js and not p.name.endswith((".min.js", ".test.js"))
+            for line in text.splitlines():
+                s = line.strip()
+                if s.startswith(("//", "/*", "*")):
+                    continue
+                if ".mh-mobile" in line:
+                    mh_mobile += 1
+                if is_js:
+                    fetch_hit = False
+                    key_hit = False
+                    for m in JS_LINE_COMBINED.finditer(line):
+                        g = m.lastgroup
+                        if g == "fetch":
+                            fetch_hit = True
+                        elif g == "key":
+                            key_hit = True
+                        elif check_set_interval:
+                            set_interval_raw += 1
+                    if fetch_hit:
+                        raw_fetch += 1
+                    if key_hit:
+                        keydown_listeners += 1
+            continue
+        if rel.startswith("webapp/web-shim/") and p.suffix == ".js":
+            for line in text.splitlines():
+                s = line.strip()
+                if s.startswith(("//", "/*", "*")):
+                    continue
+                fetch_hit = False
+                key_hit = False
+                for m in JS_LINE_COMBINED.finditer(line):
+                    g = m.lastgroup
+                    if g == "fetch":
+                        fetch_hit = True
+                    elif g == "key":
+                        key_hit = True
+                if fetch_hit:
+                    raw_fetch += 1
+                if key_hit:
+                    keydown_listeners += 1
 
     scrollbar_thin = 0
+    css_texts: dict[str, str] = {}
     for p in css:
-        for line in p.read_text(encoding="utf-8", errors="ignore").splitlines():
+        text = _read_text(p)
+        css_texts[p.relative_to(ROOT).as_posix()] = text
+        for line in text.splitlines():
             s = line.strip()
             if not s.startswith(("/*", "*", "//")) and SCROLLBAR_THIN.search(line):
                 scrollbar_thin += 1
 
-    raw_fetch = 0
-    keydown_listeners = 0
-    for p in _iter_files(("desktop/web", "webapp/web-shim"), (".js",)):
-        for line in p.read_text(encoding="utf-8", errors="ignore").splitlines():
-            s = line.strip()
-            if s.startswith(("//", "/*", "*")):
-                continue
-            if RAW_FETCH.search(line):
-                raw_fetch += 1
-            if KEYDOWN_LISTENER.search(line):
-                keydown_listeners += 1
-
     numeric_z = 0
     for p in sorted((ROOT / "desktop" / "web" / "css").glob("*.css")):
-        for line in p.read_text(encoding="utf-8", errors="ignore").splitlines():
+        for line in _read_text(p).splitlines():
             s = line.strip()
             if s.startswith(("/*", "*", "//", "--")):
                 continue
             numeric_z += len(NUMERIC_Z_INDEX.findall(line))
-
-    set_interval_raw = 0
-    for p in _iter_files(("desktop/web",), (".js",)):
-        if p.name.endswith((".min.js", ".test.js")):
-            continue
-        for line in p.read_text(encoding="utf-8", errors="ignore").splitlines():
-            s = line.strip()
-            if s.startswith(("//", "/*", "*")):
-                continue
-            set_interval_raw += len(SET_INTERVAL_RAW.findall(line))
 
     blur_max_outside = 0
     for p in _iter_files(("desktop/web/css", "webapp/web-shim"), (".css",)):
         rel = p.relative_to(ROOT).as_posix()
         if rel in BLUR_MAX_OVERLAY_ALLOWLIST:
             continue
-        for line in p.read_text(encoding="utf-8", errors="ignore").splitlines():
+        for line in _read_text(p).splitlines():
             s = line.strip()
             if not s.startswith(("/*", "*", "//")) and "blur(max(" in line:
                 blur_max_outside += 1
@@ -864,16 +1013,12 @@ def count_full() -> dict:
         "numeric_z_index": numeric_z,
         "set_interval_raw": set_interval_raw,
         "blur_max_outside_allowlist": blur_max_outside,
-        "css_cross_file_dups": cross_file_dup_entries(
-            css_selector_file_map({
-                p.relative_to(ROOT).as_posix(): p.read_text(encoding="utf-8", errors="ignore")
-                for p in css
-            })
-        ),
+        "css_cross_file_dups": cross_file_dup_entries(css_selector_file_map(css_texts)),
     }
 
 
 def lint_full(check_node: bool = True, worktree: bool = False) -> list[str]:
+    _reset_scan_caches()
     if not BASELINE.exists():
         return [f"缺少基线文件 {BASELINE.relative_to(ROOT)}"]
     base = json.loads(BASELINE.read_text(encoding="utf-8"))
@@ -917,14 +1062,9 @@ def lint_full(check_node: bool = True, worktree: bool = False) -> list[str]:
         if p.is_file() and "vendor" not in p.parts
     ]
     if js_files:
-        has_node = subprocess.run(["node", "--version"], stdout=subprocess.DEVNULL,
-                                  stderr=subprocess.DEVNULL).returncode == 0
-        if has_node:
-            for p in js_files:
-                r = subprocess.run(["node", "--check", str(p)],
-                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-                if r.returncode != 0:
-                    problems.append(f"{p.relative_to(ROOT).as_posix()}: node --check 失败\n{r.stderr.strip()}")
+        if _has_node():
+            for rel, detail in node_syntax_failures(js_files):
+                problems.append(f"{rel}: node --check 失败\n{detail}")
     return problems
 
 

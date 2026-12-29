@@ -298,8 +298,8 @@ fn observe_default_props(api: &Api, h: *mut c_void) {
     }
 }
 
-/// 把「确保 mpv handle 已创建并初始化」这件事串行化：正常 `open` 与
-/// `prewarm_handle` 共用同一把锁、同一段创建逻辑，不会出现两套状态不同步。
+/// 把「确保 mpv handle 已创建并初始化」这件事串行化：同一段创建逻辑只有一个入口，
+/// 不会出现两套状态不同步。
 static ENSURE_LOCK: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
 
 /// 返回是否真的新建了一个 handle（`true` 时调用方需负责后续 `loadfile`）。
@@ -395,28 +395,6 @@ fn ensure_handle(backend: &Arc<Backend>, requested: Value) -> Result<(PlayerView
 
 fn ensure(backend: &Arc<Backend>, _video: isize, requested: Value) -> Result<PlayerView, String> {
     Ok(ensure_handle(backend, requested)?.0)
-}
-
-/// 预热：提前创建并初始化内嵌 libmpv handle（含 D3D 视频层），但不 `loadfile`、
-/// 不设每集专属的 meta/opts、不抢焦点、不碰当前播放。
-///
-/// 幂等且不阻塞：已有存活实例（可能在播、也可能是上一次预热留下的空壳）直接返回 Ok，
-/// 不重复初始化、不改它的 meta/状态。之后真正 `open` 走到 [`ensure`] 时：
-/// - 若命中预热留下的实例，会重新执行 `video_surface::start` 并覆盖 `meta`，
-///   随后的 opts 设置、`loadfile` 与 `FILE_LOADED` 后的增强应用照常进行；
-/// - 若实例已被 `shutdown`/事件线程回收（`alive=false`），则按原路径重建。
-pub fn prewarm_handle(_store: &Store, _video: isize) -> Result<(), String> {
-    let _one = ENSURE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    {
-        let guard = PLAYER.lock().unwrap_or_else(|e| e.into_inner());
-        if guard.as_ref().is_some_and(|p| p.alive.load(Ordering::SeqCst)) {
-            return Ok(());
-        }
-    }
-    // 预热用的占位 meta：没有任何每集专属字段，真正的 meta 由 open 在 ensure 里覆盖。
-    let placeholder = json!({});
-    let backend = load_backend()?;
-    ensure_handle(&backend, placeholder).map(|_| ())
 }
 
 struct PlayerView {

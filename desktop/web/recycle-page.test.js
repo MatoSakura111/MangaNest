@@ -281,3 +281,22 @@ test('⑥ syncBadge total 为 0 时隐藏角标并移除 has-any', async () => {
   assert.equal(h.els.railRecycleN.hidden, true, 'total=0 隐藏角标');
   assert.equal(h.navBtn.classList.contains('has-any'), false, '无内容移除 has-any');
 });
+
+test('⑦ cover 原样进入 <img src>，空 cover 不渲染 img 走占位块', async () => {
+  const url = '/api/thumbfile?path=D%3A%5CCovers%5C%E5%90%8D.zip';
+  const withCover = [{ id: 'm1', kind: 'manga', title: '有封面', path: 'D:/x/m1.zip', deletedAt: 1700000000, cover: url, count: 0, bytes: 0, lost: false }];
+  const h1 = loadRecycle({ getData: () => ({ ok: true, items: withCover, counts: fullCounts(withCover) }) });
+  h1.RECYCLE.render();
+  await h1.flush();
+  const html1 = h1.els.rcList.innerHTML;
+  assert.ok(html1.includes('class="rcCoverImg"'), '封面 img 带 rcCoverImg 类');
+  assert.ok(html1.includes('src="' + url + '"'), '后端 /api/... 路径原样作为 <img src>：' + html1);
+
+  const noCover = [{ id: 'm2', kind: 'manga', title: '无封面', path: 'D:/x/m2.zip', deletedAt: 1700000000, cover: '', count: 0, bytes: 0, lost: false }];
+  const h2 = loadRecycle({ getData: () => ({ ok: true, items: noCover, counts: fullCounts(noCover) }) });
+  h2.RECYCLE.render();
+  await h2.flush();
+  const html2 = h2.els.rcList.innerHTML;
+  assert.equal(html2.includes('<img'), false, '空 cover 不渲染 img');
+  assert.ok(html2.includes('rcPh'), '空 cover 走占位块 rcPh');
+});

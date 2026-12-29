@@ -46,21 +46,6 @@ window.MH_ONSRC_PLAY = function (OS) {
   }
   function isStale(r) { return !!(r && (r.stale === true || r.error === 'stale_gen' || r.code === 'stale_gen')); }
 
-  /* 宿主预热：不阻塞主流程，失败静默。ensure() 建窗时宿主也会再 warm 一次，幂等无副作用；
-     这里在发起并行 probe 的同一时刻提前把内嵌 mpv 预热起来。 */
-  function warmHost() {
-    /* 宿主垫片 window.manganest.api 是 Proxy：仅 mh_ 开头的方法名返回函数，
-       mh_player_warm 是宿主 POST /api/host/{method} 方法名，经 Proxy 调用即走宿主桥。
-       预热纯属加速：任何同步/异步失败都吞掉，绝不阻断起播。 */
-    try {
-      var A = window.manganest && window.manganest.api;
-      if (A && typeof A.mh_player_warm === 'function') {
-        var p = A.mh_player_warm();
-        if (p && typeof p.then === 'function') p.then(null, function () { });
-      }
-    } catch (e) { }
-  }
-
   /* 播放全程的状态都由 ui.msgEl 承担：准备、切换线路、失败原因。 */
 
   var SRC_LIST = [];
@@ -451,8 +436,8 @@ window.MH_ONSRC_PLAY = function (OS) {
       var cands = candidates(tried);
       if (cands.length <= 1) { runOne(cands[0] || L, false); return; }
       if (cands.length > TIMING.probeCount) cands = cands.slice(0, TIMING.probeCount);
-      /* 并行预热：宿主 mpv + 不依赖 token 的 /warm，与 probe 同一时刻发起、失败静默。 */
-      warmHost();
+      /* 并行预热：只发不依赖 token 的 /warm HTTP 流预热，与 probe 同一时刻发起、失败静默。
+         不再调宿主 mh_player_warm（旧实现后台建 libmpv 句柄会卡死并占锁，拖垮 /open）。 */
       if (st.cur && o.sid) {
         post('/api/anime/onsrc/warm', { sid: o.sid, line: st.cur, ep: ep, source: st.src || '' }).catch(function () { });
       }

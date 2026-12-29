@@ -372,6 +372,70 @@ fn series_match<'a>(series: &'a [Value], path: &str) -> Option<&'a Value> {
     None
 }
 
+/// 漫画条目的真实封面 URL：本地 `.zip`/目录统一走 `/api/thumbfile?path=<percent-encoded>`，
+/// 与书架归档书同一路由（`thumb_api::get_thumbfile` 目录/归档均支持）。query 值沿用仓库
+/// 既有做法用 `percent_encoding::NON_ALPHANUMERIC` 编码（不新增依赖）。
+fn manga_cover_url(path: &str) -> String {
+    let p = path.trim();
+    if p.is_empty() {
+        return String::new();
+    }
+    let enc =
+        percent_encoding::utf8_percent_encode(p, percent_encoding::NON_ALPHANUMERIC).to_string();
+    format!("/api/thumbfile?path={enc}")
+}
+
+/// 路径的父目录名（`D:/A/B` → `A`）；不足两级返回空串。
+fn parent_dir_name(path: &str) -> String {
+    let norm = path.trim().replace('\\', "/");
+    let norm = norm.trim_end_matches('/');
+    let parts: Vec<&str> = norm.split('/').collect();
+    if parts.len() >= 2 {
+        parts[parts.len() - 2].to_string()
+    } else {
+        String::new()
+    }
+}
+
+/// 仅当同一展示标题在 manga/anime 条目中出现 ≥2 次时，给它追加父目录名做区分
+/// （`原名（父目录名）`）；非重名标题保持原样。online 等其它类型不参与重名统计。
+fn disambiguate_titles(items: &mut [Value]) {
+    use std::collections::HashMap;
+    let mut counts: HashMap<String, usize> = HashMap::new();
+    for v in items.iter() {
+        let kind = v.get("kind").and_then(Value::as_str).unwrap_or("");
+        if kind != "manga" && kind != "anime" {
+            continue;
+        }
+        if let Some(t) = v.get("title").and_then(Value::as_str) {
+            if !t.is_empty() {
+                *counts.entry(t.to_string()).or_insert(0) += 1;
+            }
+        }
+    }
+    for v in items.iter_mut() {
+        let kind = v.get("kind").and_then(Value::as_str).unwrap_or("").to_string();
+        if kind != "manga" && kind != "anime" {
+            continue;
+        }
+        let title = v.get("title").and_then(Value::as_str).unwrap_or("").to_string();
+        if title.is_empty() || counts.get(&title).copied().unwrap_or(0) < 2 {
+            continue;
+        }
+        let path = v.get("path").and_then(Value::as_str).unwrap_or("").to_string();
+        let mut parent = parent_dir_name(&path);
+        if parent.is_empty() {
+            parent = title_from_path(&path);
+        }
+        if parent.is_empty() || parent == title {
+            continue;
+        }
+        if let Some(obj) = v.as_object_mut() {
+            obj.insert("title".to_string(), Value::String(format!("{title}（{parent}）")));
+        }
+    }
+}
+
 /// 组装前端要的 item 字段（实时补 count/bytes/cover，不写回 Store）。
 fn item_view(it: &Item, series: &[Value]) -> Value {
     let mut title = it.title.clone();
@@ -394,6 +458,11 @@ fn item_view(it: &Item, series: &[Value]) -> Value {
     }
     let exists = item_exists_on_disk(it);
     let lost = item_lost(it);
+    // 漫画条目补真实封面：本地 .zip/目录统一走 `/api/thumbfile?path=`（同源相对地址）。
+    // 文件已不在盘上（lost）则留空，避免前端挂一张必然 404 的图。
+    if it.kind == "manga" && cover.is_empty() && !lost {
+        cover = manga_cover_url(&it.path);
+    }
     json!({
         "id": it.id,
         "kind": it.kind,
@@ -765,6 +834,8 @@ pub async fn get_recycle(State(st): State<Arc<AppState>>) -> Response {
         }
         out.push(item_view(it, &series));
     }
+    // 同名条目（如两条「桌面图」）追加父目录名，避免用户在回收站里分不清。
+    disambiguate_titles(&mut out);
 
     axum::Json(json!({
         "ok": true,
@@ -985,5 +1056,80 @@ mod tests {
         assert_eq!(failed, 1, "未知 id 应进 failed：{out}");
         assert!(load_items(&d).is_empty(), "失败不应写脏 Store");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    fn item_manga(title: &str, path: &str) -> Item {
+        Item {
+            id: make_id(path, title),
+            kind: "manga".to_string(),
+            title: title.to_string(),
+            path: path.to_string(),
+            deleted_at: 0,
+            reason: "hidden".to_string(),
+            cover: String::new(),
+        }
+    }
+
+    /// 存在磁盘上的漫画封面应补合法 `/api/thumbfile?path=` URL；lost 漫画 cover 留空。
+    #[test]
+    fn manga_cover_filled_only_when_on_disk() {
+        let d = tmp("cover");
+        let live = d.join("存在.zip");
+        std::fs::write(&live, b"PK\x03\x04stub").expect("写临时 zip");
+        let it_live = item_manga("存在", &live.to_string_lossy());
+        let v = item_view(&it_live, &[]);
+        let cover = v.get("cover").and_then(Value::as_str).unwrap_or("");
+        assert!(
+            cover.starts_with("/api/thumbfile?path="),
+            "封面应为 thumbfile 路由：{cover}"
+        );
+        assert!(cover.contains('%'), "本地路径应被 percent-encode：{cover}");
+        assert_eq!(v.get("lost").and_then(Value::as_bool), Some(false));
+
+        let it_lost = item_manga("丢失", &d.join("丢失.zip").to_string_lossy());
+        let v2 = item_view(&it_lost, &[]);
+        assert_eq!(
+            v2.get("cover").and_then(Value::as_str),
+            Some(""),
+            "lost 漫画 cover 必须留空"
+        );
+        assert_eq!(v2.get("lost").and_then(Value::as_bool), Some(true));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// 重名 manga/anime 展示标题追加父目录名；非重名与 online 保持原样。
+    #[test]
+    fn disambiguate_only_duplicate_titles() {
+        let mut items = vec![
+            json!({"kind": "manga", "title": "桌面图", "path": "D:/A/桌面图"}),
+            json!({"kind": "manga", "title": "桌面图", "path": "D:/B/桌面图"}),
+            json!({"kind": "manga", "title": "唯一", "path": "D:/C/唯一"}),
+            json!({"kind": "online", "title": "桌面图", "path": "https://x/o"}),
+        ];
+        disambiguate_titles(&mut items);
+        assert_eq!(
+            items[0]["title"].as_str(),
+            Some("桌面图（A）"),
+            "同名第一条加父目录 A：{}",
+            items[0]
+        );
+        assert_eq!(
+            items[1]["title"].as_str(),
+            Some("桌面图（B）"),
+            "同名第二条加父目录 B：{}",
+            items[1]
+        );
+        assert_eq!(
+            items[2]["title"].as_str(),
+            Some("唯一"),
+            "非重名保持原样：{}",
+            items[2]
+        );
+        assert_eq!(
+            items[3]["title"].as_str(),
+            Some("桌面图"),
+            "online 不参与重名统计：{}",
+            items[3]
+        );
     }
 }

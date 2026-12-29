@@ -320,7 +320,7 @@ test('③b 默认起播并行候选：选 height 更高且 ok 的项（未知 he
   const probes = h.playCalls().filter((c) => c.body.probeOnly === true);
   assert.equal(probes.length, 3, '3 条候选同时 probeOnly');
   assert.ok(h.warmPosts.length >= 1, '与 probe 同时发起 /warm 预热');
-  assert.equal(h.hostWarm.length, 1, '宿主 mh_player_warm 预热并行触发');
+  assert.equal(h.hostWarm.length, 0, '起播不调用宿主 mh_player_warm');
   /* 第1条先返回（720p），触发 settle 窗口；窗口内第2条返回 1080p、第3条失败 */
   dp[1].resolve({ ok: true, probe: true, height: 720 });
   await flush(4);
@@ -354,17 +354,22 @@ test('④ autoSwitch 旧调用（无 opts）兼容：body 不带 gen/startup，�
   assert.equal(auto.body.source, 'src1');
 });
 
-test('⑤ mh_player_warm 预热失败（同步抛错 / 异步 reject / 桥不存在）都不阻断起播', async () => {
+test('⑤ 起播不调用宿主 mh_player_warm：桥虽会抛错/拒绝也不被触碰，起播正常完成 /open', async () => {
+  let warmCalls = 0;
   const bridges = [
-    { mh_player_warm() { throw new Error('boom'); } },
-    { mh_player_warm() { return Promise.reject(new Error('warm failed')); } },
+    { mh_player_warm() { warmCalls++; throw new Error('boom'); } },
+    { mh_player_warm() { warmCalls++; return Promise.reject(new Error('warm failed')); } },
+    { mh_player_warm() { warmCalls++; return Promise.resolve({ ok: true }); } },
     undefined,
   ];
   for (const bridge of bridges) {
+    warmCalls = 0;
     const h = harness({ bridge });
     h.mod.onsrcPlayEp(h.ui, h.o, h.st, 1, h.btn());
     await flush(10);
-    assert.equal(h.openCalls().length, 1, '预热异常不影响 /open');
+    assert.equal(warmCalls, 0, '起播不调用宿主 mh_player_warm');
+    assert.equal(h.hostWarm.length, 0, '宿主 warm 标记数组为空');
+    assert.equal(h.openCalls().length, 1, '起播正常完成 /open');
     assert.match(h.ui.msgEl.textContent, /正在播/);
   }
 });

@@ -765,7 +765,7 @@ def main() -> int:
             print("[FAIL] %s (%.1fs)" % (name, dt))
 
     if failed:
-        log_dir = Path("D:/manganest-build/tmp/verify-logs") / time.strftime("%Y%m%d-%H%M%S")
+        log_dir = Path("D:/MangaNest/manganest-build/tmp/verify-logs") / time.strftime("%Y%m%d-%H%M%S")
         try:
             log_dir.mkdir(parents=True, exist_ok=True)
             for name, out in failed:

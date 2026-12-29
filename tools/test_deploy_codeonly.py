@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """deploy.ps1 -CodeOnly 与 update_desktop.ps1 -Fast 计划生成的隔离回归测试。
 
-只在 D:\\manganest-build\\tmp 下建一次性目录，绝不触碰正式安装目录。
+只在 D:\\MangaNest\\manganest-build\\tmp 下建一次性目录，绝不触碰正式安装目录。
 测试子进程内部临时覆盖 Get-Process 返回空数组，因此正式 MangaNest 正在运行也能执行；
 该覆盖仅在测试 PowerShell 子进程作用域内生效，绝不关闭或影响真实系统进程。
 """
@@ -20,7 +20,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 DEPLOY = ROOT / "tools" / "deploy.ps1"
 UPDATE = ROOT / "tools" / "update_desktop.ps1"
-TMP_PARENT = Path(r"D:\manganest-build\tmp")
+TMP_PARENT = Path(r"D:\MangaNest\manganest-build\tmp")
 
 
 def sha256(p: Path) -> str:

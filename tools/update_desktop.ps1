@@ -20,9 +20,9 @@ param(
     # -Fast 预览迭代默认只跑秒级 --changed（不跑测试套件），可用 -Milestone 显式指定本次为里程碑。
     [switch]$Milestone,
     [switch]$SkipVerify,
-    [string]$FullTarget = "D:\MangaNest-3.0.0",
-    [string]$CleanTarget = "D:\MangaNest-3.0.0-纯净版",
-    [string]$FullData = "D:\MangaNest-3.0.0\data"
+    [string]$FullTarget = "D:\MangaNest\MangaNest-3.0.0",
+    [string]$CleanTarget = "D:\MangaNest\MangaNest-3.0.0-纯净版",
+    [string]$FullData = "D:\MangaNest\MangaNest-3.0.0\data"
 )
 
 $ErrorActionPreference = "Stop"

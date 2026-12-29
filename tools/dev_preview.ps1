@@ -21,7 +21,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 $Root = Split-Path $PSScriptRoot -Parent
-$StateRoot = "D:\manganest-build\tmp\dev-preview"
+$StateRoot = "D:\MangaNest\manganest-build\tmp\dev-preview"
 if (-not (Test-Path $StateRoot)) { New-Item -ItemType Directory -Path $StateRoot -Force | Out-Null }
 $StateFile = Join-Path $StateRoot "preview-state.json"
 $StdoutLog = Join-Path $StateRoot "preview-stdout.txt"
@@ -67,9 +67,9 @@ if ($DataDir) {
     $DataDirFull = Join-Path $StateRoot "data"
 }
 $forbidden = @(
-    "D:\MangaNest-3.0.0\data",
+    "D:\MangaNest\MangaNest-3.0.0\data",
     (Join-Path $env:LOCALAPPDATA "MangaNest\data"),
-    "D:\MangaNest-3.0.0-纯净版\data",
+    "D:\MangaNest\MangaNest-3.0.0-纯净版\data",
     (Join-Path $Root "dist-full\data"),
     (Join-Path $Root "data")
 )

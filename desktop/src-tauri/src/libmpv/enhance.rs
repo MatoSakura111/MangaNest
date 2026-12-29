@@ -471,6 +471,11 @@ pub fn apply_enhance(
     meta["rifeBackendChoice"] = json!(backend);
     *p.meta.lock().unwrap_or_else(|e| e.into_inner()) = meta.clone();
     RIFE_FALLBACK_DONE.store(false, Ordering::SeqCst);
+    // 预热留下的空 handle 上（meta 里没有 frameMode）还没真正起播：
+    // 只记下选择，真正的滤镜/插帧等 loadfile 后由 FILE_LOADED 统一应用。
+    if meta.get("frameMode").and_then(Value::as_str).is_none() {
+        return Ok(());
+    }
     if backend == "ov" {
         RIFE_FORCE_NCNN.store(false, Ordering::SeqCst);
     }

@@ -55,8 +55,12 @@ window.MHANIME_ONSRC_SWITCH = function (deps) {
     });
   }
 
-  /** 静默跨源：后端闸门决定能不能转；全失败把错误抛给调用方。 */
-  function autoSwitch(ui, o, ep, st, err) {
+  /** 静默跨源：后端闸门决定能不能转；全失败把错误抛给调用方。
+      opts（可选）：{ startup:true, gen, exclude:[源id], probe:fn(候选线路)→Promise<线路|null> }
+      —— 起播期接力用：带 gen / startup，候选线路先走受控并行 probe，按实测 height 选优；
+      旧调用（不传 opts）行为完全不变。 */
+  function autoSwitch(ui, o, ep, st, err, opts) {
+    opts = opts || {};
     if (st && st.manualBusy) return Promise.reject(new Error('正在手动换源'));
     var src = (st && st.src) || (o && o.source) || '';
     var dock = window.MHPLAYER;
@@ -64,20 +68,74 @@ window.MHANIME_ONSRC_SWITCH = function (deps) {
     var seq = st ? (st.swSeq = (st.swSeq || 0) + 1) : 0;
     if (dock && dock.clearFail) dock.clearFail();
     var ready = dock ? dock.ensure() : Promise.resolve();
+    var reqGen = Number(opts.gen);
+    var hasReqGen = opts.gen != null && opts.gen !== '' && isFinite(reqGen) && reqGen > 0;
     return ready.then(function () {
-      return post('/api/anime/onsrc/auto', {
+      var body = {
         title: (o && o.title) || '', ep: ep, year: (o && o.year) || '', source: src,
         subject: (o && o.subject) || '',
         pos: curPos > 0 ? curPos : 0
-      });
+      };
+      if (hasReqGen) body.gen = opts.gen;
+      if (opts.startup) body.startup = true;
+      if (opts.exclude && opts.exclude.length) body.exclude = opts.exclude.slice();
+      return post('/api/anime/onsrc/auto', body);
     }).then(function (r) {
+      /* 只有本次请求确实显式发了正数 gen 才比较响应回显的 gen；旧式调用（不传 opts/gen=0）
+         后端会原样回显 gen:0，不得据此误判 stale_gen。两种模式下后端明确 stale:true /
+         code|error === 'stale_gen' 一律作废。 */
+      if (r && (r.stale === true || r.error === 'stale_gen' || r.code === 'stale_gen'
+        || (hasReqGen && r.gen != null && r.gen !== '' && isFinite(Number(r.gen)) && Number(r.gen) !== reqGen))) {
+        var se = new Error('stale_gen'); se.code = 'stale_gen'; se.stale = true;
+        throw se;
+      }
+      /* 自动转源失败的错误携带后端返回的尝试记录，起播接力据此排除已试源、避免原地打转。 */
       if (!r || r.ok === false) {
         var e = new Error((r && r.error) || (err && err.message) || '没有可用的备用源');
-        if (r && r.code) e.code = r.code;
+        if (r && (r.code || r.stale)) e.code = r.stale ? 'stale_gen' : r.code;
+        if (r && r.stale) e.stale = true;
+        if (r && r.source) e.source = r.source;
+        if (r && r.tried && r.tried.length) {
+          e.tried = r.tried;
+          /* 后端 tried 元素是 {source,why,code,ms} 对象；兼容字符串或 {id/key} 形态，
+             只提取源 key 字符串，绝不把对象塞进 exclude。 */
+          e.exclude = r.tried.map(function (t) {
+            var k = (t && typeof t === 'object') ? (t.source || t.id || t.key) : t;
+            return (typeof k === 'string') ? k.trim() : '';
+          }).filter(function (x) { return !!x; });
+        }
         throw e;
       }
       if (st && st.swSeq !== seq) return r;
-      return openToken(r, o, ep, r.label || srcLabelOf(r.source));
+      /* 起播期接力：先用受控并行 probe 在候选线路里按实测 height 选最优（没传则用后端 cur）。 */
+      var pickP = (opts.probe && opts.startup && !r.seeked) ? Promise.resolve().then(function () {
+        return opts.probe(r.lines || [], r);
+      }) : Promise.resolve(null);
+      return pickP.then(function (win) {
+        if (!win || win.line == null || Number(win.line) === Number(r.cur) || !r.sid) {
+          return openToken(r, o, ep, r.label || srcLabelOf(r.source));
+        }
+        /* 选优线路不是后端 cur：先用正式 /play（probeOnly:false、带 gen）解析 winner 拿 token 再 open；
+           失败则退回后端 cur 的 token，至少保证可看。 */
+        return post('/api/anime/onsrc/play', {
+          sid: r.sid, line: win.line, ep: ep, source: r.source || src,
+          gen: opts.gen || 0, probeOnly: false
+        }).then(function (pr) {
+          if (pr && pr.ok !== false && pr.token) {
+            var merged = Object.assign({}, r, {
+              token: pr.token, url: pr.url || r.url, ads: pr.ads || null,
+              cur: win.line, line: win.line
+            });
+            return openToken(merged, o, ep, r.label || srcLabelOf(r.source));
+          }
+          return openToken(r, o, ep, r.label || srcLabelOf(r.source));
+        }, function () {
+          return openToken(r, o, ep, r.label || srcLabelOf(r.source));
+        });
+      }).catch(function (e) {
+        if (e && !e.source && r && r.source) e.source = r.source;
+        throw e;
+      });
     }).then(function (r) {
       if (!r || (st && st.swSeq !== seq)) return r;
       if (!ui || !ui.wrap || !ui.wrap.isConnected) return r;

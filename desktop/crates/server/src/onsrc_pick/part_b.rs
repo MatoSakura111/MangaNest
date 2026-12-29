@@ -148,13 +148,14 @@ pub(super) async fn prepare_mode(
         顺手把封面和更可靠的源一起补上。 */
         row.get("coverTried").and_then(Value::as_bool) == Some(true) || !row_cover_empty(row)
     };
-    if let Some(row) = cache_row(&state, key, &excluded) {
+    if let Some(row) = cache_row(&state, key, &excluded, q) {
         let age = now_secs() - row_at(&row);
+        let stale = row_ttl(&row);
         if cover_ok(&row) {
             if age <= FRESH_SECS {
                 return pick_response(&state, &row, true, false, ms_since(t0));
             }
-            if !force && age <= STALE_SECS {
+            if !force && age <= stale {
                 spawn_refresh(
                     state.clone(),
                     q.to_string(),
@@ -176,13 +177,14 @@ pub(super) async fn prepare_mode(
     let lk = key_lock(key);
     let _guard = lk.lock().await;
 
-    if let Some(row) = cache_row(&state, key, &excluded) {
+    if let Some(row) = cache_row(&state, key, &excluded, q) {
         let age = now_secs() - row_at(&row);
+        let stale = row_ttl(&row);
         if cover_ok(&row) {
             if age <= FRESH_SECS {
                 return pick_response(&state, &row, true, false, ms_since(t0));
             }
-            if !force && age <= STALE_SECS {
+            if !force && age <= stale {
                 spawn_refresh(
                     state.clone(),
                     q.to_string(),
@@ -301,6 +303,16 @@ pub(super) fn eps_count(lines: &[Value]) -> usize {
 pub(super) async fn try_hint(site: &'static Site, sid: &str, cover: &str, q: &str) -> Result<Winner, Value> {
     /* hint 已经带着 source+sid：只确认这是哪一条，详情留给打开后的面板。
     以前这里还先拉详情 + 试播，等于每次点库卡都替用户等一轮源站。 */
+    /* 身份护栏（零额外网络）：hint 流程不拉详情、拿不到候选标题，只能校验查询名本身与
+    hint 自带信息 —— 查询名明确带季号>=2 / 派生作 / 剧场版时盲信 hint 曾直接播错；
+    缓存行/换源回写的标题则用 identity_conflict 做季号+派生词一致性检查。 */
+    if hint_query_guarded(q) {
+        return Err(json!({
+            "source": site.id, "why": "hint 与查询季号/派生作不一致", "code": "hint_guard"
+        }));
+    }
+    /* 裸名 / 第一季仍走零网络快路径（race 对带季号/派生作的查询已在入口过滤，不会到这里）。 */
+    /* 正常番（裸名 / 第一季 / 第一季同义写法）仍走零网络快路径，体验与速度不变。 */
     Ok(Winner {
         source: site.id.to_string(),
         sid: sid.to_string(),

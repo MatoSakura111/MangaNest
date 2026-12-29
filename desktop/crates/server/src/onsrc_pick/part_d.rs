@@ -10,6 +10,13 @@ pub(super) fn title_score(a: &Sig, b: &Sig) -> i32 {
     if !(a.season == b.season || (a.season <= 1 && b.season <= 1)) {
         return 0;
     }
+    /* 目标没写季号（0=主名/第一季）时，候选明确解析出第 2 季及以上（含最终季 99）
+    不能拿「同名 + 副标题」的 0.88 顶上来，也不能压过同名的 season<=1 正片：
+    直接 0 分（与 `final_season_is_not_first_season` 同一口径），裸名主卡只认正片。
+    查询自带 season>=2 时走上面的同季判定，不受影响。 */
+    if a.season == 0 && b.season >= 2 {
+        return 0;
+    }
     if a.part != b.part {
         return 0;
     }
@@ -60,6 +67,47 @@ pub(super) fn title_score(a: &Sig, b: &Sig) -> i32 {
         return 0;
     }
     40 + (sim * 55.0).round() as i32
+}
+
+/// 身份护栏（零额外网络，纯本地字段校验）：hint 快路径 / 缓存命中 / 换源回写共用。
+/// 目标查询 `q` 对条目（`title` + `kind`）做季号与派生词一致性检查：
+/// - 目标 `season == 0`（裸名/第一季）而条目明确是第 2 季及以上（含最终季）→ 冲突；
+/// - 目标没点名派生作/剧场版而条目是派生作（总集篇/OVA/OAD/编外等）→ 冲突；
+/// - 目标点名了派生作但类别不同、或目标点名剧场版而条目不是 → 冲突。
+/// 条目标题为空（未知）时不拦，正常番保持原有体验。
+pub(super) fn identity_conflict(q: &str, title: &str, kind: &str) -> bool {
+    if title.trim().is_empty() {
+        return false;
+    }
+    if sig(q).season == 0 && sig(title).season >= 2 {
+        return true;
+    }
+    let qc = derivative_cat(q);
+    let tc = derivative_cat(title);
+    if qc.is_none() && tc.is_some() {
+        return true;
+    }
+    if qc.is_some() && qc != tc {
+        return true;
+    }
+    if qc.is_none() && !q.contains('篇') && !q.contains('章') {
+        let k = kind.to_lowercase();
+        if k.contains("ova") || k.contains("oad") {
+            return true;
+        }
+    }
+    let qk = explicit_kind(q);
+    let tk = explicit_kind(&format!("{title} {kind}"));
+    if qk.is_none() && tk == Some(KIND_MOVIE) {
+        return true;
+    }
+    qk.is_some() && tk != qk
+}
+
+/// hint 查询侧护栏：查询名本身明确带季号>=2 或派生作/剧场版词时，不信任盲给的 source+sid hint
+/// （hint 不拉详情拿不到候选标题，无法证明两者是同一部）。
+pub(super) fn hint_query_guarded(q: &str) -> bool {
+    sig(q).season >= 2 || derivative_cat(q).is_some() || explicit_kind(q).is_some()
 }
 
 pub(super) const KIND_MOVIE: u8 = 1;
@@ -303,6 +351,8 @@ pub(super) async fn worker(state: Arc<AppState>, mut rx: mpsc::Receiver<CardJob>
         }
         let fresh = pick_row(&state, &key).is_some_and(|row| {
             now_secs() - row_at(&row) <= FRESH_SECS
+                /* 短 TTL（自动换源/身份存疑）行不算新鲜缓存，后台照样重跑搜索。 */
+                && row.get("shortTtl").and_then(Value::as_f64).is_none()
                 && row_usable(&state, &row)
                 && recent_bad_sources(&row).is_empty()
                 /* 老缓存没有封面：后台顺手补一次，别等用户打开搜索页才补。 */

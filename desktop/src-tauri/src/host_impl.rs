@@ -80,6 +80,18 @@ impl TauriHost {
         });
     }
 
+    /// `mh_player_warm`：先铺视频背衬（幂等，attach 再调也不花钱），再顺带把内嵌
+    /// libmpv handle（含 D3D 渲染上下文）提前建好，让首次 `/open` 的 `ensure`
+    /// 直接命中已存活实例、只剩 `loadfile`。mpv 预热失败只记日志，不让 warm 报错。
+    fn warm_player(&self) -> HostResult {
+        crate::video_surface::warm()?;
+        crate::video_surface::show_backdrop();
+        if let Err(e) = crate::libmpv::prewarm_handle(&self.store, 0) {
+            tracing::warn!(error = %e, "mpv handle 预热没成功，首次起播时照常现建");
+        }
+        Ok(json!({"ok": true}))
+    }
+
     /// 页面内停靠播放器：挂视频区 / 摆位置 / 开 / 控制 / 增强 / 卸下。
     ///
     /// 要求「和详情页联动、有动画地接合」「全屏要能切回来」：
@@ -105,12 +117,11 @@ impl TauriHost {
             }
 
             /* 打开播放器时先把背衬铺上：页面已切到 pd-vid（主界面隐藏），
-               没有背衬就是"整窗透明、能看见桌面"。幂等，attach 再调一次也不花钱。 */
-            "mh_player_warm" => {
-                crate::video_surface::warm()?;
-                crate::video_surface::show_backdrop();
-                Ok(json!({"ok": true}))
-            }
+               没有背衬就是"整窗透明、能看见桌面"。幂等，attach 再调一次也不花钱。
+               顺带把内嵌 libmpv handle（含 D3D 渲染上下文）提前建好，让首次
+               `/open` 的 `ensure` 直接命中已存活实例，只剩 `loadfile`。
+               预热是尽力而为：mpv 预热失败只记日志，不让 warm 本身报错。 */
+            "mh_player_warm" => self.warm_player(),
 
             // 只挪位置：页面布局变化（停靠/全屏/窗口缩放）走这条，不重建子窗。
             "mh_player_layout" => {

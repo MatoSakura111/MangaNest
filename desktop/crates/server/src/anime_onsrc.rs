@@ -49,7 +49,7 @@ pub(crate) use crate::onsrc_core::{
 };
 pub(crate) use crate::onsrc_search::{search, search_one};
 pub use crate::onsrc_player::{open_player, player_args, spawn_player};
-pub(crate) use crate::onsrc_resolve::{detail, play, probe, switch};
+pub(crate) use crate::onsrc_resolve::{detail, play, play_probe, probe, switch};
 pub(crate) use crate::onsrc_http::{
     abs_url, host_of, lock, net_text, NetErr,
 };
@@ -131,22 +131,58 @@ pub async fn post_detail(State(state): State<Arc<AppState>>, body: Bytes) -> Res
     axum::Json(detail(state, &s_of(&b, "sid"), &s_of(&b, "source")).await).into_response()
 }
 
-/// `POST /api/anime/onsrc/play {"sid","line","ep"}` —— 解析出 m3u8，起一个中继会话。
+fn stale_gen() -> Value {
+    json!({"ok": false, "error": "stale_gen", "stale": true})
+}
+
+/// `/play` 的正式流程（`probeOnly=false`）：保持原响应语义；若等待期间代际已过期，
+/// 回收刚建的 relay 会话并改回 `stale_gen`，防止旧慢请求泄漏会话/覆盖新请求。
+async fn play_with_gen(state: Arc<AppState>, b: &Map<String, Value>, gen: u64) -> Value {
+    let out = play(
+        state,
+        &s_of(b, "sid"),
+        &s_of(b, "line"),
+        &s_of(b, "ep"),
+        &s_of(b, "source"),
+        true,
+    )
+    .await;
+    if out.get("ok").and_then(Value::as_bool) == Some(true)
+        && !crate::onsrc_guard::is_play_gen_current(gen)
+    {
+        if let Some(token) = out.get("token").and_then(Value::as_str) {
+            if let Some(sess) = relay::get_session(token) {
+                relay::drop_session(&sess);
+            }
+        }
+        return stale_gen();
+    }
+    out
+}
+
+/// `POST /api/anime/onsrc/play {"sid","line","ep","gen"?,"probeOnly"?}` —— 解析出 m3u8，
+/// 起一个中继会话；`probeOnly=true` 只轻量解析探测（不建会话不预读）；`gen` 过期即作废。
 pub async fn post_play(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
     let _busy = crate::onsrc_busy::Busy::begin();
     let b = body_obj(&body);
-    axum::Json(
-        play(
+    let gen = b.get("gen").and_then(Value::as_u64).unwrap_or(0);
+    if !crate::onsrc_guard::enter_play_gen(gen) {
+        return axum::Json(stale_gen()).into_response();
+    }
+    let probe_only = b.get("probeOnly").and_then(Value::as_bool).unwrap_or(false);
+    let out = if probe_only {
+        play_probe(
             state,
             &s_of(&b, "sid"),
             &s_of(&b, "line"),
             &s_of(&b, "ep"),
             &s_of(&b, "source"),
-            true,
         )
-        .await,
-    )
-    .into_response()
+        .await
+    } else {
+        play_with_gen(state, &b, gen).await
+    };
+    axum::Json(out).into_response()
 }
 
 /// `POST /api/anime/onsrc/probe` —— 体检一条线路。
@@ -587,6 +623,14 @@ mod tests {
         assert!(NetErr::Http(503).site_level());
         assert!(!NetErr::Http(404).site_level());
         assert!(!NetErr::Other("x".into()).site_level());
+    }
+
+    #[test]
+    fn stale_gen_shape() {
+        let v = stale_gen();
+        assert_eq!(v["ok"], json!(false));
+        assert_eq!(v["error"], json!("stale_gen"));
+        assert_eq!(v["stale"], json!(true));
     }
 
     #[test]

@@ -323,6 +323,31 @@ pub(super) fn ms_since(t0: Instant) -> i64 {
     t0.elapsed().as_millis() as i64
 }
 
+/// 解析出可播地址（带 `resolve_cached` 缓存）—— `play` 与 `play_probe` 共用的前半段。
+/// `play_probe` 探过的线路同样落进 `m3u8|...` 缓存，随后正式 `play` 直接命中秒回。
+pub(super) async fn resolve_target(
+    state: &Arc<AppState>,
+    sid: &str,
+    line: &str,
+    ep: &str,
+    source: &str,
+) -> Result<(&'static Site, PlayAddr), Value> {
+    let (sid, line, ep) = (sid.trim(), line.trim(), ep.trim());
+    let Some(site) = pick_site(state, source) else {
+        return Err(bad_source(state, source));
+    };
+    if !(sid_ok(site, sid) && is_digits(line) && is_digits(ep)) {
+        return Err(json!({"ok": false, "error": "sid / line / ep 参数不对"}));
+    }
+    match resolve_cached(state, site, sid, line, ep).await {
+        Ok(g) => Ok((site, g)),
+        Err(e) => Err(json!({
+            "ok": false, "source": site.id,
+            "error": format!("这一集没解析出播放地址：{}", e.why()),
+        })),
+    }
+}
+
 pub async fn play(
     state: Arc<AppState>,
     sid: &str,
@@ -332,21 +357,9 @@ pub async fn play(
     keep: bool,
 ) -> Value {
     let t0 = Instant::now();
-    let (sid, line, ep) = (sid.trim(), line.trim(), ep.trim());
-    let Some(site) = pick_site(&state, source) else {
-        return bad_source(&state, source);
-    };
-    if !(sid_ok(site, sid) && is_digits(line) && is_digits(ep)) {
-        return json!({"ok": false, "error": "sid / line / ep 参数不对"});
-    }
-    let got = match resolve_cached(&state, site, sid, line, ep).await {
-        Ok(g) => g,
-        Err(e) => {
-            return json!({
-                "ok": false, "source": site.id,
-                "error": format!("这一集没解析出播放地址：{}", e.why()),
-            })
-        }
+    let (site, got) = match resolve_target(&state, sid, line, ep, source).await {
+        Ok(v) => v,
+        Err(resp) => return resp,
     };
     let sess = relay::new_session(site.id, &got.vurl, &got.referer);
     /* relay 准备与播放器启动并行。只等 300ms 的「明确失败」闸门 ——
@@ -369,6 +382,40 @@ pub async fn play(
         "ads": if early.is_some() { sess.ads().to_json() } else { Value::Null },
         "ms": ms_since(t0),
     })
+}
+
+/// 轻量解析探测（`probeOnly`）：只复用 `resolve_cached` 解析出地址（结果进缓存，随后正式
+/// `play` 直接命中），**不建 relay 会话、不 prepare、不 note_play、不占 Busy 之外的状态**。
+/// `height` 只在解析缓存里已有该地址的探测高度时顺手带上，不额外出网拖慢探测。
+pub async fn play_probe(
+    state: Arc<AppState>,
+    sid: &str,
+    line: &str,
+    ep: &str,
+    source: &str,
+) -> Value {
+    let t0 = Instant::now();
+    let (site, got) = match resolve_target(&state, sid, line, ep, source).await {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let height = probe_height(&state, site, sid, line, ep);
+    json!({
+        "ok": true, "probe": true, "source": site.id,
+        "url": got.vurl, "height": height, "ms": ms_since(t0),
+    })
+}
+
+/// 已有探测缓存里的画质高度（只读，不出网）；没有就是 0。
+fn probe_height(state: &AppState, site: &Site, sid: &str, line: &str, ep: &str) -> u64 {
+    let (sid, line, ep) = (sid.trim(), line.trim(), ep.trim());
+    if !(sid_ok(site, sid) && is_digits(line) && is_digits(ep)) {
+        return 0;
+    }
+    let ck = probe_key(state, site, sid, line, ep);
+    probe_get(state, &ck)
+        .and_then(|v| v.get("height").and_then(Value::as_u64))
+        .unwrap_or(0)
 }
 
 pub(crate) fn fmt_speed(kbps: u64) -> String {
@@ -412,27 +459,75 @@ pub(super) async fn speed_of(sess: &Arc<relay::Session>) -> Option<(u64, f64, u6
     ))
 }
 
-pub(super) fn res_of(sess: &Arc<relay::Session>) -> u64 {
+/// 在 `index.m3u8`（`#EXT-X-STREAM-INF` 列表，无 `#EXTINF`）里挑出**实际会播**的那条变体行：
+/// 第一个 `#EXT-X-STREAM-INF` 之后的第一条非空非注释行。
+/// 与 `onsrc_relay::prepare_inner` 共用本函数，保证上报/探测画质与真实播放变体一致。
+pub(crate) fn select_variant_line(txt: &str) -> Option<&str> {
+    let mut lines = txt.lines().map(str::trim);
+    while let Some(l) = lines.next() {
+        if l.starts_with("#EXT-X-STREAM-INF") {
+            return lines.find(|x| !x.is_empty() && !x.starts_with('#'));
+        }
+    }
+    None
+}
+
+/// 选中变体的本机短名（`.../p1.m3u8` → `p1.m3u8`），供 relay 的 `prepare` 只重写这一条。
+pub(crate) fn selected_variant_name(txt: &str) -> Option<String> {
+    let sel = select_variant_line(txt)?;
+    Some(sel.rsplit('/').next().unwrap_or(sel).to_string())
+}
+
+/// 某条 `#EXT-X-STREAM-INF` 行里的 `RESOLUTION=WxH` 高度（没有则 0）。
+fn resolution_height(line: &str) -> u64 {
+    let Some(i) = line.find("RESOLUTION=") else {
+        return 0;
+    };
+    let rest = &line[i + "RESOLUTION=".len()..];
+    let end = rest
+        .find(|c: char| !c.is_ascii_digit() && c != 'x')
+        .unwrap_or(rest.len());
+    rest[..end]
+        .split('x')
+        .nth(1)
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or(0)
+}
+
+/// 主列表里被 `select_variant_line` 选中的那条变体对应的 `RESOLUTION` 高度。
+pub(super) fn selected_variant_height(txt: &str) -> Option<u64> {
+    let mut lines = txt.lines().map(str::trim);
+    while let Some(l) = lines.next() {
+        if l.starts_with("#EXT-X-STREAM-INF") {
+            lines.find(|x| !x.is_empty() && !x.starts_with('#'))?;
+            return Some(resolution_height(l));
+        }
+    }
+    None
+}
+
+/// 纯函数：从重写后的播放列表文本里取**实际选中变体**的高度（不再盲取所有变体最大值）。
+/// 主列表文本判据：含 `#EXT-X-STREAM-INF` 且不含 `#EXTINF`。
+pub(super) fn picked_height(texts: &[String]) -> u64 {
+    for txt in texts {
+        if !txt.contains("#EXTINF") && txt.contains("#EXT-X-STREAM-INF") {
+            return selected_variant_height(txt).unwrap_or(0);
+        }
+    }
     let mut best = 0u64;
-    for txt in sess.pl_texts() {
-        let mut start = 0usize;
-        while let Some(i) = txt[start..].find("RESOLUTION=") {
-            let at = start + i + "RESOLUTION=".len();
-            let rest = &txt[at..];
-            let end = rest
-                .find(|c: char| !c.is_ascii_digit() && c != 'x')
-                .unwrap_or(rest.len());
-            if let Some(h) = rest[..end]
-                .split('x')
-                .nth(1)
-                .and_then(|s| s.parse::<u64>().ok())
-            {
-                best = best.max(h);
+    for txt in texts {
+        for l in txt.lines().map(str::trim) {
+            if l.starts_with("#EXT-X-STREAM-INF") {
+                best = best.max(resolution_height(l));
             }
-            start = at;
         }
     }
     best
+}
+
+pub(super) fn res_of(sess: &Arc<relay::Session>) -> u64 {
+    let texts = sess.pl_texts();
+    picked_height(&texts)
 }
 
 pub(super) fn probe_key(state: &AppState, site: &Site, sid: &str, line: &str, ep: &str) -> String {
@@ -485,5 +580,49 @@ pub(super) fn probe_put(state: &AppState, key: &str, val: &Value) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MASTER_480_FIRST: &str = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=854x480\nhttp://127.0.0.1:9/api/anime/onsrc/hls/tok/p1.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080\nhttp://127.0.0.1:9/api/anime/onsrc/hls/tok/p2.m3u8\n";
+    const MEDIA_480: &str = "#EXTM3U\n#EXTINF:6.0,\nhttp://127.0.0.1:9/api/anime/onsrc/hls/tok/r0\n";
+
+    #[test]
+    fn variant_pick_is_first_stream_inf_not_max() {
+        let sel = select_variant_line(MASTER_480_FIRST).expect("选中第一条变体");
+        assert!(sel.ends_with("/p1.m3u8"), "{sel}");
+        assert_eq!(
+            selected_variant_name(MASTER_480_FIRST).as_deref(),
+            Some("p1.m3u8")
+        );
+        assert_eq!(selected_variant_height(MASTER_480_FIRST), Some(480));
+        // 媒体列表没有 #EXT-X-STREAM-INF → 不选变体
+        assert_eq!(select_variant_line(MEDIA_480), None);
+        assert_eq!(selected_variant_name(MEDIA_480), None);
+    }
+
+    #[test]
+    fn picked_height_matches_selected_variant_not_max() {
+        let texts = vec![
+            MASTER_480_FIRST.to_string(),
+            MEDIA_480.to_string(),
+        ];
+        // 实际播的是第一条变体（480p），不能报列表里最大的 1080
+        assert_eq!(picked_height(&texts), 480);
+    }
+
+    #[test]
+    fn picked_height_only_master() {
+        let texts = vec![MASTER_480_FIRST.to_string()];
+        assert_eq!(picked_height(&texts), 480);
+    }
+
+    #[test]
+    fn picked_height_empty_or_media_is_zero() {
+        assert_eq!(picked_height(&[]), 0);
+        assert_eq!(picked_height(&[MEDIA_480.to_string()]), 0);
+    }
 }
 

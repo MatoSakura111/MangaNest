@@ -242,12 +242,12 @@ fn excluded_source_cache_is_skipped() {
     std::fs::write(state.data_dir.join(PICK_FILE), doc.to_string()).expect("写临时缓存");
     let none = HashSet::new();
     assert!(
-        cache_row(&state, key, &none).is_some(),
+        cache_row(&state, key, &none, "测试番").is_some(),
         "没排除时应命中缓存"
     );
     let ex: HashSet<String> = ["girigiri".to_string()].into_iter().collect();
     assert!(
-        cache_row(&state, key, &ex).is_none(),
+        cache_row(&state, key, &ex, "测试番").is_none(),
         "排除当前源后不能再用它的 6 小时缓存"
     );
 }
@@ -347,11 +347,127 @@ fn dead_source_is_marked_and_cache_is_skipped() {
     let ts = row["badSources"]["girigiri"].as_f64().unwrap_or(0.0);
     assert!(ts >= now_secs() - 5.0, "坏源要带刚死过的时间戳");
     assert!(
-        cache_row(&state, key, &HashSet::new()).is_some(),
+        cache_row(&state, key, &HashSet::new(), "测试番").is_some(),
         "行本身仍可用，但下一次 prepare 会把 badSources 并进排除集"
     );
     assert!(
         recent_bad_sources(&row).contains("girigiri"),
         "badSources 要能读回排除集"
     );
+}
+
+#[test]
+fn bare_query_never_scores_later_season_full() {
+    /* 用户查裸名/主名（season=0）时，候选标题带「第2季」/最终季不得满分、不得压过 S1 正片。 */
+    let q = sig("葬送的芙莉莲");
+    let s2 = sig("葬送的芙莉莲 第二季");
+    assert_eq!(title_score(&q, &s2), 0, "裸名不能给第2季满分");
+    let final_s = sig("葬送的芙莉莲 最终季");
+    assert_eq!(title_score(&q, &final_s), 0, "裸名不能给最终季满分");
+    /* 源站副标题写法：主名 + 第2季后缀同样被拦。 */
+    let s2_sub = sig("葬送的芙莉莲 第二季 魔法使的旅途");
+    assert!(title_score(&q, &s2_sub) < THRESHOLD);
+    let it2 = json!({"title": "葬送的芙莉莲 第二季", "year": "", "kind": "TV"});
+    assert_eq!(item_score("葬送的芙莉莲", "", &it2), 0);
+    /* 查询自带季号>=2 时保持原有季号匹配逻辑。 */
+    assert_eq!(
+        title_score(&sig("葬送的芙莉莲 第二季"), &sig("葬送的芙莉莲 第二季")),
+        100
+    );
+    assert!(title_score(&sig("葬送的芙莉莲 第二季"), &s2) >= 80);
+    let it1 = json!({"title": "葬送的芙莉莲", "year": "", "kind": "TV"});
+    assert_eq!(title_score(&q, &sig("葬送的芙莉莲")), 100, "S1 正片仍满分");
+    assert!(item_score("葬送的芙莉莲", "", &it1) >= 80);
+}
+
+#[tokio::test]
+async fn hint_rejects_season_and_derivative_query() {
+    let site = sites::site("girigiri").expect("girigiri 注册在表里");
+    /* 带明确季号>=2 / OVA 的查询不走盲信 hint 快路径（交给正常搜索按标题打分）。 */
+    for q in ["葬送的芙莉莲 第二季", "葬送的芙莉莲 2", "进击的巨人 OVA", "某番 总集篇"] {
+        let r = try_hint(site, "3632", "", q).await;
+        assert!(r.is_err(), "带季号/派生词的查询不应盲信 hint：{q}");
+    }
+    /* 正常裸名番仍走零网络快路径，行为不变。 */
+    let w = try_hint(site, "3632", "", "进击的巨人")
+        .await
+        .expect("正常番 hint 仍应成功");
+    assert_eq!(w.score, 100);
+}
+
+#[test]
+fn identity_conflict_catches_later_season_and_derivatives() {
+    assert!(identity_conflict("葬送的芙莉莲", "葬送的芙莉莲 第二季", "TV"));
+    assert!(identity_conflict("葬送的芙莉莲", "葬送的芙莉莲 最终季", "TV"));
+    assert!(identity_conflict("进击的巨人", "进击的巨人 OVA", "OVA"));
+    assert!(identity_conflict("进击的巨人", "进击的巨人 总集篇", "TV"));
+    assert!(identity_conflict("进击的巨人", "进击的巨人 OAD", "动画"));
+    assert!(!identity_conflict("葬送的芙莉莲", "葬送的芙莉莲", "TV"));
+    assert!(!identity_conflict("葬送的芙莉莲 第二季", "葬送的芙莉莲 第二季", "TV"));
+    assert!(!identity_conflict("进击的巨人 OVA", "进击的巨人 OVA", "OVA"));
+    assert!(!identity_conflict("进击的巨人", "", ""), "无标题不拦");
+}
+
+#[test]
+fn wrong_season_cache_row_is_ignored() {
+    let state = temp_state("season");
+    let key = "subj:9004";
+    let row = json!({
+        "ver": PICK_VER, "at": now_secs(), "source": "girigiri", "sid": "1",
+        "subject": "9004", "title": "葬送的芙莉莲 第二季", "kind": "TV",
+        "candidateOnly": true, "coverTried": true, "lines": [],
+    });
+    let mut items = Map::new();
+    items.insert(key.to_string(), row);
+    std::fs::write(
+        state.data_dir.join(PICK_FILE),
+        json!({"items": items}).to_string(),
+    )
+    .expect("写临时缓存");
+    let none = HashSet::new();
+    assert!(
+        cache_row(&state, key, &none, "葬送的芙莉莲").is_none(),
+        "裸名查询不能复用第2季缓存行"
+    );
+    assert!(
+        cache_row(&state, key, &none, "葬送的芙莉莲 第二季").is_some(),
+        "查询自带第2季时同季缓存仍可用"
+    );
+}
+
+#[test]
+fn switch_win_auto_row_gets_short_ttl() {
+    let state = temp_state("shortttl");
+    let got = json!({
+        "source": "age", "sid": "42", "auto": true,
+        "title": "测试番 第二季",
+        "lines": [{"line": 1, "eps": [{"no": 1}]}],
+    });
+    record_switch_win(&state, "9005", "测试番", "2026", &got);
+    let row = pick_row(&state, "subj:9005").expect("换源成功要写回缓存");
+    assert_eq!(row["source"], "age");
+    assert!(row.get("shortTtl").is_some(), "自动换源行要打短 TTL 标记");
+    assert_eq!(row["title"], "测试番 第二季", "记录条目真实标题供校验");
+    let none = HashSet::new();
+    /* 错季条目对裸名查询直接判冲突（miss 重搜）；全 null 字段的单行测试不影响 TTL 断言。 */
+    assert!(cache_row(&state, "subj:9005", &none, "测试番").is_none());
+    /* 超 30 分钟后短 TTL 行失效：即便查询同名（身份不冲突）也不再命中缓存。 */
+    let mut old = row.clone();
+    old["at"] = json!(now_secs() - 31.0 * 60.0);
+    pick_write(&state, "subj:9005", &old);
+    assert!(row_ttl(&old) <= 30.0 * 60.0);
+    assert!(
+        cache_row(&state, "subj:9005", &none, "测试番 第二季").is_none(),
+        "自动换源行超 30 分钟必须视为 miss 重搜"
+    );
+    /* 手动换源行保持 24h TTL。 */
+    let manual = json!({
+        "source": "age", "sid": "43", "manual": true,
+        "title": "测试番",
+        "lines": [{"line": 1, "eps": [{"no": 1}]}],
+    });
+    record_switch_win(&state, "9006", "测试番", "2026", &manual);
+    let mrow = pick_row(&state, "subj:9006").expect("手动换源写缓存");
+    assert!(mrow.get("shortTtl").is_none(), "手动换源保持 24h");
+    assert_eq!(row_ttl(&mrow), STALE_SECS);
 }

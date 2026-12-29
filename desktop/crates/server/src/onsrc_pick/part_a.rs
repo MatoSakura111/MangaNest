@@ -22,6 +22,11 @@ pub(super) const FRESH_SECS: f64 = 6.0 * 3600.0;
 /// 过期缓存：先顶后刷；超过这个时间整条丢掉。
 pub(super) const STALE_SECS: f64 = 24.0 * 3600.0;
 
+/// 自动换源回写（`record_switch_win` 的 auto 记录，或未通过身份校验的记录）的短 TTL：
+/// 自动换源曾选错 source/sid 会写缓存 24 小时，后续 `subj:{id}` / `name|year` 命中
+/// 直接返回错误条目。缩短到 30 分钟后自动重跑；手动换源/正常高分匹配仍 24h。
+pub(super) const SWITCH_WIN_SECS: f64 = 30.0 * 60.0;
+
 /// 死源恢复：客户端排除过的源在这段时间内不再进同一部作品的候选集。
 /// 30 分钟不是「永远拉黑」——源站限流通常是短时的，到点自动重新参赛。
 pub(super) const BAD_SOURCE_SECS: f64 = 30.0 * 60.0;
@@ -374,6 +379,15 @@ pub(crate) fn record_switch_win(
             "status": "", "desc": "", "cover": "", "coverTried": true,
         })
     });
+    /* 自动换源赢下的新 source 只是「可播」证据，不是身份证据：带 auto（非 manual）的记录
+    只给 30 分钟 TTL，过后自动重跑正常搜索；手动换源/正常高分匹配仍 24h。 */
+    let short_ttl = got.get("auto").and_then(Value::as_bool) == Some(true)
+        && got.get("manual").and_then(Value::as_bool) != Some(true);
+    /* 换源返回若带条目标题/类型，写入前做一次季号/派生词一致性校验：
+    错季/OVA 记录也缩短 TTL，避免脏 source/sid 被缓存 24 小时。 */
+    let got_title = got.get("title").and_then(Value::as_str).unwrap_or("");
+    let got_kind = got.get("kind").and_then(Value::as_str).unwrap_or("");
+    let suspect = short_ttl || identity_conflict(title, got_title, got_kind);
     if let Some(o) = row.as_object_mut() {
         o.insert("ver".into(), json!(PICK_VER));
         o.insert("at".into(), json!(now));
@@ -385,8 +399,19 @@ pub(crate) fn record_switch_win(
         if !title.trim().is_empty() {
             o.insert("title".into(), json!(title));
         }
+        if !got_title.trim().is_empty() {
+            o.insert("title".into(), json!(got_title));
+        }
         if !year.trim().is_empty() {
             o.insert("year".into(), json!(year));
+        }
+        if !got_kind.trim().is_empty() {
+            o.insert("kind".into(), json!(got_kind));
+        }
+        if suspect {
+            o.insert("shortTtl".into(), json!(SWITCH_WIN_SECS));
+        } else {
+            o.remove("shortTtl");
         }
         /* 换源成功拿到的详情已经在手上，直接留给下一次打开用。 */
         o.insert("lines".into(), lines);
@@ -400,14 +425,39 @@ pub(crate) fn record_switch_win(
     pick_write(state, &key, &row);
 }
 
+/// 缓存行的有效 TTL：普通行 24h；带 `shortTtl` 的自动换源/身份存疑行最多 30 分钟。
+pub(super) fn row_ttl(row: &Value) -> f64 {
+    row.get("shortTtl")
+        .and_then(Value::as_f64)
+        .map(|v| v.min(STALE_SECS))
+        .unwrap_or(STALE_SECS)
+}
+
 /// 缓存命中判定：版本/开关/封面都对，而且它的源没有被这一轮排除。
-pub(super) fn cache_row(state: &AppState, key: &str, exclude: &HashSet<String>) -> Option<Value> {
+/// `q` 是本次查询名：缓存行带标题时做季号/派生词一致性校验，冲突视为 miss 重搜
+/// （用户点的是裸名/第一季，缓存行却是后续季/OVA/总集篇等脏条目）。
+pub(super) fn cache_row(
+    state: &AppState,
+    key: &str,
+    exclude: &HashSet<String>,
+    q: &str,
+) -> Option<Value> {
     let row = pick_row(state, key)?;
+    let age = now_secs() - row_at(&row);
+    /* 短 TTL 行超过 30 分钟直接当不存在（24h 的坏 source/sid 不再粘住）。 */
+    if age > row_ttl(&row) {
+        return None;
+    }
     if !row_usable(state, &row) {
         return None;
     }
     let src = row.get("source").and_then(Value::as_str).unwrap_or("");
     if exclude.contains(src) {
+        return None;
+    }
+    let title = row.get("title").and_then(Value::as_str).unwrap_or("");
+    let kind = row.get("kind").and_then(Value::as_str).unwrap_or("");
+    if identity_conflict(q, title, kind) {
         return None;
     }
     Some(row)

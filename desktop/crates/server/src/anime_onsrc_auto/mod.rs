@@ -17,8 +17,10 @@ use crate::anime_onsrc::{
     any_source_enabled, base_of, body_obj, detail, host_of, ranked_sites, s_of, search_one,
     source_enabled, source_error, switch,
 };
-use crate::onsrc_guard::{allow_auto, note_auto, note_manual};
-use crate::onsrc_http::UA;
+use crate::onsrc_guard::{
+    allow_auto_mode, enter_play_gen, is_play_gen_current, note_auto_mode, note_manual,
+};
+use crate::onsrc_http::{lock, UA};
 use crate::onsrc_pick::{item_score, THRESHOLD};
 use crate::onsrc_sites as sites;
 use crate::onsrc_sites::Site;

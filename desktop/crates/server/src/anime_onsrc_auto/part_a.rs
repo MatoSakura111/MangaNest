@@ -5,6 +5,9 @@ use super::*;
 /// 前面源快速失败会把时间让给后面的源。不要在代码里另写 7s/8s/4s。
 pub(super) const SWITCH_BUDGET: Duration = Duration::from_secs(15);
 
+/// 起播期接力总预算（比播放中兜底略宽，允许把 5 个源依次试完）。
+pub(super) const STARTUP_BUDGET: Duration = Duration::from_secs(20);
+
 pub(super) const MIN_SITE_BUDGET: Duration = Duration::from_millis(1500);
 
 pub(super) const SUB_TIMEOUT_SECS: u64 = 12;
@@ -45,6 +48,27 @@ pub(super) fn why_of(v: &Value) -> String {
         .to_string()
 }
 
+/// 总预算按模式取：起播接力 20s，播放中兜底 15s。
+pub(super) fn budget_of(startup: bool) -> Duration {
+    if startup {
+        STARTUP_BUDGET
+    } else {
+        SWITCH_BUDGET
+    }
+}
+
+/// 过期代次的统一失败响应。
+pub(super) fn stale_gen_fail(budget: Duration, t0: Instant) -> Value {
+    fail(
+        "stale_gen",
+        "stale_gen".into(),
+        Vec::new(),
+        ms(budget.as_millis()),
+        t0,
+        false,
+    )
+}
+
 /// `POST /api/anime/onsrc/auto` —— 当前源失败后，在总预算内静默找下一个源。
 pub async fn auto(
     state: Arc<AppState>,
@@ -55,25 +79,149 @@ pub async fn auto(
     subject: &str,
     pos: Option<f64>,
 ) -> Value {
+    let mut out = auto_with_gen_exclude(
+        state, title, ep, year, from, subject, pos, 0, false, &[],
+    )
+    .await;
+    if let Some(o) = out.as_object_mut() {
+        o.remove("excluded");
+    }
+    out
+}
+
+/// 带代次（gen）与起播期（startup）标记的跨源兜底。
+///
+/// `gen` 过期时入口立刻返回 `stale_gen`；真正写缓存/记自动次数之前还会复查一次，
+/// 过期则既不写 `record_switch_win` 缓存、也不占用自动换源计数。
+#[allow(clippy::too_many_arguments)]
+pub async fn auto_with_gen(
+    state: Arc<AppState>,
+    title: &str,
+    ep: &str,
+    year: &str,
+    from: &str,
+    subject: &str,
+    pos: Option<f64>,
+    gen: u64,
+    startup: bool,
+) -> Value {
+    auto_with_gen_exclude(
+        state, title, ep, year, from, subject, pos, gen, startup, &[],
+    )
+    .await
+}
+
+/// 从 `/auto` 请求体解析 `exclude`：兼容 JSON 数组 `["girigiri","age"]`
+/// 与逗号分隔字符串 `"girigiri,age"`（也容忍数组里混入字符串），去空白转小写。
+pub(super) fn parse_exclude(v: Option<&Value>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut push = |raw: &str| {
+        let k = raw.trim().to_ascii_lowercase();
+        if !k.is_empty() && !out.contains(&k) {
+            out.push(k);
+        }
+    };
+    match v {
+        Some(Value::Array(items)) => {
+            for it in items {
+                if let Some(s) = it.as_str() {
+                    push(s);
+                }
+            }
+        }
+        Some(Value::String(s)) => {
+            for part in s.split(',') {
+                push(part);
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+/// 纯函数：按 `from` 与 `exclude` 过滤候选源 key，保持原有优先顺序。
+pub(super) fn filter_candidates(
+    ranked: Vec<&'static Site>,
+    from: &str,
+    exclude: &[String],
+) -> Vec<&'static Site> {
+    let from = from.trim().to_ascii_lowercase();
+    ranked
+        .into_iter()
+        .filter(|s| {
+            let id = s.id.to_ascii_lowercase();
+            id != from && !exclude.iter().any(|e| e == &id)
+        })
+        .collect()
+}
+
+/// 带 `exclude`（已失败源 key 列表）的跨源兜底；`exclude` 在构建候选时过滤掉，
+/// 避免前端多轮 `/auto` 反复撞同一家失败源。
+#[allow(clippy::too_many_arguments)]
+pub async fn auto_with_gen_exclude(
+    state: Arc<AppState>,
+    title: &str,
+    ep: &str,
+    year: &str,
+    from: &str,
+    subject: &str,
+    pos: Option<f64>,
+    gen: u64,
+    startup: bool,
+    exclude: &[String],
+) -> Value {
     let t0 = Instant::now();
+    let budget = budget_of(startup);
+    if !enter_play_gen(gen) {
+        return stale_gen_fail(budget, t0);
+    }
     if !any_source_enabled(state.as_ref()) {
         return fail(
             "onsrc_closed",
             "在线源已关闭".into(),
             Vec::new(),
-            ms(SWITCH_BUDGET.as_millis()),
+            ms(budget.as_millis()),
             t0,
             false,
         );
     }
-    if let Err((code, why)) = allow_auto(state.as_ref()) {
-        return fail(code, why, Vec::new(), ms(SWITCH_BUDGET.as_millis()), t0, false);
+    // 起播期：显式 startup=true 或当前还没出首帧（playing_at==0）均按起播接力处理。
+    let effective_startup = startup || is_startup_scene(state.as_ref());
+    if let Err((code, why)) = allow_auto_mode(state.as_ref(), effective_startup) {
+        return fail(code, why, Vec::new(), ms(budget.as_millis()), t0, false);
     }
-    let candidates: Vec<&'static Site> = ranked_sites(state.as_ref())
+    let ranked: Vec<&'static Site> = ranked_sites(state.as_ref())
         .into_iter()
-        .filter(|s| s.id != from.trim() && source_enabled(state.as_ref(), s.id))
+        .filter(|s| source_enabled(state.as_ref(), s.id))
         .collect();
-    run_switch(state, title, ep, year, subject, pos, candidates, false).await
+    let candidates = filter_candidates(ranked, from, exclude);
+    let mut got = run_switch_mode(
+        state,
+        title,
+        ep,
+        year,
+        subject,
+        pos,
+        candidates,
+        false,
+        effective_startup,
+        gen,
+    )
+    .await;
+    if !is_play_gen_current(gen) {
+        return stale_gen_fail(budget, t0);
+    }
+    if let Some(o) = got.as_object_mut() {
+        o.insert("gen".into(), json!(gen));
+        o.insert("excluded".into(), json!(exclude));
+    }
+    got
+}
+
+/// 当前是否处于"还没出首帧"的起播场景。
+pub(super) fn is_startup_scene(state: &AppState) -> bool {
+    let g = lock(&state.onsrc_guard);
+    g.playing_at <= 0.0
 }
 
 /// 提交换源赢家并更新缓存/闸门记录。
@@ -84,6 +232,7 @@ pub(super) fn commit_switch_win(
     year: &str,
     mut got: Value,
     manual: bool,
+    startup: bool,
 ) -> Value {
     if let Some(o) = got.as_object_mut() {
         o.insert(if manual { "manual" } else { "auto" }.into(), json!(true));
@@ -92,13 +241,14 @@ pub(super) fn commit_switch_win(
     if manual {
         note_manual(state);
     } else {
-        note_auto(state);
+        note_auto_mode(state, startup);
     }
     got
 }
 
-/// 换源唯一执行路径：跨源按 2 路并发波次探测（源内串行、跨源并行、候选并发 ≤ 2）、
-/// 成功立即取消同波次其余候选并返回。`manual = true` 时只跑用户指定的那一个源。
+/// 换源唯一执行路径：跨源按波次并发探测（源内串行、跨源并行）、成功立即取消同波次
+/// 其余候选并返回。`manual = true` 时只跑用户指定的那一个源。播放中兜底 15s / 2 路波次，
+/// 起播接力 20s / 3 路波次；同 host 的候选绝不放进同一波次，避免同站并发触发 WAF。
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn run_switch(
     state: Arc<AppState>,
@@ -110,7 +260,27 @@ pub(super) async fn run_switch(
     candidates: Vec<&'static Site>,
     manual: bool,
 ) -> Value {
+    run_switch_mode(
+        state, title, ep, year, subject, pos, candidates, manual, false, 0,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn run_switch_mode(
+    state: Arc<AppState>,
+    title: &str,
+    ep: &str,
+    year: &str,
+    subject: &str,
+    pos: Option<f64>,
+    candidates: Vec<&'static Site>,
+    manual: bool,
+    startup: bool,
+    gen: u64,
+) -> Value {
     let t0 = Instant::now();
+    let total_budget = budget_of(startup);
     let title = title.trim();
     let ep = ep.trim();
     if title.is_empty() || ep.is_empty() || !ep.bytes().all(|b| b.is_ascii_digit()) {
@@ -118,7 +288,7 @@ pub(super) async fn run_switch(
             "bad_args",
             "番名/集号不对".into(),
             Vec::new(),
-            ms(SWITCH_BUDGET.as_millis()),
+            ms(total_budget.as_millis()),
             t0,
             false,
         );
@@ -128,18 +298,24 @@ pub(super) async fn run_switch(
             if manual { "no_source" } else { "all_failed" },
             if manual { "没选源".into() } else { "没有可用的源".into() },
             Vec::new(),
-            ms(SWITCH_BUDGET.as_millis()),
+            ms(total_budget.as_millis()),
             t0,
             false,
         );
     }
     let mut tried: Vec<Value> = Vec::new();
     let mut timed_out = false;
-    let wave_size = if manual { 1 } else { 2 };
-    let waves: Vec<&[&'static Site]> = candidates.chunks(wave_size).collect();
+    let wave_size = if manual {
+        1
+    } else if startup {
+        3
+    } else {
+        2
+    };
+    let waves = build_waves(state.as_ref(), candidates, wave_size);
     let total_waves = waves.len();
-    for (wi, wave) in waves.into_iter().enumerate() {
-        let remain = SWITCH_BUDGET.saturating_sub(t0.elapsed());
+    for (wi, wave) in waves.iter().enumerate() {
+        let remain = total_budget.saturating_sub(t0.elapsed());
         if remain.is_zero() {
             timed_out = true;
             break;
@@ -147,7 +323,7 @@ pub(super) async fn run_switch(
         let left = (total_waves - wi) as u32;
         let budget = (remain / left).max(MIN_SITE_BUDGET).min(remain);
         let mut set = tokio::task::JoinSet::new();
-        for &site in wave {
+        for &site in wave.iter() {
             let st = state.clone();
             let t = title.to_string();
             let e = ep.to_string();
@@ -165,7 +341,19 @@ pub(super) async fn run_switch(
             match outcome {
                 Ok(Ok(got)) => {
                     set.abort_all();
-                    return commit_switch_win(state.as_ref(), subject, title, year, got, manual);
+                    // 写缓存/记自动次数之前复查代次：过期则绝不落缓存、不占配额。
+                    if !manual && !is_play_gen_current(gen) {
+                        return stale_gen_fail(total_budget, t0);
+                    }
+                    return commit_switch_win(
+                        state.as_ref(),
+                        subject,
+                        title,
+                        year,
+                        got,
+                        manual,
+                        startup,
+                    );
                 }
                 Ok(Err((code, why))) => tried.push(json!({
                     "source": site.id,
@@ -185,6 +373,17 @@ pub(super) async fn run_switch(
             }
         }
     }
+    all_failed_result(tried, manual, timed_out, total_budget, t0)
+}
+
+/// 全部候选失败后的统一失败响应（按 manual/超时/首个原因挑文案）。
+pub(super) fn all_failed_result(
+    tried: Vec<Value>,
+    manual: bool,
+    timed_out: bool,
+    total_budget: Duration,
+    t0: Instant,
+) -> Value {
     let code = if timed_out { "timeout" } else { "all_failed" };
     let error = if manual {
         if timed_out {
@@ -206,10 +405,45 @@ pub(super) async fn run_switch(
         code,
         error,
         tried,
-        ms(SWITCH_BUDGET.as_millis()),
+        ms(total_budget.as_millis()),
         t0,
         timed_out,
     )
+}
+
+/// 候选源对应的出网 host（用于同波次去重，保证同站绝不同时并发）。
+pub(super) fn site_host(state: &AppState, site: &Site) -> String {
+    host_of(&base_of(state, site))
+}
+
+/// 按波次宽度切分候选：每个波次内 host 两两不同，重复 host 的候选顺延到后面的波次；
+/// 顺延后仍保持原有优先顺序。纯逻辑，便于单测。
+pub(super) fn build_waves<'a>(
+    state: &AppState,
+    candidates: Vec<&'static Site>,
+    wave_size: usize,
+) -> Vec<Vec<&'static Site>> {
+    let width = wave_size.max(1);
+    let mut waves: Vec<Vec<&'static Site>> = Vec::new();
+    let mut hosts: Vec<Vec<String>> = Vec::new();
+    for site in candidates {
+        let host = site_host(state, site);
+        let slot = waves
+            .iter()
+            .zip(hosts.iter())
+            .position(|(w, h)| w.len() < width && !h.contains(&host));
+        match slot {
+            Some(i) => {
+                waves[i].push(site);
+                hosts[i].push(host);
+            }
+            None => {
+                waves.push(vec![site]);
+                hosts.push(vec![host]);
+            }
+        }
+    }
+    waves
 }
 
 pub(super) fn source_error_at(state: &AppState, source: &str, t0: Instant, timed_out: bool) -> Value {
@@ -272,6 +506,11 @@ pub(super) async fn try_site(
     if lines.is_empty() {
         return Err(("detail_failed", "详情页没有给出线路".into()));
     }
+    // 集号护栏：候选源线路里必须确有目标集号，否则淘汰该候选继续下一个源，
+    // 绝不静默落到首集或第 1 集返回成功。
+    if !lines_have_ep(&lines, ep) {
+        return Err(("no_ep", "这个源没有这一集".into()));
+    }
     let Some(line) = pick_ep_line(&lines, ep) else {
         return Err(("no_ep", "这个源没有这一集".into()));
     };
@@ -285,7 +524,10 @@ pub(super) async fn try_site(
         o.insert("label".into(), json!(site.label));
         o.insert("line".into(), json!(line));
         o.insert("cur".into(), json!(line.parse::<u32>().ok()));
-        o.insert("lines".into(), Value::Array(lines));
+        o.insert("lines".into(), Value::Array(lines.clone()));
+    }
+    if !response_matches_ep(&got, &lines, ep) {
+        return Err(("no_ep", "这个源没有这一集".into()));
     }
     Ok(got)
 }
@@ -323,13 +565,65 @@ pub(super) fn pick_ep_line(lines: &[Value], ep: &str) -> Option<String> {
         .map(|n| n.to_string())
 }
 
-/// `POST /api/anime/onsrc/auto {"title","ep","year","source","subject","pos"}` —— 静默跨源兜底。
+/// 某条线路的 `eps` 列表里是否有集号等于 `target` 的集（`no` 或 `e` 字段）。
+pub(super) fn line_has_ep(line: &Value, target: u64) -> bool {
+    let Some(eps) = line.get("eps").and_then(Value::as_array) else {
+        return false;
+    };
+    eps.iter().any(|e| {
+        e.get("no")
+            .or_else(|| e.get("e"))
+            .and_then(Value::as_u64)
+            == Some(target)
+    })
+}
+
+/// 集号护栏纯判定：`lines` 中任一线路确有目标集号则通过；
+/// `lines` 为空（无集号信息）视为不通过，避免无校验地落到首集。
+pub(super) fn lines_have_ep(lines: &[Value], ep: &str) -> bool {
+    let Ok(target) = ep.trim().parse::<u64>() else {
+        return false;
+    };
+    if lines.is_empty() {
+        return false;
+    }
+    lines.iter().any(|l| line_has_ep(l, target))
+}
+
+/// 候选响应校验：`cur`（候选线路号）必须对应目标集号，且该线路 `eps` 含目标集号。
+/// `cur == None`（例如非数字线路号）时退回 `lines_have_ep` 判定。
+pub(super) fn response_matches_ep(got: &Value, lines: &[Value], ep: &str) -> bool {
+    let Ok(target) = ep.trim().parse::<u64>() else {
+        return false;
+    };
+    if !lines_have_ep(lines, ep) {
+        return false;
+    }
+    match got.get("cur").and_then(Value::as_u64) {
+        Some(cur) => lines
+            .iter()
+            .find(|l| l.get("line").and_then(Value::as_u64) == Some(cur))
+            .map(|l| line_has_ep(l, target))
+            .unwrap_or(false),
+        None => true,
+    }
+}
+
+/// `POST /api/anime/onsrc/auto {"title","ep","year","source","subject","pos","gen","startup","exclude"}`
+/// —— 静默跨源兜底；`gen` 用于防旧请求覆盖，`startup=true` 表示首次起播接力，
+/// `exclude` 为已失败源 key 列表（数组或逗号字符串），构建候选时过滤掉。
 pub async fn post_auto(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
     let _busy = crate::onsrc_busy::Busy::begin();
     let b = body_obj(&body);
     let pos = b.get("pos").and_then(Value::as_f64);
+    let gen = b.get("gen").and_then(Value::as_u64).unwrap_or(0);
+    let startup = b
+        .get("startup")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let exclude = parse_exclude(b.get("exclude"));
     axum::Json(
-        auto(
+        auto_with_gen_exclude(
             state,
             &s_of(&b, "title"),
             &s_of(&b, "ep"),
@@ -337,6 +631,9 @@ pub async fn post_auto(State(state): State<Arc<AppState>>, body: Bytes) -> Respo
             &s_of(&b, "source"),
             &s_of(&b, "subject"),
             pos,
+            gen,
+            startup,
+            &exclude,
         )
         .await,
     )

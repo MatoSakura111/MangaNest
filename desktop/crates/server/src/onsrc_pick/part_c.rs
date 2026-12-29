@@ -65,7 +65,11 @@ pub(super) async fn race(
     let deadline = tokio::time::Instant::now() + remain;
     let hint = hint_site(&state, hint_source, hint_sid)
         .filter(|site| !exclude.contains(site.id))
-        .filter(|site| hint_trusted(&state, site));
+        .filter(|site| hint_trusted(&state, site))
+        /* 查询名明确带季号>=2 / 派生作 / 剧场版时，盲给的 source+sid 不可信：
+        不走 hint 快路径（避免 150ms 内直接 finish_win 播错），落入正常搜索 race，
+        且该源仍照常参与搜索。 */
+        .filter(|_| !hint_query_guarded(q));
     let mut set: JoinSet<Result<Winner, Value>> = JoinSet::new();
     let mut tried: Vec<Value> = Vec::new();
 

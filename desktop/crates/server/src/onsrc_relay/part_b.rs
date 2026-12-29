@@ -124,12 +124,28 @@ pub(super) async fn prepare_inner(sess: &Arc<Session>) -> Result<(), String> {
     for _ in 0..MAX_MASTER_DEPTH {
         let todo: Vec<String> = {
             let inner = lock(&sess.inner);
-            inner
+            let pending: Vec<String> = inner
                 .urls
                 .keys()
                 .filter(|n| n.ends_with(".m3u8") && !inner.plcache.contains_key(*n))
                 .cloned()
-                .collect()
+                .collect();
+            if pending.iter().any(|n| n == "index.m3u8") {
+                /* 第一步只重写入口主列表；挑哪个变体由共享的 select_variant_line 决定。 */
+                pending.into_iter().filter(|n| n == "index.m3u8").collect()
+            } else {
+                /* 只重写 select_variant_line 选中的那一条变体（确定性，不再按 HashMap 顺序）；
+                   嵌套主列表时在已重写的主列表里找其选中项仍待处理的那条。 */
+                let sel = inner
+                    .plcache
+                    .values()
+                    .filter_map(|m| crate::onsrc_resolve::selected_variant_name(m))
+                    .find(|s| pending.iter().any(|n| n == s));
+                match sel {
+                    Some(sel) => pending.into_iter().filter(|n| *n == sel).collect(),
+                    None => pending,
+                }
+            }
         };
         let Some(first) = todo.first().cloned() else {
             break;

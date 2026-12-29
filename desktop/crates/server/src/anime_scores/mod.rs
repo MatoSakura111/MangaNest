@@ -20,7 +20,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde_json::{json, Map, Value};
 use crate::anime_aired::bgm_sid_of;
-use crate::anime_covers::{pick_by_season, season_no, series_variants};
+use crate::anime_covers::{pick_by_season_q, season_no, series_variants};
 use crate::anime_discover::bgm_json_pub;
 use crate::state::AppState;
 

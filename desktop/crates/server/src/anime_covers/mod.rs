@@ -40,7 +40,7 @@ mod tests;
 
 pub use http::{get_cover, get_pic, prebaked_name, WEB_PREBAKED_ORIGIN};
 pub use model::CoverService;
-pub(crate) use bgm::{pick_by_season, season_no, series_variants};
+pub(crate) use bgm::{pick_by_season, pick_by_season_q, season_no, series_variants};
 
 use bgm::{mapped_cover, read_search_cache, write_search_cache};
 use http::{prebaked_by_name, prebaked_exists, prebaked_pic};

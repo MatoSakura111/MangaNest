@@ -5,8 +5,9 @@
 //! 只画圆角壳与按钮），视频 DComp 层在 WebView2 之下、窗口圆角由 DComp clip 裁。
 //!
 //! 约束：
-//!   · owned（`.parent(&main)`）+ `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW`，不置顶、
-//!     不抢焦点、不进任务栏/Alt-Tab；
+//!   · owned（`.parent(&main)`）+ `WS_EX_TOOLWINDOW`，不置顶、不进任务栏/Alt-Tab；
+//!     用 `SW_SHOWNOACTIVATE` 弹出不抢主窗焦点，但**允许点击激活**：必须去掉
+//!     `WS_EX_NOACTIVATE`，否则小窗永远拿不到键盘焦点，空格/方向键等快捷键全失效；
 //!   · 建窗只在 setup 的 UI 主线程预建（`precreate`），运行期只碰 HWND；
 //!     其余 Win32 定位可直接在调用线程做；
 //!   · 隐藏/离开只 `ShowWindow(SW_HIDE)`；隐藏超过 `IDLE_DESTROY_SECS` 且仍是
@@ -28,7 +29,7 @@ use windows58::Win32::UI::HiDpi::GetDpiForWindow;
 use windows58::Win32::UI::WindowsAndMessaging::{
     GetClientRect, GetWindowLongPtrW, GetWindowRect, IsIconic, IsWindow, SetWindowLongPtrW,
     SetWindowPos, ShowWindow, GWL_EXSTYLE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOZORDER, SW_HIDE,
-    SW_SHOWNOACTIVATE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    SW_SHOWNOACTIVATE, WS_EX_TOOLWINDOW,
 };
 
 /// 小窗 label（Tauri 窗口标识）。
@@ -258,12 +259,16 @@ fn css_scale(hwnd: isize) -> f64 {
     if (0.5..=4.0).contains(&s) { s } else { mini_scale(hwnd) }
 }
 
-/// 给 mini 加 `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW`（不抢焦点、不进任务栏/Alt-Tab）。
+/// 给 mini 加 `WS_EX_TOOLWINDOW`（不进任务栏/Alt-Tab）。
+///
+/// **不再加 `WS_EX_NOACTIVATE`**：加了小窗永远拿不到键盘焦点，空格/方向键等
+/// 快捷键收不到。移除后点击小窗即可激活并让 WebView2 收到键盘；显示仍用
+/// `SW_SHOWNOACTIVATE`，弹出时不抢主窗焦点。
 fn apply_style(hwnd: isize) {
     unsafe {
         let h = HWND(hwnd as *mut _);
         let ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
-        let add = WS_EX_NOACTIVATE.0 as isize | WS_EX_TOOLWINDOW.0 as isize;
+        let add = WS_EX_TOOLWINDOW.0 as isize;
         if ex & add != add {
             SetWindowLongPtrW(h, GWL_EXSTYLE, ex | add);
         }
@@ -604,6 +609,19 @@ pub fn cmd(app: &AppHandle, action: &str) -> Result<(), String> {
         }
     })
     .map_err(|e| format!("小窗命令转发失败：{e}"))
+}
+
+/// 小窗键盘转发：把按键信息 eval 进主页面，走主窗同一份 `S.keyHandler`。
+pub fn key(app: &AppHandle, info: &serde_json::Value) -> Result<(), String> {
+    let arg = serde_json::to_string(info).map_err(|e| format!("序列化小窗按键失败：{e}"))?;
+    let js = format!("window.__mhMiniKey && window.__mhMiniKey({arg})");
+    let app2 = app.clone();
+    app.run_on_main_thread(move || {
+        if let Some(w) = app2.get_webview_window(crate::host_impl::MAIN) {
+            let _ = w.eval(&js);
+        }
+    })
+    .map_err(|e| format!("小窗按键转发失败：{e}"))
 }
 
 /// 主窗关闭/销毁时收尾：先同步隐藏（防白块），再销毁小窗并复位目标。

@@ -691,6 +691,9 @@ host.appendChild(root);
     onTabLeave: onTabLeave,
     onTabEnter: onTabEnter,
     restoreMini: restoreMiniToTab,
+    /* 主动把正在停靠的视频收成独立小窗（沿用切标签那套 mini 能力）：
+       源搜索页盖上来时调用，让下载页完整占主区域、画面缩到角落小窗。 */
+    shrinkToMini: function (tab) { return C.shrinkToMini(tab); },
     isMini: function () { return !!S.mini; },
     say: say,
     showErr: showErr,

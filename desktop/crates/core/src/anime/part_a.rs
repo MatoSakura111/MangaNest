@@ -447,7 +447,13 @@ pub(super) fn bare_ep(stem: &str) -> Option<u32> {
             );
         if prev_ok && next_ok {
             let s: String = chars[start..i].iter().collect();
-            return s.parse().ok();
+            if let Ok(v) = s.parse::<u32>() {
+                // 分辨率/画质/编码/年份 token 绝不能当集号（与 title::bare_ep 共用同一判据）。
+                if super::title::is_quality_run(&chars, start, i, v) {
+                    continue;
+                }
+                return Some(v);
+            }
         }
     }
     None

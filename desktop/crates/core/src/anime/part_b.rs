@@ -124,6 +124,16 @@ pub(super) fn series_of(dir: &str, files: &[&AnimeFile], tag0: &str) -> Option<S
     } else {
         tag0.to_string()
     };
+    // 单文件剧场版 / 单集若没有解析出有效集号（e==0），规范为第 1 集：
+    // 详情页显示「共 1 集 / 第 1 集」，而不是分辨率数字或「集数未标」。
+    // 多文件组里 e==0 仍表示「集数未标」，绝不在这里一并改成 1（避免误伤正片集号）。
+    if eps.len() == 1 {
+        if let Some(only) = eps.first_mut() {
+            if only.e == 0 {
+                only.e = 1;
+            }
+        }
+    }
     Some(Series {
         dir: dir.to_string(),
         name: clean_name(&folder),

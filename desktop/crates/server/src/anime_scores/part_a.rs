@@ -28,17 +28,48 @@ pub(super) fn now() -> f64 {
         .unwrap_or(0.0)
 }
 
-/// 缓存键：优先目录 `[bgm-N]` → `sid:{N}`；否则 `q:{name_key}|s{season}|zh`。
+/// 评分缓存键版本：+1 让历史上被写错的「新格式键」（如 `q:你的名字。|s0|zh`→错误 sid）
+/// 自然作废；无版本的旧键 `q:{name_key}` 仍走 `legacy_key_of` 回退，不受本版本号影响。
+pub(super) const SCORE_KEY_VER: u64 = 2;
+
+/// 缓存键：优先目录 `[bgm-N]` → `sid:{N}`；否则 `q:{name_key}|s{season}|zh|v{SCORE_KEY_VER}`。
 pub(super) fn key_of(name: &str, dir: &str) -> String {
     if let Some(sid) = bgm_sid_of(dir).filter(|&v| v > 0) {
         return format!("sid:{sid}");
     }
     let nk = mh_core::anime::name_key(name);
-    format!("q:{nk}|s{}|zh", season_no_for(name))
+    format!("q:{nk}|s{}|zh|v{}", season_no_for(name), SCORE_KEY_VER)
 }
 
 pub(super) fn legacy_key_of(name: &str) -> String {
     format!("q:{}", mh_core::anime::name_key(name))
+}
+
+/// 统一缓存行查找：新格式键优先；miss 且 `allow_legacy` 时回退**无版本旧键** `q:{name_key}`
+/// （原样保留尾部「。」，如 `q:你的名字。`），仅接受正缓存（sid>0 或 score>0 且非 notfound）。
+/// `attach` 与 `subject` 共用，避免「列表对了、详情被写错」的口径分叉。
+pub(super) fn cached_row<'a>(
+    map: &'a HashMap<String, Value>,
+    name: &str,
+    dir: &str,
+    allow_legacy: bool,
+) -> Option<(String, &'a Value)> {
+    let key = key_of(name, dir);
+    if let Some(row) = map.get(&key) {
+        return Some((key, row));
+    }
+    if allow_legacy {
+        let lk = legacy_key_of(name);
+        if let Some(row) = map.get(&lk) {
+            let sid = row.get("sid").and_then(Value::as_u64).unwrap_or(0);
+            let score = row.get("score").and_then(Value::as_f64).unwrap_or(0.0);
+            let notfound = row.get("state").and_then(Value::as_str) == Some("notfound");
+            if (sid > 0 || score > 0.0) && !notfound {
+                return Some((lk, row));
+            }
+        }
+    }
+    None
 }
 
 pub(super) fn season_no_for(name: &str) -> u32 {
@@ -543,13 +574,9 @@ impl ScoreService {
             let name = s.get("name").and_then(Value::as_str).unwrap_or("");
             if name.is_empty() { continue; }
             let dir = s.get("dir").and_then(Value::as_str).unwrap_or("");
-            let key = key_of(name, dir);
             let expected_sid = bgm_sid_of(dir).filter(|&v| v > 0);
-            let mut row_opt = map.get(&key);
-            if row_opt.is_none() && expected_sid.is_none() && season_no_for(name) == 0 {
-                row_opt = map.get(&legacy_key_of(name));
-            }
-            let Some(row) = row_opt else { continue };
+            let allow_legacy = expected_sid.is_none() && season_no_for(name) == 0;
+            let Some((_, row)) = cached_row(&map, name, dir, allow_legacy) else { continue };
             if let Some(exp) = expected_sid {
                 if row.get("sid").and_then(Value::as_u64).unwrap_or(0) != exp { continue; }
             }
@@ -583,7 +610,16 @@ impl ScoreService {
         let key = key_of(name, "");
         let locked = is_manual_locked(&state.data_dir, name, "");
         let map = self.snapshot(&state.data_dir);
-        let cached = map.get(&key).cloned();
+        let allow_legacy = !locked && season_no_for(name) == 0;
+        let hit = cached_row(&map, name, "", allow_legacy);
+        // 命中「无版本旧键」（如 `q:你的名字。`）且是正缓存：直接复用其正确 sid/分数，
+        // 既不盲目重新搜索（那会把错误条目写回新键），也不再往下走网络。
+        if let Some((hit_key, row)) = hit.as_ref() {
+            if hit_key != &key && row_has_positive(*row) {
+                return subject_json_ok(*row);
+            }
+        }
+        let cached = hit.as_ref().map(|(_, row)| (*row).clone());
         if let Some(row) = cached.as_ref() {
             if row_positive_fresh(row, t) && row.get("tags").is_some_and(Value::is_array)
                 && row.get("bgmMetaV").and_then(Value::as_u64).unwrap_or(0) >= BGM_META_V
@@ -804,6 +840,29 @@ mod tests {
         assert!(is_manual_locked(&d, "某番 第三季", ""));
         assert_eq!(manual_sid(&d, "别的番", ""), None);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// 只有旧格式键 `q:你的名字。` 时，新查找逻辑必须回退取到正确 sid=160209（不重搜、不写错）。
+    #[test]
+    fn cached_row_falls_back_to_legacy_key() {
+        let mut map: std::collections::HashMap<String, Value> = std::collections::HashMap::new();
+        map.insert("q:你的名字。".to_string(), json!({"sid": 160209, "score": 8.1}));
+        let hit = cached_row(&map, "你的名字。", "", true).expect("应回退旧键");
+        assert_eq!(hit.1.get("sid").and_then(Value::as_u64), Some(160209));
+        assert_eq!(hit.0, "q:你的名字。");
+        // 版本化新键 != 旧错误新键（`q:你的名字。|s0|zh` 会被自然作废）
+        let k = key_of("你的名字。", "");
+        assert_ne!(k, "q:你的名字。|s0|zh");
+        assert!(k.ends_with(&format!("|v{SCORE_KEY_VER}")), "{k}");
+        // 不允许回退时（如带季号）不命中
+        assert!(cached_row(&map, "你的名字。", "", false).is_none());
+    }
+
+    /// name_key 保留尾部「。」，旧键 `q:你的名字。` 才能被回退命中。
+    #[test]
+    fn name_key_keeps_tail_punctuation_for_legacy_key() {
+        assert_eq!(mh_core::anime::name_key("你的名字。"), "你的名字。");
+        assert_eq!(legacy_key_of("你的名字。"), "q:你的名字。");
     }
 
 }

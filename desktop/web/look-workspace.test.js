@@ -24,6 +24,10 @@ test('1) index.html #tab-look 静态结构：控件契约齐全、无 hint/ws-ro
   const seg = index.slice(start, end);
 
   assert.ok(seg.includes('data-lk-redesigned="1"'), '#tab-look 应标记 data-lk-redesigned');
+  // 与 #tab-set 同构：.setstack 包裹 .ws-shell，不再使用 lk-shell 类
+  assert.ok(seg.includes('<div class="setstack">'), '#tab-look 应有 .setstack 包裹层');
+  assert.ok(seg.includes('<div class="ws-shell">'), '#tab-look 应有 .ws-shell（与 #tab-set 同构）');
+  assert.equal(seg.includes('lk-shell'), false, '不再使用 lk-shell 类');
   assert.ok(seg.includes('id="lookNav"'), '应有 #lookNav 胶囊页签');
   assert.equal((seg.match(/data-lk-tab="/g) || []).length, 3, '应有 3 个外观页签');
   assert.equal((seg.match(/data-lk-pane="/g) || []).length, 3, '应有 3 个外观 pane');
@@ -68,8 +72,8 @@ test('1) index.html #tab-look 静态结构：控件契约齐全、无 hint/ws-ro
   assert.equal((seg.match(/data-rbgpick="/g) || []).length, 6, '6 个阅读底色圆点');
   assert.ok(seg.includes('id="pdNextCard" checked'), '#pdNextCard 复选框仍在 #tab-look 内');
 
-  // 紧凑布局结构：两处 .lk-duo 并排容器（主题 / 阅读与播放）、组标题改为简洁中文
-  assert.equal((seg.match(/class="lk-duo"/g) || []).length, 2, '应有 2 个 .lk-duo 两列并排容器');
+  // 布局结构：两处 .lk-duo 纵向单列容器（主题 / 阅读与播放）、组标题改为简洁中文
+  assert.equal((seg.match(/class="lk-duo"/g) || []).length, 2, '应有 2 个 .lk-duo 容器（现为单列）');
   ['玻璃预设', '玻璃', '配色与字色', '壁纸与画面', '阅读底色', '播放器'].forEach((t) => {
     assert.ok(seg.includes('>' + t + '</span>'), '组标题缺失：' + t);
   });
@@ -302,10 +306,13 @@ test('3) 色板无 .gp-sheen、壁纸 8 滑条 class 契约、取色钮只剩色
   assert.ok(/#tab-look \.lk-sliderrow>input\[type=range\]\{flex:0 0 180px;width:180px;min-width:120px;margin:0 0 0 auto/.test(flows), '单滑条应固定 180px 宽并靠右对齐');
   assert.ok(/#tab-look \.lk-sliderrow>\.val\{flex:0 0 72px;width:72px;min-width:72px/.test(flows), '滑条值列应固定 72px 宽容纳「100% · 铺满」不裁切');
 
-  // 紧凑布局：玻璃预设默认 8 列、两列并排容器规则在位
+  // 布局：玻璃预设默认 8 列、.lk-duo 单列纵向且继承设置页密度
   assert.ok(/#tab-look \.glass-presets\{display:grid;grid-template-columns:repeat\(8,minmax\(0,1fr\)\);gap:8px;\}/.test(flows), '玻璃预设应默认一排 8 列');
 
-  assert.ok(flows.includes('#tab-look .lk-duo{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))'), '应有 .lk-duo 两列并排规则');
+  assert.ok(/#tab-look \.lk-duo\{display:flex;flex-direction:column;gap:18px;\}/.test(flows), '应有 .lk-duo 单列纵向规则');
+  assert.equal(flows.includes('#tab-look .ws-row{'), false, '不再覆写 #tab-look .ws-row 紧凑密度');
+  assert.equal(flows.includes('#tab-look .ws-group{padding'), false, '不再覆写 #tab-look .ws-group 紧凑密度');
+  assert.equal(flows.includes('lk-shell'), false, '07-flows 不得残留 .lk-shell 规则');
 
   // 旧预览条彻底删除（07-flows 无相关规则；两个 JS 无 syncLookPreview 残留）
   ['lk-wallprev', 'lk-wallimg', 'lk-wallscrim', 'bgState'].forEach((dead) => {

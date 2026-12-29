@@ -196,15 +196,64 @@
     rs.addEventListener('lostpointercapture', endResize);
   }
 
-  /* 键盘只发意图给主窗：Esc 由主窗 MHESC 栈统一分发，空格走主窗播放命令。 */
-  window.addEventListener('keydown', function (ev) {
-    var key = ev && ev.key;
-    if (key === 'Escape' || key === 'Esc' || (ev && ev.keyCode === 27)) {
+  /* 键盘：非编辑类按键原样转回主窗，由主窗同一份 keyHandler 处理（与主窗快捷键
+     同一套映射，小窗不再维护第二份键表）；Esc 仍走主窗 MHESC 栈。
+     监听只绑一次，重复加载脚本不会重复触发。 */
+  function isEditableTarget(el) {
+    if (!el) return false;
+    var tag = el.tagName || '';
+    if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return true;
+    if (el.isContentEditable) return true;
+    if (el.getAttribute && el.getAttribute('role') === 'textbox') return true;
+    return false;
+  }
+  function onKeyDown(ev) {
+    if (!ev) return;
+    if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    if (isEditableTarget(ev.target)) return;
+    var key = ev.key;
+    if (key === 'Escape' || key === 'Esc' || ev.keyCode === 27) {
       if (ev.preventDefault) ev.preventDefault();
       cmd('esc');
-    } else if (key === ' ' || key === 'Spacebar' || (ev && ev.code === 'Space')) {
-      if (ev.preventDefault) ev.preventDefault();
-      cmd('toggle');
+      return;
     }
-  }, true);
+    /* 空格与方向键在本页有默认行为（页面滚动 / 聚焦按钮触发点击），必须吞掉；
+       其余键没有默认动作，转发即可（Enter 仍留给聚焦按钮自己点击）。 */
+    if ((key === ' ' || key === 'Spacebar' || ev.code === 'Space'
+        || key === 'ArrowUp' || key === 'ArrowDown' || key === 'ArrowLeft' || key === 'ArrowRight')
+        && ev.preventDefault) {
+      ev.preventDefault();
+    }
+    if (ev.stopPropagation) ev.stopPropagation();
+    call('mh_player_mini_key', {
+      type: 'keydown',
+      key: key || '',
+      code: ev.code || '',
+      repeat: !!ev.repeat,
+      isComposing: !!ev.isComposing
+    });
+  }
+  /* 方向键单击要等 keyup 才结算、长按/持续快进要 keyup 收尾，必须一起转发。 */
+  function onKeyUp(ev) {
+    if (!ev) return;
+    if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    if (isEditableTarget(ev.target)) return;
+    if (ev.stopPropagation) ev.stopPropagation();
+    call('mh_player_mini_key', {
+      type: 'keyup',
+      key: ev.key || '',
+      code: ev.code || '',
+      repeat: !!ev.repeat,
+      isComposing: !!ev.isComposing
+    });
+  }
+  if (!window.__mhMiniKeysBound) {
+    window.__mhMiniKeysBound = true;
+    window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('keyup', onKeyUp, true);
+    /* 小窗失焦（被主窗/别的窗口切走）：收干净方向键按住态，防 mpv 一直快进。 */
+    window.addEventListener('blur', function () {
+      call('mh_player_mini_key', { type: 'blur' });
+    }, true);
+  }
 })();

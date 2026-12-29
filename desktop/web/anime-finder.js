@@ -13,6 +13,41 @@
    结构拆分：发现页/榜单在 finder/home.js，专题/渲染在 finder/topic.js，
    搜索/筛选/分页/在线看在 finder/search.js，搜索联想在 finder/suggest.js；
    本文件只留入口外壳、弹层 DOM、列表点击分发、返回/关闭与生命周期。 */
+/* 源搜索/下载页 ↔ 停靠播放器 的交接桥梁。
+   背景：详情 `.pd-split` 停靠态下播放器占着主区，此时点「去搜索挑一个源」叠上来的
+   finder 是 `.modal.page`（背景透明），而停靠页永不进 page-under —— 于是两层文字/画面
+   叠在一起。根治做法：进 finder 时把停靠中的画面收成独立小窗（复用 mini 能力），
+   并给 finder 本页加一个不透明主表面类（`.finder-over-pd`），详情便彻底被盖住；
+   关 finder 时把小窗收回来（视频回到原详情的 pdock），原详情态完整恢复。
+   只碰 player 的公开 API（shrinkToMini / isMini / restoreMini），不改 mini.js。 */
+window.MHANIFINDER_PIP = {
+  /* 返回 true = 已按「小窗 + 不透明 finder」处理；false = 没有停靠播放器，finder 自然干净呈现。 */
+  enter: function (wrap) {
+    if (!wrap) return false;
+    var P = window.MHPLAYER;
+    if (!P || !P.isOpen || !P.isOpen()) return false;
+    var lowers = document.querySelectorAll(
+      '.modal.anidetail.pd-split, .modal.tagpick.pd-split, .modal.anifinder.pd-split');
+    var host = null;
+    for (var i = lowers.length - 1; i >= 0; i--) {
+      if (P.isDockedIn && P.isDockedIn(lowers[i])) { host = lowers[i]; break; }
+    }
+    if (!host) return false;
+    /* 已经是小窗（例如切标签留下的）就别重复缩，只补不透明表面。 */
+    var shrank = false;
+    if (!(P.isMini && P.isMini())) shrank = !!(P.shrinkToMini && P.shrinkToMini());
+    wrap.__mhPipShrank = shrank;
+    if (wrap.classList) wrap.classList.add('finder-over-pd');
+    return true;
+  },
+  exit: function (wrap) {
+    if (!wrap) return;
+    if (wrap.__mhPipShrank && window.MHPLAYER && MHPLAYER.restoreMini) MHPLAYER.restoreMini();
+    wrap.__mhPipShrank = false;
+    if (wrap.classList) wrap.classList.remove('finder-over-pd');
+  }
+};
+
 window.MHANIME_FINDER = function (ctx) {
   'use strict';
 
@@ -344,6 +379,8 @@ window.MHANIME_FINDER = function (ctx) {
         if (escPop) { escPop(); escPop = null; }
         post('/api/anime/torrent/forget', {}).catch(function () {});
         if (fromBtn && !leftClosed) pushFinderUndo();
+        /* 进 finder 时收回来的小窗放回去：视频重新停回原详情的 pdock，原详情态恢复。 */
+        if (window.MHANIFINDER_PIP) window.MHANIFINDER_PIP.exit(wrap);
         var below = document.querySelectorAll('.modal.anidetail, .modal.tagpick');
         var prev = below.length ? below[below.length - 1] : null;
         if (prev) {
@@ -372,6 +409,8 @@ window.MHANIME_FINDER = function (ctx) {
         close();
       };
       document.body.appendChild(wrap);
+      /* 停靠播放器的详情还压在下面：把画面收成小窗、finder 换不透明主表面，避免两层叠加。 */
+      if (window.MHANIFINDER_PIP) window.MHANIFINDER_PIP.enter(wrap);
       if (SEED_LAUNCH) {
         var fbox = wrap.querySelector && wrap.querySelector('.modalbox');
         if (fbox && window.ANIM && ANIM.floatIn) ANIM.floatIn(fbox);

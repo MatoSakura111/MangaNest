@@ -188,15 +188,26 @@ window.MHPD_KEYS = function (C) {
     if (INPUT) fireInput(INPUT.reset());
   }
 
-  /* UI-01：上层弹窗（非播放器/宿主页）选择器；命中时热键不穿透。 */
-  var PD_MODAL_SEL = '.modal:not(.pdstandalone):not(.pd-under):not(.anidetail):not(.anifinder):not(.tagpick)';
+  /* 焦点守卫：只有「正在打字/可编辑」的控件、输入法组字、拖拽进度/音量、
+     抽屉菜单/右键菜单打开时才放行浏览器自身处理。普通弹窗 / 动画详情页 /
+     源搜索页**不再屏蔽**播放器快捷键 —— 用户要求空格等快捷键不管焦点落在
+     页面哪里都生效，鼠标点过左侧面板后按空格照样暂停/播放。 */
+  function isEditableTarget(el) {
+    if (!el) return false;
+    var tag = el.tagName || '';
+    if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return true;
+    if (el.isContentEditable) return true;
+    /* ARIA 文本控件（自绘输入框）同样不该被播放器快捷键劫持。 */
+    if (el.getAttribute && el.getAttribute('role') === 'textbox') return true;
+    return false;
+  }
   function keysBlocked(e) {
     if (!e) return false;
     if (e.isComposing) return true;
     if (S.dragSeek || S.volDragging) return true;
     if (S.menu) return true;
     if (C.ctxOpen && C.ctxOpen()) return true;
-    return !!(document.querySelector && document.querySelector(PD_MODAL_SEL));
+    return false;
   }
 
   /* UI-03：起播首拍 volume 未定义/NaN 时从 lastVol 起跳，不按 0 算。 */
@@ -214,8 +225,7 @@ window.MHPD_KEYS = function (C) {
     }
     S.keyHandler = function (e) {
       if (!S.open) return;
-      var tag = (e.target && e.target.tagName) || '';
-      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || (e.target && e.target.isContentEditable)) return;
+      if (isEditableTarget(e.target)) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (keysBlocked(e)) return;
       /* 片尾连播卡：Enter 立即播放（不抢焦点，也不叫出上下栏）。

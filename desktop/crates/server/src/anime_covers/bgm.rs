@@ -170,10 +170,56 @@ fn is_special_title(title: &str) -> bool {
     SPECIAL_TITLE_RE.as_ref().is_some_and(|re| re.is_match(title))
 }
 
-fn pick_main<'a>(cands: &[(&'a Value, String)]) -> Option<&'a Value> {
-    let mut best: Option<(&'a Value, (bool, usize, usize))> = None;
+/// 相关性比对用的规范形：trim、小写、去尾部「。」/「.」/感叹问号/书名号等标点。
+fn rel_norm(s: &str) -> String {
+    s.trim()
+        .to_lowercase()
+        .trim_end_matches(|c: char| {
+            " \t。．.!！?？、,，;；:：·・~～-—_「」『』《》【】[]()（）\"'".contains(c)
+        })
+        .trim()
+        .to_string()
+}
+
+/// 候选与查询词的相关性档位：0 精确相等 / 1 前缀 / 2 包含 / 3 无关（取 name_cn 与 name 中更优者）。
+fn relevance_rank(query: &str, it: &Value) -> u8 {
+    let q = rel_norm(query);
+    if q.is_empty() {
+        return 1;
+    }
+    let mut best = 3u8;
+    for key in ["name_cn", "name"] {
+        let cand = rel_norm(it.get(key).and_then(Value::as_str).unwrap_or(""));
+        if cand.is_empty() {
+            continue;
+        }
+        let r = if cand == q {
+            0
+        } else if cand.starts_with(&q) {
+            1
+        } else if cand.contains(&q) {
+            2
+        } else {
+            3
+        };
+        if r < best {
+            best = r;
+        }
+    }
+    best
+}
+
+/// 从候选中挑「与查询词最相关」的主条目：精确相等 > 前缀 > 包含 > 无关，
+/// 再依次按「非特别篇 > 标题更短 > 索引更小」。不再单纯取最短字符串。
+fn pick_main<'a>(cands: &[(&'a Value, String)], query: &str) -> Option<&'a Value> {
+    let mut best: Option<(&'a Value, (u8, bool, usize, usize))> = None;
     for (idx, (it, t)) in cands.iter().enumerate() {
-        let key = (is_special_title(t), t.chars().count(), idx);
+        let key = (
+            relevance_rank(query, it),
+            is_special_title(t),
+            t.chars().count(),
+            idx,
+        );
         if best.as_ref().map(|(_, k)| key < *k).unwrap_or(true) {
             best = Some((*it, key));
         }
@@ -181,12 +227,21 @@ fn pick_main<'a>(cands: &[(&'a Value, String)]) -> Option<&'a Value> {
     best.map(|(it, _)| it)
 }
 
-/// 搜索结果里挑季数对得上的那条。
+/// 搜索结果里挑季数对得上的那条（无查询词，兼容旧调用：封面服务等）。
+pub(crate) fn pick_by_season<'a>(list: &'a [Value], want: u32) -> Option<&'a Value> {
+    pick_by_season_q(list, want, "")
+}
+
+/// 搜索结果里挑季数对得上、且与查询词最相关的那条。
 ///
 /// - `want > 0`：必须精确匹配季号；没有就 `None`（绝不回落 first，防跨季污染绑定/合并键）。
-/// - `want == 0`：候选任何一条含季标记 → 拒绝盲选；全无季标记时按主条目规则挑（不单靠列表序）。
-/// - 同季多条：优先非 CM/PV/总集篇等正片条目，再按标题长度/稳定序号。
-pub(crate) fn pick_by_season<'a>(list: &'a [Value], want: u32) -> Option<&'a Value> {
+/// - `want == 0`：候选任何一条含季标记 → 拒绝盲选；全无季标记时按相关性挑。
+/// - `query`：原始查询词，用于相关性优先（精确 > 前缀 > 包含 > 无关），再按非特别篇/长度/序号。
+pub(crate) fn pick_by_season_q<'a>(
+    list: &'a [Value],
+    want: u32,
+    query: &str,
+) -> Option<&'a Value> {
     if list.is_empty() {
         return None;
     }
@@ -199,7 +254,7 @@ pub(crate) fn pick_by_season<'a>(list: &'a [Value], want: u32) -> Option<&'a Val
             tracing::warn!(want = 0, "候选含季标记但查询未识别季号，拒绝盲选 first");
             return None;
         }
-        return pick_main(&all);
+        return pick_main(&all, query);
     }
     let exact: Vec<(&Value, String)> = list
         .iter()
@@ -216,7 +271,7 @@ pub(crate) fn pick_by_season<'a>(list: &'a [Value], want: u32) -> Option<&'a Val
         tracing::warn!(want, "未找到精确匹配季号的候选，拒绝回落 first");
         return None;
     }
-    pick_main(&exact)
+    pick_main(&exact, query)
 }
 
 /// 一个番名的几种叫法：整名 → 罗马数字前的主名 → 去季号 → 分隔符前的主名。
@@ -228,6 +283,9 @@ pub(crate) fn series_variants(name: &str) -> Vec<String> {
         return Vec::new();
     }
     let mut out = vec![name.to_string()];
+    // 尾部「。」「.」等标点会让搜索漏掉正确条目（如「你的名字。」），
+    // 额外加一个去尾标点的变体参与搜索；不改 query_sig 的「保留括号副标题」语义。
+    push_variant(&mut out, &strip_tail_punct(name));
     let base: String = name.chars().take_while(|c| !is_roman_char(*c)).collect();
     push_variant(&mut out, &base);
 
@@ -254,6 +312,14 @@ pub(super) fn push_variant(out: &mut Vec<String>, raw: &str) {
     if s.chars().count() >= 2 && !out.iter().any(|x| x == s) {
         out.push(s.to_string());
     }
+}
+
+/// 去掉尾部标点（不改变大小写），用于生成「你的名字。」→「你的名字」的搜索变体。
+fn strip_tail_punct(s: &str) -> String {
+    s.trim()
+        .trim_end_matches(|c: char| " \t。．.!！?？、,，;；:：·・~～-—".contains(c))
+        .trim()
+        .to_string()
 }
 
 /// 从 `anime_bgm_series.json` 里找这部番的封面地址。
@@ -429,5 +495,31 @@ mod tests {
         assert!(v.iter().any(|x| x == "Mushoku Tensei"), "{v:?}");
         assert_ne!(search_cache_key("作品 (2020)"), search_cache_key("作品 (剧场版)"));
         assert!(series_variants("某番 第六季").iter().any(|x| x == "某番"));
+    }
+
+    /// 真实案例：搜「你的名字。」时正确的 160209 必须胜过更短的 238986/425543。
+    #[test]
+    fn pick_main_prefers_query_relevant_entry_not_shortest() {
+        let a = entry(160209, "你的名字。", "君の名は。");
+        let b = entry(238986, "肆式青春", "詩季織々");
+        let c = entry(425543, "去你的岛", "去你的岛");
+        let cands = vec![
+            (&a, "你的名字。 君の名は。".to_string()),
+            (&b, "肆式青春 詩季織々".to_string()),
+            (&c, "去你的岛 去你的岛".to_string()),
+        ];
+        let hit = pick_main(&cands, "你的名字。").expect("应选中正确条目");
+        assert_eq!(hit.get("id").and_then(Value::as_u64), Some(160209));
+        // 去尾标点的查询同样命中（系列变体里会生成「你的名字」）
+        let hit2 = pick_main(&cands, "你的名字").expect("应选中正确条目");
+        assert_eq!(hit2.get("id").and_then(Value::as_u64), Some(160209));
+    }
+
+    /// query_sig 保留尾部「。」（旧缓存键 `q:你的名字。` 才能回退命中）；
+    /// series_variants 额外给出「你的名字」变体用于搜索。
+    #[test]
+    fn query_sig_keeps_tail_punct_and_variants_strip_it() {
+        assert_eq!(query_sig("你的名字。"), "你的名字。");
+        assert!(series_variants("你的名字。").iter().any(|x| x == "你的名字"));
     }
 }

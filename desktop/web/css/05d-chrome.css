@@ -294,6 +294,9 @@ main.anim-host > section.anim-out{position: absolute; z-index: 2; will-change: o
   -webkit-backdrop-filter:none;
   backdrop-filter:none;
 }
+/* 从停靠播放器详情进入源搜索页：画面已收成独立小窗，finder 本页改用不透明主表面，
+   把下方仍可见的 .pd-split 详情彻底盖住（.pd-split/.pd-full 时保持透明以透出视频洞）。 */
+.modal.anifinder.page.finder-over-pd:not(.pd-split):not(.pd-full){background:var(--bg);}
 
 .modal.tagpick .modalbox{
   background-color:transparent;

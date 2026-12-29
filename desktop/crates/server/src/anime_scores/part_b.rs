@@ -150,7 +150,7 @@ impl ScoreService {
                 .and_then(Value::as_array)
                 .cloned()
                 .unwrap_or_default();
-            if let Some(id) = pick_by_season(&list, want)
+            if let Some(id) = pick_by_season_q(&list, want, &cand)
                 .and_then(|it| it.get("id"))
                 .and_then(Value::as_u64)
             {

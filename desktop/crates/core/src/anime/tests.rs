@@ -77,6 +77,38 @@ mod tests {
         }
     }
 
+    /// 分辨率 / 年份 token 绝不能当集号：旧导出 `episode_of`（part_a）与 title 解析都要排除。
+    #[test]
+    fn episode_rules_resolution_never_becomes_episode() {
+        for name in [
+            "你的名字。2016.1080p.BluRay.x264.mkv",
+            "你的名字。[1080].mkv",
+            "Movie 1920x1080.mp4",
+            "某番.1080.BluRay.mkv",
+        ] {
+            assert_eq!(episode_of(name).1, 0, "旧 episode_of 把分辨率/年份当集号：{name}");
+            assert_eq!(
+                crate::anime::title::episode_of(name).1,
+                0,
+                "title::episode_of 把分辨率/年份当集号：{name}"
+            );
+        }
+    }
+
+    /// 单文件剧场版没有有效集号时，最终 e 规范为 1（详情页显示 共1集/第1集）。
+    #[test]
+    fn single_file_movie_without_episode_becomes_episode_one() {
+        let files = vec![f(
+            "F:\\lib\\剧场版 你的名字。\\你的名字。2016.1080p.BluRay.x264.mkv",
+            BIG,
+            "",
+        )];
+        let got = group(&files, &[], &[]);
+        assert_eq!(got.len(), 1, "单文件剧场版应保留");
+        assert_eq!(got[0].count, 1);
+        assert_eq!(got[0].eps[0].e, 1, "单文件无有效集号应规范为第 1 集");
+    }
+
     #[test]
     fn ascii_fansub_needs_word_boundary() {
         // `anime` / `paniponi` 里的 ani 不算

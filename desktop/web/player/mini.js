@@ -166,6 +166,36 @@ window.MHPD_MINI = function (C) {
   }
 
   /* ------------------------------------------------ 小窗页按钮/键盘回主窗 */
+  /** 宿主 eval 入口：小窗页把非编辑类按键原样转回主窗，直接跑主窗同一份
+   *  `S.keyHandler`（空格/方向键/f/m/数字键等与主窗完全同一套映射，小窗不再
+   *  维护第二份键表，避免双份漂移）。 */
+  window.__mhMiniKey = function (info) {
+    info = info || {};
+    var ev = {
+      key: info.key || '',
+      code: info.code || '',
+      repeat: !!info.repeat,
+      ctrlKey: false,
+      metaKey: false,
+      altKey: false,
+      isComposing: !!info.isComposing,
+      /* 主窗 keyHandler 只拿 target 判可编辑；小窗已过滤，这里给非编辑空壳。 */
+      target: { tagName: '', isContentEditable: false, getAttribute: function () { return null; } },
+      preventDefault: function () { },
+      stopImmediatePropagation: function () { }
+    };
+    if (info.type === 'keyup') {
+      if (typeof S.upHandler === 'function') S.upHandler(ev);
+      return;
+    }
+    if (info.type === 'blur') {
+      /* 小窗失焦：把按住的方向键状态收干净，防 mpv 一直快进/倒放。 */
+      if (typeof S.blurHandler === 'function') S.blurHandler();
+      return;
+    }
+    if (typeof S.keyHandler === 'function') S.keyHandler(ev);
+  };
+
   /** 宿主 eval 入口：小窗页 mh_player_mini_cmd(action) 转成主窗动作。 */
   window.__mhMiniAction = function (action) {
     if (action === 'toggle') {

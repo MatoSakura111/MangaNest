@@ -188,7 +188,9 @@ impl TauriHost {
             // 全屏切换后把前台/键盘焦点抢回主窗：否则 Esc/F 收不到，
             // 用户看到的就是「全屏无法操作/回归」。
             "mh_player_focus" => {
-                crate::player_dock::focus_main();
+                if let Some(w) = self.window() {
+                    crate::player_dock::focus_main(&w);
+                }
                 Ok(json!({"ok": true}))
             }
 
@@ -252,6 +254,13 @@ impl TauriHost {
             "mh_player_mini_cmd" => {
                 let action = arg_str(args, 0).unwrap_or("");
                 crate::mini_window::cmd(&self.app, action)?;
+                Ok(json!({"ok": true}))
+            }
+            /* 小窗键盘：把非编辑类按键原样转回主窗，由主窗同一份 keyHandler 处理，
+               避免小窗单独维护第二份键表（空格/方向键/f/m 等与主窗一致）。 */
+            "mh_player_mini_key" => {
+                let info = args.first().cloned().unwrap_or_else(|| json!({}));
+                crate::mini_window::key(&self.app, &info)?;
                 Ok(json!({"ok": true}))
             }
             other => Err(format!("宿主不支持小窗方法 {other}")),

@@ -274,22 +274,62 @@ pub fn season_normalize(s: &str) -> Option<u8> {
     find_ascii_roman(s)
 }
 
-/// 判定画质 / 分辨率 / fps / 位深 token（用于 bare_ep 排除）。
-fn is_quality_run(chars: &[char], end: usize, v: u32) -> bool {
-    if end >= chars.len() {
-        return false;
-    }
-    match chars[end] {
-        'p' | 'P' | 'k' | 'K' | 'i' | 'I' | 'f' | 'F' => {
-            matches!(
-                v,
-                240 | 360 | 480 | 540 | 720 | 1080 | 1440 | 2160 | 4320 | 4 | 8 | 10 | 12 | 16
-                    | 24 | 30 | 48 | 60 | 120 | 264 | 265
-            )
+/// 数字段 `chars[start..end]`（值 `v`）是否属于画质 / 分辨率 / 编码 / 年份等噪音，绝不能当集号。
+///
+/// 供本模块 `bare_ep` 与旧 `part_a::bare_ep` 共用，避免两套解析口径分叉。覆盖：
+/// `1080p`/`4K`/`8K`、`1920x1080`/`1280x720` 宽高、`x264`/`h265`（含 `H.264`）编码、
+/// `10bit` 位深、`[1080]` 方括号裸分辨率、`.1080.` 点分隔裸分辨率、`2016` 年份。
+/// 单纯空格/横线分隔的 `1080` 不当画质（那更可能是 `海贼王 - 1080` 这类集号）。
+pub(crate) fn is_quality_run(chars: &[char], start: usize, end: usize, v: u32) -> bool {
+    let len = end.saturating_sub(start);
+    let prev = if start == 0 { None } else { chars.get(start - 1).copied() };
+    let prev2 = if start >= 2 { chars.get(start - 2).copied() } else { None };
+    let next = chars.get(end).copied();
+    // 编码器 x264 / h265（允许中间夹一个分隔符，如 H.264）
+    if matches!(v, 264 | 265) {
+        if matches!(prev, Some('x' | 'X' | 'h' | 'H')) {
+            return true;
         }
-        'b' | 'B' => v == 8 || v == 10 || v == 12,
-        _ => false,
+        if matches!(prev, Some('.' | '_' | '-')) && matches!(prev2, Some('x' | 'X' | 'h' | 'H')) {
+            return true;
+        }
     }
+    // 年份（1900–2099）几乎不可能是集号
+    if len == 4 && (1900..=2099).contains(&v) {
+        return true;
+    }
+    // WxH 宽高：本段是宽（后随 x/X + 数字）或高（前有 x/X + 数字）
+    if matches!(next, Some('x' | 'X')) && chars.get(end + 1).is_some_and(|c| c.is_ascii_digit()) {
+        return true;
+    }
+    if matches!(prev, Some('x' | 'X')) && matches!(prev2, Some(c) if c.is_ascii_digit()) {
+        return true;
+    }
+    // p/k/i/f 分辨率 / 帧率 / 编码规格
+    if matches!(next, Some('p' | 'P' | 'k' | 'K' | 'i' | 'I' | 'f' | 'F')) {
+        if matches!(
+            v,
+            240 | 360 | 480 | 540 | 720 | 1080 | 1440 | 2160 | 4320 | 4 | 8 | 10 | 12 | 16
+                | 24 | 30 | 48 | 60 | 120 | 264 | 265
+        ) {
+            return true;
+        }
+    }
+    // 位深 8bit / 10bit / 12bit
+    if matches!(next, Some('b' | 'B')) && matches!(v, 8 | 10 | 12) {
+        return true;
+    }
+    // 独立分辨率数字：只在「方括号包着」或「点/下划线夹着」时才算画质。
+    // 不用「空格/横线分隔」一刀切，避免把 `海贼王 - 1080`（第 1080 集）误当分辨率。
+    if matches!(v, 480 | 540 | 720 | 1080 | 1440 | 2160 | 4320) {
+        let bracket = matches!(prev, Some('[' | '【')) && matches!(next, Some(']' | '】'));
+        let dot_delim =
+            matches!(prev, Some('.' | '_')) && (next.is_none() || matches!(next, Some('.' | '_')));
+        if bracket || dot_delim {
+            return true;
+        }
+    }
+    false
 }
 
 fn preceded_by_season_word(chars: &[char], start: usize) -> bool {
@@ -375,7 +415,7 @@ fn bare_ep(stem: &str, season: u32) -> Option<u32> {
     }
     let mut kept: Vec<u32> = Vec::new();
     for (idx, &(start, end, v)) in runs.iter().enumerate() {
-        if is_quality_run(&chars, end, v) {
+        if is_quality_run(&chars, start, end, v) {
             continue;
         }
         if is_cn_season_context(&chars, start, end) || is_sxx_context(&chars, start) {

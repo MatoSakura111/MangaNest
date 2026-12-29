@@ -134,14 +134,33 @@ function makeKeys(opts) {
   };
 }
 
-test('UI-01: modal open blocks Space/F/Arrow keys without preventDefault', () => {
+test('快捷键不被详情/普通 modal 屏蔽：Space 在 modal 存在时仍切换并 preventDefault', () => {
   const k = makeKeys({ modal: {} });
   try {
-    for (const key of [' ', 'f', 'ArrowRight']) {
-      const ev = k.fire(key);
-      assert.strictEqual(ev.defaultPrevented, false, key + ' must not be prevented');
+    const ev = k.fire(' ', { target: { tagName: 'BUTTON' } });
+    assert.strictEqual(ev.defaultPrevented, true, 'Space 必须 preventDefault（防按钮被默认点击/页面滚动）');
+    assert.strictEqual(k.hostCalls.length, 1);
+    assert.strictEqual(k.hostCalls[0][1], 'toggle', '详情/modal 打开时空格照样暂停/播放');
+  } finally { k.keys.unbindKeys(); }
+});
+
+test('快捷键守卫：可编辑控件(contenteditable/role=textbox)不触发，button 聚焦时空格仍切换', () => {
+  const k = makeKeys();
+  try {
+    const editableTargets = [
+      { tagName: 'TEXTAREA' },
+      { tagName: 'DIV', isContentEditable: true },
+      { tagName: 'DIV', getAttribute: (n) => (n === 'role' ? 'textbox' : null) },
+    ];
+    for (const target of editableTargets) {
+      const before = k.hostCalls.length;
+      const ev = k.fire(' ', { target });
+      assert.strictEqual(k.hostCalls.length, before, '可编辑控件内不打字就不触发播放器');
+      assert.strictEqual(ev.defaultPrevented, false);
     }
-    assert.strictEqual(k.hostCalls.length, 0);
+    const btn = k.fire(' ', { target: { tagName: 'BUTTON' } });
+    assert.strictEqual(btn.defaultPrevented, true, '按钮聚焦时空格要 preventDefault 防重复点击按钮');
+    assert.strictEqual(k.hostCalls[k.hostCalls.length - 1][1], 'toggle');
   } finally { k.keys.unbindKeys(); }
 });
 

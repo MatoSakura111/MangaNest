@@ -550,3 +550,128 @@ test('5) player-dock.js 真函数：onTabLeave 缩成小窗(isMini)，onTabEnter
   assert.equal(body.classList.contains('pd-mini'), false, '还原后 body 不应有 pd-mini');
   assert.equal(body.classList.contains('pd-vid'), true, '还原后应恢复 body.pd-vid');
 });
+
+/* ---------------- 6) 停靠播放器详情 → 源搜索页：画面收小窗 + finder 不透明盖住，返回时收回 ----------------
+   用 vm 跑真实 anime-finder.js（含 MHANIFINDER_PIP），player 用行为替身，验证 openFinder / close 的接线。 */
+function makeFinderSandbox(playerOn) {
+  function makeEl(tag) {
+    const set = new Set();
+    const children = [];
+    const el = {
+      tagName: tag || 'DIV', className: '', innerHTML: '', hidden: false, value: '',
+      style: {}, dataset: {}, children, parentNode: null, isConnected: true, firstChild: null,
+      onclick: null, _set: set,
+      classList: {
+        add(...c) { c.forEach((x) => set.add(x)); },
+        remove(...c) { c.forEach((x) => set.delete(x)); },
+        contains(c) { return set.has(c); },
+        toggle(c, f) {
+          if (f === undefined) { if (set.has(c)) { set.delete(c); return false; } set.add(c); return true; }
+          if (f) set.add(c); else set.delete(c); return !!f;
+        },
+      },
+      setAttribute() {}, getAttribute() { return null; }, removeAttribute() {},
+      addEventListener() {}, removeEventListener() {}, dispatchEvent() { return true; },
+      appendChild(c) { children.push(c); if (c) c.parentNode = el; return c; },
+      insertBefore(c) { children.unshift(c); if (c) c.parentNode = el; return c; },
+      removeChild(c) { const i = children.indexOf(c); if (i >= 0) children.splice(i, 1); if (c) c.parentNode = null; return c; },
+      querySelector() { return makeEl('DIV'); },
+      querySelectorAll() { return []; },
+      closest() { return null; }, focus() {},
+      getBoundingClientRect() { return { left: 0, top: 0, width: 0, height: 0 }; },
+      contains(o) { return o === el; },
+    };
+    return el;
+  }
+
+  const body = makeEl('BODY');
+  const detail = makeEl('DIV');
+  detail.classList.add('modal', 'anidetail', 'dl-c', 'pd-split');
+  body.appendChild(detail);
+
+  const document = {
+    body,
+    createElement: (t) => makeEl(t),
+    addEventListener() {}, removeEventListener() {},
+    querySelector() { return null; },
+    /* PIP.enter 查停靠 host；close 查下方详情（此处返回空，走 MHMOTION.leave 收场）。 */
+    querySelectorAll(sel) { return /pd-split/.test(sel) ? [detail] : []; },
+    contains(el) { return el === body || el === detail; },
+  };
+
+  const calls = { shrink: [], restore: 0, mini: false };
+  const MHPLAYER = {
+    isOpen: () => playerOn,
+    isDockedIn: (el) => el === detail,
+    isMini: () => calls.mini,
+    shrinkToMini(tab) { calls.shrink.push(tab); calls.mini = true; return true; },
+    restoreMini() { calls.restore++; calls.mini = false; },
+    close() {}, cardClosed() {}, watchLayout() {},
+  };
+
+  const sandbox = {
+    console, Promise, Object, Array, String, Number, Math, JSON, Date,
+    document, setTimeout() { return 0; }, clearTimeout() {},
+    MHPLAYER, MHUNDO: { push() {} }, ANIM: { floatIn() {} },
+    ICON: { svg() { return ''; } },
+    MHEPLIST: { closePop() {} },
+    MHPEEK: { attach() { return function () {}; }, syncTog() {}, toggle() {} },
+  };
+  sandbox.window = sandbox;
+  sandbox.window.MHFINDER_HOME = () => ({
+    mount() {
+      return {
+        showHome() {}, dispose() {}, toggleQuarters() {}, showGroup() {},
+        modData() { return { items: [], tip: '' }; }, retryTopic() {},
+        modOf() { return { title: '' }; }, repaint() {}, restoreTopicView() { return true; },
+        addEventListener() {},
+      };
+    },
+  });
+  sandbox.window.MHFINDER_TOPIC = () => ({ showSeason() {}, showGroup() {} });
+  sandbox.window.MHFINDER_RESULTS = () => ({});
+  sandbox.window.MHFINDER_SEARCH = () => ({ bindEvents() {}, startSearch() {}, osTearDown() {}, setMode() {} });
+  sandbox.window.MHFINDER_SUGGEST = () => ({ bind() {} });
+
+  vm.createContext(sandbox);
+  vm.runInContext(read('anime-finder.js'), sandbox, { filename: 'anime-finder.js' });
+
+  const ctx = {
+    esc: (s) => String(s), escAttr: (s) => String(s),
+    api: () => Promise.resolve({ ok: true }), post: () => Promise.resolve({ ok: true }),
+    toast() {}, MHMOTION: { leave(el, cb) { if (cb) cb(); } },
+    escPush: () => function () {}, SITES: [],
+    openTorrentPick() {}, openSite() {}, copyText() {}, onsrcByName() {}, setLast() {},
+  };
+  const openFinder = sandbox.window.MHANIME_FINDER(ctx).openFinder;
+  return { body, detail, calls, openFinder };
+}
+
+test('6) 停靠播放器的详情进 finder：画面收小窗、finder 加不透明表面；返回时收小窗并移除 finder', () => {
+  const fx = makeFinderSandbox(true);
+  assert.equal(typeof fx.openFinder, 'function');
+  fx.openFinder('某番');
+  /* openFinder 已把停靠播放器收成小窗 API，并给 finder 加不透明主表面类 */
+  assert.equal(fx.calls.shrink.length, 1, '进入 finder 应调用 MHPLAYER.shrinkToMini 收成小窗');
+  const wrap = fx.body.children.find((c) => c !== fx.detail);
+  assert.ok(wrap, 'finder 应已挂到 body');
+  assert.ok(String(wrap.className).indexOf('anifinder') >= 0, 'finder 页类');
+  assert.equal(wrap.classList.contains('finder-over-pd'), true, 'finder 应加不透明主表面类，盖住下方详情');
+  /* 详情仍是 pd-split（本就未动），但被不透明 finder 盖住，不再透出叠加 */
+  assert.equal(fx.detail.classList.contains('pd-split'), true, '详情原 pd-split 保持');
+
+  /* 模拟点空白关闭 finder（wrap.onclick 触发真实 close） */
+  wrap.onclick({ target: wrap });
+  assert.equal(fx.calls.restore, 1, 'close() 应调用 MHPLAYER.restoreMini 把小窗收回详情');
+  assert.equal(wrap.classList.contains('finder-over-pd'), false, '关闭后不透明类应移除');
+  assert.equal(fx.body.children.indexOf(wrap), -1, '关闭后 finder 应从 body 移除，DOM 不残留');
+});
+
+test('7) 未停靠播放器时进 finder：不缩窗、不加不透明类（透明页自然干净呈现）', () => {
+  const fx = makeFinderSandbox(false);
+  fx.openFinder('');
+  assert.equal(fx.calls.shrink.length, 0, '没有停靠播放器不应缩小窗');
+  const wrap = fx.body.children.find((c) => c !== fx.detail);
+  assert.ok(wrap, 'finder 应已挂到 body');
+  assert.equal(wrap.classList.contains('finder-over-pd'), false, '无播放器不应加不透明表面类');
+});

@@ -305,6 +305,7 @@ function makeMiniPageHarness(opts) {
   const stateBox = { pdMini: opts.pdMini !== false };
   const api = {
     mh_player_mini_cmd(action) { calls.push(['cmd', action]); return Promise.resolve({ ok: true }); },
+    mh_player_mini_key(info) { calls.push(['key', info && info.type, info && (info.key || ''), info && (info.code || '')]); return Promise.resolve({ ok: true }); },
     mh_player_mini_drag() { calls.push(['drag']); return Promise.resolve({ ok: true }); },
     mh_player_mini_resize(size) {
       calls.push(['resize', size.w, size.h, size.seq]);
@@ -406,10 +407,35 @@ test('mini-page：pdMini 只渲染主窗状态、点击只发意图，缩放 lat
   assert.ok(Array.isArray(h.winListeners.keydown) && h.winListeners.keydown.length > 0);
   h.winListeners.keydown.forEach((fn) => fn({ key: 'Escape', preventDefault() {} }));
   assert.deepEqual(h.calls[h.calls.length - 1], ['cmd', 'esc'], 'Esc 只发 esc 意图给主窗');
-  h.winListeners.keydown.forEach((fn) => fn({ key: ' ', code: 'Space', preventDefault() {} }));
-  assert.deepEqual(h.calls[h.calls.length - 1], ['cmd', 'toggle'], '空格发主窗 toggle 播放命令');
+  const spaceEv = { key: ' ', code: 'Space', defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
+  h.winListeners.keydown.forEach((fn) => fn(spaceEv));
+  assert.deepEqual(h.calls[h.calls.length - 1], ['key', 'keydown', ' ', 'Space'], '空格转发给主窗同一 keyHandler');
+  assert.equal(spaceEv.defaultPrevented, true, '空格在本页要 preventDefault（防滚动/按钮默认点击）');
+  const leftEv = { key: 'ArrowLeft', code: 'ArrowLeft', defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
+  h.winListeners.keydown.forEach((fn) => fn(leftEv));
+  assert.deepEqual(h.calls[h.calls.length - 1], ['key', 'keydown', 'ArrowLeft', 'ArrowLeft'], '方向键也转发主窗');
+  assert.equal(leftEv.defaultPrevented, true, '方向键 preventDefault 防页面滚动');
+  h.winListeners.keydown.forEach((fn) => fn({ key: 'f', code: 'KeyF', preventDefault() {} }));
+  assert.deepEqual(h.calls[h.calls.length - 1], ['key', 'keydown', 'f', 'KeyF'], 'f 等其它键同样转发，键表只在主窗一份');
+  h.winListeners.keyup.forEach((fn) => fn({ key: 'ArrowRight', code: 'ArrowRight', preventDefault() {} }));
+  assert.deepEqual(h.calls[h.calls.length - 1], ['key', 'keyup', 'ArrowRight', 'ArrowRight'], '方向键 keyup 必须转发（单击结算/长按收尾）');
+  h.winListeners.blur.forEach((fn) => fn({}));
+  assert.deepEqual(h.calls[h.calls.length - 1], ['key', 'blur', '', ''], '小窗失焦转发 blur 收干净按住态');
+  const editableEv = { key: ' ', code: 'Space', target: { tagName: 'INPUT' }, preventDefault() {} };
+  const beforeEditable = h.calls.length;
+  h.winListeners.keydown.forEach((fn) => fn(editableEv));
+  assert.equal(h.calls.length, beforeEditable, '可编辑控件内按键不转发');
   const src = read('mini-page.js');
   assert.ok(!src.includes('XMLHttpRequest') && !src.includes('/api/config'), '小窗页不裸读 /api/config');
+});
+
+test('mini-page：重复加载脚本不会重复绑定 keydown', () => {
+  const h = makeMiniPageHarness({ pdMini: true });
+  const beforeDown = h.winListeners.keydown.length;
+  const beforeUp = h.winListeners.keyup.length;
+  vm.runInContext(read('mini-page.js'), h.sandbox);
+  assert.equal(h.winListeners.keydown.length, beforeDown, '重复加载不新增 keydown 监听');
+  assert.equal(h.winListeners.keyup.length, beforeUp, '重复加载不新增 keyup 监听');
 });
 
 test('mini-page.js：主页面（无 body.miniwin）加载为 no-op 且不挂 keydown', () => {

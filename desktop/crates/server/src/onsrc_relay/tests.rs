@@ -262,9 +262,25 @@ mod tests {
         assert_eq!(blocks[1], vec![3]);
     }
 
+    /// 测试专用：串行化所有会创建 / 复活会话的用例。
+    ///
+    /// `onsrc_relay` 有一份进程级全局会话注册表（`registry()`，只有 12 格 LRU）。
+    /// `cargo test --lib` 并行跑几百个用例时，多个用例同时 `new_session` 会把本用例
+    /// 的会话挤出 12 格 LRU 并置 `dead=true`：随后 `serve()` 因注册表查不到而回 404
+    /// （即 `persistent_upstream_failure...` 的 `404 != 502`），预读任务也因 `dead`
+    /// 直接退出（`hls_ahead_retargets_to_seek_position` 永远等不到 seg51..55）。
+    /// 这不是产品缺陷，而是测试沙箱共享了同一份全局状态导致串味；这里用一把测试锁
+    /// 把这些用例串行化，各自断言一概不改。`unwrap_or_else(into_inner)` 容忍锁中毒。
+    static SESSION_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn session_test_lock() -> std::sync::MutexGuard<'static, ()> {
+        SESSION_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     /// 会话：token 必须带随机位，不能同毫秒撞车。
     #[test]
     fn session_tokens_are_unique() {
+        let _session_guard = session_test_lock();
         let a = new_session("age", "https://x/a.m3u8", "https://x/");
         let b = new_session("age", "https://x/a.m3u8", "https://x/");
         assert_ne!(a.token, b.token, "同一毫秒同一地址也必须拿到不同 token");
@@ -280,6 +296,7 @@ mod tests {
     /// 本机名：播放列表 p<N>.m3u8、分段 r<N>，同一个上游地址只发一个名。
     #[test]
     fn local_names_are_stable() {
+        let _session_guard = session_test_lock();
         let s = new_session("age", "https://cdn/index.m3u8", "https://x/");
         let mut inner = lock(&s.inner);
         let a = Session::local_name(&mut inner, "https://cdn/a.ts");
@@ -297,6 +314,7 @@ mod tests {
     /// 会话名额上限：超过 6 个要淘汰最旧的。
     #[test]
     fn session_registry_caps() {
+        let _session_guard = session_test_lock();
         let mut made = Vec::new();
         for i in 0..9 {
             made.push(new_session(
@@ -329,6 +347,7 @@ mod tests {
     /// `prepare` 不再以「不是 m3u8」拒绝。
     #[test]
     fn direct_file_session_is_passthrough() {
+        let _session_guard = session_test_lock();
         let s = new_session(
             "girigiri",
             "https://ana.girigirilove.com/zijian/a/01.mp4",
@@ -372,6 +391,7 @@ mod tests {
 
     #[tokio::test]
     async fn serial_lookahead_keeps_filling_and_deduplicates_player_requests() {
+        let _session_guard = session_test_lock();
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -528,6 +548,7 @@ mod tests {
 
     #[tokio::test]
     async fn hls_ahead_window_stays_bounded_without_player_requests() {
+        let _session_guard = session_test_lock();
         let up = start_seg_upstream(40, 15).await;
         let s = new_session("bounded", &up.url, "");
         prepare(&s).await.unwrap();
@@ -551,6 +572,7 @@ mod tests {
 
     #[tokio::test]
     async fn hls_ahead_retargets_to_seek_position() {
+        let _session_guard = session_test_lock();
         let up = start_seg_upstream(100, 100).await;
         let s = new_session("seek", &up.url, "");
         prepare(&s).await.unwrap();
@@ -591,6 +613,7 @@ mod tests {
 
     #[tokio::test]
     async fn hls_player_concurrent_segments_cap_upstream_at_two() {
+        let _session_guard = session_test_lock();
         let up = start_seg_upstream(80, 200).await;
         let s = new_session("cap2", &up.url, "");
         prepare(&s).await.unwrap();
@@ -608,6 +631,7 @@ mod tests {
 
     #[tokio::test]
     async fn direct_file_prepare_is_ok() {
+        let _session_guard = session_test_lock();
         let s = new_session("girigiri", "https://ana/x/01.mp4", "https://ani/");
         assert_eq!(prepare(&s).await, Ok(()));
         drop_session(&s);
@@ -718,6 +742,7 @@ mod tests {
     /// 实测约 1.3~2.5 秒交卷（以前是 4 秒 + 2 秒余量）。
     #[tokio::test]
     async fn player_is_not_stuck_by_hung_prefetch() {
+        let _session_guard = session_test_lock();
         let up = start_scripted_upstream(8, 10_000, 0).await;
         let s = new_session("hung", &up.url, "");
         prepare(&s).await.unwrap();
@@ -752,6 +777,7 @@ mod tests {
     /// 不向上游发请求；名额一放开，播放器立刻能拿到片。
     #[tokio::test]
     async fn prefetch_gives_up_when_permits_are_taken_by_player() {
+        let _session_guard = session_test_lock();
         let up = start_seg_upstream(8, 0).await;
         let s = new_session("permit", &up.url, "");
         prepare(&s).await.unwrap();
@@ -798,6 +824,7 @@ mod tests {
     /// 预读让路循环必须有上限：播放器长期占着实时通道时约 3 秒就退出，不空转死循环。
     #[tokio::test]
     async fn prefetch_yield_loop_gives_up_within_a_few_seconds() {
+        let _session_guard = session_test_lock();
         let up = start_scripted_upstream(40, 0, 0).await;
         let s = new_session("yield", &up.url, "");
         prepare(&s).await.unwrap();
@@ -821,6 +848,7 @@ mod tests {
     /// 上游同一分片第一次 500、第二次正常：兜底重试必须救回 200，不向 mpv 抛 502。
     #[tokio::test]
     async fn transient_upstream_failure_is_retried_not_502() {
+        let _session_guard = session_test_lock();
         let up = start_scripted_upstream(8, 0, 1).await;
         let s = new_session("flaky", &up.url, "");
         prepare(&s).await.unwrap();
@@ -836,6 +864,7 @@ mod tests {
     /// 上游持续失败：有限次尝试后返回 502，单飞 Map 清干净，下一次请求不被残留项卡死。
     #[tokio::test]
     async fn persistent_upstream_failure_is_bounded_and_clears_flight_map() {
+        let _session_guard = session_test_lock();
         let up = start_scripted_upstream(8, 0, usize::MAX).await;
         let s = new_session("dead", &up.url, "");
         prepare(&s).await.unwrap();

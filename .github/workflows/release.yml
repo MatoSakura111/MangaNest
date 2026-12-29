@@ -116,6 +116,8 @@ jobs:
           if ($viewCode -eq 0 -and "${{ inputs.overwrite_release }}" -ne "true") {
             throw "Release $tag 已存在；默认拒绝覆盖。如确需重传同名资产，请显式勾选 overwrite_release。"
           }
+          # GitHub Runner 会在 pwsh 脚本末尾追加 exit $LASTEXITCODE，这里显式归 0 防止 gh release view 的 1 泄漏为步骤失败
+          exit 0
 
       - name: Fetch libmpv vendor bundle (SHA-256 pinned)
         shell: pwsh
@@ -196,3 +198,6 @@ jobs:
           } else {
             gh release upload $tag $setupOut $zipOut $sumFile --clobber
           }
+          if ($LASTEXITCODE -ne 0) { throw "gh release 发布失败，退出码 $LASTEXITCODE" }
+          $PSNativeCommandUseErrorActionPreference = $prevNativePref
+          exit 0

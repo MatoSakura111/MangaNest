@@ -24,6 +24,11 @@ function makeImg(src, opt) {
     dataset: { hretry: '', herrfixed: '' },
     parentNode: null,
     _attrs: { src: src, 'data-src': opt.dataSrc },
+    _top: Number(opt.top) || 0,
+    getBoundingClientRect() {
+      const top = this._top;
+      return { top: top, bottom: top + 100, left: 0, right: 100 };
+    },
     getAttribute(k) { return this._attrs[k] == null ? null : this._attrs[k]; },
     setAttribute(k, v) { this._attrs[k] = String(v); },
     removeAttribute(k) { delete this._attrs[k]; },
@@ -50,6 +55,7 @@ function load(opt) {
     clearTimeout(t) { if (t) t.dead = true; },
     document: { createElement() { return { className: '', textContent: '', title: '', setAttribute() {} }; } },
     Math: Math, String: String, Number: Number, Object: Object, Array: Array,
+    window: { innerHeight: 600, innerWidth: 800 },
   };
   if (opt && opt.IntersectionObserver) sandbox.IntersectionObserver = opt.IntersectionObserver;
   vm.createContext(sandbox);
@@ -223,7 +229,7 @@ test('MEM-04 离屏封面释放：滚到底后仅近屏保留 src，远屏清空
   scrollY = 0;
   state.io.fire();
   assert.equal(imgs[0].src, '/api/thumb/0?w=300', '滚回视口按 data-rel-src 恢复');
-  assert.equal(imgs[0].getAttribute('data-rel-src'), null, '恢复后清掉 data-rel-src');
+  assert.equal(imgs[0].getAttribute('data-rel-src'), '/api/thumb/0?w=300', '恢复后保留 data-rel-src 供下次释放');
   s.LIBTHUMB.stop();
   assert.equal(state.io.dead, true, 'stop 时断开观察器');
 });
@@ -246,6 +252,7 @@ test('离屏释放不覆盖 data-src；回填优先 data-rel-src，可回退 dat
   s.LIBTHUMB.sweep(box, 0);
   assert.equal(im.src, '/api/thumb/7?w=300&_r=1', '可见空 src 由 sweep 从 data-rel-src 回填');
   assert.equal(im.getAttribute('data-src'), '/api/thumb/7?w=300');
+  assert.equal(im.getAttribute('data-rel-src'), '/api/thumb/7?w=300&_r=1', '恢复后 data-rel-src 保留');
   /* 兼容旧数据：没有 data-rel-src 时回退 data-src */
   const old = makeImg('', { dataSrc: '/api/thumb/8?w=300' });
   const oldBox = makeBox([old]);
@@ -262,4 +269,73 @@ test('离屏释放不覆盖 data-src；回填优先 data-rel-src，可回退 dat
   assert.ok(!state.io.dead, '不反复 disconnect');
   assert.equal(state.io.targets.filter((x) => x === im2).length, 1, '新增 img 只 observe 一次');
   s.LIBTHUMB.stop();
+});
+
+
+test('多次 release/restore 循环仍可恢复：data-rel-src 保留原值不被覆盖，data-src 兜底保留', () => {
+  const state = { io: null, created: 0 };
+  class FakeIO {
+    constructor(cb) { this.cb = cb; this.targets = []; state.io = this; state.created++; }
+    observe(el) { this.targets.push(el); }
+    disconnect() { this.targets = []; this.dead = true; }
+  }
+  const s = load({ IntersectionObserver: FakeIO });
+  const im = makeImg('/api/thumb/11?w=300', { dataSrc: '/api/thumb/11?w=300' });
+  const box = makeBox([im]);
+  s.LIBTHUMB.wireRelease(box);
+  const io = state.io;
+  for (let i = 0; i < 3; i++) {
+    io.cb([{ target: im, isIntersecting: false }]);
+    assert.equal(im.src, '', '第 ' + (i + 1) + ' 次释放清空 src');
+    assert.equal(im.getAttribute('data-rel-src'), '/api/thumb/11?w=300', '保留原始地址');
+    assert.equal(im.getAttribute('data-src'), '/api/thumb/11?w=300');
+    io.cb([{ target: im, isIntersecting: true }]);
+    assert.equal(im.src, '/api/thumb/11?w=300', '第 ' + (i + 1) + ' 次恢复成功');
+    assert.equal(im.getAttribute('data-rel-src'), '/api/thumb/11?w=300', '恢复后不删 data-rel-src');
+  }
+  im.setAttribute('src', '/api/thumb/11?w=300&_r=2');
+  io.cb([{ target: im, isIntersecting: false }]);
+  assert.equal(im.getAttribute('data-rel-src'), '/api/thumb/11?w=300', '再次释放不覆盖已有 data-rel-src');
+  io.cb([{ target: im, isIntersecting: true }]);
+  assert.equal(im.src, '/api/thumb/11?w=300', '仍能恢复回原始地址');
+  s.LIBTHUMB.stop();
+});
+
+test('多容器 wireRelease 共用唯一观察器：新容器不清空旧容器、不重建不 disconnect', () => {
+  const state = { io: null, created: 0 };
+  class FakeIO {
+    constructor(cb) { this.cb = cb; this.targets = []; state.io = this; state.created++; }
+    observe(el) { this.targets.push(el); }
+    disconnect() { this.targets = []; this.dead = true; }
+  }
+  const s = load({ IntersectionObserver: FakeIO });
+  const mangaImgs = [makeImg('/api/thumb/1?w=300'), makeImg('/api/thumb/2?w=300')];
+  const animeImgs = [makeImg('/api/anime/cover?dir=x&w=240'), makeImg('/api/anime/cover?dir=y&w=240')];
+  const mangaBox = makeBox(mangaImgs);
+  const animeBox = makeBox(animeImgs);
+  s.LIBTHUMB.wireRelease(mangaBox);
+  const io = state.io;
+  s.LIBTHUMB.wireRelease(animeBox);
+  assert.equal(state.created, 1, '全局只创建一个观察器');
+  assert.equal(io.dead, undefined, '换容器不 disconnect 旧观察器');
+  assert.ok(mangaImgs.every((im) => io.targets.indexOf(im) >= 0), '旧漫画容器观察保持有效');
+  assert.ok(animeImgs.every((im) => io.targets.indexOf(im) >= 0), '新动画容器已纳入同一观察器');
+  s.LIBTHUMB.wireRelease(mangaBox);
+  assert.equal(io.targets.filter((x) => x === mangaImgs[0]).length, 1, '重复 wireRelease 不重复 observe');
+  s.LIBTHUMB.stop();
+  assert.equal(io.dead, true, '只有显式 stop 才 disconnect');
+});
+
+test('sweep 只回填真实视口内空 src 图，不把离屏图回填造成 IO 拉锯', () => {
+  const s = load();
+  const visible = makeImg('', { dataSrc: '/api/thumb/v?w=300', top: 10 });
+  visible.setAttribute('data-rel-src', '/api/thumb/v?w=300');
+  const offscreen = makeImg('', { dataSrc: '/api/thumb/o?w=300', top: 5000 });
+  offscreen.setAttribute('data-rel-src', '/api/thumb/o?w=300');
+  const box = makeBox([visible, offscreen]);
+  const hit = s.LIBTHUMB.sweep(box, 0);
+  assert.equal(hit, 1);
+  assert.equal(visible.src, '/api/thumb/v?w=300', '视口内封面被回填');
+  assert.equal(offscreen.src, '', '离屏封面保持空 src，不被定时 sweep 回填');
+  assert.equal(offscreen.getAttribute('data-rel-src'), '/api/thumb/o?w=300', '离屏图原始地址仍保留');
 });

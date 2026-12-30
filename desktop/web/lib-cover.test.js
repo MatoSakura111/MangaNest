@@ -217,6 +217,7 @@ test('coverImgHtml 默认属性顺序与书卡/列表行模板逐字符一致', 
       alt: '', dataAct: 'img',
     }),
     '<img class="skel" width="300" height="400" src="/api/thumb/7?w=280&amp;fit=cover"'
+      + ' data-src="/api/thumb/7?w=280&amp;fit=cover"'
       + ' loading="lazy" decoding="async" alt="" data-act="img">');
 });
 
@@ -229,6 +230,7 @@ test('coverImgHtml 自定义 order：合集轮播、云端卡/行、继续阅读
       order: ['class', 'data-act', 'width', 'height', 'src', 'loading', 'decoding', 'alt'],
     }),
     '<img class="skel on" data-act="img" width="300" height="400" src="/api/thumb/9?w=280&amp;fit=cover"'
+      + ' data-src="/api/thumb/9?w=280&amp;fit=cover"'
       + ' loading="lazy" decoding="async" alt="">');
   assert.equal(
     s.coverImgHtml('https://img.test/a.jpg', {
@@ -237,7 +239,8 @@ test('coverImgHtml 自定义 order：合集轮播、云端卡/行、继续阅读
       order: ['class', 'loading', 'decoding', 'alt', 'src', 'onerror'],
     }),
     '<img class="cloudthumb skel" loading="lazy" decoding="async" alt=""'
-      + ' src="https://img.test/a.jpg" onerror="this.parentNode.hidden=true">');
+      + ' src="https://img.test/a.jpg" data-src="https://img.test/a.jpg"'
+      + ' onerror="this.parentNode.hidden=true">');
   assert.equal(
     s.coverImgHtml('/api/thumb/a1', {
       cls: 'rrcov skel', width: 300, height: 400, w: 320, alt: '',
@@ -245,6 +248,7 @@ test('coverImgHtml 自定义 order：合集轮播、云端卡/行、继续阅读
       order: ['class', 'width', 'height', 'src', 'alt', 'loading', 'decoding'],
     }),
     '<img class="rrcov skel" width="300" height="400" src="/api/thumb/a1?w=320&amp;fit=cover"'
+      + ' data-src="/api/thumb/a1?w=320&amp;fit=cover"'
       + ' alt="" loading="lazy" decoding="async">');
 });
 
@@ -257,6 +261,7 @@ test('coverImgHtml 属性值经 escAttr 转义：& / " / \' 不破坏属性边�
     }),
     '<img class="skel" width="300" height="400"'
       + ' src="/api/thumbfile?path=A%20B&amp;x=1&amp;w=320&amp;fit=cover"'
+      + ' data-src="/api/thumbfile?path=A%20B&amp;x=1&amp;w=320&amp;fit=cover"'
       + ' loading="lazy" decoding="async" alt="">');
   assert.equal(
     s.coverImgHtml('https://cdn/x.jpg?a="1"&b=2', {
@@ -266,6 +271,7 @@ test('coverImgHtml 属性值经 escAttr 转义：& / " / \' 不破坏属性边�
     }),
     '<img class="skel" loading="lazy" decoding="async" alt=""'
       + ' src="https://cdn/x.jpg?a=&quot;1&quot;&amp;b=2"'
+      + ' data-src="https://cdn/x.jpg?a=&quot;1&quot;&amp;b=2"'
       + ' onerror="this.style.display=&#39;none&#39;">');
 });
 
@@ -299,8 +305,10 @@ test('rail-resume cardOf/aniCardOf 走 coverImgHtml：卡片结构不变、漫�
   assert.match(boxes.railResume.innerHTML, /<button class="rrcard" type="button" data-id="a1"/);
   assert.ok(boxes.railResume.innerHTML.includes(
     '<span class="rrpic"><img class="rrcov skel" width="300" height="400"'
-    + ' src="/api/thumb/a1?w=120&amp;fit=cover" alt="" loading="lazy" decoding="async">'));
-  assert.equal((boxes.railResume.innerHTML.match(/w=120/g) || []).length, 1);
+    + ' src="/api/thumb/a1?w=120&amp;fit=cover" data-src="/api/thumb/a1?w=120&amp;fit=cover"'
+    + ' alt="" loading="lazy" decoding="async">'));
+  assert.equal((boxes.railResume.innerHTML.match(/w=120/g) || []).length, 2, 'src 与 data-src 同 URL 各一次');
+  assert.ok(boxes.railResume.innerHTML.includes('data-src="/api/thumb/a1?w=120&amp;fit=cover"'));
   assert.ok(boxes.aniResume.innerHTML.includes(
     '<button class="rrcard anircard" type="button" data-key="local:D:/a"'));
   assert.ok(boxes.aniResume.innerHTML.includes(

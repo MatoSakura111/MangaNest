@@ -31,18 +31,25 @@ var COVER_THUMB_W = 280;
    字段：cls / width / height / loading / decoding / alt(默认 '') / dataAct / onerror / w / order。 */
 function coverImgHtml(src, opts) {
   opts = opts || {};
+  var url = coverThumbSrc(src, opts.w);
   var vals = {
     'class': opts.cls,
     width: opts.width == null ? null : String(opts.width),
     height: opts.height == null ? null : String(opts.height),
-    src: coverThumbSrc(src, opts.w),
+    src: url,
+    'data-src': url,
     loading: opts.loading,
     decoding: opts.decoding,
     alt: opts.alt == null ? '' : String(opts.alt),
     'data-act': opts.dataAct,
     onerror: opts.onerror,
   };
-  var order = opts.order || ['class', 'width', 'height', 'src', 'loading', 'decoding', 'alt', 'data-act', 'onerror'];
+  var order = (opts.order || ['class', 'width', 'height', 'src', 'loading', 'decoding', 'alt', 'data-act', 'onerror']).slice();
+  /* data-src 是离屏释放/回填的原始地址兜底，自定义 order 也必须输出（紧跟 src）。 */
+  if (order.indexOf('data-src') < 0) {
+    var srcAt = order.indexOf('src');
+    order.splice(srcAt >= 0 ? srcAt + 1 : order.length, 0, 'data-src');
+  }
   var out = '<img';
   for (var i = 0; i < order.length; i++) {
     var k = order[i];

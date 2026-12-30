@@ -121,8 +121,8 @@ test('libRow 的封面 src 走同一个 helper 且固定 LIB_W_ROW=96', () => {
   assert.ok(box._metaWidths.length >= 1 && box._metaWidths.every((w) => w === 96));
   assert.match(html, /src="\/api\/thumb\/7\?w=96&amp;fit=cover"/);
   assert.match(html, /width="300" height="400"/);
-  assert.equal((html.match(/w=96/g) || []).length, 1);
-  assert.equal((html.match(/fit=cover/g) || []).length, 1);
+  assert.equal((html.match(/w=96/g) || []).length, 2, 'src 与 data-src 同 URL 各一次');
+  assert.equal((html.match(/fit=cover/g) || []).length, 2, 'src 与 data-src 同 URL 各一次');
 });
 
 test('libRow 遇到外链封面不加 w', () => {
@@ -167,8 +167,8 @@ test('网格卡封面：同源 /api/thumb 用网格档位宽度且只一次', ()
   const box = loadCell('/api/thumb/42', 500);
   const html = callCell(box, { id: 42 });
   assert.match(html, /src="\/api\/thumb\/42\?w=560&amp;fit=cover"/);
-  assert.equal((html.match(/w=560/g) || []).length, 1);
-  assert.equal((html.match(/fit=cover/g) || []).length, 1);
+  assert.equal((html.match(/w=560/g) || []).length, 2, 'src 与 data-src 同 URL 各一次');
+  assert.equal((html.match(/fit=cover/g) || []).length, 2, 'src 与 data-src 同 URL 各一次');
 });
 
 test('合集轮播 .tcslide 首图与 data-covers 都用网格档位宽度', () => {

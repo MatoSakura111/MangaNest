@@ -441,8 +441,9 @@ test('云端卡片/行封面走 coverImgHtml：外层 class 原样、在库书 /
   assert.ok(cellHtml.startsWith('<div class="cloudcell inlib" data-cid="x1"><div class="ccimg">'));
   assert.ok(cellHtml.includes(
     '<img class="skel" loading="lazy" decoding="async" alt="" src="/api/thumb/x1?w=180&amp;fit=cover"'
+    + ' data-src="/api/thumb/x1?w=180&amp;fit=cover"'
     + ' onerror="this.style.display=&#39;none&#39;">'));
-  assert.equal((cellHtml.match(/w=180/g) || []).length, 1);
+  assert.equal((cellHtml.match(/w=180/g) || []).length, 2, 'src 与 data-src 同 URL 各一次');
   sandbox.devicePixelRatio = 2;
   const cellHi = sandbox.cloudCard(inLibBook, { key: 'r2' });
   assert.ok(cellHi.includes('src="/api/thumb/x1?w=300&amp;fit=cover"'), 'DPR2 150x200 card uses 300 bucket');
@@ -452,8 +453,9 @@ test('云端卡片/行封面走 coverImgHtml：外层 class 原样、在库书 /
   assert.ok(rowHtml.startsWith('<div class="cloudrow inlib" data-cid="x1"><div class="cloudthumbwrap">'));
   assert.ok(rowHtml.includes(
     '<img class="cloudthumb skel" loading="lazy" decoding="async" alt="" src="/api/thumb/x1?w=96&amp;fit=cover"'
+    + ' data-src="/api/thumb/x1?w=96&amp;fit=cover"'
     + ' onerror="this.parentNode.hidden=true">'));
-  assert.equal((rowHtml.match(/w=96/g) || []).length, 1);
+  assert.equal((rowHtml.match(/w=96/g) || []).length, 2, 'src 与 data-src 同 URL 各一次');
 
   const ext = Object.assign({}, inLibBook, { inLib: false, thumb: 'https://img.test/x.jpg' });
   const extCell = sandbox.cloudCard(ext, { key: 'r2' });

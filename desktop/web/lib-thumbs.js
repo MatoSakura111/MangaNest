@@ -57,8 +57,8 @@ var LIBTHUMB = (function () {
   var BATCH = 7, GAP = 160, MAX_RETRY = 3;
   var timer = null, bound = false, sweepGen = 0;
   /* MEM-04：离屏封面释放（IntersectionObserver，上下各留半屏缓冲；离屏只清 src，回视口按 data-src 回填）。 */
-  var RELEASE_MARGIN = '50% 0px';
-  var releaseIO = null, releaseBox = null;
+  var RELEASE_MARGIN = '50% 0px', NEAR_MARGIN = 80;
+  var releaseIO = null, releaseBoxes = [];
   var timers = [];        // 所有挂起的分批 timer
   var pending = [];       // 已入选、还没重设 src 的图（等下一批）
   var burstGen = 0;       // 每次 stop()/watch() 递增，旧分批链看到就自杀
@@ -81,19 +81,29 @@ var LIBTHUMB = (function () {
     return img.naturalWidth === 0;
   }
 
-  /** 可见性用 offsetParent/isConnected 判定，不再逐图 getBoundingClientRect 强制同步布局。 */
+  /** 真实视口判定：isConnected + 非隐藏(offsetParent) + getBoundingClientRect 落在视口适度缓冲内。 */
   function near(img) {
-    if (!img || !img.isConnected) return false;
-    return img.offsetParent !== null;
+    if (!img || !img.isConnected || img.offsetParent === null) return false;
+    if (typeof img.getBoundingClientRect !== 'function') return true;
+    var r = img.getBoundingClientRect();
+    if (!r) return false;
+    var vh = 0, vw = 0;
+    if (typeof window !== 'undefined') {
+      vh = Number(window.innerHeight) || 0;
+      vw = Number(window.innerWidth) || 0;
+    }
+    if (!(vh > 0)) return true;                              /* 无视口信息时退化为旧判定，不误杀 */
+    if (r.bottom < -NEAR_MARGIN || r.top > vh + NEAR_MARGIN) return false;
+    return !(vw > 0) || (r.right >= -NEAR_MARGIN && r.left <= vw + NEAR_MARGIN);
   }
 
   /** 离屏释放：保存当前 src 到独立的 data-rel-src，清空 src 释放解码位图。
-      绝不覆盖渲染器设置的 data-src（它记录原始封面地址，重试/回退还要用）。 */
+      已有 data-rel-src 时保留原始地址不覆盖；绝不覆盖渲染器设置的 data-src。 */
   function releaseOne(img) {
     if (!img || img.tagName !== 'IMG' || !img.getAttribute) return false;
     var cur = img.getAttribute('src');
     if (!cur) return false;
-    if (img.setAttribute) img.setAttribute('data-rel-src', cur);
+    if (!img.getAttribute('data-rel-src') && img.setAttribute) img.setAttribute('data-rel-src', cur);
     if (img.getAttribute('width') && img.getAttribute('data-w') == null && img.setAttribute) {
       img.setAttribute('data-w', img.getAttribute('width'));
     }
@@ -106,7 +116,7 @@ var LIBTHUMB = (function () {
     return true;
   }
 
-  /** 回填：优先从 data-rel-src 恢复 src（兼容旧的 data-src 回退），滚回视口即可重新加载。 */
+  /** 回填：优先 data-rel-src 再回退 data-src；恢复后保留 data-rel-src，支持多次释放/恢复循环。 */
   function restoreOne(img) {
     if (!img || img.tagName !== 'IMG' || !img.getAttribute) return false;
     if (img.getAttribute('src')) return false;
@@ -115,24 +125,25 @@ var LIBTHUMB = (function () {
     img.loading = 'eager';
     if (img.setAttribute) img.setAttribute('src', saved);
     img.src = saved;
-    if (img.removeAttribute) img.removeAttribute('data-rel-src');
     return true;
   }
 
-  /** 每次 stop / 换容器重建观察器：旧观察器 disconnect 后不再持有被重绘移除的旧节点。 */
+  /** 仅在明确整体停止（stop / 空库退出）时断开唯一观察器并清空容器登记。 */
   function stopRelease() {
     if (releaseIO && releaseIO.disconnect) releaseIO.disconnect();
+    for (var i = 0; i < releaseBoxes.length; i++) {
+      var list = releaseBoxes[i].imgs || [];
+      for (var j = 0; j < list.length; j++) if (list[j]) list[j].__mhRelObs = null;
+    }
     releaseIO = null;
-    releaseBox = null;
+    releaseBoxes = [];
   }
 
-  /** 同一容器可重入复用已有观察器，只 observe 新增 img；轮询重绘不反复 disconnect。 */
+  /** 全局唯一 IntersectionObserver + 多容器登记：新容器只 observe 新增 img，旧容器保持有效。 */
   function wireRelease(box) {
     if (typeof IntersectionObserver !== 'function' || !box || !box.querySelectorAll) return;
     var imgs = box.querySelectorAll('img[data-act="img"], .anicell img, .librow .librthumb img');
-    if (!releaseIO || releaseBox !== box) {
-      stopRelease();
-      releaseBox = box;
+    if (!releaseIO) {
       releaseIO = new IntersectionObserver(function (entries) {
         for (var i = 0; i < entries.length; i++) {
           var e = entries[i], img = e && e.target;
@@ -142,11 +153,17 @@ var LIBTHUMB = (function () {
         }
       }, { root: null, rootMargin: RELEASE_MARGIN });
     }
+    var rec = null;
+    for (var r = 0; r < releaseBoxes.length; r++) {
+      if (releaseBoxes[r].box === box) { rec = releaseBoxes[r]; break; }
+    }
+    if (!rec) { rec = { box: box, imgs: [] }; releaseBoxes.push(rec); }
     for (var j = 0; j < imgs.length; j++) {
       var im = imgs[j];
       if (!im || !releaseIO.observe) continue;
       if (im.__mhRelObs === releaseIO) continue;
       im.__mhRelObs = releaseIO;
+      rec.imgs.push(im);
       releaseIO.observe(im);
     }
   }

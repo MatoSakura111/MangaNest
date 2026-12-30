@@ -92,16 +92,16 @@ test('旧 config 非 auto 列数被忽略：applyThumbSize 始终走自动响应
   assert.equal(vars['--thumb-cols'], '5');
 });
 
-test('书库里置封面请求宽度高于原 280（按 dpr 升档到 480 / 560）', () => {
+test('书库里置封面请求宽度高于原 280（按 dpr 升档到 480 / 560 / 640 / 720）', () => {
   const high = loadCover({ mhThumbW: 900 });
   const w = high.libCoverThumbWidth();
   assert.ok(w > 280, '书库封面宽度应高于原 280，实际 ' + w);
-  assert.equal(w, 560);
+  assert.equal(w, 720);
   // 书卡实际拼出的 URL：宽档生效
   const url = high.libCoverUrl({ thumbSource: 'local', id: 42 }, false, w);
-  assert.equal(url, '/api/thumb/42?w=560');
+  assert.equal(url, '/api/thumb/42?w=720');
   // coverThumbSrc 传来的宽档保持不被降回 280
-  const passed = high.coverThumbSrc('/api/thumb/42?w=560');
+  const passed = high.coverThumbSrc('/api/thumb/42?w=720');
   const sw = Number((/w=(\d+)/.exec(passed) || [])[1]);
   assert.ok(sw > 280, 'coverThumbSrc 传递的宽度应 > 280，实际 ' + sw);
 });

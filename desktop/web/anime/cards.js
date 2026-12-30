@@ -53,6 +53,16 @@ window.MHANIME_CARDS = function (AC) {
     return 'n:' + String((s && s.name) || '');
   }
 
+  /** 动画网格卡片封面请求宽度：随 DPR 升档，最大 560（与后端 /api/anime/cover clamp 560 对齐）。
+      dpr<=1 → 400，1.25 → 480，1.5 及以上 → 560。 */
+  function animeGridCoverWidth(dpr) {
+    var d = Number(dpr);
+    if (!(d > 0)) d = 1;
+    if (d <= 1) return 400;
+    if (d <= 1.25) return 480;
+    return 560;
+  }
+
   function localCoverUrlOf(s, w) {
     var first = s && s.eps && s.eps[0] ? s.eps[0].path : '';
     if (!s || (!s.dir && !first)) return '';
@@ -65,7 +75,8 @@ window.MHANIME_CARDS = function (AC) {
     /* 本地卡（有本地 eps）始终走本地封面接口（目录封面→Bangumi 映射/搜索→首集内嵌），
        不用被合并进来的在线 cover 覆盖本地卡；纯在线卡用源站 cover 并在失败时回落本地目录封面。 */
     var hasLocal = !s.online && ((s.eps && s.eps.length > 0) || s.dir);
-    var localUrl = localCoverUrlOf(s, 400);
+    var dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
+    var localUrl = localCoverUrlOf(s, animeGridCoverWidth(dpr));
     var src = safeImgUrl(hasLocal
       ? localUrl
       : (s.cover ? mhAnimeCoverSrc(s.cover, 240) : localUrl));
@@ -516,6 +527,7 @@ window.MHANIME_CARDS = function (AC) {
 
   return {
     scoreBadge: scoreBadge, progOf: progOf, coverOf: coverOf, seenOf: seenOf,
+    animeGridCoverWidth: animeGridCoverWidth,
     pendOf: pendOf, pendPct: pendPct, pendLine: pendLine, cardSig: cardSig,
     cardOf: cardOf, sortSeries: sortSeries, rowOf: rowOf, setSum: setSum,
     scanBits: scanBits, paintScan: paintScan, paintList: paintList, render: render,

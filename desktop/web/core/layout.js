@@ -519,12 +519,12 @@ function applyThumbSize() {
     const cols = refCols || _thumbColsFor(refW, _autoCols);
     _autoCols = cols;
     d.style.setProperty('--thumb-cols', String(cols));
-    /* 书卡封面的请求宽度：一列实际 CSS 宽（扣 16px 间距）× dpr，夹 160..560。
-       lib-cover.js 读它拼到 /api/thumb|thumbfile|thumbdir 的 ?w= 上；上限 560 让 125%/150%
+    /* 书卡封面的请求宽度：一列实际 CSS 宽（扣 16px 间距）× dpr，夹 160..720。
+       lib-cover.js 读它拼到 /api/thumb|thumbfile|thumbdir 的 ?w= 上；上限 720 让 125%/150%
        系统缩放或大屏下的书卡也够清晰，不再把 420px 图放大显示而发糊。 */
     const dpr = Number(window.devicePixelRatio) || 1;
     const colW = Math.max(0, (refW - (cols - 1) * 16) / cols);
-    window.MH_THUMB_W = Math.max(160, Math.min(560, Math.round(colW * dpr || 300)));
+    window.MH_THUMB_W = Math.max(160, Math.min(720, Math.round(colW * dpr || 300)));
   } catch (e) { }
 }
 

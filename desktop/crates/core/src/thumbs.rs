@@ -16,8 +16,10 @@ use sha1::{Digest, Sha1};
 
 /// 缩略图长边。与现版 `render.THUMB_SIZE` 一致。
 pub const THUMB_SIZE: u32 = 420;
-/// 压缩质量。与现版 `render.THUMB_QUALITY` 一致。
-pub const THUMB_QUALITY: u8 = 82;
+/// 压缩质量（82 → 86：配合 Lanczos3 减少小字/线条的块效应）。
+pub const THUMB_QUALITY: u8 = 86;
+/// 缩略图缓存键版本前缀；缩放算法/尺寸语义变更时递增，旧文件留在原地靠新键自然失效。
+const CACHE_KEY_VERSION: &str = "v2";
 /// 内存热点封面缓存上限（条数 / 约 16 MiB），命中零磁盘 IO。
 const MEM_CACHE_MAX_ITEMS: usize = 512;
 const MEM_CACHE_MAX_BYTES: usize = 16 * 1024 * 1024;
@@ -98,9 +100,9 @@ impl MemThumbLru {
     }
 }
 
-/// 缓存键：`sha1("{src}|{stamp}|{size}")` 前 24 个 hex。
+/// 缓存键：`sha1("{version}|{src}|{stamp}|{size}")` 前 24 个 hex。
 pub fn cache_key(src: &str, stamp: &str, size: u32) -> String {
-    let raw = format!("{src}|{stamp}|{size}");
+    let raw = format!("{CACHE_KEY_VERSION}|{src}|{stamp}|{size}");
     let mut h = Sha1::new();
     h.update(raw.as_bytes());
     let d = h.finalize();
@@ -292,6 +294,35 @@ pub fn to_rgb8_white(img: &image::DynamicImage) -> image::RgbImage {
     image::RgbImage::from_raw(w, h, dst).unwrap_or_else(|| img.to_rgb8())
 }
 
+/// 按“显示宽度为 `size` 的 3:4 封面”计算目标尺寸（绝不放大原图）。
+///
+/// - 竖图/足够高（`ow/oh <= 3/4`）：宽 `min(ow, size)`，高按比例圆整；
+///   600×900 请求 400 → 400×600。
+/// - 较宽/横图（`ow/oh > 3/4`）：高 `min(oh, ceil(size*4/3))`，宽按比例圆整，
+///   且输出宽上限 `size*3`（超宽图等比套帽）；16:9 请求 400 → 949×534。
+pub fn target_size(ow: u32, oh: u32, size: u32) -> (u32, u32) {
+    if ow == 0 || oh == 0 || size == 0 {
+        return (ow, oh);
+    }
+    let (ow64, oh64, size64) = (u64::from(ow), u64::from(oh), u64::from(size));
+    if ow64 * 4 <= oh64 * 3 {
+        let tw = size64.min(ow64);
+        let th = ((oh64 * tw + ow64 / 2) / ow64).max(1);
+        (tw as u32, th as u32)
+    } else {
+        let max_h = (size64 * 4 + 2) / 3;
+        let th0 = oh64.min(max_h);
+        let tw0 = ((ow64 * th0 + oh64 / 2) / oh64).max(1);
+        let max_w = size64 * 3;
+        if tw0 > max_w {
+            let th = ((oh64 * max_w + ow64 / 2) / ow64).max(1);
+            (max_w as u32, th as u32)
+        } else {
+            (tw0 as u32, th0.max(1) as u32)
+        }
+    }
+}
+
 pub fn thumb_bytes(data: &[u8], size: u32, quality: u8) -> Option<Vec<u8>> {
     if data.is_empty() {
         return None;
@@ -306,15 +337,17 @@ pub fn thumb_bytes(data: &[u8], size: u32, quality: u8) -> Option<Vec<u8>> {
     limits.max_alloc = Some(MAX_DECODE_ALLOC_BYTES);
     reader.limits(limits);
     let img = reader.decode().ok()?;
-    let thumb = if img.width() > size || img.height() > size {
-        img.thumbnail(size, size)
+    let (tw, th) = target_size(img.width(), img.height(), size);
+    // 先平铺白底转 RGB，再做 Lanczos3 高质量缩放（替代快速整数抽样，避免糊/锯齿）。
+    let rgb = to_rgb8_white(&img);
+    let thumb = if tw != rgb.width() || th != rgb.height() {
+        image::imageops::resize(&rgb, tw, th, image::imageops::FilterType::Lanczos3)
     } else {
-        img
+        rgb
     };
-    let rgb = to_rgb8_white(&thumb);
     let mut buf: Vec<u8> = Vec::new();
     let enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buf, quality);
-    image::DynamicImage::ImageRgb8(rgb)
+    image::DynamicImage::ImageRgb8(thumb)
         .write_with_encoder(enc)
         .ok()?;
     if buf.is_empty() {
@@ -362,20 +395,60 @@ mod tests {
     }
 
     #[test]
+    fn cache_key_version_invalidates_legacy_keys() {
+        let legacy_raw = "f:/lib/a|100:200|420";
+        let mut h = Sha1::new();
+        h.update(legacy_raw.as_bytes());
+        let d = h.finalize();
+        let hex: String = d.iter().map(|b| format!("{b:02x}")).collect();
+        let legacy = hex[..24].to_string();
+        let now = cache_key("f:/lib/a", "100:200", 420);
+        assert_eq!(now.len(), 24);
+        assert_ne!(now, legacy, "带版本前缀的新键必须与旧缓存键不同");
+        assert!(format!("{CACHE_KEY_VERSION}|{legacy_raw}").starts_with("v2|"));
+    }
+
+    #[test]
+    fn target_size_matches_cover_contract() {
+        // (ow, oh, size, expect_w, expect_h, 说明)
+        let cases = [
+            (600, 900, 400, 400, 600, "竖版 2:3 按宽 400 出 400×600"),
+            (600, 900, 720, 600, 900, "请求大于原图宽时不放大"),
+            (1200, 800, 420, 840, 560, "横图 3:2 高度取 ceil(420*4/3)=560"),
+            (1920, 1080, 400, 949, 534, "16:9 请求 400 约 949×534"),
+            (4000, 1000, 400, 1200, 300, "超宽图宽度上限 size*3 且保比例"),
+            (750, 1000, 400, 400, 533, "3:4 边界按竖图"),
+            (751, 1000, 400, 401, 534, "略高于 3:4 边界按横图并受高度帽"),
+            (100, 80, 420, 100, 80, "小图不放大"),
+        ];
+        for (ow, oh, size, ew, eh, why) in cases {
+            assert_eq!(target_size(ow, oh, size), (ew, eh), "{why}: {ow}×{oh} size={size}");
+        }
+    }
+
+    #[test]
     fn thumb_shrinks_and_keeps_aspect() {
         let src = png(1200, 800);
-        let out = thumb_bytes(&src, 420, 82).expect("应当能压");
+        let out = thumb_bytes(&src, 420, THUMB_QUALITY).expect("应当能压");
         assert!(!out.is_empty());
-        // 输出的确变小了（长边 420）
+        // 横图按 3:4 封面高度需求缩放：840×560
         let img = image::load_from_memory(&out).unwrap();
-        assert_eq!(img.width(), 420);
-        assert_eq!(img.height(), 280, "等比缩放");
+        assert_eq!(img.width(), 840);
+        assert_eq!(img.height(), 560, "等比缩放");
+    }
+
+    #[test]
+    fn thumb_shrinks_portrait_to_requested_width() {
+        let src = png(600, 900);
+        let out = thumb_bytes(&src, 400, THUMB_QUALITY).expect("应当能压");
+        let img = image::load_from_memory(&out).unwrap();
+        assert_eq!((img.width(), img.height()), (400, 600), "竖版封面宽度必须等于请求宽");
     }
 
     #[test]
     fn small_image_is_not_upscaled() {
         let src = png(100, 80);
-        let out = thumb_bytes(&src, 420, 82).unwrap();
+        let out = thumb_bytes(&src, 420, THUMB_QUALITY).unwrap();
         let img = image::load_from_memory(&out).unwrap();
         assert_eq!((img.width(), img.height()), (100, 80), "小图不该被放大");
     }
@@ -383,7 +456,7 @@ mod tests {
     #[test]
     fn undecodable_falls_back_to_original() {
         let junk = b"not an image".to_vec();
-        assert!(thumb_bytes(&junk, 420, 82).is_none());
+        assert!(thumb_bytes(&junk, 420, THUMB_QUALITY).is_none());
         let dir = std::env::temp_dir().join(format!("mh-thumbs-{}", std::process::id()));
         let c = ThumbCache::new(&dir);
         let (out, hit) = c.serve("k1", &junk);
@@ -475,8 +548,8 @@ mod tests {
 
     #[test]
     fn decode_rejects_oversized_and_corrupt_inputs() {
-        assert!(thumb_bytes(&[], 420, 82).is_none());
-        assert!(thumb_bytes(b"\x89PNG\r\n\x1a\nbad", 420, 82).is_none());
+        assert!(thumb_bytes(&[], 420, THUMB_QUALITY).is_none());
+        assert!(thumb_bytes(b"\x89PNG\r\n\x1a\nbad", 420, THUMB_QUALITY).is_none());
 
         // 构造合法 PNG 签名 + 超限宽高 IHDR（16385x1），验证 Limits 拦截且不分配大图缓冲。
         let mut bomb = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
@@ -488,7 +561,7 @@ mod tests {
         bomb.extend_from_slice(&13u32.to_be_bytes());
         bomb.extend_from_slice(&ihdr);
         bomb.extend_from_slice(&crc.to_be_bytes());
-        assert!(thumb_bytes(&bomb, 420, 82).is_none());
+        assert!(thumb_bytes(&bomb, 420, THUMB_QUALITY).is_none());
     }
 
     fn crc32_ieee(bytes: &[u8]) -> u32 {

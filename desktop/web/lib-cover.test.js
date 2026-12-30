@@ -46,10 +46,10 @@ test('libCoverUrl only appends ?w= when a width is supplied', () => {
     '/api/thumbdir?path=' + encodeURIComponent('F:/lib/book') + '&w=300');
 });
 
-test('libCoverUrl clamps width to server range 48..560 and ignores invalid values', () => {
+test('libCoverUrl clamps width to server range 48..720 and ignores invalid values', () => {
   const s = loadCover();
   assert.equal(s.libCoverUrl({ thumbSource: 'local', id: 7 }, false, 10), '/api/thumb/7?w=48');
-  assert.equal(s.libCoverUrl({ thumbSource: 'local', id: 7 }, false, 999), '/api/thumb/7?w=560');
+  assert.equal(s.libCoverUrl({ thumbSource: 'local', id: 7 }, false, 999), '/api/thumb/7?w=720');
   assert.equal(s.libCoverUrl({ thumbSource: 'local', id: 7 }, false, 0), '/api/thumb/7');
   assert.equal(s.libCoverUrl({ thumbSource: 'local', id: 7 }, false, 'abc'), '/api/thumb/7');
   assert.equal(s.libCoverUrl({ thumbSource: 'local', id: 7 }, false, -5), '/api/thumb/7');
@@ -69,13 +69,15 @@ test('cloud / pack / prebaked cover branches are not modified by width', () => {
   assert.equal(s.libCoverUrl({ localExists: false, path: 'F:/gone' }, false, 300), '');
 });
 
-test('libCoverThumbWidth snaps layout-measured width up to 180/240/300/360/420/480/560 buckets with 300 fallback', () => {
+test('libCoverThumbWidth snaps layout-measured width up to 180/240/300/360/420/480/560/640/720 buckets with 300 fallback', () => {
   assert.equal(loadCover({ mhThumbW: 0 }).libCoverThumbWidth(), 300);
   assert.equal(loadCover().libCoverThumbWidth(), 300);
   assert.equal(loadCover({ mhThumbW: 281 }).libCoverThumbWidth(), 300);
   assert.equal(loadCover({ mhThumbW: 90 }).libCoverThumbWidth(), 180);
   assert.equal(loadCover({ mhThumbW: 500 }).libCoverThumbWidth(), 560);
-  assert.equal(loadCover({ mhThumbW: 900 }).libCoverThumbWidth(), 560);
+  assert.equal(loadCover({ mhThumbW: 600 }).libCoverThumbWidth(), 640);
+  assert.equal(loadCover({ mhThumbW: 700 }).libCoverThumbWidth(), 720);
+  assert.equal(loadCover({ mhThumbW: 900 }).libCoverThumbWidth(), 720);
 });
 
 test('MH_THUMB_W jitter within a few px yields identical thumb URLs (cache hit)', () => {
@@ -114,9 +116,9 @@ test('libMeta feeds libCoverThumbWidth into the card thumbnail URL', () => {
     '/api/thumbfile?path=' + encodeURIComponent('F:/c.zip') + '&w=300');
   const fallback = loadMeta(0);
   assert.equal(fallback.libMeta({ thumbSource: 'local', id: 5 }).thumb, '/api/thumb/5?w=300');
-  // 大屏 / 150% 缩放：自动升到 560 档，避免放大发糊
+  // 大屏 / 150% 缩放：自动升到 720 档，避免放大发糊
   const big = loadMeta(900);
-  assert.equal(big.libMeta({ thumbSource: 'local', id: 5 }).thumb, '/api/thumb/5?w=560');
+  assert.equal(big.libMeta({ thumbSource: 'local', id: 5 }).thumb, '/api/thumb/5?w=720');
 });
 
 test('applyThumbSize records MH_THUMB_W from column width x dpr', () => {

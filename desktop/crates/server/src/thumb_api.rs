@@ -113,8 +113,8 @@ fn media_mime(data: &[u8], path: &Path) -> &'static str {
 }
 
 /// 允许请求的最大缩略图长边。`THUMB_SIZE`（420）仍是"没传 w"时的默认值；
-/// 书架在 125%/150% 系统缩放或大屏上需要更清晰的图，这里把请求上限放宽到 560。
-const THUMB_MAX_W: u32 = 560;
+/// 书架在 125%/150% 系统缩放或大屏上需要更清晰的图，这里把请求上限放宽到 720。
+const THUMB_MAX_W: u32 = 720;
 
 /// `?w=` 的解析：只认 48..=THUMB_MAX_W，别的值一律回长边默认值（THUMB_SIZE）。
 ///
@@ -122,7 +122,7 @@ const THUMB_MAX_W: u32 = 560;
 /// 左栏那张卡只有 36×50 CSS（2 倍屏 = 72×100 物理像素），
 /// 却拿 420px 的图去缩 —— 浏览器一步缩 5~6 倍，高频细节全糊。按实际显示
 /// 尺寸出图（108 = 3 倍）几乎不用再缩，边缘就实了。
-/// 缓存键 `cache_key(src, stamp, size)` 已含 size，560/480 档不会串旧的 280/420 缓存。
+/// 缓存键 `cache_key(src, stamp, size)` 已含 size 与版本前缀，720/560 档不会串旧的 280/420 缓存。
 fn size_param(q: &std::collections::HashMap<String, String>) -> u32 {
     q.get("w")
         .and_then(|w| w.trim().parse::<u32>().ok())
@@ -292,7 +292,7 @@ fn respond(
             }
             if let Ok(data) = std::fs::read(&first_p) {
                 let mime = media_mime(&data, &first_p);
-                let quality = if size <= 160 { 88 } else { THUMB_QUALITY };
+                let quality = if size <= 160 { 90 } else { THUMB_QUALITY };
                 let (out, hit) = state.thumbs.serve_with(&key, &data, size, quality);
                 let ctype = if hit || out != data { "image/jpeg" } else { mime };
                 let mut resp = Response::new(Body::from(out));
@@ -324,8 +324,8 @@ fn respond(
     };
 
     let key = cache_key(&norm_src, &img.stamp, size);
-    // 小图给高一档质量：108px 的 JPEG 用 82 会起块，看起来比"糊"更像"脏"
-    let quality = if size <= 160 { 88 } else { THUMB_QUALITY };
+    // 小图给高一档质量：108px 的 JPEG 用 86 仍易起块，小图提到 90
+    let quality = if size <= 160 { 90 } else { THUMB_QUALITY };
     let (out, hit) = state.thumbs.serve_with(&key, &img.data, size, quality);
     // 压不成时 out 就是原图 —— content-type 要跟着变（现版同样处理）
     let ctype = if hit || out != img.data {

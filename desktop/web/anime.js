@@ -395,6 +395,8 @@
   var openDetail = DETAIL.openDetail;
   /* 补集下完要原地重开详情 —— 弹层自己的状态在那边，刷新也归它管 */
   var refreshDetail = DETAIL.refreshDetail;
+  /* 列表悬停 / idle 预热的出口（events.js 通过 AC.prewarm 调用）。 */
+  AC.prewarm = DETAIL.prewarm;
 
 
   /** 时间戳（秒）→ 「2026-11-14」。拿不到就返回空串，不编日期。 */

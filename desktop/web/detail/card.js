@@ -228,6 +228,7 @@ window.MHANIME_DETAIL_CARD = function (D) {
   function wireLinks(K) {
     var s = K.s, wrap = K.wrap;
     var getBgmUrl = K.getBgmUrl, openTagPick = K.openTagPick;
+    var isStale = K.isStale || function () { return false; };
     wrap.querySelectorAll('[data-site]').forEach(function (b) {
       var k = b.getAttribute('data-site');
       var known = (s.sites || {})[k] || (k === 'bangumi' ? getBgmUrl() : '');
@@ -240,15 +241,29 @@ window.MHANIME_DETAIL_CARD = function (D) {
     });
     /* 卡片一打开就**静默**把缺的那几家补齐（不显示"查找中"、失败也不吵）——
        用户看信息的这几秒正好够跑完，等他真去点就是秒开。后端会落盘，下次连
-       这几个请求都不用。 */
-    SITES.forEach(function (x) {
-      if ((s.sites || {})[x.key]) return;
-      post('/api/anime/site', { site: x.key, name: s.name })
-        .then(function (r) {
-          if (r && r.url) { s.sites = s.sites || {}; s.sites[x.key] = r.url; }
-        })
-        .catch(function () { /* 静默：点的时候还会再试一次 */ });
-    });
+       这几个请求都不用。
+       ★ 但有缓存的跳过；未缓存的**延到空闲时段**再发（requestIdleCallback /
+       ≥900ms 兜底），面板关掉或切走就不发，避免和首屏 / 在线源抢并发。 */
+    var pend = SITES.filter(function (x) { return !((s.sites || {})[x.key]); });
+    if (pend.length) {
+      var run = function () {
+        if (typeof document !== 'undefined' && document.hidden) return;
+        pend.forEach(function (x) {
+          if (isStale()) return;
+          post('/api/anime/site', { site: x.key, name: s.name })
+            .then(function (r) {
+              if (r && r.url) { s.sites = s.sites || {}; s.sites[x.key] = r.url; }
+            })
+            .catch(function () { /* 静默：点的时候还会再试一次 */ });
+        });
+      };
+      if (typeof window !== 'undefined' && window.requestIdleCallback) {
+        window.requestIdleCallback(run, { timeout: 2200 });
+      } else {
+        var _tid = setTimeout(run, 900);
+        if (_tid && _tid.unref) _tid.unref();
+      }
+    }
     (function paintTags() {
       var box = wrap.querySelector('[data-card-tags]');
       var listEl = wrap.querySelector('[data-card-taglist]');

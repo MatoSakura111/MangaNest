@@ -25,10 +25,199 @@ window.MHANIME_DETAIL = function (ctx) {
   var onsrcSkeleton = ctx.onsrcSkeleton, onsrcScrollToHost = ctx.onsrcScrollToHost;
   var removeLocalAnime = ctx.removeLocalAnime;
   var S = ctx.state;
+
+  /* ================= F-DETAIL：秒开 / 辅助数据缓存 / 预热 / 代数守卫 =================
+     · DET_SEQ：每次 openDetail 领一个单调序号，关闭时递增作废旧序号；所有异步回调
+       在写 DOM 前先验 seq，快速切换不会让前一部的慢响应盖到后一部上。
+     · META_CACHE：只缓存外网辅助数据（aired / onsrc prepare），绝不缓存本地 s.eps。
+       key 优先用 sid / dir 身份，无 id 的在线卡用 名|年|集数 —— 绝不用去掉季度的裸番名（防串季）。
+     · INFLIGHT_META：同 key 在途 Promise 合并，详情打开与预热不会重复出网。
+     · PREWARM_AT：同 key 5 分钟内不重复预热。 */
+  var DET_SEQ = 0;
+  var META_CACHE = new Map();
+  var INFLIGHT_META = new Map();
+  var PREWARM_AT = new Map();
+  var META_TTL = 10 * 60 * 1000;
+  var PREWARM_TTL = 5 * 60 * 1000;
+  var META_MAX = 80;
+  var PREWARM_QUEUE = { q: [], active: 0, lastAt: 0, timer: 0 };
+  var PREWARM_COVER_SEEN = {};
+
+  function metaIdentity(s) {
+    s = s || {};
+    var id = s.sid || s.dir || '';
+    if (id) return String(id);
+    return String(s.name || '') + '|' + String(s.year || '')
+      + '|' + String(s.bgmEps || s.bgmAired || '');
+  }
+  function metaKey(kind, s, extra) {
+    return kind + '|' + metaIdentity(s) + (extra ? ('|' + extra) : '');
+  }
+  function airedUrl(s) {
+    return '/api/anime/aired?q=' + encodeURIComponent((s && s.name) || '')
+      + '&dir=' + encodeURIComponent((s && s.dir) || '');
+  }
+  function metaGet(key) {
+    var hit = META_CACHE.get(key);
+    if (!hit) return null;
+    if (Date.now() - hit.at > hit.ttl) { META_CACHE.delete(key); return null; }
+    return hit.val;
+  }
+  function metaSet(key, val, ttl) {
+    if (META_CACHE.size >= META_MAX && !META_CACHE.has(key)) {
+      var oldestK = null, oldestAt = Infinity;
+      META_CACHE.forEach(function (v, k) { if (v && v.at < oldestAt) { oldestAt = v.at; oldestK = k; } });
+      if (oldestK != null) META_CACHE.delete(oldestK);
+    }
+    META_CACHE.set(key, { at: Date.now(), ttl: ttl || META_TTL, val: val });
+  }
+  function metaFetch(key, producer, ttl) {
+    var cached = metaGet(key);
+    if (cached !== null && cached !== undefined) return Promise.resolve(cached);
+    if (INFLIGHT_META.has(key)) return INFLIGHT_META.get(key);
+    var p = Promise.resolve().then(producer).then(function (v) {
+      metaSet(key, v, ttl);
+      INFLIGHT_META.delete(key);
+      return v;
+    }, function (e) {
+      INFLIGHT_META.delete(key);
+      throw e;
+    });
+    INFLIGHT_META.set(key, p);
+    return p;
+  }
+  /* aired 统一入口：带缓存 + 单飞；fill.js 与预热共用同一 URL / key 拼法。 */
+  function loadAired(s) {
+    var key = metaKey('aired', s, (s && s.dir) || '');
+    return metaFetch(key, function () { return api(airedUrl(s)); });
+  }
+
+  function coverUrlOf(s) {
+    if (!s) return '';
+    var first = (s.eps && s.eps[0] && s.eps[0].path) || '';
+    if (first) {
+      return '/api/anime/cover?dir=' + encodeURIComponent(s.dir || '')
+        + '&path=' + encodeURIComponent(first) + '&w=480';
+    }
+    if (s.online && s.cover) {
+      return (typeof window !== 'undefined' && window.mhAnimeCoverSrc)
+        ? window.mhAnimeCoverSrc(s.cover, 480) : String(s.cover);
+    }
+    return '';
+  }
+  function prewarmCover(url) {
+    if (!url || typeof Image === 'undefined') return;
+    if (PREWARM_COVER_SEEN[url]) return;
+    PREWARM_COVER_SEEN[url] = 1;
+    try {
+      var img = new Image();
+      img.onload = img.onerror = function () { try { img.onload = img.onerror = null; } catch (e) { } };
+      img.src = url;
+    } catch (e) { /* 预加载失败无妨 */ }
+  }
+  /* 温和队列：最多 2 并发、相邻两次出网间隔 ≥150ms，绝不打爆主详情请求。 */
+  function drainPrewarm() {
+    if (PREWARM_QUEUE.active >= 2) return;
+    if (!PREWARM_QUEUE.q.length) return;
+    var gap = 150 - (Date.now() - PREWARM_QUEUE.lastAt);
+    if (gap > 0) {
+      if (!PREWARM_QUEUE.timer) {
+        PREWARM_QUEUE.timer = setTimeout(function () {
+          PREWARM_QUEUE.timer = 0; drainPrewarm();
+        }, gap);
+        if (PREWARM_QUEUE.timer && PREWARM_QUEUE.timer.unref) PREWARM_QUEUE.timer.unref();
+      }
+      return;
+    }
+    var fn = PREWARM_QUEUE.q.shift();
+    PREWARM_QUEUE.active++;
+    PREWARM_QUEUE.lastAt = Date.now();
+    Promise.resolve().then(fn).catch(function () { }).then(function () {
+      PREWARM_QUEUE.active--;
+      drainPrewarm();
+    });
+    drainPrewarm();
+  }
+  function prewarmRun(fn) { PREWARM_QUEUE.q.push(fn); drainPrewarm(); }
+
+  /** 预热，全是 fire-and-forget，绝不进 UI、绝不抛错。
+   *  mode 分轻重三级，避免「打开一次动画库就后台并发打几十个外网站点」：
+   *   · 'idle' ：首屏可见卡 idle —— 只预热封面 + aired（aired 走 META_CACHE 供详情复用），
+   *              绝不打 fill/warm 或 onsrc/prepare（12 张卡 × 5 RSS/在线比赛会打爆外站）。
+   *   · 'hover'：悬停去抖 —— 封面 + aired + onsrc/prepare（悬停后点开在线页命中后端 6h 缓存），
+   *              不搜种子（鼠标扫过一堆卡不该搜一堆种子）。
+   *   · 'open' ：详情打开 —— 封面 + aired + fill/warm（搜索页预热，配合后端单飞+60s 短路），
+   *              不再发 onsrc/prepare（detOpen(true) 对无本地集的番本就会发，别重复打两趟）。
+   *  默认 'open'，向后兼容旧的单参调用。 */
+  function prewarm(s, mode) {
+    if (!s || !s.name) return;
+    mode = mode || 'open';
+    try {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      var id = metaIdentity(s);
+      /* 同 key 5min 去重按场景分开：同一部番的 idle/hover/open 各自生效，互不吞掉。 */
+      var warmKey = mode + '|' + id;
+      if (Date.now() - (PREWARM_AT.get(warmKey) || 0) < PREWARM_TTL) return;
+      PREWARM_AT.set(warmKey, Date.now());
+      var cov = coverUrlOf(s);
+      if (cov) prewarmRun(function () { prewarmCover(cov); });
+      /* 三个场景都预热 aired —— loadAired 内部走 META_CACHE + 单飞，
+         详情打开时 fill.js 的 fetchAired 直接命中这份缓存，不会二次出网。 */
+      prewarmRun(function () {
+        if (metaGet(metaKey('aired', s, s.dir || '')) !== null) return Promise.resolve();
+        return loadAired(s).catch(function () { });
+      });
+      /* idle：到此为止，绝不 fill/warm 或 onsrc/prepare。 */
+      if (mode === 'idle') return;
+      if (mode === 'hover') {
+        prewarmRun(function () {
+          var okey = metaKey('onsrc', s, [s.dir || '', s.year || '', s.subject || '',
+            s.sid || '', s.source || '', s.cover || ''].join('~'));
+          if (metaGet(okey) !== null) return Promise.resolve();
+          return metaFetch(okey, function () {
+            return post('/api/anime/onsrc/prepare', {
+              q: s.name, dir: s.dir || '', year: s.year || '',
+              subject: s.subject || '', jp: '', source: s.source || '', sid: s.sid || '',
+              cover: s.cover || '', exclude: ''
+            });
+          }).catch(function () { });
+        });
+        return;
+      }
+      /* open：仅额外预热 fill/warm。 */
+      prewarmRun(function () {
+        return post('/api/anime/fill/warm', { name: s.name }).catch(function () { });
+      });
+    } catch (e) { /* 预热永不外抛 */ }
+  }
+
+  /* 在库未下载：先用已知集数（bgmEps/bgmAired，可回落到缓存 aired）立即铺基础编号占位，
+     不让首屏停在空白骨架上；真实在线线路回来由 onsrc 原位替换。 */
+  function paintBaseEps(epList, s) {
+    if (!epList) return;
+    var n = Number(s && (s.bgmAired || s.bgmEps)) || 0;
+    if (!(n > 0)) {
+      var ca = metaGet(metaKey('aired', s, (s && s.dir) || ''));
+      if (ca && ca.aired) n = Number(ca.aired) || 0;
+    }
+    if (!(n > 0)) return;
+    var html = '';
+    for (var i = 1; i <= n; i++) {
+      html += '<div class="eprow eprow-ph" data-ph="1"><span class="tpep">E'
+        + (i < 10 ? '0' : '') + i + '</span><span class="epname">第 ' + i
+        + ' 集 · 在线线路加载中…</span></div>';
+    }
+    epList.innerHTML = html;
+    epList.hidden = false;
+  }
+
   var D = {
     ctx: ctx, esc: esc, post: post, escPush: escPush, pageIn: pageIn,
     openDetail: function (s, o) { return openDetail(s, o); },
     refreshDetail: function () { return refreshDetail(); },
+    prewarm: function (s, mode) { return prewarm(s, mode); },
+    loadAired: function (s) { return loadAired(s); },
+    airedUrl: airedUrl,
     api: api, toast: toast, appConfirm: appConfirm, MHMOTION: MHMOTION,
     epHtml: epHtml, pendLine: pendLine, scoreBadge: scoreBadge,
     dayStr: dayStr, fillMissing: fillMissing, openSite: openSite,
@@ -82,6 +271,9 @@ window.MHANIME_DETAIL = function (ctx) {
     function openDetail(s, opts) {
       if (!s) return;
       opts = opts || {};
+      /* 代数令牌：本次打开的序号；关闭/下一次打开会推进 DET_SEQ，令旧回调变 stale。 */
+      var openSeq = ++DET_SEQ;
+      function isStale() { return openSeq !== DET_SEQ; }
       /* keepPrev：从标签页叠上来的详情 —— 不关下面那页，Esc 一层层退回去。
          普通打开照旧，先走正规 close（含 escPop），别在 Esc 栈里留孤儿。 */
       var stacked = !!opts.keepPrev;
@@ -125,6 +317,7 @@ window.MHANIME_DETAIL = function (ctx) {
           wrap.insertBefore(cardBox, wrap.firstChild);
           S.dir = s.dir || '';
           S.close = close;
+          openSeq = ++DET_SEQ;   /* 重新挂回：刷新代数，让 liveTick 等回调继续生效 */
           escPop = escPush(function () { close(); }, { page: true, el: wrap });
           if (window.MHPEEK && window.MHPEEK.syncTog) window.MHPEEK.syncTog(wrap);
           if (window.MHPLAYER && MHPLAYER.watchLayout) MHPLAYER.watchLayout();
@@ -151,6 +344,7 @@ window.MHANIME_DETAIL = function (ctx) {
         }
         done = true;
         closed = true;
+        DET_SEQ++;   /* 作废本卡所有在途回调 */
         document.removeEventListener('mh-player-gone', onPlayerGone);
         window.removeEventListener('mh:anime-progress', onWatchProg);
         window.removeEventListener('mh:anime-finished', onWatchProg);
@@ -204,6 +398,11 @@ window.MHANIME_DETAIL = function (ctx) {
       /* 剧集行：单击 = 选中（给删除用），按住拖动 = 批量划选，双击 = 播放 / 在线播放。
          单击与双击由下面那套 185ms 分发器统一判定，wireBrush 只管划选。 */
       var epList = wrap.querySelector('.eplist');
+      /* 基础编号占位行（在库未下载、真实线路未回）：点它提示加载中，不报错不卡死。 */
+      if (epList) epList.addEventListener('click', function (ev) {
+        var ph = ev.target && ev.target.closest && ev.target.closest('[data-ph]');
+        if (ph) { ev.stopPropagation(); if (toast) toast('线路加载中，请稍候…'); }
+      }, true);
       var delBtn = wrap.querySelector('[data-a="del"]');
       var epModeBtn = wrap.querySelector('[data-a="epmode"]');
       var epAllBtn = wrap.querySelector('[data-a="epall"]');
@@ -223,6 +422,7 @@ window.MHANIME_DETAIL = function (ctx) {
         bindCancelDl: function (scope) { return bindCancelDl(scope); },
         isClosed: function () { return closed; },
         isInLib: function () { return inLib; },
+        isStale: isStale,
         setBgm: function (url, sid) { bgmUrl = url; bgmSid = sid; }
       });
       var keepK = {
@@ -275,6 +475,9 @@ window.MHANIME_DETAIL = function (ctx) {
       fill.bindFill();
 
       fill.paintAirBadge();
+      /* 详情一打开就即时预热（fill-warm + aired + 封面），不等 fetchAired 返回。
+         onsrc/prepare 交给下面 detOpen(true) 对无本地集的番本来就会发的那一次，别重复。 */
+      prewarm(s, 'open');
       fill.fetchAired();
 
       if (dirBtn) dirBtn.onclick = function () { reveal(s.dir, s.online); };
@@ -388,7 +591,7 @@ window.MHANIME_DETAIL = function (ctx) {
           /* 切换时也瞬时钉到信息卡：和切回剧集同一口径，避免平滑滚动 + 重排
              同时发生把文字拖出残影。首次 true 的语义保留，后续也走同一条。 */
           setTimeout(function () {
-            if (!OSON || !host.parentNode) return;
+            if (!OSON || !host.parentNode || isStale()) return;
             if (wrap.classList.contains('pd-split')) return;
             onsrcScrollToHost(host, null, true);
           }, 16);
@@ -447,6 +650,7 @@ window.MHANIME_DETAIL = function (ctx) {
                （「esc 居然先转到剧集再按一次才退出」）。 */
             onEsc: close })
           .then(function (found) {
+            if (isStale()) return;   /* 已经切到别的番 / 关掉了：丢弃旧响应，不写 DOM */
             b.disabled = false;
             if (!found) { detLeave(); return; }  /* 源站没这一部：别留一页骨架 */
             /* 真内容已经 hoist 进卡片，这时才切在线看版式：
@@ -477,7 +681,8 @@ window.MHANIME_DETAIL = function (ctx) {
       CARD.wireLinks({
         s: s, wrap: wrap,
         getBgmUrl: function () { return bgmUrl; },
-        openTagPick: openTagPick
+        openTagPick: openTagPick,
+        isStale: isStale
       });
       var playBtn = wrap.querySelector('[data-a="play"]');
       function syncPlayBtn() {
@@ -559,7 +764,10 @@ window.MHANIME_DETAIL = function (ctx) {
       bindCancelDl();
 
       fill.liveTick();
-      liveT = setInterval(function () { fill.liveTick(); }, 1800);
+      liveT = setInterval(function () {
+        if (isStale()) { if (liveT) { clearInterval(liveT); liveT = 0; } return; }
+        fill.liveTick();
+      }, 1800);
       /* 从标签页叠上来的详情：先挂 pd-split 再入 DOM，避免整窗弹层背板闪一帧。 */
       var dockP = !!(stacked && window.MHPLAYER && MHPLAYER.isOpen());
       if (dockP) wrap.classList.add('pd-split');
@@ -568,13 +776,22 @@ window.MHANIME_DETAIL = function (ctx) {
       /* 从标签页新开详情：纯淡入 + 首屏滚动瞬时到位，避免和骨架/滚动叠加成跳动。 */
       if (stacked) pageIn(wrap, { plain: true });
       var autoLocal = (opts && opts.autoLocal) || '';
+      var hasLocalEps = !!(s.eps && s.eps.length);
       if (autoLocal) {
         /* 卡面「立即播放」本地有片：先停在详情页的「剧集」页，再播第一集。
            不能在这里 detOpen()，否则左页会切到在线看。 */
         detRestore();
+      } else if (opts && opts.autoPlay) {
+        /* 既有语义（续播/在线起播）：autoPlay 走在线看分支自动起播，原样保留。 */
+        detOpen(true);
+      } else if (hasLocalEps) {
+        /* 本地已有片：普通打开默认停在本地「剧集」页，零网络立即可见；
+           在线看 tab 仍可点，点开时才安静加载（见 detOpen）。 */
+        detRestore();
       } else {
-        /* 开卡默认直接进在线看（和搜索页默认一致）；要本地剧集点「剧集」切回去。
-           true = 首次打开，首屏滚动用瞬时（不是 300ms 平滑），见 detOpen。 */
+        /* 在库未下载：先把已知集数的基础编号立即铺出来（不停在空白骨架），
+           再后台打开在线看；真实线路回来由 onsrc 原位替换。 */
+        paintBaseEps(epList, s);
         detOpen(true);
       }
       if (window.SEG) { try { SEG.sync(andetSeg); } catch (e) { } }
@@ -585,5 +802,5 @@ window.MHANIME_DETAIL = function (ctx) {
         opts.autoLocal = '';
       }
     }
-  return { openDetail: openDetail, refreshDetail: refreshDetail };
+  return { openDetail: openDetail, refreshDetail: refreshDetail, prewarm: prewarm };
 };

@@ -29,6 +29,12 @@ window.MHFINDER_SEARCH = function (C) {
   var warmCtrl = null;
   var warmQ = '';
   var searchCtrl = null;
+  /* 同一关键词在途请求合并：{ q: promise }，settled 即删。并发同 q 只发一次 POST。 */
+  var SEARCH_INFLIGHT = {};
+  function hideSuggest() {
+    /* 收联想框（提交搜索/渲染结果时）。只 hide 不 suppress：用户下一次敲键 input 会重新触发。 */
+    if (C && C.suggest && C.suggest.hide) C.suggest.hide();
+  }
 
   function isAbortErr(e) {
     return !!(e && (e.name === 'AbortError' || e.code === 20));
@@ -145,6 +151,8 @@ window.MHFINDER_SEARCH = function (C) {
       function ensureResources(q, force) {
         q = String(q || '').trim();
         if (!q) return;
+        /* 同一词已有一个在途 Promise：直接复用它，别发第二次。 */
+        if (SEARCH_INFLIGHT[q]) return SEARCH_INFLIGHT[q];
         /* 同一词的请求已经在飞（含在线超时后的静默预热）：等它回来，别发第二遍。 */
         if (RES_BUSY && S.RES_Q === q) return;
         if (S.RES_Q === q && S.HAS_RESULT) {
@@ -186,8 +194,11 @@ window.MHFINDER_SEARCH = function (C) {
 
       function startSearch(q, mode, want) {
         q = String(q || '').trim();
-        /* 一开始搜就把联想收掉：它挂在输入框下面，留着会盖住结果卡片 */
-        C.suggest.hide();
+        /* 一开始搜就把联想收掉：它挂在输入框下面，留着会盖住结果卡片。
+           程序化搜索走 suppress()：抑制自动联想，直到用户真实敲键再恢复；
+           旧控制器没有 suppress 时回退到 hide()。 */
+        if (C.suggest && C.suggest.suppress) C.suggest.suppress();
+        else if (C.suggest && C.suggest.hide) C.suggest.hide();
         if (isMobileBody()) {
           try { input.blur(); } catch (e) { }
         }
@@ -399,6 +410,14 @@ window.MHFINDER_SEARCH = function (C) {
         if (typeof q !== 'string') q = '';       /* 别把 onclick 的 MouseEvent 当搜索词 */
         q = (q || input.value || '').trim();
         if (!q) return;
+        /* 并发同 q 合并：已有在途请求就复用同一个 Promise，只保留一份 POST。
+           只补状态与结果壳，不重发请求、不 abort 正在跑的那一份。 */
+        if (SEARCH_INFLIGHT[q]) {
+          S.SEARCH_Q = q; S.RES_Q = q;
+          S.TOPIC = 'result'; C.S.VIEW.mode = 'search';
+          if (C.results && C.results.showResultShell) C.results.showResultShell();
+          return SEARCH_INFLIGHT[q];
+        }
         abortSearch();
         if (warmQ && warmQ !== q) { abortWarm(); WARM_SEQ++; }
         S.SEARCH_Q = q; S.RES_Q = q; C.setLast(q);
@@ -410,22 +429,31 @@ window.MHFINDER_SEARCH = function (C) {
         busy = true;
         goBtn.disabled = true;
         C.topic.say('正在搜 ACG.RIP / 漫猫 / 花园 / 蜜柑 / nyaa…', false, true);
-        postWithSignal('/api/anime/resources', { q: q }, ac ? ac.signal : null)
-          .then(function (r) { if (my === RENDER_TOKEN) C.results.render(r); })
+        var p = postWithSignal('/api/anime/resources', { q: q }, ac ? ac.signal : null)
+          .then(function (r) {
+            if (my !== RENDER_TOKEN) return;
+            hideSuggest();
+            C.results.render(r);
+          })
           .catch(function (e) {
             if (isAbortErr(e)) return;
             if (my === RENDER_TOKEN) {
+              hideSuggest();
               S.RES_Q = '';
               C.topic.say('搜不了：' + esc((e && e.message) || e), true);
             }
           })
           .then(function () {
+            /* 无论成功/失败/被新搜索顶替，都回收本条 in-flight 记录（仅当仍指向本次 Promise）。 */
+            if (SEARCH_INFLIGHT[q] === p) delete SEARCH_INFLIGHT[q];
             if (my !== RENDER_TOKEN) return;
             searchCtrl = null;
             RES_BUSY = false;
             busy = false;
             goBtn.disabled = false;
           });
+        SEARCH_INFLIGHT[q] = p;
+        return p;
       }
 
   function bindEvents() {

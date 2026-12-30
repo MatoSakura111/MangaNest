@@ -10,6 +10,12 @@ window.MHANIME_DETAIL_FILL = function (D) {
     var s = K.s, wrap = K.wrap;
     var haveEps = K.haveEps;
     var missing = K.missing;
+    /* aired 统一走详情层的带缓存/单飞 helper（与预热共用同一 URL/key）；缺省兜底直连。 */
+    var loadAired = (D && D.loadAired) ? D.loadAired : function (ss) {
+      return api('/api/anime/aired?q=' + encodeURIComponent(ss.name)
+        + '&dir=' + encodeURIComponent(ss.dir));
+    };
+    function stale() { return !!(K.isStale && K.isStale()); }
     /** 列表刷新后同一张卡的最新数据（徽章 / 补集都吃最新那份，别停在开卡那一刻）。 */
     function freshSeries() {
       var dataNow = (typeof ctx.data === 'function' ? ctx.data() : null) || {};
@@ -79,6 +85,7 @@ window.MHANIME_DETAIL_FILL = function (D) {
      *    无数据 → 不显示
      *  本地那一行：本地 L 集；L < bgmAired 时追加「缺 X 集」，点它等于「补齐缺集」。 */
     function paintAirBadge() {
+      if (stale()) return;
       var el = wrap.querySelector('[data-air]');
       if (!el) return;
       var cur = freshSeries();
@@ -120,8 +127,8 @@ window.MHANIME_DETAIL_FILL = function (D) {
          图4 里本地 1~3 集看着「齐了」，结果「补齐缺集」按钮根本没渲染出来，
          用户想下缺的集连入口都找不到；而追更按 Bangumi 已放送 7 集算出缺 4 集。
          两边必须用同一口径。目录名带 [bgm-554779] 时后端直接直达条目。 */
-      api('/api/anime/aired?q=' + encodeURIComponent(s.name)
-          + '&dir=' + encodeURIComponent(s.dir)).then(function (r) {
+      loadAired(s).then(function (r) {
+        if (stale()) return;   /* 已切到别的番 / 关掉：丢弃旧响应，不写 DOM */
         if (!r || !r.ok) return;
         K.setBgm(r.url || '', r.id || 0);
         var gap = (r.missing || []).filter(function (n) { return haveEps.indexOf(n) < 0; });
@@ -133,12 +140,6 @@ window.MHANIME_DETAIL_FILL = function (D) {
         if (fb) fb.hidden = false;
         bindFill();
         paintAirBadge();
- /* ★ （「补齐缺集…没有提前加载好，导致使用后等了
-           好多秒」）：确认真的缺集了，就趁用户还在看信息，把四源搜索先在后台跑掉。
-           点「搜索并补齐」时后端直接命中缓存。纯静默 —— 失败也照旧现搜。 */
-        post('/api/anime/fill/warm', { name: s.name }).catch(function () {
-          /* 静默：预热失败不影响详情页，点搜索时还会现搜 */
-        });
       }).catch(function () {
         /* 静默：打开详情失败由面板自己的错误行说明 */
       });
@@ -360,7 +361,7 @@ window.MHANIME_DETAIL_FILL = function (D) {
       }
     }
     function liveTick() {
-      if (K.isClosed() || document.hidden || !K.isInLib()) return;
+      if (K.isClosed() || stale() || document.hidden || !K.isInLib()) return;
       /* 纯在线卡没有本地目录，也就不可能有下载任务 —— 那半截轮询直接跳过
          （集数 / 体积那一截照跑，在线卡的点亮数字也会变）。 */
       if (!s.online) {

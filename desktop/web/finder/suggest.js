@@ -27,6 +27,10 @@ window.MHFINDER_SUGGEST = function (C) {
       var SUG_LAST = '', SUG_LAST_AT = 0;
       var SUG_POOL_KEY = 'mn_sug_pool_v1', SUG_POOL_TTL = 864e5;
       var COMPOSING = false;
+      /* 程序化搜索抑制：详情「去搜索挑一个源」/ 追更跳转 / 点搜索按钮等程序填词时，
+         不弹联想下拉；用户随后真实敲键（input / compositionend）即解除并恢复正常。
+         复用顶层 SUG_SEQ 作请求代数：suppress 时递增，让所有在途 suggest 回调作废。 */
+      var SUPPRESS_AUTO = false;
 
       function sugCacheRead() {
         try {
@@ -63,7 +67,7 @@ window.MHFINDER_SUGGEST = function (C) {
         if (!PINYIN_P) {
           PINYIN_P = window.MHLOAD.pinyin().then(function (py) {
             sugWarm();
-            if (input && typeof input.value === 'string') {
+            if (!SUPPRESS_AUTO && input && typeof input.value === 'string') {
               var q = input.value.trim();
               if (q && !COMPOSING) sugRun(q, false);
             }
@@ -206,6 +210,14 @@ window.MHFINDER_SUGGEST = function (C) {
         SUG_I = -1; SUG_LOADING = false;
         if (sugBox) { sugBox.hidden = true; sugBox.innerHTML = ''; }
       }
+      /** 程序化搜索时调用：抑制自动联想，直到用户真实输入。
+          递增 SUG_SEQ 让当前所有在途 suggest 回调（sugRemote 的 then/catch）因代数不匹配直接丢弃，
+          绝不重开下拉；再 sugHide() 清空并保持 hidden=true。 */
+      function suppress() {
+        SUPPRESS_AUTO = true;
+        SUG_SEQ++;                    /* 在途远端回调 my !== SUG_SEQ → 丢弃 */
+        sugHide();                    /* 再 ++SUG_SEQ 并清空、hidden=true */
+      }
       function sugPaint() {
         if (!sugBox) return;
         SUG = sugMerge();
@@ -286,6 +298,7 @@ window.MHFINDER_SUGGEST = function (C) {
         });
       }
       function sugRun(q, now) {
+        if (SUPPRESS_AUTO) return;    /* 程序填词/搜索时抑制：保持下拉 hidden，不做自动联想 */
         q = String(q || '').trim();
         clearTimeout(SUG_T);
         if (!q) { sugHide(); return; }
@@ -314,9 +327,11 @@ window.MHFINDER_SUGGEST = function (C) {
       input.addEventListener('compositionstart', function () { COMPOSING = true; });
       input.addEventListener('compositionend', function () {
         COMPOSING = false;
+        SUPPRESS_AUTO = false;                          /* 上屏是真实输入：恢复联想 */
         sugRun(input.value, true);                      // 上屏即查，不等 debounce
       });
       input.addEventListener('input', function (ev) {
+        SUPPRESS_AUTO = false;                          /* 真实敲键：解除程序化抑制 */
         var q = input.value.trim();
         if (COMPOSING || (ev && ev.isComposing)) {
           /* 拼音阶段：只看本地池。打 `baiquan` 时远端一定 0 条，
@@ -333,6 +348,7 @@ window.MHFINDER_SUGGEST = function (C) {
       input.addEventListener('focus', function () {
         ensurePinyin();
         sugPoolLoad();
+        if (SUPPRESS_AUTO) return;                      /* 程序填词后聚焦不联想 */
         var q = input.value.trim();
         if (q) sugRun(q, false);
       });
@@ -381,5 +397,5 @@ window.MHFINDER_SUGGEST = function (C) {
       goBtn.onclick = function () { sugHide(); C.search.startSearch(input.value.trim(), 'os'); };
   }
 
-  return { bind: bind, hide: sugHide };
+  return { bind: bind, hide: sugHide, suppress: suppress };
 };

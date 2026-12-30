@@ -14,12 +14,15 @@
 //! 3. **换不到详情页时如实回 `exact:false`**，让前端提示"只换到了搜索页"，
 //!    不许当成功（「你提供的只是搜索页面搜到的而不是详情页」）。
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use axum::body::Bytes;
 use axum::extract::{Query, State};
 use axum::response::{IntoResponse, Response};
 use serde_json::{json, Map, Value};
+use tokio::sync::OnceCell;
 
 use crate::anime_discover::bgm_json_pub;
 use crate::state::AppState;
@@ -136,50 +139,177 @@ async fn sid_by_name(state: &Arc<AppState>, name: &str) -> Option<u64> {
     None
 }
 
-/// `GET /api/anime/aired?q=<番名>&dir=<目录>`
-pub async fn get_aired(
-    State(st): State<Arc<AppState>>,
-    Query(q): Query<std::collections::HashMap<String, String>>,
-) -> Response {
-    let name = q1(&q, "q");
-    let dir = q1(&q, "dir");
+// ---------------------------------------------------------------- aired：缓存 + 单飞 + stale 回退
 
-    // 1) 目录名里的 [bgm-N] 最准
-    let mut sid = bgm_sid_of(&dir);
-    // 2) 没有标记就退回归一后的番名去本周表里找
+/// 新鲜缓存有效期：30 分钟内直接回缓存副本。
+const AIRED_TTL: Duration = Duration::from_secs(30 * 60);
+
+/// 外网失败后的最短退避：这期间再请求直接回 stale，不反复撞外网。
+const AIRED_STALE_RETRY: Duration = Duration::from_secs(60);
+
+/// 缓存最多留几条（只有超出才按最旧插入时间淘汰）。
+const AIRED_MAX: usize = 300;
+
+/// aired 缓存项：成功值 + 产生时间 + 最近一次失败刷新时间。
+struct AiredEntry {
+    at: Instant,
+    value: Value,
+    failed_at: Option<Instant>,
+}
+
+/// 缓存 key =（目录名, 番名）都 trim 后取全量：目录里的 `[bgm-N]` 与番名共同决定条目，
+/// **绝不能只按裸番名**，否则同番不同季／不同番会串缓存。
+type AiredKey = (String, String);
+
+fn aired_cache() -> &'static Mutex<HashMap<AiredKey, AiredEntry>> {
+    static M: OnceLock<Mutex<HashMap<AiredKey, AiredEntry>>> = OnceLock::new();
+    M.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn aired_inflight() -> &'static Mutex<HashMap<AiredKey, Arc<OnceCell<Value>>>> {
+    static M: OnceLock<Mutex<HashMap<AiredKey, Arc<OnceCell<Value>>>>> = OnceLock::new();
+    M.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn aired_fresh(cache: &Mutex<HashMap<AiredKey, AiredEntry>>, key: &AiredKey) -> Option<Value> {
+    let g = cache.lock().ok()?;
+    let e = g.get(key)?;
+    if e.at.elapsed() < AIRED_TTL {
+        Some(e.value.clone())
+    } else {
+        None
+    }
+}
+
+fn aired_stale(cache: &Mutex<HashMap<AiredKey, AiredEntry>>, key: &AiredKey) -> Option<Value> {
+    let g = cache.lock().ok()?;
+    g.get(key).map(|e| e.value.clone())
+}
+
+fn aired_backoff_stale(cache: &Mutex<HashMap<AiredKey, AiredEntry>>, key: &AiredKey) -> Option<Value> {
+    let g = cache.lock().ok()?;
+    let e = g.get(key)?;
+    match e.failed_at {
+        Some(t) if t.elapsed() < AIRED_STALE_RETRY && e.at.elapsed() >= AIRED_TTL => {
+            Some(e.value.clone())
+        }
+        _ => None,
+    }
+}
+
+fn aired_store(cache: &Mutex<HashMap<AiredKey, AiredEntry>>, key: &AiredKey, value: Value) {
+    let Ok(mut g) = cache.lock() else { return };
+    if !g.contains_key(key) && g.len() >= AIRED_MAX {
+        if let Some(old) = g.iter().min_by_key(|(_, e)| e.at).map(|(k, _)| k.clone()) {
+            g.remove(&old);
+        }
+    }
+    g.insert(key.clone(), AiredEntry { at: Instant::now(), value, failed_at: None });
+}
+
+fn aired_note_fail(cache: &Mutex<HashMap<AiredKey, AiredEntry>>, key: &AiredKey) {
+    let Ok(mut g) = cache.lock() else { return };
+    if let Some(e) = g.get_mut(key) {
+        e.failed_at = Some(Instant::now());
+    }
+}
+
+/// 通用单飞（与 resources 侧同一思路，各自私有实现，避免跨模块改公共文件）。
+///
+/// 绝不持 `MutexGuard` 跨 `.await`：只在短作用域里取/插 `Arc<OnceCell>` 后立刻放锁。
+pub(super) async fn once_shared<K, T, F, Fut>(
+    map: &Mutex<HashMap<K, Arc<OnceCell<T>>>>,
+    key: K,
+    f: F,
+) -> T
+where
+    K: std::hash::Hash + Eq + Clone,
+    T: Clone,
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = T>,
+{
+    let cell: Arc<OnceCell<T>> = {
+        let mut g = map.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        g.entry(key.clone())
+            .or_insert_with(|| Arc::new(OnceCell::new()))
+            .clone()
+    };
+    let value = cell.get_or_init(f).await.clone();
+    {
+        let mut g = map.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if g.get(&key).is_some_and(|cur| Arc::ptr_eq(cur, &cell)) {
+            g.remove(&key);
+        }
+    }
+    value
+}
+
+/// 带 TTL / 单飞 / stale 回退的解析核心。`fetch` 返回 `Ok(成功 doc)`（可缓存）
+/// 或 `Err(失败 doc)`（不缓存，下次可重试）。失败且有旧值则回退旧值并记退避。
+async fn resolve_cached<F, Fut>(
+    cache: &Mutex<HashMap<AiredKey, AiredEntry>>,
+    inflight: &Mutex<HashMap<AiredKey, Arc<OnceCell<Value>>>>,
+    key: AiredKey,
+    fetch: F,
+) -> Value
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Result<Value, Value>>,
+{
+    if let Some(v) = aired_fresh(cache, &key) {
+        return v;
+    }
+    once_shared(inflight, key.clone(), || async move {
+        if let Some(v) = aired_fresh(cache, &key) {
+            return v;
+        }
+        if let Some(v) = aired_backoff_stale(cache, &key) {
+            return v;
+        }
+        match fetch().await {
+            Ok(val) => {
+                aired_store(cache, &key, val.clone());
+                val
+            }
+            Err(fail) => match aired_stale(cache, &key) {
+                Some(stale) => {
+                    aired_note_fail(cache, &key);
+                    stale
+                }
+                None => fail,
+            },
+        }
+    })
+    .await
+}
+
+/// 外网抓取结果：成功值 / 没找到条目 / 条目在但取不到放送进度。
+enum AiredFetch {
+    Ok(Value),
+    NoSid,
+    NoAired(u64),
+}
+
+/// 真去打 Bangumi：先定条目号，再拉放送进度、算缺集。
+async fn fetch_aired(state: &Arc<AppState>, name: &str, dir: &str) -> AiredFetch {
+    let mut sid = bgm_sid_of(dir);
     if sid.is_none() {
-        sid = sid_by_name(&st, &name).await;
+        sid = sid_by_name(state, name).await;
     }
     let Some(sid) = sid else {
-        return axum::Json(json!({
-            "ok": false,
-            "error": "没找到 Bangumi 条目",
-            "aired": 0,
-            "missing": [],
-        }))
-        .into_response();
+        return AiredFetch::NoSid;
     };
-
-    let (aired, total) = aired_episodes(&st, sid).await;
+    let (aired, total) = aired_episodes(state, sid).await;
     if aired == 0 {
-        return axum::Json(json!({
-            "ok": false,
-            "error": "Bangumi 那边取不到放送进度",
-            "id": sid,
-            "aired": 0,
-            "missing": [],
-        }))
-        .into_response();
+        return AiredFetch::NoAired(sid);
     }
-
-    // 3) 被「单纯删」掉的集不再冒出来（见 anime_online 的隐藏账本）
-    let hidden = crate::anime_online::online_hidden(&st.data_dir, &sid.to_string(), &name);
+    // 被「单纯删」掉的集不再冒出来（见 anime_online 的隐藏账本）
+    let hidden = crate::anime_online::online_hidden(&state.data_dir, &sid.to_string(), name);
     let hidden_set: std::collections::HashSet<u64> = hidden.iter().copied().collect();
     let missing: Vec<u64> = (1..=aired as u64)
         .filter(|n| !hidden_set.contains(n))
         .collect();
-
-    axum::Json(json!({
+    AiredFetch::Ok(json!({
         "ok": true,
         "id": sid,
         "aired": aired,
@@ -188,7 +318,36 @@ pub async fn get_aired(
         "missing": missing,
         "hidden": hidden,
     }))
-    .into_response()
+}
+
+/// `GET /api/anime/aired?q=<番名>&dir=<目录>`
+pub async fn get_aired(
+    State(st): State<Arc<AppState>>,
+    Query(q): Query<std::collections::HashMap<String, String>>,
+) -> Response {
+    let name = q1(&q, "q");
+    let dir = q1(&q, "dir");
+    let key: AiredKey = (dir.trim().to_string(), name.trim().to_string());
+    let value = resolve_cached(aired_cache(), aired_inflight(), key, || async move {
+        match fetch_aired(&st, &name, &dir).await {
+            AiredFetch::Ok(v) => Ok(v),
+            AiredFetch::NoSid => Err(json!({
+                "ok": false,
+                "error": "没找到 Bangumi 条目",
+                "aired": 0,
+                "missing": [],
+            })),
+            AiredFetch::NoAired(sid) => Err(json!({
+                "ok": false,
+                "error": "Bangumi 那边取不到放送进度",
+                "id": sid,
+                "aired": 0,
+                "missing": [],
+            })),
+        }
+    })
+    .await;
+    axum::Json(value).into_response()
 }
 
 // ---------------------------------------------------------------- 站外详情页
@@ -289,5 +448,165 @@ mod tests {
         let got = pct("命运石之门");
         assert!(!got.contains('命'), "{got}");
         assert!(got.starts_with("%"), "{got}");
+    }
+}
+
+#[cfg(test)]
+mod perf_aired_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    fn cache() -> Mutex<HashMap<AiredKey, AiredEntry>> {
+        Mutex::new(HashMap::new())
+    }
+    fn inflight() -> Mutex<HashMap<AiredKey, Arc<OnceCell<Value>>>> {
+        Mutex::new(HashMap::new())
+    }
+    fn key(name: &str) -> AiredKey {
+        ("D:/某番".to_string(), name.to_string())
+    }
+
+    /// 新鲜缓存命中不触发 fetch（同一 key 第二次调用直接回缓存）。
+    #[tokio::test]
+    async fn fresh_cache_hit_skips_fetch() {
+        let cache = cache();
+        let inflight = inflight();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let k = key("n");
+        let c = calls.clone();
+        let v1 = resolve_cached(&cache, &inflight, k.clone(), || async move {
+            c.fetch_add(1, Ordering::SeqCst);
+            Ok::<Value, Value>(json!({"ok": true, "v": 1}))
+        })
+        .await;
+        let c = calls.clone();
+        let v2 = resolve_cached(&cache, &inflight, k.clone(), || async move {
+            c.fetch_add(1, Ordering::SeqCst);
+            Ok::<Value, Value>(json!({"ok": true, "v": 2}))
+        })
+        .await;
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "TTL 内应命中缓存不再 fetch");
+        assert_eq!(v1, v2);
+    }
+
+    /// 同番不同季（不同目录/番名）走各自 key，互不串缓存。
+    #[tokio::test]
+    async fn different_keys_are_isolated() {
+        let cache = cache();
+        let inflight = inflight();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let ka: AiredKey = ("D:/某番 [bgm-1]".to_string(), "某番 第一季".to_string());
+        let kb: AiredKey = ("D:/某番 [bgm-2]".to_string(), "某番 第二季".to_string());
+        let c = calls.clone();
+        let va = resolve_cached(&cache, &inflight, ka, || async move {
+            c.fetch_add(1, Ordering::SeqCst);
+            Ok::<Value, Value>(json!({"ok": true, "which": "a"}))
+        })
+        .await;
+        let c = calls.clone();
+        let vb = resolve_cached(&cache, &inflight, kb, || async move {
+            c.fetch_add(1, Ordering::SeqCst);
+            Ok::<Value, Value>(json!({"ok": true, "which": "b"}))
+        })
+        .await;
+        assert_eq!(calls.load(Ordering::SeqCst), 2, "不同 key 各自 fetch");
+        assert_eq!(va["which"], json!("a"));
+        assert_eq!(vb["which"], json!("b"));
+    }
+
+    /// 缓存过期 + fetch 失败 → 回退旧值；且失败后进入 60s 退避，不再打外网。
+    #[tokio::test]
+    async fn expired_and_failure_falls_back_to_stale() {
+        let cache = cache();
+        let inflight = inflight();
+        let k = key("n");
+        {
+            let mut g = cache.lock().unwrap();
+            g.insert(
+                k.clone(),
+                AiredEntry {
+                    at: Instant::now() - AIRED_TTL - Duration::from_secs(5),
+                    value: json!({"ok": true, "old": true}),
+                    failed_at: None,
+                },
+            );
+        }
+        let v = resolve_cached(&cache, &inflight, k.clone(), || async move {
+            Err::<Value, Value>(json!({"ok": false, "error": "boom", "aired": 0, "missing": []}))
+        })
+        .await;
+        assert_eq!(v["old"], json!(true), "过期且抓取失败要回退旧值");
+        let calls = Arc::new(AtomicUsize::new(0));
+        let c = calls.clone();
+        let v2 = resolve_cached(&cache, &inflight, k.clone(), || async move {
+            c.fetch_add(1, Ordering::SeqCst);
+            Ok::<Value, Value>(json!({"ok": true, "new": true}))
+        })
+        .await;
+        assert_eq!(calls.load(Ordering::SeqCst), 0, "退避窗口内不应再 fetch");
+        assert_eq!(v2["old"], json!(true));
+    }
+
+    /// 过期后 fetch 成功 → 刷新缓存，之后立即命中新值不再出网。
+    #[tokio::test]
+    async fn success_refreshes_cache() {
+        let cache = cache();
+        let inflight = inflight();
+        let k = key("n");
+        {
+            let mut g = cache.lock().unwrap();
+            g.insert(
+                k.clone(),
+                AiredEntry {
+                    at: Instant::now() - AIRED_TTL - Duration::from_secs(5),
+                    value: json!({"ok": true, "old": true}),
+                    failed_at: None,
+                },
+            );
+        }
+        let v = resolve_cached(&cache, &inflight, k.clone(), || async move {
+            Ok::<Value, Value>(json!({"ok": true, "new": true}))
+        })
+        .await;
+        assert_eq!(v["new"], json!(true), "抓取成功应刷新缓存");
+        let calls = Arc::new(AtomicUsize::new(0));
+        let c = calls.clone();
+        let v2 = resolve_cached(&cache, &inflight, k.clone(), || async move {
+            c.fetch_add(1, Ordering::SeqCst);
+            Ok::<Value, Value>(json!({"ok": true, "newer": true}))
+        })
+        .await;
+        assert_eq!(calls.load(Ordering::SeqCst), 0, "刷新后应立即命中缓存");
+        assert_eq!(v2["new"], json!(true));
+    }
+
+    /// 并发同 key 只打一次 fetch（mock 计数闭包，不碰真实网络）。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn concurrent_singleflight_runs_fetch_once() {
+        let cache: Arc<Mutex<HashMap<AiredKey, AiredEntry>>> = Arc::new(cache());
+        let inflight: Arc<Mutex<HashMap<AiredKey, Arc<OnceCell<Value>>>>> = Arc::new(inflight());
+        let calls = Arc::new(AtomicUsize::new(0));
+        let k = key("n");
+        let mut handles = Vec::new();
+        for _ in 0..8 {
+            let cache = cache.clone();
+            let inflight = inflight.clone();
+            let calls = calls.clone();
+            let k = k.clone();
+            handles.push(tokio::spawn(async move {
+                resolve_cached(cache.as_ref(), inflight.as_ref(), k, || async move {
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                    Ok::<Value, Value>(json!({"ok": true, "shared": true}))
+                })
+                .await
+            }));
+        }
+        for h in handles {
+            let v = h.await.unwrap();
+            assert_eq!(v["shared"], json!(true));
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "并发同 key 只应 fetch 一次");
+        assert!(inflight.lock().unwrap().is_empty(), "在途表应清空");
     }
 }

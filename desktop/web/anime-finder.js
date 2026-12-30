@@ -352,6 +352,8 @@ window.MHANIME_FINDER = function (ctx) {
       var escPop = escPush(onBack, { page: true, el: wrap });
       function close(fromBtn) {
         if (done) return;
+        /* 关闭/收起搜索层时保持联想关闭：清掉下拉并抑制，避免残留或赛后重开。 */
+        if (C.suggest && C.suggest.suppress) C.suggest.suppress();
         closedQuery = input.value.trim() || S.SEARCH_Q || '';
         if (!leftClosed && window.MHPLAYER && MHPLAYER.isDockedIn && MHPLAYER.isDockedIn(wrap)) {
           leftClosed = true;
@@ -411,16 +413,22 @@ window.MHANIME_FINDER = function (ctx) {
       document.body.appendChild(wrap);
       /* 停靠播放器的详情还压在下面：把画面收成小窗、finder 换不透明主表面，避免两层叠加。 */
       if (window.MHANIFINDER_PIP) window.MHANIFINDER_PIP.enter(wrap);
-      if (SEED_LAUNCH) {
-        var fbox = wrap.querySelector && wrap.querySelector('.modalbox');
-        if (fbox && window.ANIM && ANIM.floatIn) ANIM.floatIn(fbox);
-      }
 
       paintQbt();
-      C.home.showHome();
       var isMobileUi = document.body && document.body.classList.contains('mh-mobile');
-      if (seed) C.search.startSearch(seed, 'dl');
-      else if (!isMobileUi) setTimeout(function () { input.focus(); }, 60);
+      /* 弹层入场只走一套：`.modal.page` 由 ANIM.watchModals 的 modalIn → floatIn(.modalbox)
+         在本次同步绘制的微任务里统一处理（与 MHANIFINDER_PIP.enter 的缩窗互不打架），
+         这里不再额外 floatIn，避免同一个盒子叠两段入场。 */
+      if (seed) {
+        /* 带词跳转（详情「去搜索挑一个源」/ 追更跳转）：直接进入结果页，
+           不再先画发现首页再清掉（省一次 season/shelf 与一堆封面请求，也不闪一下首页）。
+           startSearch 内同步 showResultShell()：结果壳先就位，数据回来再填。 */
+        C.search.startSearch(seed, 'dl');
+      } else {
+        /* 不带词：行为完全不变——画发现首页，非移动端聚焦输入框。 */
+        C.home.showHome();
+        if (!isMobileUi) setTimeout(function () { input.focus(); }, 60);
+      }
     }
 
   return { openFinder: openFinder };

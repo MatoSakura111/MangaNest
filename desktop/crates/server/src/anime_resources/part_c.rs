@@ -1,8 +1,12 @@
 use super::*;
+use tokio::sync::OnceCell;
 
 /// 关键词 → 五个源的资源列表。
 ///
 /// 各源独立并发，**单源失败不影响其他**，但失败的源要进 `errors`（见模块注释）。
+///
+/// 命中缓存直接返回；未命中时用「在途单飞」把同 key 的并发调用合并成一次网络搜索，
+/// 预热与页面共用同一份在途结果，外网再慢也只跑一趟。
 pub async fn search_resources(
     state: std::sync::Arc<crate::state::AppState>,
     q: &str,
@@ -16,7 +20,63 @@ pub async fn search_resources(
     if let Some(hit) = cache_get(&query, limit) {
         return hit;
     }
+    let key = (query.clone(), limit);
+    once_shared(inflight(), key, || async move {
+        // 成为 leader 后再查一次缓存：堵住「上一个 leader 刚写完缓存、本次恰好插了新 cell」的小窗口。
+        if let Some(hit) = cache_get(&query, limit) {
+            return hit;
+        }
+        run_search(state, query, limit).await
+    })
+    .await
+}
 
+/// 在途搜索表：key=(规范化 query, limit) → 共享的结果单元。
+type FlightMap = Mutex<HashMap<(String, usize), Arc<OnceCell<Value>>>>;
+
+fn inflight() -> &'static FlightMap {
+    static M: std::sync::OnceLock<FlightMap> = std::sync::OnceLock::new();
+    M.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// 通用单飞：同一个 key 的并发调用只执行一次 `f`，其余 await 同一份结果。
+///
+/// 只在**短作用域**里锁 `std::sync::Mutex` 取/插 `Arc<OnceCell>` 后立刻放锁，
+/// 绝不持 guard 跨 `.await`（否则 future 不是 Send，cargo 会直接报错）。
+/// `tokio::sync::OnceCell::get_or_init` 保证首个闭包执行、其余调用共享同一结果。
+pub(super) async fn once_shared<K, T, F, Fut>(
+    map: &Mutex<HashMap<K, Arc<OnceCell<T>>>>,
+    key: K,
+    f: F,
+) -> T
+where
+    K: std::hash::Hash + Eq + Clone,
+    T: Clone,
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = T>,
+{
+    let cell: Arc<OnceCell<T>> = {
+        let mut g = map.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        g.entry(key.clone())
+            .or_insert_with(|| Arc::new(OnceCell::new()))
+            .clone()
+    };
+    let value = cell.get_or_init(f).await.clone();
+    {
+        let mut g = map.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if g.get(&key).is_some_and(|cur| Arc::ptr_eq(cur, &cell)) {
+            g.remove(&key);
+        }
+    }
+    value
+}
+
+/// 真正打五源并写缓存；从 `search_resources` 抽出，供单飞只跑一次。
+async fn run_search(
+    state: std::sync::Arc<crate::state::AppState>,
+    query: String,
+    limit: usize,
+) -> Value {
     let (a, b, c, d, e) = tokio::join!(
         budgeted(search_acgnx(&state, &query, limit)),
         budgeted(search_comicat(&state, &query, limit)),
@@ -516,6 +576,84 @@ mod tests {
         assert!(looks_like_rss("<feed xmlns=...>"));
         assert!(!looks_like_rss("<html><body>"));
         assert!(!looks_like_rss(""));
+    }
+}
+
+#[cfg(test)]
+mod perf_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    fn new_map() -> Mutex<HashMap<i32, Arc<OnceCell<usize>>>> {
+        Mutex::new(HashMap::new())
+    }
+
+    /// 同 key 并发 8 个调用：fetch 只执行一次，8 个结果一致，调用后表清空。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn once_shared_dedups_same_key() {
+        let map = Arc::new(new_map());
+        let calls = Arc::new(AtomicUsize::new(0));
+        let mut set = Vec::new();
+        for _ in 0..8 {
+            let m = map.clone();
+            let c = calls.clone();
+            set.push(tokio::spawn(async move {
+                once_shared(&m, 7i32, || async move {
+                    c.fetch_add(1, Ordering::SeqCst);
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                    42usize
+                })
+                .await
+            }));
+        }
+        let mut got = Vec::new();
+        for h in set {
+            got.push(h.await.unwrap());
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "同 key 并发只应 fetch 一次");
+        assert!(got.iter().all(|v| *v == 42), "8 个调用拿到一致结果");
+        assert!(map.lock().unwrap().is_empty(), "调用后表应清空无残留");
+    }
+
+    /// 不同 key 各自执行（计数 == 2），互不串。
+    #[tokio::test]
+    async fn once_shared_distinct_keys_each_run() {
+        let map = new_map();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let c = calls.clone();
+        let a = once_shared(&map, 1i32, || async move {
+            c.fetch_add(1, Ordering::SeqCst);
+            10usize
+        })
+        .await;
+        let c = calls.clone();
+        let b = once_shared(&map, 2i32, || async move {
+            c.fetch_add(1, Ordering::SeqCst);
+            20usize
+        })
+        .await;
+        assert_eq!((a, b), (10, 20));
+        assert_eq!(calls.load(Ordering::SeqCst), 2, "不同 key 各自执行");
+        assert!(map.lock().unwrap().is_empty());
+    }
+
+    /// 缓存已存在时直接取用、不进单飞、不出网（复刻 search_resources 的命中短路）。
+    #[tokio::test]
+    async fn cached_value_skips_singleflight() {
+        let cache: HashMap<i32, usize> = [(5i32, 99usize)].into_iter().collect();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let got = if let Some(v) = cache.get(&5) {
+            *v
+        } else {
+            let c = calls.clone();
+            once_shared(&new_map(), 5i32, || async move {
+                c.fetch_add(1, Ordering::SeqCst);
+                1usize
+            })
+            .await
+        };
+        assert_eq!(got, 99);
+        assert_eq!(calls.load(Ordering::SeqCst), 0, "缓存命中不应进单飞/出网");
     }
 }
 

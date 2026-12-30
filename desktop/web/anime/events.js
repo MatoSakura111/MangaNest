@@ -307,11 +307,71 @@ window.MHANIME_EVENTS = function (AC) {
   }
 
   var lastTab = '';
+  /* ---------------- 详情预热（列表悬停 + 首屏可见卡片 idle 预热） ----------------
+     全部单委托、零内存泄漏：只在总容器 body 上挂一次 pointerover；不每卡挂监听。 */
+  var prewarm = (typeof AC.prewarm === 'function') ? AC.prewarm : null;
+  if (prewarm && body && body.addEventListener) {
+    var hoverT = 0, hoverDir = '';
+    var clearHover = function () { if (hoverT) { clearTimeout(hoverT); hoverT = 0; } };
+    body.addEventListener('pointerover', function (ev) {
+      try {
+        if (document.hidden) return;
+        var cell = ev.target && ev.target.closest && ev.target.closest('[data-dir]');
+        if (!cell) { clearHover(); hoverDir = ''; return; }
+        var rel = ev.relatedTarget;
+        if (rel && cell.contains && cell.contains(rel)) return;   // 卡片内子元素来回，忽略
+        var dir = cell.getAttribute('data-dir');
+        if (!dir || dir === hoverDir) return;
+        hoverDir = dir;
+        clearHover();
+        hoverT = setTimeout(function () {
+          hoverT = 0;
+          if (document.hidden) return;
+          var s = AC && AC.byDir && AC.byDir(dir);
+          if (s) { try { prewarm(s, 'hover'); } catch (e) { } }
+        }, 120);
+        if (hoverT && hoverT.unref) hoverT.unref();
+      } catch (e) { /* 预热不打扰交互 */ }
+    });
+    body.addEventListener('pointerleave', function () { clearHover(); hoverDir = ''; });
+  }
+  /* 首次渲染完成后：idle 时串行预热首屏最多 12 张可见卡的封面 + aired（间隔 ≥250ms），
+     一次性 guard 防重复 load 叠加多条预热线；页面隐藏即停。 */
+  var idleWarmed = false;
+  function idlePrewarmVisible() {
+    if (idleWarmed || !prewarm) return;
+    if (document.hidden) return;
+    var cards = body.querySelectorAll ? body.querySelectorAll('.anicell[data-dir], .librow[data-dir]') : [];
+    var dirs = [];
+    for (var i = 0; i < cards.length && dirs.length < 12; i++) {
+      var d = cards[i].getAttribute && cards[i].getAttribute('data-dir');
+      if (d) dirs.push(d);
+    }
+    if (!dirs.length) return;
+    idleWarmed = true;
+    var idx = 0;
+    var step = function () {
+      if (document.hidden) return;
+      if (idx >= dirs.length) return;
+      var dd = dirs[idx++];
+      var s = AC && AC.byDir && AC.byDir(dd);
+      if (s) { try { prewarm(s, 'idle'); } catch (e) { } }
+      var t = setTimeout(step, 250);
+      if (t && t.unref) t.unref();
+    };
+    if (typeof window !== 'undefined' && window.requestIdleCallback) {
+      window.requestIdleCallback(step, { timeout: 3000 });
+    } else {
+      var rt = setTimeout(step, 800);
+      if (rt && rt.unref) rt.unref();
+    }
+  }
   function onTab() {
     var t = (document.body && document.body.getAttribute('data-tab')) || '';
     if (t === 'anime' && lastTab !== 'anime') {
       if (!AC.data()) AC.load();
       setTimeout(dailyCheck, 400);
+      setTimeout(idlePrewarmVisible, 900);
     }
     lastTab = t;
   }

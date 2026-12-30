@@ -1,4 +1,7 @@
 use super::*;
+use std::collections::HashMap;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 /// 请求集号 → (仍缺的 remaining, 磁盘已有的 existing)。
 ///
@@ -289,15 +292,56 @@ pub async fn fill(state: Arc<AppState>, name: &str, eps: &[u32], dir: &str) -> V
     }
 }
 
-/// 详情页或追更页一打开就把代理与两趟搜索先跑掉（后台，不阻塞、失败静默）。
+/// 同 query 最近多久内成功 warm 过就跳过（防详情频繁打开重复出网）。
+const WARM_REUSE: Duration = Duration::from_secs(60);
+/// warm 短路表最多留几条（有界，超时清理）。
+const WARM_MAX: usize = 200;
+
+fn warm_seen() -> &'static Mutex<HashMap<String, Instant>> {
+    static M: std::sync::OnceLock<Mutex<HashMap<String, Instant>>> = std::sync::OnceLock::new();
+    M.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// 该 query 是否在 `WARM_REUSE` 窗口内成功 warm 过（顺手清过期项，保持有界）。
+fn warm_recently(q: &str) -> bool {
+    let Ok(mut g) = warm_seen().lock() else {
+        return false;
+    };
+    let now = Instant::now();
+    g.retain(|_, at| now.duration_since(*at) < WARM_REUSE);
+    g.contains_key(q)
+}
+
+/// 记一次成功 warm（有界：满了扔最旧一条）。
+fn mark_warmed(q: &str) {
+    let Ok(mut g) = warm_seen().lock() else {
+        return;
+    };
+    let now = Instant::now();
+    g.retain(|_, at| now.duration_since(*at) < WARM_REUSE);
+    if g.len() >= WARM_MAX && !g.contains_key(q) {
+        if let Some(old) = g.iter().min_by_key(|(_, at)| **at).map(|(k, _)| k.clone()) {
+            g.remove(&old);
+        }
+    }
+    g.insert(q.to_string(), now);
+}
+
+/// 详情页或追更页一打开就把代理与首趟搜索先跑掉（后台，不阻塞、失败静默）。
+///
+/// 用与页面一致的规范化 query（`name.trim()` + limit 1000）调 `search_resources`，
+/// 靠其「在途单飞」把预热与页面并发请求合并成一次出网；同 query 60 秒内成功预热过则跳过。
 pub fn warm(state: Arc<AppState>, name: String) {
+    let key = name.trim().to_string();
+    if key.is_empty() || warm_recently(&key) {
+        return;
+    }
     tokio::spawn(async move {
         let cfg = state.config();
         let _ = crate::cloud::proxy::resolve(&mh_core::store::s(cfg.get("httpProxy"))).await;
-        let _ = anime_resources::search_resources(state.clone(), &name, 1000).await;
-        let (bare, season) = bare_query(&name);
-        if !bare.is_empty() && bare != name && season > 0 {
-            let _ = anime_resources::search_resources(state, &bare, 300).await;
+        let doc = anime_resources::search_resources(state, &key, 1000).await;
+        if doc.get("ok").and_then(Value::as_bool).unwrap_or(false) {
+            mark_warmed(&key);
         }
     });
 }

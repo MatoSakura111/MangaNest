@@ -82,7 +82,7 @@ function libOpenDownloadModal(all, mergeName) {
     + ' title="' + escAttr(cfgDest) + '">'
     + (cfgDest ? escAttr(cfgDest) : '还没选目录') + '</span>'
     + '<button type="button" class="ghost small dlm-mini" id="dlDestPick">更改…</button></div>'
-    + '<label class="check dlm-rem"><input type="checkbox" id="dlRemember" checked>'
+    + '<label class="check dlm-rem"><sl-switch id="dlRemember" checked></sl-switch>'
     + '<span>下次还用这个目录</span></label>'
     + '</div>'
     + '<div class="dlm-modebox" id="dlModeBox">'

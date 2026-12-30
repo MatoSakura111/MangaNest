@@ -288,7 +288,7 @@ body.dark .statusbar{background:transparent;}
 .statusbar .bar{height:4px;border:0;border-radius:2px;background:var(--track);overflow:hidden;}
 .statusbar #barFill{height:100%;width:0;border-radius:2px;background:linear-gradient(90deg,var(--accent),var(--accent-h));transition:width var(--t-slow) var(--ease-out);}
 .sp{flex:1 1 auto;min-width:0;}
-.statusbar-act{flex:none;display:flex;gap:6px;align-items:center;}
+.statusbar-act{flex:none;display:flex;gap:6px;align-items:center;margin-left:auto;}
 .statusbar .progress,.statusbar .progress-sticky{display:none;}
 
 @media (max-width:1240px){

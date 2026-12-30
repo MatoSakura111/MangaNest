@@ -8,6 +8,7 @@
 </head>
 <body class="has-bg booting">
 <script src="/veil.js"></script>
+    <script src="/vendor/shoelace-switch.js"></script>
 <div id="bootVeil" aria-hidden="true">
   <div class="boot-in">
     <div class="boot-dots"><i></i><i></i><i></i></div>
@@ -355,7 +356,6 @@
         </button>
         <button class="rail-ico" id="topRecycleBtn" type="button" data-tab="recycle" title="回收站" aria-label="回收站">
           <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v5M14 11v5"/></svg>
-          <span id="railRecycleN" hidden>0</span>
         </button>
         <button class="rail-ico" id="topSetBtn" type="button" data-tab="set" title="设置" aria-label="设置">
           <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
@@ -587,32 +587,39 @@
 
 <!-- Tab: 回收站 -->
 <section id="tab-recycle">
-      <div class="rchead">
-        <span class="rctitle">回收站</span>
-        <span class="muted" id="rcCount"></span>
-        <span class="sp"></span>
-        <button class="ghost small" id="rcClearLost" type="button" hidden>清理失效</button>
-        <button class="ghost small" id="rcSelAll" type="button">全选</button>
-        <button class="ghost small" id="rcAll" type="button">全放回</button>
-        <button class="primary small" id="rcRestore" type="button" disabled>放回</button>
-        <button class="danger small" id="rcPurge" type="button" disabled>彻底删除</button>
-      </div>
-      <div class="rcBar">
-        <label class="rtsearch rcsearch">
+      <div class="libhead" id="rcHead">
+        <b class="rc-title">回收站</b>
+        <span class="anisum" id="rcCount">共 0 项</span>
+        <label class="rtsearch rc-search">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M16 16l4 4"/></svg>
           <input type="search" id="rcSearch" placeholder="搜索标题或路径" autocomplete="off">
         </label>
-        <div class="rcFilters" id="rcFilters" role="group" aria-label="筛选">
-          <button class="rcf on" type="button" data-rc-filter="all">全部</button>
-          <button class="rcf" type="button" data-rc-filter="anime">动画</button>
-          <button class="rcf" type="button" data-rc-filter="manga">漫画</button>
-          <button class="rcf" type="button" data-rc-filter="online">在线源</button>
-          <button class="rcf" type="button" data-rc-filter="lost">已失效</button>
+        <div class="libbar">
+          <div class="seg" id="rcFilters" role="group" aria-label="筛选"><span class="seg-thumb"></span>
+            <button class="on" type="button" data-rc-filter="all">全部</button>
+            <button type="button" data-rc-filter="anime">动画</button>
+            <button type="button" data-rc-filter="manga">漫画</button>
+            <button type="button" data-rc-filter="online">在线源</button>
+            <button type="button" data-rc-filter="lost">已失效</button>
+          </div>
+          <span class="libicons"><button class="ghost small" id="rcClearLost" type="button" title="清理文件已不在原位的失效记录" hidden>清理失效</button></span>
         </div>
       </div>
-      <p class="hint" id="rcTip">移出书架的漫画与动画会暂存在这里，文件仍保留在磁盘。勾选后可放回书架，或删除到系统回收站。</p>
-      <div class="rcList" id="rcList"></div>
-      <p class="hint" id="rcEmpty" hidden>回收站是空的 —— 漫画「只移出」、动画「从库里移除」的条目会出现在这里。</p>
+      <div class="librows" id="rcList"></div>
+      <div class="aniempty" id="rcEmpty" hidden>
+        <b>回收站是空的</b>
+        <p class="hint">移出书架的卡片会暂存在这里：可放回书架、只删除卡片（保留文件），或彻底删除到 Windows 回收站。</p>
+      </div>
+      <div id="rcBatchActs" class="dock rcdock" hidden>
+        <button id="rcSelAll" class="ghost small" type="button"
+                title="选中当前显示的全部；已全选时再点=全不选（Ctrl+A）">全选 / 全不选</button>
+        <span class="dockn">已选 <b id="rcSelN">0</b> 项</span>
+        <span class="sp"></span>
+        <button id="rcRestore" class="ghost small" type="button" disabled>放回</button>
+        <button id="rcDismiss" class="ghost small" type="button" disabled>删除卡片</button>
+        <button id="rcPurge" class="danger small" type="button" disabled>彻底删除</button>
+        <button id="rcClearSel" class="ghost small" type="button" title="取消选择" aria-label="取消选择">✕</button>
+      </div>
     </section>
 
     <!-- Tab: 外观 -->
@@ -681,7 +688,7 @@
                     <button type="button" data-tone="light">浅底深字</button>
                   </div>
                 </div>
-                <label class="check ws-row lk-checkrow"><input type="checkbox" id="autoAccent" checked><span>强调色随壁纸自动</span></label>
+                <label class="check ws-row lk-checkrow"><sl-switch id="autoAccent" checked></sl-switch><span>强调色随壁纸自动</span></label>
               </div>
             </section>
           </div>
@@ -780,9 +787,9 @@
                   <input type="range" id="pdBarAlpha" min="0" max="100" step="1" value="0">
                   <span class="val" id="valPdBarAlpha">0%</span>
                 </div>
-                <label class="check ws-row lk-checkrow"><input type="checkbox" id="pdNextCard" checked><span>片尾连播卡</span></label>
-                <label class="check ws-row lk-checkrow"><input type="checkbox" id="pdMiniSw" checked><span>切标签最小化为小窗</span></label>
-                <label class="check ws-row lk-checkrow"><input type="checkbox" id="pdPeekSw" checked><span>停靠时左页默认收起</span></label>
+                <label class="check ws-row lk-checkrow"><sl-switch id="pdNextCard" checked></sl-switch><span>片尾连播卡</span></label>
+                <label class="check ws-row lk-checkrow"><sl-switch id="pdMiniSw" checked></sl-switch><span>切标签最小化为小窗</span></label>
+                <label class="check ws-row lk-checkrow"><sl-switch id="pdPeekSw" checked></sl-switch><span>停靠时左页默认收起</span></label>
               </div>
             </section>
           </div>
@@ -938,7 +945,7 @@
                     <div class="ws-row-d">下次启动生效；支持拖动、八向缩放与贴边吸附</div>
                   </div>
                   <div class="ws-row-ctl">
-                    <label class="check"><input type="checkbox" id="shellChk"><span>开启</span></label>
+                    <label class="check"><sl-switch id="shellChk" aria-label="开启"></sl-switch></label>
                   </div>
                 </div>
                 <div class="ws-row">
@@ -947,7 +954,7 @@
                     <div class="ws-row-d">播放番剧时自动启用实时补帧（主要吃显卡）</div>
                   </div>
                   <div class="ws-row-ctl">
-                    <label class="check"><input type="checkbox" id="advFrame"><span>开启</span></label>
+                    <label class="check"><sl-switch id="advFrame" aria-label="开启"></sl-switch></label>
                   </div>
                 </div>
                 <div class="ws-row">
@@ -956,7 +963,7 @@
                     <div class="ws-row-d">播放番剧时自动开启二次元画质超分辨率增强</div>
                   </div>
                   <div class="ws-row-ctl">
-                    <label class="check"><input type="checkbox" id="advSuper"><span>开启</span></label>
+                    <label class="check"><sl-switch id="advSuper" aria-label="开启"></sl-switch></label>
                   </div>
                 </div>
                 <div class="ws-row">
@@ -1024,7 +1031,7 @@
                     <div class="ws-row-d">关闭后在线看只走下载，不影响本地番剧播放</div>
                   </div>
                   <div class="ws-row-ctl">
-                    <label class="check"><input type="checkbox" id="wsOsEnabled"><span>启用</span></label>
+                    <label class="check"><sl-switch id="wsOsEnabled" aria-label="启用"></sl-switch></label>
                   </div>
                 </div>
                 <div class="ws-row ws-row-block">
@@ -1065,7 +1072,7 @@
                     <div class="ws-row-d" id="wsEnhState">检测中…</div>
                   </div>
                   <div class="ws-row-ctl">
-                    <label class="check"><input type="checkbox" id="wsBtFrameGen"><span>启用</span></label>
+                    <label class="check"><sl-switch id="wsBtFrameGen" aria-label="启用"></sl-switch></label>
                     <button class="ghost small" type="button" id="wsEnhInstall">下载插帧包</button>
                     <button class="ghost small" type="button" id="wsRsInstall" hidden>下载 Rust 轻量包</button>
                     <button class="ghost small" type="button" id="wsEnhRemove">卸载</button>
@@ -1099,7 +1106,7 @@
                     <div class="ws-row-d" id="wsSrState">检测中…</div>
                   </div>
                   <div class="ws-row-ctl">
-                    <label class="check"><input type="checkbox" id="wsBtSuperRes"><span>启用</span></label>
+                    <label class="check"><sl-switch id="wsBtSuperRes" aria-label="启用"></sl-switch></label>
                     <select id="wsBtTier">
                       <option value="s">S · 最省 GPU</option>
                       <option value="m">M · 均衡</option>
@@ -1404,7 +1411,7 @@
                     <div class="ws-row-d">自动检查图片是否可访问，避免出现失效图链</div>
                   </div>
                   <div class="ws-row-ctl">
-                    <label class="check"><input type="checkbox" id="verifyUploads"><span>开启</span></label>
+                    <label class="check"><sl-switch id="verifyUploads" aria-label="开启"></sl-switch></label>
                   </div>
                 </div>
               </div>
@@ -1570,15 +1577,14 @@
 
     <div class="statusbar" id="statusBar">
       <div class="statusbar-in">
-        <div class="sbpath">
-          <span class="sbwrap">
-            <svg class="sbico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h6l2 2h10v10H3z"/></svg>
-            <input type="text" id="folder" placeholder="漫画文件夹，例如 F:\manga\某本书">
-          </span>
-          <button id="browseBtn" class="ghost mini" type="button">选择</button>
-          <button id="scanBtn" class="ghost mini" type="button">扫描</button>
-          <span id="dockExtra" class="sbx" hidden></span>
+        <div class="sbpathbox" id="sbPathGroup" role="group" aria-label="扫描目录">
+          <button id="browseBtn" type="button" class="sbp-pick" title="选择目录" aria-label="选择目录"><svg class="ico" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.6 18.6V6.2a1.6 1.6 0 0 1 1.6-1.6h4.1l2 2.4h7.5a1.6 1.6 0 0 1 1.6 1.6v10a1.6 1.6 0 0 1-1.6 1.6H5.2a1.6 1.6 0 0 1-1.6-1.6z"/></svg></button>
+          <div class="sbp-main">
+            <input type="text" id="folder" class="sbp-input" placeholder="漫画文件夹，例如 F:\manga\某本书" autocomplete="off" spellcheck="false">
+            <button id="scanBtn" type="button" class="sbp-go" title="按这个路径扫描" aria-label="扫描当前目录"><svg class="ico" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4.6V8.2h-3.6"/></svg><span class="sbp-go-t">扫描</span></button>
+          </div>
         </div>
+        <span id="dockExtra" class="sbx" hidden></span>
         <div class="statusbar-main">
           <div class="bar"><div id="barFill"></div></div>
           <div class="rowline">
@@ -1762,8 +1768,7 @@
     <div id="importTip" class="crumbs">一行一个链接，例如 https://telegra.ph/Some-Title-01-01</div>
     <textarea id="importLinks" class="importlinks" spellcheck="false"
               placeholder="https://telegra.ph/xxx-01-01&#10;https://telegra.ph/yyy-02-02"></textarea>
-    <label class="importopt"><input type="checkbox" id="importCopy">
-      下载图片搬进我的库</label>
+    <label class="importopt"><sl-switch id="importCopy"></sl-switch><span>下载图片搬进我的库</span></label>
     <div id="importList" class="dirlist"></div>
     <div class="mfoot">
       <span id="importSum" class="muted"></span>

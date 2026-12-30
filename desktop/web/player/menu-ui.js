@@ -308,13 +308,11 @@ window.MHPD_MENU_UI = function (C) {
       if (extra.subTone) em.className = extra.subTone;
       txt.appendChild(em);
     }
-    var inp = document.createElement('input');
-    inp.type = 'checkbox';
+    var inp = document.createElement('sl-switch');
     inp.className = 'pdsw';
     if (extra.inputId) inp.id = extra.inputId;
-    inp.setAttribute('switch', '');
-    inp.setAttribute('role', 'switch');
     inp.checked = !!checked;
+    if (extra.disabled) inp.disabled = true;
     inp.addEventListener('change', function () {
       try { onChange && onChange(!!inp.checked); } catch (e) { }
     });

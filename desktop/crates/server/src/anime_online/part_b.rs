@@ -426,7 +426,7 @@ pub(super) fn task_under(task_path: &str, dir_key: &str) -> bool {
 ///
 /// 不这么做：目录进回收站后任务还在跑，librqbit 会把目录重新建出来、
 /// 继续写新文件 —— 界面看到的就是「删了还在下」。
-pub(super) async fn stop_tasks_under(st: &AppState, dir: &str) -> (u32, Vec<String>) {
+pub(crate) async fn stop_tasks_under(st: &AppState, dir: &str) -> (u32, Vec<String>) {
     // 引擎都没起过 → 不可能有任务，也就别为了删番把 DHT 拉起来
     if !btdl::started() {
         return (0, Vec::new());

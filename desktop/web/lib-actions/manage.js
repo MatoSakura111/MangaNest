@@ -209,7 +209,7 @@ function libDeleteFlow(books, opts) {
               try { if (typeof selected !== 'undefined' && selected) selected.clear(); } catch (e) { }
               try { if (typeof renderBookList === 'function') renderBookList(); } catch (e) { }
             }
-            try { if (typeof RECYCLE !== 'undefined' && RECYCLE.syncBadge) RECYCLE.syncBadge(); } catch (e) { }
+            try { if (typeof RECYCLE !== 'undefined' && RECYCLE.refresh) RECYCLE.refresh(); } catch (e) { }
             if (rm.fail) toast('已移出 ' + (books.length - rm.fail) + ' 本 · 失败 ' + rm.fail + ' 本', 6000);
           } finally {
             _libDelBusy = false;
@@ -284,7 +284,7 @@ function libDeleteFlow(books, opts) {
             await MHIDDEN.forget(undoHidden);
           }
           try { loadLibrary(true); } catch (e) { }
-          try { if (typeof RECYCLE !== 'undefined' && RECYCLE.syncBadge) RECYCLE.syncBadge(); } catch (e) { }
+          try { if (typeof RECYCLE !== 'undefined' && RECYCLE.refresh) RECYCLE.refresh(); } catch (e) { }
           if (fromUpload) {
             try { if (typeof renderBookList === 'function') renderBookList(); } catch (e) { }
           }
@@ -367,18 +367,26 @@ var RECYCLE = (function () {
   var picked = {};                        // id -> 1
   var state = { q: '', kind: 'all' };     // 搜索词 / 类型筛选
   var bound = false;
-  var flash = '';                         // #rcTip 临时操作反馈
-  var lastAt = 0;                         // 上次 syncBadge 拉取的时间戳（ms）
+  var active = false;                     // 回收站页当前是否激活（离开页由 leave 置 false）
+  var bodyMarked = false;                 // 是否由本页给 body 加过 has-selbar
+  var rcMq = null;                        // MARQUEE attach 句柄
+  var mqPending = new Map();              // 拖动预览待落盘 id -> on
+  var mqPendT = 0;
+  var lastAt = 0;                         // 上次 refresh 拉取的时间戳（ms）
   var lastPromise = null;                 // 2 秒节流窗口内复用的 Promise
 
   var THROTTLE_MS = 2000;
-  var DEFAULT_TIP = '移出书架的漫画与动画会暂存在这里，文件仍保留在磁盘。勾选后可放回书架，或删除到系统回收站。';
+  var REASON_LABEL = {
+    hidden: '移出书架',
+    block: '移出动画库',
+    online_keep: '仅移出在线源',
+    removed: '移出'
+  };
 
   function el(id) { return document.getElementById(id); }
   function baseName(p) { return String(p).split(/[\\/]/).filter(Boolean).pop() || String(p); }
   function kindOf(it) { return (it && it.kind) ? it.kind : 'manga'; }
   function kindLabel(k) { return k === 'anime' ? '动画' : (k === 'online' ? '在线源' : '漫画'); }
-  function kindGlyph(k) { return k === 'anime' ? '番' : (k === 'online' ? '播' : '漫'); }
   function idOf(it) { return String(it && it.id != null ? it.id : ''); }
 
   function pad2(n) { return (n < 10 ? '0' : '') + n; }
@@ -430,12 +438,47 @@ var RECYCLE = (function () {
     return items.filter(function (it) { return picked[idOf(it)]; });
   }
 
+  function setBodySel(on) {
+    var body = document.body;
+    if (!body || !body.classList) return;
+    if (on) {
+      if (!bodyMarked) {
+        body.classList.add('has-selbar');
+        body.classList.add('rc-dock-on');
+        bodyMarked = true;
+      }
+    } else if (bodyMarked) {
+      body.classList.remove('has-selbar');
+      body.classList.remove('rc-dock-on');
+      bodyMarked = false;
+    }
+  }
+
+  function showDock(show) {
+    var dock = el('rcBatchActs');
+    if (!dock) return;
+    if (typeof window.dockSetShown === 'function') {
+      try { window.dockSetShown(dock, !!show); return; } catch (e) { }
+    }
+    dock.hidden = !show;
+  }
+
+  function syncSeg() {
+    var seg = el('rcFilters');
+    if (!seg || !window.SEG || typeof window.SEG.sync !== 'function') return;
+    try { window.SEG.sync(seg); } catch (e) { }
+  }
+
   function syncSel() {
     var nSel = pickedList().length;
     var b = el('rcRestore');
-    if (b) { b.textContent = nSel ? ('放回 ' + nSel) : '放回'; b.disabled = !nSel; }
+    if (b) { b.textContent = '放回'; b.disabled = !nSel; }
+    var ds = el('rcDismiss');
+    if (ds) { ds.textContent = '删除卡片'; ds.disabled = !nSel; }
     var pg = el('rcPurge');
-    if (pg) { pg.textContent = nSel ? ('彻底删除 ' + nSel) : '彻底删除'; pg.disabled = !nSel; }
+    if (pg) { pg.textContent = '彻底删除'; pg.disabled = !nSel; }
+    var sn = el('rcSelN');
+    if (sn) sn.textContent = String(nSel);
 
     var vis = visible();
     var total = Number(counts.total) || items.length;
@@ -449,36 +492,60 @@ var RECYCLE = (function () {
     var sa = el('rcSelAll');
     if (sa) {
       var allSel = vis.length > 0 && vis.every(function (it) { return picked[idOf(it)]; });
-      sa.textContent = allSel ? '取消全选' : '全选';
+      sa.textContent = allSel ? '全不选' : '全选';
     }
 
     var cl = el('rcClearLost');
     if (cl) {
       var lost = Number(counts.lost) || 0;
       cl.hidden = lost <= 0;
-      cl.textContent = lost > 0 ? ('清理失效 (' + lost + ')') : '清理失效';
+      cl.textContent = lost > 0 ? ('清理失效 ' + lost) : '清理失效';
     }
 
-    var tip = el('rcTip');
-    if (tip) {
-      tip.textContent = flash ? flash
-        : (nSel ? ('已选 ' + nSel + ' 项 · 共 ' + total + ' 项') : DEFAULT_TIP);
-    }
+    var dockShow = active && nSel > 0;
+    showDock(dockShow);
+    setBodySel(dockShow);
   }
 
   function wireCovers(box) {
     if (!box || typeof box.querySelectorAll !== 'function') return;
-    var imgs = box.querySelectorAll('img.rcCoverImg');
+    var imgs = box.querySelectorAll('.librthumb img');
     if (!imgs || !imgs.length) return;
     for (var i = 0; i < imgs.length; i++) {
-      (function (img) {
-        if (img && img.addEventListener) {
-          img.addEventListener('error', function () {
-            try { img.style.display = 'none'; } catch (e) { }
-          });
-        }
-      })(imgs[i]);
+      var img = imgs[i];
+      if (img && typeof img.addEventListener === 'function') {
+        img.addEventListener('error', function () {
+          try { this.style.display = 'none'; } catch (e) { }
+        });
+      }
     }
+  }
+
+  function metaHtmlOf(it) {
+    var k = kindOf(it);
+    var bits = [];
+    bits.push('<span class="tag">' + esc(kindLabel(k)) + '</span>');
+    var cnt = Number(it.count) || 0;
+    if (cnt > 0) bits.push('<span class="tag">' + cnt + (k === 'anime' ? ' 集' : ' 项') + '</span>');
+    var sz = fmtSize(it.bytes);
+    if (sz) bits.push('<span class="tag">' + esc(sz) + '</span>');
+    var tm = fmtTime(it.deletedAt);
+    if (tm) bits.push('<span class="tag">' + esc(tm) + '</span>');
+    if (it.lost) {
+      bits.push('<span class="rc-lost">文件已不在原位</span>');
+    } else {
+      var rk = String(it.reason || '').trim();
+      if (Object.prototype.hasOwnProperty.call(REASON_LABEL, rk)) {
+        bits.push('<span class="tag">' + esc(REASON_LABEL[rk]) + '</span>');
+      }
+    }
+    return bits.join('');
+  }
+
+  function setEmptyText(empty, text) {
+    if (!empty) return;
+    var b = (typeof empty.querySelector === 'function') ? empty.querySelector('b') : null;
+    if (b) b.textContent = text;
   }
 
   function paint() {
@@ -486,43 +553,28 @@ var RECYCLE = (function () {
     if (!box) return;
     var vis = visible();
     var html = vis.map(function (it) {
-      var id = esc(idOf(it));
-      var k = kindOf(it);
+      var rawId = idOf(it);
+      var id = esc(rawId);
+      var on = picked[rawId] ? 1 : 0;
       var title = String(it.title || baseName(it.path) || '未命名');
-      var bits = [];
-      bits.push('<em class="rcKind">' + esc(kindLabel(k)) + '</em>');
-      var cnt = Number(it.count) || 0;
-      if (cnt > 0) bits.push('<span class="rcMetaBit">' + cnt + (k === 'anime' ? ' 集' : ' 项') + '</span>');
-      var sz = fmtSize(it.bytes);
-      if (sz) bits.push('<span class="rcMetaBit">' + esc(sz) + '</span>');
-      var tm = fmtTime(it.deletedAt);
-      if (tm) bits.push('<span class="rcMetaBit">' + esc(tm) + '</span>');
-
-      var badge = it.lost
-        ? '<span class="rcBadge rcBadgeLost">文件已不在原位</span>'
-        : '<span class="rcBadge">' + esc(String(it.reason || '').trim() || '文件保留在原目录') + '</span>';
-
-      var thumb = '<div class="rcThumb">'
-        + (it.cover ? ('<img loading="lazy" class="rcCoverImg" src="' + esc(it.cover) + '" alt="">') : '')
-        + '<span class="rcPh">' + esc(kindGlyph(k)) + '</span></div>';
-
-      var path = String(it.path || '');
-      var on = picked[idOf(it)] ? ' on' : '';
-      return '<div class="rcRow' + on + '" data-rc-id="' + id + '">'
-        + '<label class="check chk"><input type="checkbox" data-rc-pick="' + id + '"'
-        + (picked[idOf(it)] ? ' checked' : '') + '><span></span></label>'
-        + thumb
-        + '<div class="rcTxt">'
-        + '<b class="rcTitle" title="' + esc(title) + '">' + esc(title) + '</b>'
-        + '<div class="rcMeta">' + bits.join('') + '</div>'
-        + badge
-        + '<i class="rcPath" title="' + esc(path) + '">' + esc(path) + '</i>'
-        + '</div>'
-        + '<div class="rcActs">'
-        + '<button class="ghost small" type="button" data-rc-act="restore" data-rc-id="' + id + '">放回</button>'
-        + '<button class="ghost small rcdel" type="button" data-rc-act="purge" data-rc-id="' + id + '">彻底删除</button>'
-        + '</div>'
-        + '</div>';
+      var titleEsc = esc(title);
+      var pathEsc = esc(String(it.path || ''));
+      var coverUrl = it.cover ? esc(String(it.cover)) : '';
+      var thumb = it.cover
+        ? ('<img src="' + coverUrl + '" alt="" loading="lazy" draggable="false">')
+        : '<span class="thumbph"></span>';
+      return '<div class="librow' + (on ? ' sel' : '') + '" data-rc-id="' + id + '" data-id="' + id + '">'
+        + '<label class="check chk rowchk" title="选中这项"><input type="checkbox" data-rc-pick="' + id + '"' + (on ? ' checked' : '') + '><span></span></label>'
+        + '<div class="librthumb">' + thumb + '</div>'
+        + '<div class="librinfo"><div class="librline">'
+        + '<div class="librtitle" data-notip="1" title="' + titleEsc + '">' + titleEsc + '</div>'
+        + '<div class="librmeta">' + metaHtmlOf(it) + '</div>'
+        + '</div><div class="rc-path" title="' + pathEsc + '">' + pathEsc + '</div></div>'
+        + '<div class="libracts">'
+        + '<button class="rowact pri" type="button" data-rc-act="restore" data-rc-id="' + id + '" title="放回书架">放回</button>'
+        + '<button class="rowact" type="button" data-rc-act="dismiss" data-rc-id="' + id + '" title="只删除这张卡片，文件和下载任务保留">删除卡片</button>'
+        + '<button class="rowact rcdel" type="button" data-rc-act="purge" data-rc-id="' + id + '" title="停掉下载任务并把目录移入 Windows 回收站">彻底删除</button>'
+        + '</div></div>';
     }).join('');
     box.innerHTML = html;
     wireCovers(box);
@@ -531,10 +583,10 @@ var RECYCLE = (function () {
     if (empty) {
       if (!items.length) {
         empty.hidden = false;
-        empty.textContent = '回收站是空的 —— 漫画「只移出」、动画「从库里移除」的条目会出现在这里。';
+        setEmptyText(empty, '回收站是空的 —— 漫画「只移出」、动画「从库里移除」的条目会出现在这里。');
       } else if (!vis.length) {
         empty.hidden = false;
-        empty.textContent = '没有匹配的条目，换个关键词或筛选条件试试。';
+        setEmptyText(empty, '没有匹配的条目，换个关键词或筛选条件试试。');
       } else {
         empty.hidden = true;
       }
@@ -557,8 +609,50 @@ var RECYCLE = (function () {
     failed.forEach(function (f) { if (f && f.id != null) failedIds[String(f.id)] = 1; });
     ids.forEach(function (id) { if (!failedIds[id]) delete picked[id]; });
     var okN = ids.length - Object.keys(failedIds).length;
-    flash = '已放回 ' + okN + ' 项'
-      + (failed.length ? (' · 失败 ' + failed.length + ' 项' + (failed[0] && failed[0].error ? ('（' + failed[0].error + '）') : '')) : '');
+    toast('已放回 ' + okN + ' 项'
+      + (failed.length ? (' · 失败 ' + failed.length + ' 项' + (failed[0] && failed[0].error ? ('（' + failed[0].error + '）') : '')) : ''));
+    try { loadLibrary(true); } catch (e) { }
+    if (typeof window.ANI_RELOAD === 'function') { try { window.ANI_RELOAD(); } catch (e) { } }
+    await refreshAfterOp();
+  }
+
+  /* 删除卡片：只从书架与回收站移除卡片记录，磁盘文件与下载任务保留。
+     先二次确认，再 POST /api/recycle {action:'dismiss'}。 */
+  async function doDismiss(list) {
+    list = (list || []).filter(Boolean);
+    if (!list.length) return toast('没勾选任何一项');
+    var ids = list.map(idOf).filter(Boolean);
+    if (!ids.length) return;
+    var ok = false;
+    var title = String(list[0].title || '').trim();
+    var msg = (list.length === 1 && title)
+      ? ('删除《' + title + '》这张卡片？\n· 卡片从书架和回收站一起移除\n· 磁盘上的文件和下载任务全部保留，不会删除')
+      : ('删除 ' + list.length + ' 张卡片？\n· 卡片从书架和回收站一起移除\n· 磁盘上的文件和下载任务全部保留，不会删除');
+    try {
+      if (typeof ask === 'function') ok = await ask(msg);
+      else if (typeof appConfirm === 'function') ok = await appConfirm(msg);
+    } catch (e) { ok = false; }
+    if (!ok) return;
+    var res = null;
+    try { res = await post('/api/recycle', { action: 'dismiss', ids: ids }); }
+    catch (e) { return toast('删除卡片失败：' + ((e && e.message) || e), 5000); }
+    if (res && res.ok === false) {
+      return toast('删除卡片失败：' + ((res && res.error) || '后端未处理'), 5000);
+    }
+    var failed = (res && res.failed) || [];
+    var failedIds = {};
+    failed.forEach(function (f) { if (f && f.id != null) failedIds[String(f.id)] = 1; });
+    ids.forEach(function (id) { if (!failedIds[id]) delete picked[id]; });
+    var okN = ids.length - Object.keys(failedIds).length;
+    var doneN = (res && Array.isArray(res.done)) ? res.done.length : Number(res && res.doneCount);
+    var shownN = (doneN > 0) ? doneN : okN;
+    var doneMsg = '已删除卡片（文件已保留）：' + shownN + ' 张';
+    if (failed.length) {
+      doneMsg += ' · 失败 ' + failed.length + ' 项' + (failed[0] && failed[0].error ? ('（' + failed[0].error + '）') : '');
+      toast(doneMsg, 5000);
+    } else {
+      toast(doneMsg);
+    }
     try { loadLibrary(true); } catch (e) { }
     if (typeof window.ANI_RELOAD === 'function') { try { window.ANI_RELOAD(); } catch (e) { } }
     await refreshAfterOp();
@@ -571,10 +665,10 @@ var RECYCLE = (function () {
     if (!list.length) return toast('没勾选任何一项');
     var ok = false;
     var msg = '彻底删除选中的 ' + list.length + ' 项？\n'
-      + '本地文件将移入 Windows 系统回收站（可找回），在线/失效记录仅移除卡片记录。';
+      + '本地目录将移入 Windows 回收站（可在系统回收站还原），并停掉相关下载任务；在线/失效记录仅移除卡片记录。';
     try {
-      if (typeof ask === 'function') ok = await ask(msg);
-      else if (typeof appConfirm === 'function') ok = await appConfirm(msg);
+      if (typeof ask === 'function') ok = await ask(msg, { danger: true });
+      else if (typeof appConfirm === 'function') ok = await appConfirm(msg, { danger: true });
     } catch (e) { ok = false; }
     if (!ok) return;
     var ids = list.map(idOf).filter(Boolean);
@@ -587,8 +681,8 @@ var RECYCLE = (function () {
     failed.forEach(function (f) { if (f && f.id != null) failedIds[String(f.id)] = 1; });
     ids.forEach(function (id) { if (!failedIds[id]) delete picked[id]; });
     var okN = ids.length - Object.keys(failedIds).length;
-    flash = '已处理 ' + okN + ' 项'
-      + (failed.length ? (' · 失败 ' + failed.length + ' 项' + (failed[0] && failed[0].error ? ('（' + failed[0].error + '）') : '')) : '');
+    toast('已处理 ' + okN + ' 项'
+      + (failed.length ? (' · 失败 ' + failed.length + ' 项' + (failed[0] && failed[0].error ? ('（' + failed[0].error + '）') : '')) : ''));
     try { loadLibrary(true); } catch (e) { }
     if (typeof window.ANI_RELOAD === 'function') { try { window.ANI_RELOAD(); } catch (e) { } }
     await refreshAfterOp();
@@ -601,9 +695,61 @@ var RECYCLE = (function () {
     catch (e) { return toast('清理失败：' + ((e && e.message) || e), 5000); }
     var removed = Number(res && res.removedCount) || 0;
     Object.keys(picked).forEach(function (id) { var it = findById(id); if (it && it.lost) delete picked[id]; });
-    flash = '已清理 ' + removed + ' 项失效记录';
+    toast('已清理 ' + removed + ' 项失效记录');
     try { loadLibrary(true); } catch (e) { }
     await refreshAfterOp();
+  }
+
+  function flushMqPreview() {
+    mqPendT = 0;
+    mqPending.forEach(function (on, id) {
+      if (on) picked[id] = 1; else delete picked[id];
+    });
+    mqPending.clear();
+    syncSel();
+  }
+
+  function wireRcMarquee() {
+    var box = el('rcList');
+    if (!box || !window.MARQUEE || typeof window.MARQUEE.attach !== 'function') return;
+    if (box.dataset && box.dataset.mq) return; // 当前盒已挂载，MARQUEE 幂等，无需重挂泄漏监听器
+    rcMq = window.MARQUEE.attach(box, '.librow', {
+      isOn: function (row) { return row.classList.contains('sel'); },
+      set: function (row, on) {
+        row.classList.toggle('sel', on);
+        var cb = row.querySelector('input[data-rc-pick]');
+        if (cb) cb.checked = on;
+        var id = row.getAttribute('data-rc-id');
+        if (!id) return;
+        mqPending.set(id, on);
+        if (!mqPendT) mqPendT = setTimeout(flushMqPreview, 90);
+      },
+      commit: function (list) {
+        if (mqPendT) { clearTimeout(mqPendT); mqPendT = 0; }
+        mqPending.clear();
+        (list || []).forEach(function (it) {
+          var id = it.el.getAttribute('data-rc-id');
+          if (!id) return;
+          if (it.on) picked[id] = 1; else delete picked[id];
+        });
+        syncSel();
+      }
+    });
+  }
+
+  function clearPicked() {
+    picked = {};
+    var box = el('rcList');
+    if (box && typeof box.querySelectorAll === 'function') {
+      var rows = box.querySelectorAll('.librow[data-rc-id]');
+      for (var i = 0; i < rows.length; i++) {
+        var row = rows[i];
+        if (row && row.classList) row.classList.remove('sel');
+        var cb = (row && typeof row.querySelector === 'function') ? row.querySelector('input[data-rc-pick]') : null;
+        if (cb) cb.checked = false;
+      }
+    }
+    syncSel();
   }
 
   function bind() {
@@ -617,14 +763,28 @@ var RECYCLE = (function () {
         var t = ev.target;
         if (!t || typeof t.closest !== 'function') return;
         var act = t.closest('[data-rc-act]');
-        if (!act) return;
-        ev.preventDefault();
-        if (typeof ev.stopPropagation === 'function') ev.stopPropagation();
-        var item = findById(act.getAttribute('data-rc-id'));
-        if (!item) return;
-        var a = act.getAttribute('data-rc-act');
-        if (a === 'restore') doRestore([item]);
-        else if (a === 'purge') doPurge([item]);
+        if (act) {
+          ev.preventDefault();
+          if (typeof ev.stopPropagation === 'function') ev.stopPropagation();
+          var item = findById(act.getAttribute('data-rc-id'));
+          if (!item) return;
+          var a = act.getAttribute('data-rc-act');
+          if (a === 'restore') doRestore([item]);
+          else if (a === 'dismiss') doDismiss([item]);
+          else if (a === 'purge') doPurge([item]);
+          return;
+        }
+        if (t.closest('button,label,input,a')) return;
+        var row = t.closest('.librow[data-rc-id]');
+        if (!row) return;
+        var rid = row.getAttribute('data-rc-id');
+        if (!rid) return;
+        if (picked[rid]) delete picked[rid]; else picked[rid] = 1;
+        var on = !!picked[rid];
+        if (row.classList) row.classList.toggle('sel', on);
+        var cb = (typeof row.querySelector === 'function') ? row.querySelector('input[data-rc-pick]') : null;
+        if (cb) cb.checked = on;
+        syncSel();
       });
       box.addEventListener('change', function (ev) {
         var t = ev.target;
@@ -632,9 +792,8 @@ var RECYCLE = (function () {
         var pid = t.getAttribute('data-rc-pick');
         if (pid == null) return;
         if (t.checked) picked[pid] = 1; else delete picked[pid];
-        flash = '';
-        var row = (typeof t.closest === 'function') ? t.closest('.rcRow') : null;
-        if (row && row.classList) row.classList.toggle('on', !!t.checked);
+        var row = (typeof t.closest === 'function') ? t.closest('.librow[data-rc-id]') : null;
+        if (row && row.classList) row.classList.toggle('sel', !!t.checked);
         syncSel();
       });
     }
@@ -643,7 +802,6 @@ var RECYCLE = (function () {
     if (search) {
       search.addEventListener('input', function () {
         state.q = String(search.value || '');
-        flash = '';
         paint();
       });
     }
@@ -656,12 +814,12 @@ var RECYCLE = (function () {
         var btn = t.closest('[data-rc-filter]');
         if (!btn) return;
         state.kind = btn.getAttribute('data-rc-filter') || 'all';
-        flash = '';
         var all = filters.querySelectorAll('[data-rc-filter]');
         for (var i = 0; i < all.length; i++) {
           if (all[i].classList) all[i].classList.toggle('on', all[i] === btn);
         }
         paint();
+        syncSeg();
       });
     }
 
@@ -670,21 +828,20 @@ var RECYCLE = (function () {
       var vis = visible();
       var allSel = vis.length > 0 && vis.every(function (it) { return picked[idOf(it)]; });
       vis.forEach(function (it) { var id = idOf(it); if (allSel) delete picked[id]; else picked[id] = 1; });
-      flash = '';
       paint();
-    };
-
-    var allBtn = el('rcAll');
-    if (allBtn) allBtn.onclick = function () {
-      if (!items.length) return toast('回收站是空的');
-      doRestore(items.slice());
     };
 
     var r = el('rcRestore');
     if (r) r.onclick = function () { doRestore(pickedList()); };
 
+    var ds = el('rcDismiss');
+    if (ds) ds.onclick = function () { doDismiss(pickedList()); };
+
     var pg = el('rcPurge');
     if (pg) pg.onclick = function () { doPurge(pickedList()); };
+
+    var cs = el('rcClearSel');
+    if (cs) cs.onclick = function () { clearPicked(); };
 
     var cl = el('rcClearLost');
     if (cl) cl.onclick = function () { doClearLost(); };
@@ -709,14 +866,6 @@ var RECYCLE = (function () {
     picked = keep;
   }
 
-  function updateBadge() {
-    var n = Number(counts.total) || 0;
-    var num = el('railRecycleN');
-    if (num) { num.textContent = String(n); num.hidden = n <= 0; }
-    var b = document.querySelector('nav button[data-tab="recycle"]');
-    if (b && b.classList) b.classList.toggle('has-any', n > 0);
-  }
-
   /* 拉取回收站数据。force=true 时忽略 2 秒节流缓存（render / 操作后强制刷新）。 */
   function load(force) {
     var now = Date.now();
@@ -724,7 +873,6 @@ var RECYCLE = (function () {
     lastAt = now;
     lastPromise = api('/api/recycle').then(function (d) {
       applyData(d);
-      updateBadge();
       return d;
     }).catch(function () { return null; });
     return lastPromise;
@@ -738,18 +886,44 @@ var RECYCLE = (function () {
   function render() {
     var box = el('rcList');
     if (!box) return;
+    active = true;
     bind();
+    wireRcMarquee();
     paint();                       // 先画缓存（若有），避免白屏
+    syncSeg();
     load(true).then(function () { paint(); });
   }
 
-  /** 左栏那颗页签上的数字：GET /api/recycle 的 counts.total。
-   *  2 秒内重复调用复用同一 Promise，避免外部频繁轮询打爆接口（无 setInterval）。 */
-  function syncBadge() {
-    load(false).then(function () { updateBadge(); });
+  /** 回收站数据刷新：2 秒内重复调用复用同一 Promise，避免外部频繁轮询打爆接口（无 setInterval）；
+   *  拉完数据若回收站列表已在 DOM 中则重画。 */
+  function refresh() {
+    load(false).then(function () { if (el('rcList')) paint(); });
   }
 
-  return { render: render, syncBadge: syncBadge };
+  /** 离开回收站页：断开框选监听、清回收站 dock 与 body 留白类，绝不残留浮动条。 */
+  function leave() {
+    active = false;
+    if (mqPendT) { clearTimeout(mqPendT); mqPendT = 0; }
+    mqPending.clear();
+    if (rcMq && typeof rcMq.detach === 'function') {
+      try { rcMq.detach(); } catch (e) { }
+    }
+    rcMq = null;
+    var box = el('rcList');
+    if (box && box.dataset) { try { delete box.dataset.mq; } catch (e) { } }
+    setBodySel(false);
+    var dock = el('rcBatchActs');
+    if (dock) {
+      if (dock.__dockExitT) { clearTimeout(dock.__dockExitT); dock.__dockExitT = 0; }
+      if (dock.classList) {
+        dock.classList.remove('dock-leaving');
+        dock.classList.remove('dock-hold');
+      }
+      dock.hidden = true;
+    }
+  }
+
+  return { render: render, refresh: refresh, leave: leave };
 })();
 
 /** 打开回收站 = 切到那一页（旧调用点还叫这个名字，保留它免得别处报错）。 */

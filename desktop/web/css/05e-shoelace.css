@@ -1,0 +1,110 @@
+/* Shoelace sl-switch 皮肤：还原用户选中的 S3（::part(control)/::part(thumb) 微调）。
+   软件未加载 Shoelace 全量 theme，这里在 sl-switch 宿主上局部补齐组件用到的全部 --sl-* 变量。
+   S3 规格：40×22 轨道、16px 滑珠、关闭轨道中性灰 #d6dae1、开启轨道 #7d8fa4（暗色 #7093ba）。 */
+sl-switch{
+  --sl-font-sans:inherit;
+  --sl-font-weight-medium:500;
+  --sl-color-neutral-0:hsl(0 0% 100%);
+  --sl-color-neutral-50:hsl(0 0% 97.5%);
+  --sl-color-neutral-100:hsl(240 4.8% 95.9%);
+  --sl-color-neutral-200:hsl(240 5.9% 90%);
+  --sl-color-neutral-300:hsl(240 4.9% 83.9%);
+  --sl-color-neutral-400:hsl(240 5% 64.9%);
+  --sl-color-neutral-500:hsl(240 3.8% 46.1%);
+  --sl-color-neutral-600:hsl(240 5.2% 33.9%);
+  --sl-color-neutral-700:hsl(240 5.3% 26.1%);
+  --sl-color-primary-50:hsl(204 100% 97.1%);
+  --sl-color-primary-100:hsl(204 93.8% 93.7%);
+  --sl-color-primary-200:hsl(200.6 94.4% 86.1%);
+  --sl-color-primary-300:hsl(199.4 95.5% 73.9%);
+  --sl-color-primary-400:hsl(198.4 93.2% 59.6%);
+  --sl-color-primary-500:hsl(198.6 88.7% 48.4%);
+  --sl-color-primary-600:#7d8fa4;
+  --sl-color-primary-700:hsl(201.3 96.3% 32.2%);
+  --sl-input-font-family:inherit;
+  --sl-input-font-weight:400;
+  --sl-input-font-size-small:14px;
+  --sl-input-font-size-medium:16px;
+  --sl-input-font-size-large:20px;
+  --sl-input-label-color:hsl(240 5.3% 26.1%);
+  --sl-input-border-width:1px;
+  --sl-input-border-color:hsl(240 4.9% 83.9%);
+  --sl-input-border-color-hover:hsl(240 5% 64.9%);
+  --sl-input-border-radius-medium:4px;
+  --sl-input-required-content:"*";
+  --sl-input-required-content-color:hsl(240 5.2% 33.9%);
+  --sl-input-required-content-offset:2px;
+  --sl-transition-fast:150ms;
+  --sl-transition-medium:200ms;
+  --sl-focus-ring:2px solid var(--accent,#3b82f6);
+  --sl-focus-ring-offset:2px;
+  --sl-toggle-size-small:14px;
+  --sl-toggle-size-medium:18px;
+  --sl-toggle-size-large:22px;
+  --width:40px;
+  --height:22px;
+  --thumb-size:16px;
+  display:inline-block;
+  width:var(--width);
+  height:var(--height);
+  flex:none;
+  margin:0;
+  /* Shadow DOM 内 .form-control 行盒继承宿主 line-height，会把 inline-flex 开关按基线向下挤出约 4px；
+     宿主收成 0 后行盒高=轨道高 22px，开关轨道与旁边文字/宿主中心对齐。 */
+  line-height:0;
+  vertical-align:middle;
+  cursor:pointer;
+  -webkit-user-select:none;
+  user-select:none;
+}
+/* OFF 轨道：中性哑光灰 + S3 内嵌细描边（外树 ::part 规则优先于 shadow 内部默认色）。 */
+sl-switch::part(control){
+  border-radius:999px;
+  background-color:#d6dae1;
+  border-color:#d6dae1;
+  box-shadow:inset 0 0 0 1px rgba(64,78,96,.16),inset 0 1px 2px rgba(28,38,52,.18);
+}
+/* ON 轨道：S3 主色蓝灰，显式覆盖 OFF。 */
+sl-switch[checked]::part(control){
+  background-color:#7d8fa4;
+  border-color:#7d8fa4;
+}
+sl-switch:not([checked]):not([disabled]):hover::part(control){
+  background-color:#cfd4dc;
+  border-color:#cfd4dc;
+}
+sl-switch::part(thumb){
+  background-color:#fff;
+  border-color:rgba(255,255,255,.92);
+  box-shadow:0 1px 3px rgba(24,34,50,.38);
+}
+/* 禁用态半透明由 shadow 内部 .switch--disabled 提供，这里只锁交互，避免双层 opacity 叠加过淡。 */
+sl-switch[disabled]{
+  cursor:not-allowed;
+  pointer-events:none;
+}
+body.dark sl-switch{
+  --sl-color-primary-600:#7093ba;
+}
+body.dark sl-switch::part(control){
+  background-color:rgba(255,255,255,.16);
+  border-color:rgba(255,255,255,.20);
+  box-shadow:inset 0 0 0 1px rgba(255,255,255,.17),inset 0 1px 2px rgba(0,0,0,.32);
+}
+body.dark sl-switch[checked]::part(control){
+  background-color:#7093ba;
+  border-color:#7093ba;
+}
+body.dark sl-switch:not([checked]):not([disabled]):hover::part(control){
+  background-color:rgba(255,255,255,.22);
+  border-color:rgba(255,255,255,.24);
+}
+body.dark sl-switch::part(thumb){
+  background-color:#f6f8fb;
+  border-color:rgba(255,255,255,.92);
+  box-shadow:0 1px 3px rgba(24,34,50,.38);
+}
+/* 外层 label 包住开关时与原生 checkbox 同构：单行居中、间距一致、整行可点。 */
+:where(label:has(> sl-switch)){
+  display:inline-flex;align-items:center;gap:10px;cursor:pointer;user-select:none;
+}

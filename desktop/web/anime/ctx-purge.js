@@ -208,20 +208,20 @@ window.MHANIME_CTX = function (C) {
         if (!r || r.ok === false) throw new Error((r && r.error) || '记录失败');
         C.load();
       }).catch(function (e) {
-        toast('删除没记上：' + ((e && e.message) || e), 4500);
+        toast('卡片没删掉：' + ((e && e.message) || e), 4500);
         C.load();
       });
     }
     if (window.MHUNDO && typeof window.MHUNDO.defer === 'function') {
       window.MHUNDO.defer({
-        msg: '已移除《' + shortName + '》',
+        msg: '已删除卡片《' + shortName + '》（文件保留）',
         run: runBlock,
         cancel: function () { C.load(); }
       });
       return;
     }
     runBlock().then(function () {
-      toast('已从库里移除（文件和下载任务都还在）：' + shortName, 5200);
+      toast('已删除卡片（文件和下载任务都保留，可在回收站放回）：' + shortName, 5200);
     });
   }
 
@@ -231,12 +231,11 @@ window.MHANIME_CTX = function (C) {
      顺序反了任务会把目录重新下回来。 */
   function purgeSeries(s) {
     if (!s || !s.dir) return;
-    var msg = '删除《' + (s.name || '') + '》？\n'
-      + '· 先停掉这一部的下载任务（已下文件跟目录一起进回收站）\n'
-      + '· 整个目录丢进 **Windows 回收站**（可还原）\n'
-      + '· 动画索引里的这一部一起清掉\n'
-      + '以后不再询问「为什么任务和文件还在」。';
-    appConfirm(msg).then(function (yes) {
+    var msg = '彻底删除《' + (s.name || '') + '》？\n'
+      + '· 卡片连同目录一起删除，先停掉相关下载任务\n'
+      + '· 整个目录移入 **Windows 回收站**（可在系统回收站还原）\n'
+      + '· 只想删掉卡片、保留文件？请改用「删除卡片（保留文件）」';
+    appConfirm(msg, { danger: true }).then(function (yes) {
       if (!yes) return;
       post('/api/anime/purge', { dir: s.dir }).then(function (r) {
         if (!r || !r.ok) {
@@ -245,7 +244,7 @@ window.MHANIME_CTX = function (C) {
           return;
         }
         var extra = Number(r.tasks) > 0 ? ('，停了 ' + r.tasks + ' 个任务') : '';
-        toast('已删除：' + (s.name || '') + extra + '（目录在回收站，可还原）', 5600);
+        toast('已彻底删除：' + (s.name || '') + extra + '（目录在 Windows 回收站，可还原）', 5600);
         if (r.taskErrors && r.taskErrors.length) {
           toast('有任务没摘干净：' + r.taskErrors[0], 6000);
         }
@@ -262,7 +261,7 @@ window.MHANIME_CTX = function (C) {
     var tab = document.getElementById('tab-anime');
     if (!tab || !tab.classList.contains('active')) return;
     var t = ev.target || {};
-    if (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || '') || t.isContentEditable) return;
+    if (/^(INPUT|TEXTAREA|SELECT|SL-SWITCH)$/.test(t.tagName || '') || t.isContentEditable) return;
     if ((ev.ctrlKey || ev.metaKey) && (ev.key === 'a' || ev.key === 'A')) {
       ev.preventDefault();
       ((C.data() && C.data().series) || []).forEach(function (s) { C.setSel(s.dir, true); });

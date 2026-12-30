@@ -417,10 +417,6 @@
         M.clickById('rcSelAll');
         if (M.scheduleSync) M.scheduleSync();
       }));
-      right.appendChild(makeTopTextBtn('全部放回', function () {
-        M.clickById('rcAll');
-        if (M.scheduleSync) M.scheduleSync();
-      }));
     }
   }
 

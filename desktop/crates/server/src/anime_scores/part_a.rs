@@ -45,8 +45,30 @@ pub(super) fn legacy_key_of(name: &str) -> String {
     format!("q:{}", mh_core::anime::name_key(name))
 }
 
-/// 统一缓存行查找：新格式键优先；miss 且 `allow_legacy` 时回退**无版本旧键** `q:{name_key}`
-/// （原样保留尾部「。」，如 `q:你的名字。`），仅接受正缓存（sid>0 或 score>0 且非 notfound）。
+/// 旧格式（同季 v1 / 无版本）回退行是否可用：正缓存（sid>0 或 score>0）且非 notfound。
+fn row_usable_legacy(row: &Value) -> bool {
+    let sid = row.get("sid").and_then(Value::as_u64).unwrap_or(0);
+    let score = row.get("score").and_then(Value::as_f64).unwrap_or(0.0);
+    let notfound = row.get("state").and_then(Value::as_str) == Some("notfound");
+    (sid > 0 || score > 0.0) && !notfound
+}
+
+/// 行内是否有可信正分（score>0 且 state 非 notfound）。
+fn row_positive_score(row: &Value) -> bool {
+    row.get("state").and_then(Value::as_str) != Some("notfound")
+        && row.get("score").and_then(Value::as_f64).unwrap_or(0.0) > 0.0
+}
+
+/// 失败写入（notfound 或 score<=0 占位）不得覆盖已有正分。
+fn row_failed_score(row: &Value) -> bool {
+    row.get("state").and_then(Value::as_str) == Some("notfound")
+        || row.get("score").and_then(Value::as_f64).unwrap_or(0.0) <= 0.0
+}
+
+/// 统一缓存行查找：新格式键有正分（score>0 且非 notfound）时优先；
+/// 新键缺失或只是 notfound/0 分占位时，若 `allow_legacy` 则回退同季 v1 键
+/// `q:{name_key}|s{season}|zh` 与无版本旧键 `q:{name_key}`（原样保留尾部「。」），
+/// 取其中正分/正 sid 行（正分优先）。都没有时才返回原新键行（保留原有 notfound 冷却语义）。
 /// `attach` 与 `subject` 共用，避免「列表对了、详情被写错」的口径分叉。
 pub(super) fn cached_row<'a>(
     map: &'a HashMap<String, Value>,
@@ -55,29 +77,41 @@ pub(super) fn cached_row<'a>(
     allow_legacy: bool,
 ) -> Option<(String, &'a Value)> {
     let key = key_of(name, dir);
-    if let Some(row) = map.get(&key) {
-        return Some((key, row));
-    }
-    if allow_legacy {
-        let lk = legacy_key_of(name);
-        if let Some(row) = map.get(&lk) {
-            let sid = row.get("sid").and_then(Value::as_u64).unwrap_or(0);
-            let score = row.get("score").and_then(Value::as_f64).unwrap_or(0.0);
-            let notfound = row.get("state").and_then(Value::as_str) == Some("notfound");
-            if (sid > 0 || score > 0.0) && !notfound {
-                return Some((lk, row));
-            }
+    let primary = map.get(&key);
+    if let Some(row) = primary {
+        if row_positive_score(row) {
+            return Some((key, row));
         }
     }
-    None
+    if allow_legacy {
+        let nk = mh_core::anime::name_key(name);
+        let v1_key = format!("q:{nk}|s{}|zh", season_no_for(name));
+        let mut sid_only: Option<(String, &'a Value)> = None;
+        for ck in [v1_key, legacy_key_of(name)] {
+            if let Some(row) = map.get(&ck) {
+                if row_usable_legacy(row) {
+                    if row_positive_score(row) {
+                        return Some((ck, row));
+                    }
+                    if sid_only.is_none() {
+                        sid_only = Some((ck, row));
+                    }
+                }
+            }
+        }
+        if let Some(hit) = sid_only {
+            return Some(hit);
+        }
+    }
+    primary.map(|row| (key, row))
 }
 
 pub(super) fn season_no_for(name: &str) -> u32 {
     crate::anime_covers::season_no(name)
 }
 
-/// 没查到负缓存：3 天后重试。
-pub(super) const TTL_NOTFOUND: f64 = 3.0 * 24.0 * 3600.0;
+/// 没查到负缓存：6 小时后重试（避免瞬时搜索抖动把番冻结 3 天无分）。
+pub(super) const TTL_NOTFOUND: f64 = 6.0 * 3600.0;
 
 #[derive(Clone)]
 pub(super) enum FetchOutcome {
@@ -656,6 +690,13 @@ impl ScoreService {
             }
         }
         let Some(map) = g.as_mut() else { return false };
+        // 已有正分记录时拒绝 notfound / 0 分失败结果覆盖（保留正分，等下次成功抓取再更新）。
+        if map
+            .get(key)
+            .is_some_and(|old| row_positive_score(old) && row_failed_score(&row))
+        {
+            return false;
+        }
         let old_sid = map
             .get(key)
             .and_then(|r| r.get("sid").and_then(Value::as_u64))
@@ -993,6 +1034,7 @@ mod tests {
         assert_eq!(merged.get("bgmFinished").and_then(Value::as_bool), Some(true));
         assert_eq!(merged.get("bgmEps").and_then(Value::as_u64), Some(12));
         let nf = notfound_row(Some(&old), "某番 第六季", 100.0);
+        assert_eq!(TTL_NOTFOUND, 6.0 * 3600.0, "notfound 负缓存应为 6 小时");
         assert!(row_fresh(&nf, 100.0 + TTL_NOTFOUND - 1.0));
         assert!(!row_fresh(&nf, 100.0 + TTL_NOTFOUND));
     }
@@ -1054,6 +1096,114 @@ mod tests {
         assert_eq!(svc.fresh_row_by_sid(&d, 200, now()).unwrap()["sid"], json!(200));
         assert_eq!(svc.fresh_row_by_sid(&d, 100, now()).unwrap()["sid"], json!(100));
         assert!(svc.fresh_row_by_sid(&d, 999, now()).is_none());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Bug-2：新键是 notfound/0 分占位时，必须回退同季 v1 键或无版本旧键里的正分。
+    #[test]
+    fn cached_row_falls_back_to_positive_v1_or_legacy_over_notfound_new_key() {
+        let name = "败犬女主太多了！";
+        let new_key = key_of(name, "");
+        let v1_key = format!(
+            "q:{}|s{}|zh",
+            mh_core::anime::name_key(name),
+            season_no_for(name)
+        );
+        let mut map: std::collections::HashMap<String, Value> = std::collections::HashMap::new();
+        map.insert(new_key.clone(), json!({"state":"notfound","score":0.0,"sid":0}));
+        map.insert(v1_key.clone(), json!({"sid":464376,"score":8.2}));
+        let hit = cached_row(&map, name, "", true).expect("应回退 v1 正分");
+        assert_eq!(hit.0, v1_key);
+        assert_eq!(hit.1.get("score").and_then(Value::as_f64), Some(8.2));
+
+        let mut map2: std::collections::HashMap<String, Value> = std::collections::HashMap::new();
+        map2.insert(new_key.clone(), json!({"state":"notfound","score":0.0,"sid":0}));
+        map2.insert(legacy_key_of(name), json!({"sid":464376,"score":8.0}));
+        let hit = cached_row(&map2, name, "", true).expect("应回退旧键正分");
+        assert_eq!(hit.0, legacy_key_of(name));
+        assert_eq!(hit.1.get("score").and_then(Value::as_f64), Some(8.0));
+        let blocked = cached_row(&map2, name, "", false).expect("禁止回退时仍返回新键占位行");
+        assert_eq!(blocked.0, new_key);
+    }
+
+    /// 新键已有正分时优先用新键，不被旧键更高分干扰。
+    #[test]
+    fn cached_row_prefers_new_key_positive_over_legacy() {
+        let name = "败犬女主太多了！";
+        let new_key = key_of(name, "");
+        let mut map: std::collections::HashMap<String, Value> = std::collections::HashMap::new();
+        map.insert(new_key.clone(), json!({"sid": 1, "score": 8.0}));
+        map.insert(legacy_key_of(name), json!({"sid": 464376, "score": 9.9}));
+        let hit = cached_row(&map, name, "", true).unwrap();
+        assert_eq!(hit.0, new_key);
+        assert_eq!(hit.1.get("score").and_then(Value::as_f64), Some(8.0));
+    }
+
+    /// attach 端到端：新键 notfound 遮蔽时仍能从旧键正分挂上 score/bgmSid。
+    #[test]
+    fn attach_reads_legacy_positive_when_new_key_is_notfound() {
+        let d = tmp("attach-notfound-fallback");
+        let name = "败犬女主太多了";
+        let mut m = serde_json::Map::new();
+        m.insert(
+            key_of(name, ""),
+            json!({"state":"notfound","score":0.0,"sid":0}),
+        );
+        m.insert(
+            legacy_key_of(name),
+            json!({"sid":464376,"score":8.0,"tags":["恋爱"]}),
+        );
+        std::fs::write(d.join(SCORE_FILE), serde_json::to_vec(&Value::Object(m)).unwrap())
+            .unwrap();
+        let svc = ScoreService::new();
+        let mut series = vec![json!({"name": name, "dir": ""})];
+        svc.attach(&d, &mut series);
+        assert_eq!(series[0].get("score").and_then(Value::as_f64), Some(8.0));
+        assert_eq!(series[0].get("bgmSid").and_then(Value::as_u64), Some(464376));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// 目标键已有正分时，notfound / 0 分写入被拒绝，正分保留；正分仍可正常更新。
+    #[test]
+    fn remember_rejects_notfound_or_zero_overwrite_of_positive() {
+        let d = tmp("guard-positive");
+        let svc = ScoreService::new();
+        let k = key_of("败犬女主太多了", "");
+        svc.remember(
+            &d,
+            &k,
+            json!({"sid":464376,"score":8.0,"tags":[],"bgmMetaV":BGM_META_V,"at":1.0}),
+        );
+        let ok_nf = svc.remember_with(
+            &d,
+            &k,
+            notfound_row(None, "败犬女主太多了", 100.0),
+            |p, v| mh_core::atomic::atomic_json(p, v, Some(1)),
+        );
+        assert!(!ok_nf, "notfound 不得覆盖已有正分");
+        let zero_meta = BgmMeta {
+            sid: 464376,
+            score: 0.0,
+            ..Default::default()
+        };
+        let ok_zero = svc.remember_with(
+            &d,
+            &k,
+            meta_row(&zero_meta, "败犬女主太多了", 200.0),
+            |p, v| mh_core::atomic::atomic_json(p, v, Some(1)),
+        );
+        assert!(!ok_zero, "0 分不得覆盖已有正分");
+        let row = svc.snapshot(&d).remove(&k).unwrap();
+        assert_eq!(row.get("score").and_then(Value::as_f64), Some(8.0));
+        assert_ne!(row.get("state").and_then(Value::as_str), Some("notfound"));
+        let ok_new = svc.remember_with(&d, &k, json!({"sid":464376,"score":8.5}), |p, v| {
+            mh_core::atomic::atomic_json(p, v, Some(1))
+        });
+        assert!(ok_new);
+        assert_eq!(
+            svc.snapshot(&d).get(&k).and_then(|r| r.get("score")).and_then(Value::as_f64),
+            Some(8.5)
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 }

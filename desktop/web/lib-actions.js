@@ -122,8 +122,8 @@ function callDep(name) {
   if (!fn) { DIAG.add('缺函数 ' + name + '()'); return null; }
   return fn.apply(null, Array.prototype.slice.call(arguments, 1));
 }
-function ask(msg) {
-  if (typeof appConfirm === 'function') return appConfirm(msg);
+function ask(msg, opts) {
+  if (typeof appConfirm === 'function') return appConfirm(msg, opts);
   DIAG.add('缺函数 appConfirm()');
   return Promise.resolve(false);
 }

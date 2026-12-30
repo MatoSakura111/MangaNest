@@ -408,15 +408,16 @@ async function copyWorkerCode() {
    这种"开关型"偏好不该再要求人去按「保存设置」）。 */
 function syncPickCount(boxId, countId) {
   const box = $(boxId);
-  const n = box ? box.querySelectorAll('input[data-ctx]:checked').length : 0;
-  const all = box ? box.querySelectorAll('input[data-ctx]').length : 0;
+  const els = box ? Array.from(box.querySelectorAll('sl-switch[data-ctx]')) : [];
+  const n = els.filter(cb => cb.checked).length;
+  const all = els.length;
   if ($(countId)) $(countId).textContent = all ? (n + ' / ' + all) : '0 项';
 }
 
 /** 当前要隐藏的动作（= 没勾的）。固定项是 disabled，天然不会进来。 */
 function pickHiddenNow(boxId) {
   const out = [];
-  document.querySelectorAll('#' + boxId + ' input[data-ctx]').forEach(cb => {
+  document.querySelectorAll('#' + boxId + ' sl-switch[data-ctx]').forEach(cb => {
     if (!cb.disabled && !cb.checked) out.push(cb.dataset.ctx);
   });
   return out;
@@ -431,12 +432,12 @@ function renderPickBox(boxId, countId, items, hidden, fixedId, onSave) {
   box.innerHTML = items.map(a => {
     const fixed = fixedId && a.id === fixedId;
     const on = fixed || !hide[a.id];
-    return '<label class="ctxrow' + (fixed ? ' fixed' : '') + '">'
-      + '<input type="checkbox" data-ctx="' + a.id + '"' + (on ? ' checked' : '')
-      + (fixed ? ' disabled' : '') + '><span>' + escText(a.label) + '</span>'
+    return '<label class="ctxrow' + (fixed ? ' fixed' : '') + '" title="' + escText(a.label) + '">'
+      + '<sl-switch data-ctx="' + a.id + '"' + (on ? ' checked' : '')
+      + (fixed ? ' disabled' : '') + '></sl-switch><span>' + escText(a.label) + '</span>'
       + (fixed ? '<i>固定</i>' : '') + '</label>';
   }).join('');
-  box.querySelectorAll('input[data-ctx]').forEach(cb => { cb.onchange = onSave; });
+  box.querySelectorAll('sl-switch[data-ctx]').forEach(cb => { cb.onchange = onSave; });
   syncPickCount(boxId, countId);
 }
 
@@ -492,14 +493,14 @@ async function saveAniCtxPick() {
 function setCtxAll(show) {
   const box = $('ctxPick');
   if (!box) return;
-  box.querySelectorAll('input[data-ctx]').forEach(cb => { if (!cb.disabled) cb.checked = !!show; });
+  box.querySelectorAll('sl-switch[data-ctx]').forEach(cb => { if (!cb.disabled) cb.checked = !!show; });
   return saveCtxPick();
 }
 
 function setAniCtxAll(show) {
   const box = $('aniCtxPick');
   if (!box) return;
-  box.querySelectorAll('input[data-ctx]').forEach(cb => { cb.checked = !!show; });
+  box.querySelectorAll('sl-switch[data-ctx]').forEach(cb => { cb.checked = !!show; });
   return saveAniCtxPick();
 }
 

@@ -2,7 +2,7 @@
 .rtfly .railtags .rtchip .rtname{order:1;flex:1 1 auto;min-width:0;}
 .rtfly .railtags .rtchip .rtpin{
   order:2;flex:none;width:18px;height:18px;display:grid;place-items:center;
-  border-radius:4px;font-size:10.5px;opacity:0;
+  border-radius:var(--radius-sm);corner-shape:squircle;font-size:10.5px;opacity:0;
   transition:opacity var(--t-fast) var(--ease-out),background var(--t-fast) var(--ease-out),color var(--t-fast) var(--ease-out);
 }
 .rtfly .railtags .rtchip:hover .rtpin,
@@ -74,9 +74,9 @@
 #importList .impname{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #importList .dirrow b.ok{color:#2f8f4e}
 #importList .dirrow b.bad{color:var(--danger)}
-#importBox .importopt{display:flex;align-items:center;gap:6px;margin:2px 0 8px;
+#importBox .importopt{display:flex;align-items:center;gap:8px;margin:2px 0 8px;
   font-size:12.5px;opacity:.9}
-#importBox .importopt input{margin:0}
+#importBox .importopt input,#importBox .importopt sl-switch{margin:0}
 
 .setdlg .setorder{list-style:none;margin:8px 0 0;padding:0;max-height:220px;overflow:auto}
 .setdlg .setorder li{display:flex;align-items:center;gap:var(--sp-2);padding:6px 9px;margin:3px 0;

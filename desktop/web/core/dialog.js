@@ -100,14 +100,18 @@ function _closeConfirm(v) {
     MHMOTION.hide(box);
     if (window.MHFOCUS) window.MHFOCUS.leave(box);
   }
+  const yes = $('confirmYes');
+  if (yes) { yes.classList.remove('danger'); yes.classList.add('primary'); }
   const f = _confirmResolve;
   _confirmResolve = null;
   if (f) f(!!v);
 }
 
 /** 应用内确认框。用法：`if (!await appConfirm('…')) return;`
- *  与 window.confirm 的差别：**必须 await**（返回 Promise），且支持 **粗体** 与换行。 */
-function appConfirm(msg) {
+ *  与 window.confirm 的差别：**必须 await**（返回 Promise），且支持 **粗体** 与换行。
+ *  可选 `opts.danger`：确定按钮切红色危险样式（关闭时自动复位为主色）。 */
+function appConfirm(msg, opts) {
+  const danger = !!(opts && opts.danger);
   return new Promise(resolve => {
     const box = $('confirmBox');
     if (!box) {                       // 理论上不会发生（静态节点）；不退回原生，
@@ -115,7 +119,19 @@ function appConfirm(msg) {
       resolve(false);
       return;
     }
-    if (_confirmEscPop) { _confirmEscPop(); _confirmEscPop = null; }
+    if (_confirmResolve || _confirmEscPop) {
+      const prev = _confirmResolve;
+      _confirmResolve = null;
+      if (_confirmEscPop) { _confirmEscPop(); _confirmEscPop = null; }
+      MHMOTION.hide(box);
+      if (window.MHFOCUS) window.MHFOCUS.leave(box);
+      if (prev) prev(false);
+    }
+    const yes = $('confirmYes');
+    if (yes) {
+      yes.classList.toggle('danger', danger);
+      yes.classList.toggle('primary', !danger);
+    }
     $('confirmMsg').innerHTML = fmtMsg(msg);
     MHMOTION.enter(box);
     if (window.MHFOCUS) window.MHFOCUS.enter(box);

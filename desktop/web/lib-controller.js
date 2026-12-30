@@ -168,6 +168,43 @@ function libWatchDone() {
      没接上。已删那行，现在只有这一个入口。 */
 async function refreshLibrary() {
   var btn = document.getElementById('reloadLib');
+  var bodyEl = document.body;
+  var curTab = bodyEl ? (bodyEl.dataset ? bodyEl.dataset.tab : (bodyEl.getAttribute ? bodyEl.getAttribute('data-tab') : '')) : '';
+  if (!curTab && bodyEl && bodyEl.getAttribute) curTab = bodyEl.getAttribute('data-tab') || '';
+  var isAnime = curTab === 'anime';
+  if (isAnime) {
+    /* 动画页：重拉动画列表（force 绕过 BUSY，后台 scanning 的轮询照旧由 anime.js 自己接力） */
+    var abox = document.getElementById('aniBody');
+    if (btn && window.ANIM && ANIM.buttonLoading) ANIM.buttonLoading(btn, 'loading');
+    else if (btn) { btn.classList.add('spin'); setTimeout(function () { btn.classList.remove('spin'); }, 750); }
+    var aok = false;
+    try {
+      var reload = window.MHANIME && typeof window.MHANIME.reload === 'function' ? window.MHANIME.reload : null;
+      if (reload) {
+        var res = await reload(true);
+        aok = !!res;
+      }
+    } catch (e) {
+      aok = false;
+    } finally {
+      if (abox) {
+        abox.classList.remove('libflash');
+        void abox.offsetWidth;
+        abox.classList.add('libflash');
+        setTimeout(function () { abox.classList.remove('libflash'); }, 380);
+      }
+      if (btn && window.ANIM && ANIM.buttonLoading) ANIM.buttonLoading(btn, aok ? 'done' : 'idle');
+      else if (btn) btn.classList.remove('spin');
+    }
+    var an = null;
+    try {
+      var ad = window.AC && typeof window.AC.data === 'function' ? window.AC.data() : null;
+      if (ad && ad.series && typeof ad.series.length === 'number') an = ad.series.length;
+    } catch (e2) { an = null; }
+    if (aok) toast(an != null ? '已刷新 · ' + an + ' 部' : '动画库已刷新', 1400);
+    else toast('刷新失败，请重试', 2400, true);
+    return;
+  }
   var box = document.getElementById('libContent');
   if (btn && window.ANIM && ANIM.buttonLoading) ANIM.buttonLoading(btn, 'loading');
   else if (btn) { btn.classList.add('spin'); setTimeout(function () { btn.classList.remove('spin'); }, 750); }
@@ -387,7 +424,7 @@ async function _loadLibraryImpl(force) {
   }
   /* ⚠ 放在 checkStale 之后：横幅是它整块重写的，先挂就被它擦掉。 */
   libDegradedHint(degraded);
- /* .3：左栏「回收站」入口上的数字 = 忽略名单条数，每次刷库跟着更新 */
-  try { if (typeof RECYCLE !== 'undefined') RECYCLE.syncBadge(); } catch (e) { }
+ /* .3：刷库后顺带刷新回收站数据（节流，无角标） */
+  try { if (typeof RECYCLE !== 'undefined' && typeof RECYCLE.refresh === 'function') RECYCLE.refresh(); } catch (e) { }
 }
 

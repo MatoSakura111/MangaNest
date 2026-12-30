@@ -32,11 +32,6 @@
     return nav;
   }
 
-  function getRecycleCount() {
-    var numEl = document.getElementById('railRecycleN');
-    return numEl ? (parseInt(numEl.textContent, 10) || 0) : 0;
-  }
-
   function syncSettingsDrilldown() {
     var state = M.state;
     var tabSet = document.getElementById('tab-set');
@@ -59,14 +54,13 @@
       if (nav) {
         nav.hidden = false;
         var setTabs = tabSet.querySelectorAll('.ws-nav .ws-tab');
-        var rcCount = getRecycleCount();
         var visibleTabKeys = [];
         for (var vi = 0; vi < setTabs.length; vi += 1) {
           var vb = setTabs[vi];
           if (vb.hidden || vb.classList.contains('mh-desktop-only')) continue;
           visibleTabKeys.push((vb.getAttribute('data-ws-tab') || ('tab' + vi)) + ':' + vb.textContent.trim());
         }
-        var setNavKey = visibleTabKeys.join(',') + '|rc:' + rcCount;
+        var setNavKey = visibleTabKeys.join(',');
         if (state.setNavKey === setNavKey && nav.children.length > 0) return;
         state.setNavKey = setNavKey;
         nav.textContent = '';
@@ -111,9 +105,7 @@
         g2.appendChild(M.makeNavRow({
           icon: M.icon('trash'),
           title: '回收站',
-          sub: rcCount > 0 ? ('已移出 ' + rcCount + ' 项，可随时放回或彻底删除') : '查看已移出库的漫画与番剧',
-          badge: rcCount > 0 ? (rcCount > 99 ? '99+' : String(rcCount)) : '',
-          badgeAlert: rcCount > 0,
+          sub: '查看已移出库的漫画与番剧',
           onClick: function () {
             if (typeof root.gotoTab === 'function') root.gotoTab('recycle');
             else {
@@ -477,7 +469,7 @@
 
   /**
    * Build a level-1 drilldown nav row (button.mh-nav-row).
-   * opts: { icon, title, sub, badge, badgeAlert, danger, onClick }
+   * opts: { icon, title, sub, danger, onClick }
    */
   function makeNavRow(opts) {
     opts = opts || {};
@@ -503,13 +495,6 @@
       body.appendChild(subEl);
     }
     row.appendChild(body);
-
-    if (opts.badge) {
-      var badge = document.createElement('span');
-      badge.className = 'mh-nav-badge' + (opts.badgeAlert ? ' alert' : '');
-      badge.textContent = opts.badge;
-      row.appendChild(badge);
-    }
 
     var chev = null;
     try { chev = (M.icon ? M.icon('chevronRight') : null); } catch (e) { chev = null; }

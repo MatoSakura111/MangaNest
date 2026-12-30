@@ -67,6 +67,9 @@ var MHTIP = (function () {
     if (el) return el;
     el = document.createElement('div');
     el.className = 'mhtip';
+    /* 未激活时必须彻底不可见且不挡命中：内联 visibility 兜底，防停在 left:0/top:0 露出浮签残影 */
+    el.style.pointerEvents = 'none';
+    el.style.visibility = 'hidden';
     document.body.appendChild(el);
     return el;
   }
@@ -137,7 +140,11 @@ var MHTIP = (function () {
     shownFor = null;
     viaFocus = false;
     curSide = '';
-    if (el) el.classList.remove('on');
+    if (el) {
+      el.classList.remove('on');
+      el.style.visibility = 'hidden';
+      el.style.pointerEvents = 'none';
+    }
     if (wasOn) hiddenAt = Date.now();
     /* 若刚发生过滚动，保留循环到停稳落点检查完成（由 needLoop 自动收口），避免滚动中 hide 后不再续接 */
     ensureFollow();
@@ -364,9 +371,15 @@ var MHTIP = (function () {
     if (!vr) return false;
     var tw = tipW || n.offsetWidth || (n.getBoundingClientRect().width || 0);
     var th = tipH || n.offsetHeight || (n.getBoundingClientRect().height || 0);
+    if (!(tw > 0)) tw = n.offsetWidth || 0;
+    if (!(th > 0)) th = n.offsetHeight || 0;
     var spot = computeSpot(vr, tw, th, isStackCard(targetEl), lockSide ? curSide : '');
+    /* 二次硬钳制：无论宽度缓存如何，最终 left 必须让整块浮签落在视口 [EDGE, vw - tw - EDGE] 内 */
+    var vw = window.innerWidth || 1024;
+    var maxL = Math.max(EDGE, vw - tw - EDGE);
+    var left = Math.round(Math.max(EDGE, Math.min(maxL, spot.left)));
+    var ls = left + 'px', ts = spot.top + 'px';
     curSide = spot.side;
-    var ls = spot.left + 'px', ts = spot.top + 'px';
     if (n.style.left !== ls) n.style.left = ls;
     if (n.style.top !== ts) n.style.top = ts;
     return true;
@@ -389,6 +402,14 @@ var MHTIP = (function () {
       if (i.parentNode && i.parentNode.removeChild) i.parentNode.removeChild(i);
       else if (n.removeChild) n.removeChild(i);
     }
+    /* 量尺寸前先归零坐标并给内容框设视口上限：fixed 元素 width:auto 的可用宽度受 left 约束，
+       若停在上一处靠近右缘的 left 上测宽会把文案压成窄列（overflow-wrap:anywhere 甚至一字宽竖排）。 */
+    var vw = window.innerWidth || 1024;
+    var cap = Math.max(80, Math.min(280, vw - 2 * EDGE - 20));
+    var capStr = cap + 'px';
+    if (n.style.maxWidth !== capStr) n.style.maxWidth = capStr;
+    n.style.left = '0px';
+    n.style.top = '0px';
     tipW = n.offsetWidth || 0;
     tipH = n.offsetHeight || 0;
   }
@@ -397,6 +418,8 @@ var MHTIP = (function () {
    *  glide=true 且已亮：先量当前视觉中心（含正在播的滑行位移），落位后用 WAAPI transform 一次性滑过去；
    *  glide=false 冷启动：取消旧滑行，先落位再开 .on，由 CSS opacity/transform 淡入。 */
   function present(targetEl, info, glide) {
+    /* 锚点必须仍在文档中、可见且有非零矩形；否则不得把 .on 挂到停在默认 left:0/top:0 的浮签上 */
+    if (!targetEl || !info || !visibleRect(targetEl)) { hide(); return false; }
     var n = node();
     var wasOn = isOn();
     motionTokens();
@@ -404,7 +427,9 @@ var MHTIP = (function () {
     var oldR = canGlide ? n.getBoundingClientRect() : null;
     cancelGlide();
     applyText(n, info.title, info.sub);
-    place(n, targetEl, false);
+    if (!place(n, targetEl, false)) { hide(); return false; }
+    n.style.pointerEvents = 'none';
+    n.style.visibility = 'visible';
     n.classList.add('on');
     shownFor = targetEl;
     cur = targetEl;
@@ -484,6 +509,7 @@ var MHTIP = (function () {
     if (fromFocus) {
       var fi = infoForHost(host, true);
       if (!fi) return;
+      if (!visibleRect(host)) { hide(); return; }
       if (isOn() && shownFor === host && !tShow) { cur = host; viaFocus = true; return; }
       cancelShow();
       cur = host;

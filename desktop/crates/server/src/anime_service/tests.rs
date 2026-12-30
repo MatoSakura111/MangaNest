@@ -571,6 +571,27 @@ mod tests {
         let _ = std::fs::remove_dir_all(&data);
     }
 
+    /// Bug-2：合并同 bgmSid 卡片时，主卡缺分（score<=0）必须继承 donor 的正分。
+    #[test]
+    fn merge_card_inherits_donor_score_when_primary_missing() {
+        let mut series = vec![
+            json!({
+                "name": "某番", "dir": "F:/lib/某番", "online": Value::Null,
+                "count": 12, "cover": Value::Null, "eps": [{"e": 1}],
+                "bgmSid": 501963, "score": 0, "sites": []
+            }),
+            json!({
+                "name": "某番 在线", "dir": "D:/dl/某番", "online": true,
+                "count": 12, "cover": "https://www.akianime.cc/upload/a.jpg",
+                "eps": [], "bgmSid": 501963, "score": 8.2,
+                "source": "girigiri", "sid": "27119", "sites": []
+            }),
+        ];
+        merge_series_by_bgm(&mut series);
+        assert_eq!(series.len(), 1, "同 bgmSid 应合并为 1 张");
+        assert_eq!(series[0]["score"].as_f64(), Some(8.2), "主卡缺分时应继承 donor 的 8.2 分");
+    }
+
     /// 写真机同款 `anime_scores.json`：第三季两种写法都落到 501963，第二季独立 400000。
     fn seed_mushoku_scores(data: &Path) {
         let local_name = "无职转生 第三季";

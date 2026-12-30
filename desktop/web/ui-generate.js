@@ -203,7 +203,7 @@ var SCAN_BUSY = false;
  *  用服务端的实际根目录覆盖（扫描完成 / 首次加载都走这个）。 */
 function syncDockForTab(name, prev, force) {
   var folder = $('folder');
-  var pathBox = document.querySelector('.sbpath');
+  var pathBox = document.querySelector('.sbpathbox');
   var extra = $('dockExtra');
   if (!folder) return;
   var tab = name || (typeof currentTab === 'function' ? currentTab() : '');
@@ -213,26 +213,30 @@ function syncDockForTab(name, prev, force) {
   var show = (tab === 'lib' || tab === 'run' || tab === 'anime');
   if (pathBox) {
     pathBox.hidden = !show;
-    /* 05-workspace.css 的 `.statusbar .sbpath{display:flex}` 在 02-library.css 之后，
+    /* 05-workspace.css 的 `.statusbar .sbpathbox{display:flex}` 在 02-library.css 之后，
        会盖过 `[hidden]`；设置/回收站要真隐藏只能用行内样式。 */
     pathBox.style.display = show ? '' : 'none';
   }
-  if (!show) return;
+  /* #dockExtra 在 .sbpathbox 外，非库/非动画/非上传页必须一并隐藏，别残留进度文字 */
+  if (!show) {
+    if (extra) extra.hidden = true;
+    return;
+  }
 
   var value = '';
   if (tab === 'lib') {
     value = (window.__mhRootPath || '').trim() || DOCK_PATH.lib || '';
     folder.placeholder = '漫画主目录，例如 F:\\manga';
-    folder.title = '漫画库扫描的根目录';
+    folder.title = '漫画库扫描的根目录（回车或点击右侧「扫描」胶囊扫描此路径）';
   } else if (tab === 'anime') {
     var info = (window.MHANIME && MHANIME.info) ? MHANIME.info() : null;
     value = (info && info.root ? String(info.root) : '').trim() || DOCK_PATH.anime || '';
     folder.placeholder = '动画主目录，例如 D:\\Anime';
-    folder.title = '动画库扫描的主目录；附加目录不计入这里';
+    folder.title = '动画库扫描的主目录；附加目录不计入这里（回车或点击右侧「扫描」胶囊扫描此路径）';
   } else {
     value = DOCK_PATH.run || '';
     folder.placeholder = '漫画文件夹，例如 F:\\manga\\某本书';
-    folder.title = '上传页只扫这一本书的目录';
+    folder.title = '上传页只扫这一本书的目录（回车或点击右侧「扫描」胶囊扫描此路径）';
   }
   if (force || DOCK_PATH[tab] === '' || folder.value.trim() === '') {
     folder.value = value;
@@ -252,6 +256,12 @@ function syncDockForTab(name, prev, force) {
 }
 window.syncDockForTab = syncDockForTab;
 
+/** 只更新扫描钮内部文字 span，保留图标；无 span 时回退改按钮文字。 */
+function setScanBtnText(btn, text) {
+  var t = btn.querySelector('.sbp-go-t');
+  if (t) t.textContent = text; else btn.textContent = text;
+}
+
 /** 扫描按钮的忙碌态：禁用 + 文案 + aria-busy。全部页签共用。 */
 function setScanBusy(on, label) {
   SCAN_BUSY = !!on;
@@ -259,7 +269,7 @@ function setScanBusy(on, label) {
   var browse = $('browseBtn');
   if (btn) {
     btn.disabled = !!on;
-    btn.textContent = on ? (label || '扫描中') : '扫描';
+    setScanBtnText(btn, on ? (label || '扫描中') : '扫描');
     btn.setAttribute('aria-busy', on ? 'true' : 'false');
   }
   if (browse) browse.disabled = !!on;
@@ -311,7 +321,7 @@ function startWebScanUi() {
   if (btn) {
     /* 扫描中这颗按钮就是「停止」：保持可点，点它取消这次扫描 */
     btn.disabled = false;
-    btn.textContent = '停止';
+    setScanBtnText(btn, '停止');
     btn.title = '停止扫描';
     btn.setAttribute('aria-busy', 'true');
   }
@@ -394,8 +404,8 @@ async function scan() {
       syncRunEmpty();
       const where = (d.root || '').trim();
       setScanHint(where
-        ? ('在 ' + where + ' 下没找到含图片的文件夹。可以点「选择文件夹」，或直接粘贴路径。')
-        : '还没选目录：先点「选择文件夹」，或把路径粘到上面那个框里。');
+        ? ('在 ' + where + ' 下没找到含图片的文件夹。可以点左下角文件夹图标，或直接粘贴路径。')
+        : '还没选目录：先点左下角文件夹图标，或把路径粘到上面那个框里。');
       syncBatchBar();
       return;
     }
@@ -423,7 +433,7 @@ async function dockScan() {
   if (tab !== 'lib') return;
   var f = ($('folder').value || '').trim();
   if (!f) {
-    setScanHint('还没有填漫画主目录：先点「选择」或把路径粘到左边框里。');
+    setScanHint('还没有填漫画主目录：先点左侧文件夹图标选择目录，或把路径填进输入框后回车/点「扫描」。');
     if (typeof toast === 'function') toast('先选一个漫画主目录再扫描', 4200);
     return;
   }

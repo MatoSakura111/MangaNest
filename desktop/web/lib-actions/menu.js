@@ -436,7 +436,7 @@ function openLibMore() {
  /* .6：多一个「恢复已移除的书」——「删除」对离线书只是加进忽略名单
      （盘上文件不动，见 lib-state.js 的 MHIDDEN），没有后悔药是不行的。
      没藏过任何书时这一项不出现，别让人去找一个永远是 0 的入口。 */
-  /* 旧版这里读 MHIDDEN.count() 给「回收站（N）」；入口搬到左栏后由 RECYCLE.syncBadge 负责 */
+  /* 旧版这里读 MHIDDEN.count() 给「回收站（N）」；入口搬到左栏且角标已移除 */
   var ic = function (name) { return (window.ICON ? ICON.svg(name, 17) : ''); };
   PANEL.open('libmore', {
     title: '更多',

@@ -113,8 +113,9 @@ body:not(.dark) .wz-wrap{background:rgba(252,252,253,.96);box-shadow:inset 0 1px
 .wz-dots button.ok i{background:var(--ok)}
 .wz-dots button.ok{color:var(--text)}
 
-#wizard .wz-x{margin-left:auto;width:30px;height:30px;min-width:30px;padding:0;border:0;border-radius:9px;background:transparent;color:var(--sub);box-shadow:none}
-#wizard .wz-x:hover:not(:disabled){background:var(--hover);color:var(--ink);box-shadow:none}
+#wizard .wz-x{margin-left:auto;width:30px;height:30px;min-width:30px;padding:0;border:1px solid transparent;border-radius:var(--radius-sm);corner-shape:squircle;background:transparent;color:var(--sub);box-shadow:none}
+#wizard .wz-x:hover:not(:disabled){background:var(--pill-hover);border-color:transparent;color:var(--ink);box-shadow:none}
+#wizard .wz-x:active:not(:disabled){background:var(--press-bg);border-color:transparent;color:var(--ink);box-shadow:none;transition-duration:0s}
 
 .wz-card{
   padding:0;
@@ -167,15 +168,23 @@ body.dark .wz-note.warn{border-color:rgba(240,180,41,.45);background:rgba(240,18
 .wz-foot{display:flex;align-items:center;gap:var(--sp-2);margin-top:auto;padding-top:12px}
 .wz-foot .sp{flex:1 1 auto}
 .wz-foot>.hint{margin:0}
+#wizard .wz-foot button{display:inline-flex;align-items:center;justify-content:center;gap:6px;
+  height:32px;min-height:32px;padding:0 14px;font-size:12.5px;font-weight:600;
+  border:1px solid transparent;border-radius:var(--radius-sm);corner-shape:squircle}
+#wizard .wz-foot button.ghost{background:var(--pill-bg);color:var(--ink);border-color:transparent;box-shadow:none}
+#wizard .wz-foot button.ghost:hover:not(:disabled){background:var(--pill-hover);color:var(--ink);border-color:transparent;box-shadow:none}
+#wizard .wz-foot button.ghost:active:not(:disabled){background:var(--press-bg);color:var(--ink);border-color:transparent;box-shadow:none;transition-duration:0s}
 
 .wz-link{color:var(--accent);text-decoration:none;font-weight:600;white-space:nowrap}
 .wz-link:hover{text-decoration:underline}
-.wz-copy{
-  height:20px;padding:0 7px;margin-left:4px;border-radius:var(--radius-xs);
-  border:1px solid var(--hair);background:var(--face-2);color:var(--sub);
-  font-size:10.5px;font-weight:600;vertical-align:1px;
+#wizard .wz-copy{
+  height:20px;min-height:20px;padding:0 7px;margin-left:4px;
+  border-radius:var(--radius-sm);corner-shape:squircle;
+  border:1px solid transparent;background:var(--pill-bg);color:var(--sub);
+  font-size:10.5px;font-weight:600;box-shadow:none;vertical-align:1px;
 }
-.wz-copy:hover{color:var(--accent);border-color:var(--accent)}
+#wizard .wz-copy:hover:not(:disabled){background:var(--pill-hover);color:var(--accent);border-color:transparent;box-shadow:none}
+#wizard .wz-copy:active:not(:disabled){background:var(--press-bg);color:var(--accent);border-color:transparent;box-shadow:none;transition-duration:0s}
 
 .wz-localonly{margin-top:12px;color:var(--sub)}
 #wizard button.wz-go{
@@ -189,21 +198,25 @@ body.dark .wz-note.warn{border-color:rgba(240,180,41,.45);background:rgba(240,18
 .wz-tip{margin:10px 0 0;font-size:11.5px;color:var(--sub);text-align:center;flex:none}
 
 #wizard button{
-  height:34px;padding:0 15px;border-radius:var(--radius-sm);
-  border:1px solid var(--line-strong);background:var(--btn);color:var(--ink);
+  height:32px;min-height:32px;padding:0 14px;border-radius:var(--radius-sm);corner-shape:squircle;
+  border:1px solid transparent;background:var(--pill-bg);color:var(--ink);
   font-size:12.5px;font-weight:600;box-shadow:none;
   transition:background var(--t-fast) var(--ease-out),border-color var(--t-fast) var(--ease-out),color var(--t-fast) var(--ease-out),transform var(--t-fast) var(--ease-out),box-shadow var(--t-fast) var(--ease-out);
 }
-#wizard button:hover:not(:disabled){border-color:var(--line-strong);color:var(--ink);background:var(--hover)}
-#wizard button:active:not(:disabled){background:var(--press-bg);transition-duration:0s}
+#wizard button:hover:not(:disabled){border-color:transparent;color:var(--ink);background:var(--pill-hover);box-shadow:none}
+#wizard button:active:not(:disabled){background:var(--press-bg);border-color:transparent;transition-duration:0s}
 :where(#wizard) button:disabled{opacity:.48;cursor:not-allowed}
 #wizard button.primary{
-  background:var(--pri-bg);border-color:var(--pri-edge);color:var(--pri-ink);
-  box-shadow:var(--pri-shadow);
+  background:rgba(248,248,250,.94);border-color:transparent;color:#161618;
+  box-shadow:0 1px 2px rgba(0,0,0,.18);
 }
 #wizard button.primary:hover:not(:disabled){
-  background:var(--pri-bg-h);border-color:var(--pri-edge-h);color:var(--pri-ink);
-  box-shadow:var(--pri-shadow-h);
+  background:#ffffff;border-color:transparent;color:#161618;
+  box-shadow:0 2px 8px rgba(0,0,0,.22);
+}
+#wizard button.primary:active:not(:disabled){
+  background:rgba(210,218,230,.96);border-color:transparent;color:#161618;
+  box-shadow:none;transition-duration:0s;
 }
 
 @media (max-width:760px){

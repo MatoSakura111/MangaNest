@@ -419,6 +419,11 @@ document.addEventListener('keydown', function (ev) {
   var k = ev.key;
   if (k === 'Escape' || k === 'Esc' || k === 27) return;
   if (ev.isComposing || ev.defaultPrevented) return;
+  /* 状态栏路径输入框按 Enter 直接扫描当前目录（输入框本身是 INPUT，不会走到下面的全局快捷键）。 */
+  if (k === 'Enter' && ev.target && ev.target.id === 'folder') {
+    var sb = document.getElementById('scanBtn');
+    if (sb && !sb.disabled && sb.getAttribute('aria-busy') !== 'true') { ev.preventDefault(); sb.click(); return; }
+  }
   if (k === 'Tab' && !ev.ctrlKey && !ev.metaKey && !ev.altKey
       && window.MHFOCUS && typeof window.MHFOCUS.trapTab === 'function'
       && window.MHFOCUS.trapTab(ev)) {
@@ -426,7 +431,7 @@ document.addEventListener('keydown', function (ev) {
   }
   var tgt = ev.target;
   var tag = tgt && tgt.tagName;
-  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (tgt && tgt.isContentEditable)) return;
+  if (tag === 'INPUT' || tag === 'SL-SWITCH' || tag === 'TEXTAREA' || tag === 'SELECT' || (tgt && tgt.isContentEditable)) return;
 
   /* 全局撤销（Ctrl+Z）：任意页签存在可撤销项且焦点不在可编辑控件内即可触发。 */
   if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey && !ev.altKey

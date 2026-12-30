@@ -7,6 +7,15 @@
 
 /* ============================ 绑定与初始化 ============================ */
 $('scanBtn').onclick = dockScan;
+/* 状态栏路径胶囊：只有点在容器本身空隙（非 input、非按钮）才触发扫描；
+   input 点击用于正常聚焦编辑，按钮自身各走原 onclick，不重复触发。
+   扫描中（aria-busy=true，按钮文案为「停止」）点空隙不动作，避免误取消扫描。 */
+var sbMain = document.querySelector('.sbp-main');
+if (sbMain) sbMain.onclick = function (e) {
+  if (e.target !== sbMain) return;
+  var b = $('scanBtn');
+  if (b && !b.disabled && b.getAttribute('aria-busy') !== 'true') b.click();
+};
 if ($('onlyNewBtn')) $('onlyNewBtn').onclick = toggleOnlyNew;   // 仅看未上传（第 27 轮）
 // 「先看计划」按钮/面板已删——
 // 绑定和 showPlan() 一起移除；这里的 on() 改成带守卫，免得以后删元素又把整页脚本打断。

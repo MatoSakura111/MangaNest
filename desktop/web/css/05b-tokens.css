@@ -137,7 +137,7 @@ body:not(.dark) #ctxMenu, body:not(.dark) #aniCtx{
 }
 #ctxMenu button, #aniCtx button{
   min-height:32px;height:32px;border:0;border-radius:var(--radius-sm);
-  corner-shape:round;background:transparent;box-shadow:none;font-size:12.5px;
+  corner-shape:squircle;background:transparent;box-shadow:none;font-size:12.5px;
 }
 #ctxMenu button:hover:not(:disabled), #aniCtx button:hover:not(:disabled){
   background:rgba(128,140,155,.16);border-color:transparent;box-shadow:none;

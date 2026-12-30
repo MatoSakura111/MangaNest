@@ -195,7 +195,7 @@ window.MHPD_KEYS = function (C) {
   function isEditableTarget(el) {
     if (!el) return false;
     var tag = el.tagName || '';
-    if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return true;
+    if (tag === 'INPUT' || tag === 'SL-SWITCH' || tag === 'SELECT' || tag === 'TEXTAREA') return true;
     if (el.isContentEditable) return true;
     /* ARIA 文本控件（自绘输入框）同样不该被播放器快捷键劫持。 */
     if (el.getAttribute && el.getAttribute('role') === 'textbox') return true;

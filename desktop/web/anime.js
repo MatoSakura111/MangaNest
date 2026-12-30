@@ -90,6 +90,7 @@
 
   var DATA = null;
   var BUSY = false;
+  var LOADSEQ = 0;
   /* 详情弹层当前实例：补的集下完后要能原地重开一次，让它出现在剧集列表里。 */
  /* 详情弹层现在开着没有、开的是哪一部。把弹层拆去 anime-detail.js，
      这份状态留在本文件 —— pollDl 要按当前详情目录判断「下载完的集是不是它的」。 */
@@ -288,10 +289,13 @@
     if (POLL) { clearTimeout(POLL); POLL = 0; }
   }
 
-  function load() {
-    if (BUSY) return Promise.resolve(false);
+  function load(force) {
+    if (BUSY && !force) return Promise.resolve(false);
     BUSY = true;
+    var myseq = ++LOADSEQ;
+    stopPoll();
     return api('/api/anime/list').then(function (d) {
+      if (myseq !== LOADSEQ) return true;
       DATA = d;
       /* 数据一到就把底栏路径刷成服务端实际主目录；用户手输的新路径会被
          DOCK_PATH 保住，不会因为一次轮询被盖回去。 */
@@ -302,17 +306,21 @@
       pruneSel();
       render();
       stopPoll();
-      if (d && d.scanning) { POLL = setTimeout(load, 900); return true; }
+      if (d && d.scanning) { POLL = setTimeout(function () { load(); }, 900); return true; }
       /* 评分还在后台补：隔两秒再拉一次，角标自己长出来（最多 8 次）；
          补完了把计数清零，下次进动画页重新算。 */
       var sc = d && d.scores;
       if (sc && (sc.busy || Number(sc.pending || 0) > 0)) {
-        if (SCOREPOLL < 8) { SCOREPOLL += 1; POLL = setTimeout(load, 2000); }
+        if (SCOREPOLL < 8) { SCOREPOLL += 1; POLL = setTimeout(function () { load(); }, 2000); }
       } else {
         SCOREPOLL = 0;
       }
       return true;
-    }).catch(fail).then(function (v) { BUSY = false; return v; });
+    }).catch(function (e) {
+      if (myseq !== LOADSEQ) return false;
+      fail(e);
+      return false;
+    }).then(function (v) { if (myseq === LOADSEQ) BUSY = false; return v; });
   }
 
   /** 列表重载的别名。
@@ -560,6 +568,9 @@
   var resumeOnline = AC.resumeOnline, openSeries = AC.openSeries, checkAndFill = AC.checkAndFill,
       openBangumi = AC.openBangumi, findSeriesForResume = AC.findSeriesForResume,
       syncSwitches = AC.syncSwitches;
+
+  /* 切页钩子（core/nav.js）需要调用 AC.wireAniMarquee 幂等重挂单实例 MARQUEE */
+  window.AC = AC;
 
   window.MHANIME = {
     reload: load,

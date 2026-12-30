@@ -499,6 +499,8 @@ pub fn anime_block(
         crate::recycle_store::record_trashed(data_dir, &after, kind, &title, d, "block");
     } else {
         crate::recycle_store::remove_trashed_by_path(data_dir, d);
+        // 显式取消屏蔽后路径彻底恢复：同步摘掉 dismiss 记录，卡片可重新进回收站。
+        crate::recycle_store::remove_dismissed_path(store, d);
     }
     Ok(json!({"ok": true, "blocked": cur, "count": cur.len()}))
 }

@@ -266,6 +266,17 @@ fn merge_card_into(dst: &mut Value, donor: &Value) {
     for (k, v) in fills {
         o.insert(k.to_string(), json!(v));
     }
+    // score/bgmSid 数值字段：主卡缺失（<=0）时继承 donor 的有效值，避免合并丢了评分。
+    if o.get("score").and_then(Value::as_f64).unwrap_or(0.0) <= 0.0 {
+        if let Some(sc) = donor.get("score").and_then(Value::as_f64).filter(|&v| v > 0.0) {
+            o.insert("score".into(), json!(sc));
+        }
+    }
+    if o.get("bgmSid").and_then(Value::as_u64).unwrap_or(0) == 0 {
+        if let Some(sid) = donor.get("bgmSid").and_then(Value::as_u64).filter(|&v| v > 0) {
+            o.insert("bgmSid".into(), json!(sid));
+        }
+    }
     // sites 保持数组契约：元素 {source, sid}，详情页来源列表据此反映多源。
     if !o.get("sites").map(|v| v.is_array()).unwrap_or(false) {
         o.insert("sites".into(), json!([]));

@@ -52,8 +52,7 @@ window.MHANIME_SETTINGS = (function () {
         var lab = document.createElement('label');
         lab.className = 'ws-os-pill';
         lab.title = '点击启用或停用该在线源';
-        var cb = document.createElement('input');
-        cb.type = 'checkbox';
+        var cb = document.createElement('sl-switch');
         cb.setAttribute('data-ws-os', s.id);
         cb.checked = os[s.id] !== false;
         cb.onchange = function () { saveAll(true); };

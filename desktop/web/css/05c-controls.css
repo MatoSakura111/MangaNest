@@ -103,29 +103,25 @@ button{
   appearance:none;-webkit-appearance:none;
   transition:background var(--t-fast) var(--ease-out), border-color var(--t-fast) var(--ease-out), color var(--t-fast) var(--ease-out), box-shadow var(--t-fast) var(--ease-out);
 }
-/* 按钮体系：次级按钮走深石墨微透底（squircle 10px），主按钮走奶白胶囊深字 */
+/* 按钮体系：全站统一 squircle；次级按钮取 .seg 滑片同源奶白实底与柔影，主按钮走奶白胶囊深字 */
 button, button.ghost, label.filebtn{
   display:inline-flex;align-items:center;justify-content:center;gap:6px;
   height:32px;padding:0 13px;border-radius:var(--radius-sm);corner-shape:squircle;
-  border:1px solid transparent;background:rgba(128,140,155,.14);color:var(--ink);
-  font-size:12.5px;font-weight:600;box-shadow:none;
+  border:1px solid transparent;background:var(--seg-thumb);color:var(--ink);
+  font-size:12.5px;font-weight:600;box-shadow:var(--seg-thumb-shadow);
+  cursor:pointer;user-select:none;white-space:nowrap;text-decoration:none;
+  transition:background var(--t-fast) var(--ease-out), border-color var(--t-fast) var(--ease-out), color var(--t-fast) var(--ease-out), box-shadow var(--t-fast) var(--ease-out);
 }
 button[hidden], button.ghost[hidden], label.filebtn[hidden]{display:none}
-label.filebtn{border-color:var(--ctl-edge);background:var(--ctl-bg);transition:background var(--t-fast) var(--ease-out), border-color var(--t-fast) var(--ease-out), color var(--t-fast) var(--ease-out)}
-button:hover:not(:disabled), button.ghost:hover:not(:disabled){
-  background:rgba(128,140,155,.22);
+button:hover:not(:disabled), button.ghost:hover:not(:disabled), label.filebtn:hover{
+  background:var(--pill-hover);
   border-color:transparent;
-  color:var(--ink);
-  box-shadow:none;
-}
-label.filebtn:hover{
-  background:var(--hover);
-  border-color:var(--line-strong);
   color:var(--ink);
   box-shadow:none;
 }
 button:active:not(:disabled), label.filebtn:active{
   background:var(--press-bg);
+  border-color:transparent;
   box-shadow:none;
   transition-duration:0s;
 }
@@ -134,7 +130,7 @@ button.ghost:not(.on):not(.is-open):active:not(:disabled){
   transition-duration:0s;
 }
 button:disabled{opacity:.42;cursor:not-allowed;transform:none;filter:none;box-shadow:none}
-button:focus-visible, label.filebtn:focus-visible{border-color:var(--line-strong);box-shadow:var(--focus-ring)}
+button:focus-visible, label.filebtn:focus-visible{border-color:transparent;box-shadow:var(--focus-ring)}
 
 .mhead .ghost.iconbtn,
 .mhead .iconbtn{
@@ -155,14 +151,12 @@ button:focus-visible, label.filebtn:focus-visible{border-color:var(--line-strong
 /* 设置行尾、操作栏与状态栏次级按钮：继承浅底，统一弱化静止字色 */
 .ws-pathbox button.ghost,
 .ws-row-ctl button.ghost,
-.ws-actbar button.ghost,
-.statusbar .sbpath button.ghost{
+.ws-actbar button.ghost{
   color:var(--ink-2);
 }
 .ws-pathbox button.ghost:hover:not(:disabled),
 .ws-row-ctl button.ghost:hover:not(:disabled),
-.ws-actbar button.ghost:hover:not(:disabled),
-.statusbar .sbpath button.ghost:hover:not(:disabled){
+.ws-actbar button.ghost:hover:not(:disabled){
   background:var(--pill-hover);
   border-color:transparent;
   color:var(--ink);
@@ -190,19 +184,35 @@ button.primary:hover:not(:disabled){
 button.primary:active:not(:disabled){
   background:rgba(210,218,230,.96);color:#161618;box-shadow:none;transition-duration:0s;
 }
-button.danger:active:not(:disabled){
-  background:color-mix(in oklab,var(--danger) 22%,var(--surface-3));color:var(--danger);box-shadow:none;transition-duration:0s;
-}
 button.primary.wide{width:100%;}
-button.danger{border-color:var(--danger-line);color:var(--danger);background:var(--danger-soft);}
+button.danger{
+  background:transparent;border:1px solid transparent;border-radius:var(--radius-sm);corner-shape:squircle;
+  color:var(--danger);box-shadow:none;
+}
 button.danger:hover:not(:disabled){
-  background:var(--danger);border-color:var(--danger);color:#fff;
-  box-shadow:0 2px 8px -2px rgba(0,0,0,.26);
+  background:transparent;border-color:transparent;
+  color:color-mix(in srgb, var(--danger) 78%, #fff);
+  box-shadow:none;
+}
+button.danger:active:not(:disabled){
+  background:color-mix(in srgb, var(--danger) 12%, transparent);
+  border-color:transparent;color:var(--danger);box-shadow:none;transition-duration:0s;
 }
 
 button.small{height:28px;padding:0 11px;font-size:12px;border-radius:var(--radius-sm);corner-shape:squircle;}
-button.mini{height:24px;padding:0 9px;font-size:11.5px;border-radius:8px;corner-shape:squircle;}
-button.iconbtn{width:32px;height:32px;padding:0;display:grid;place-items:center;}
+button.mini{
+  height:24px;padding:0 9px;font-size:11.5px;border-radius:var(--radius-sm);corner-shape:squircle;
+  border:1px solid transparent;background:var(--seg-thumb);color:var(--ink);box-shadow:var(--seg-thumb-shadow);
+}
+button.mini:hover:not(:disabled){background:var(--pill-hover);border-color:transparent;color:var(--ink);box-shadow:none}
+button.mini:active:not(:disabled){background:var(--press-bg);border-color:transparent;box-shadow:none;transition-duration:0s}
+button.iconbtn{
+  width:32px;height:32px;padding:0;display:grid;place-items:center;
+  border-radius:var(--radius-sm);corner-shape:squircle;
+  border:1px solid transparent;background:transparent;color:var(--ink-2);box-shadow:none;
+}
+button.iconbtn:hover:not(:disabled){background:var(--pill-hover);border-color:transparent;color:var(--ink);box-shadow:none}
+button.iconbtn:active:not(:disabled){background:var(--press-bg);border-color:transparent;box-shadow:none;transition-duration:0s}
 
 label{display:block;color:var(--ink);font-weight:600;font-size:12.5px;margin-bottom:6px;}
 input[type=text], input[type=password], input[type=number], select, textarea {
@@ -258,7 +268,6 @@ input[type=checkbox]:focus-visible{outline:none;box-shadow:var(--focus-ring);}
 input[type=checkbox]:disabled{opacity:.48;cursor:not-allowed;}
 
 /* 紧凑型开关：用于缓存行、右键菜单开关、批量弹窗与队列选项。 */
-#tab-recycle .rcRow .check{margin:0}
 .ctxpick .ctxrow input[type=checkbox],
 .dlpick input[type=checkbox],
 .linkrow.setrow input[type=checkbox],
@@ -286,7 +295,7 @@ input[type=checkbox]:disabled{opacity:.48;cursor:not-allowed;}
 .rowchk input[type=checkbox],
 .book .chk input[type=checkbox],
 #queueBox .qPick,
-#tab-recycle .rcRow input[type=checkbox],.cacherow input[type=checkbox],#cacheAll{
+.cacherow input[type=checkbox],#cacheAll{
   width:16px;height:16px;border-radius:5px;
   border:1.5px solid var(--line-strong);background:var(--input);
   box-shadow:none;
@@ -295,7 +304,7 @@ input[type=checkbox]:disabled{opacity:.48;cursor:not-allowed;}
 .rowchk input[type=checkbox]::after,
 .book .chk input[type=checkbox]::after,
 #queueBox .qPick::after,
-#tab-recycle .rcRow input[type=checkbox]::after,.cacherow input[type=checkbox]::after,#cacheAll::after{
+.cacherow input[type=checkbox]::after,#cacheAll::after{
   content:"";position:absolute;left:4.5px;top:1px;width:4px;height:8px;
   border-radius:0;background:transparent;box-shadow:none;
   border:solid #fff;border-width:0 2px 2px 0;
@@ -306,7 +315,7 @@ input[type=checkbox]:disabled{opacity:.48;cursor:not-allowed;}
 .rowchk input[type=checkbox]:checked::after,
 .book .chk input[type=checkbox]:checked::after,
 #queueBox .qPick:checked::after,
-#tab-recycle .rcRow input[type=checkbox]:checked::after,.cacherow input[type=checkbox]:checked::after,#cacheAll:checked::after{
+.cacherow input[type=checkbox]:checked::after,#cacheAll:checked::after{
   opacity:1;transform:rotate(45deg) scale(1);
 }
 @media (prefers-reduced-motion:reduce){
@@ -359,7 +368,7 @@ section{display:none}section.active{display:block}
   padding:var(--ctx-pad);
   backdrop-filter:blur(24px) saturate(1.4);
   -webkit-backdrop-filter:blur(24px) saturate(1.4);
-  border-radius:22px;corner-shape:round;
+  border-radius:22px;corner-shape:squircle;
   box-shadow:inset 0 1px 0 rgba(255,255,255,.10),0 18px 48px rgba(0,0,0,.40);
   transform-origin:top left;
 }
@@ -411,7 +420,7 @@ body:not(.dark) .ctxmenu{background:rgba(250,251,253,.94);box-shadow:inset 0 1px
 .ctxmenu button{
   display:flex;align-items:center;gap:9px;width:100%;text-align:left;height:32px;padding:0 11px;
   border:none;background:transparent;box-shadow:none;
-  border-radius:var(--radius-sm);corner-shape:round;
+  border-radius:var(--radius-sm);corner-shape:squircle;
   font-size:12.5px;font-weight:500;color:var(--ink);justify-content:flex-start;
   transition:background var(--t-fast) var(--ease-out), color var(--t-fast) var(--ease-out);
 }
@@ -476,7 +485,8 @@ input.dirty{border-color:var(--warn);box-shadow:0 0 0 3px var(--warn-soft)}
 
 .libhead .cloudtab, .libhead .storetab {
   display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 12px;
-  font-size:12.5px;font-weight:600;border-radius:var(--radius-sm);
+  font-size:12.5px;font-weight:600;border-radius:var(--radius-sm);corner-shape:squircle;
+  border:1px solid transparent;background:var(--seg-thumb);box-shadow:var(--seg-thumb-shadow);
 }
 .libhead .cloudtab svg, .libhead .storetab svg {
   width:14px;height:14px;flex:0 0 auto;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;
@@ -488,8 +498,8 @@ input.dirty{border-color:var(--warn);box-shadow:0 0 0 3px var(--warn-soft)}
 #libStoreName{display:inline-block;max-width:5.5em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 #viewSw{display:none}
-#tab-lib #uploadDefaultStoreBtn{background:rgba(128,140,155,.07);color:var(--ink-2);font-size:12px;font-weight:500;border-color:transparent;height:28px;padding:0 10px;border-radius:8px;corner-shape:round}
-#tab-lib #uploadDefaultStoreBtn:hover:not(:disabled){background:rgba(128,140,155,.13);color:var(--ink)}
+#tab-lib #uploadDefaultStoreBtn{background:var(--seg-thumb);color:var(--ink-2);font-size:12px;font-weight:500;border:1px solid transparent;height:28px;padding:0 10px;border-radius:var(--radius-sm);corner-shape:squircle;box-shadow:var(--seg-thumb-shadow)}
+#tab-lib #uploadDefaultStoreBtn:hover:not(:disabled){background:var(--pill-hover);border-color:transparent;color:var(--ink);box-shadow:none}
 .libhead .libbar {margin-left:auto;display:flex;align-items:center;gap:var(--sp-2);flex-wrap:nowrap;flex:0 0 auto;}
 
 .libicons {display:flex;align-items:center;gap:6px;}

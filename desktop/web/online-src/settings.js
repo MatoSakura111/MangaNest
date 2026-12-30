@@ -148,7 +148,7 @@ window.MHONLINE_SETTINGS = function (O) {
       var descHtml = desc ? '<em>' + O.esc0(tr(desc)) + '</em>' : '';
       if (d.type === 'switch') {
         return '<label class="onset-row"><span class="onset-row-t"><b>' + labelText + '</b>' + descHtml + '</span>'
-          + '<input type="checkbox" data-set="' + O.esc0(k) + '"' + (v ? ' checked' : '') + '></label>';
+          + '<sl-switch data-set="' + O.esc0(k) + '"' + (v ? ' checked' : '') + '></sl-switch></label>';
       }
       if (d.type === 'callback') {
         return '<div class="onset-row static"><span class="onset-row-t"><b>' + labelText + '</b>' + descHtml + '</span>'
@@ -269,7 +269,7 @@ window.MHONLINE_SETTINGS = function (O) {
       var isCur = inst === O.S.inst;
       wrap.querySelectorAll('[data-set]').forEach(function (el) {
         var k = el.getAttribute('data-set');
-        inst.saveSetting(k, el.type === 'checkbox' ? el.checked : el.value);
+        inst.saveSetting(k, (el.tagName === 'SL-SWITCH' || el.type === 'checkbox') ? el.checked : el.value);
       });
       close();
       persistInst(inst).then(function () {

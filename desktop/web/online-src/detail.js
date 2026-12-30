@@ -104,7 +104,7 @@ window.MHONLINE_DETAIL = function (O) {
       + (!isWebClient()
         ? '<div class="ondl-auto">'
           + '<button class="ghost small onautotgl" type="button" id="onAutoTgl" title="每天最多自动检查一次新话">自动追新</button>'
-          + '<label class="ondl-auto-c"><input type="checkbox" id="onAutoCloud"> <span id="onAutoCloudTxt">同步传到默认仓库并生成链接</span></label>'
+          + '<label class="ondl-auto-c"><sl-switch id="onAutoCloud"></sl-switch> <span id="onAutoCloudTxt">同步传到默认仓库并生成链接</span></label>'
           + '<button class="ghost small" type="button" id="onAutoNow" title="立刻检查一次（30 秒防抖）">立即检查</button>'
           + '</div><div class="hint ondl-autostat" id="onAutoStat"></div>'
           + '<div class="hint ondl-auto-tip">提示：TG 库需已配置阅读页 Worker 地址（workersBase）才会生成 Telegraph 阅读页；未配置时图仍会传进库但不会生成阅读页。</div>'

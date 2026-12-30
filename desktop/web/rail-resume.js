@@ -83,7 +83,6 @@
   }
 
   function aniCardOf(it, i) {
-    var targets = (it && Array.isArray(it.targets)) ? it.targets : [];
     var pt = primaryTargetOf(it);
     var v = pt ? Object.assign({}, it, pt) : it;
     var cnt = Number(v.count) || 0;
@@ -132,9 +131,6 @@
       ? (shortLabel + timeTail + ' · 共' + cnt + '集')
       : (shortLabel + timeTail));
     var pinHtml = it.pinned ? '<span class="rr-pin" aria-label="已置顶"></span>' : '';
-    var srcBtn = targets.length > 1
-      ? '<span class="rr-srcbtn" data-rsrc="1" title="选择来源" aria-label="选择来源">⌄</span>'
-      : '';
     return '<button class="rrcard anircard' + (it.pinned ? ' is-pinned' : '') + '" type="button"'
       + ' data-key="' + escAttr(aniKeyOf(it)) + '"'
       + ' data-path="' + escAttr(v.path || it.path || '') + '"'
@@ -142,7 +138,6 @@
       + ' title="' + escAttr(tipText) + '">'
       + '<span class="rrpic">' + covHtml
       + '<span class="rrbar"><span style="width:' + pct + '%"></span></span>'
-      + srcBtn
       + '</span>'
       + '<span class="rrbody">'
       + '<b>' + pinHtml + esc(dispName) + '</b>'
@@ -886,7 +881,7 @@
       + '<input id="rrEpInput" class="rrep-in" type="number" min="0" max="9999" value="' + defEp + '">'
       + '<span>集' + (total > 0 ? (' / 共 ' + total + ' 集') : '') + '（填 0 重置）</span>'
       + '</div>'
-      + '<label class="rrep-chk"><input type="checkbox" id="rrEpDone"' + (defDone ? ' checked' : '') + '>'
+      + '<label class="rrep-chk"><sl-switch id="rrEpDone"' + (defDone ? ' checked' : '') + '></sl-switch>'
       + '<span>该集已看完（继续观看自动推进到下一集）</span></label>'
       + chipsHtml
       + '<div class="rrep-acts">'
@@ -1137,19 +1132,6 @@
   function onClick(ev) {
     var retry = ev.target && ev.target.closest ? ev.target.closest('[data-rrretry]') : null;
     if (retry) { ev.preventDefault(); reload(); return; }
-    var srcBtn = ev.target && ev.target.closest ? ev.target.closest('.rr-srcbtn') : null;
-    if (srcBtn) {
-      var sb = srcBtn.closest ? srcBtn.closest('.anircard') : null;
-      var sit = aniItemOfCardEl(sb);
-      if (sit) {
-        ev.preventDefault();
-        ev.stopPropagation();
-        var rect = (sb && typeof sb.getBoundingClientRect === 'function')
-          ? sb.getBoundingClientRect() : { left: 0, bottom: 0 };
-        showRrCtx(Number(rect.left) || 0, (Number(rect.bottom) || 0) + 4, sit, 'src:' + aniKeyOf(sit));
-      }
-      return;
-    }
     var b = ev.target && ev.target.closest ? ev.target.closest('.rrcard') : null;
     if (!b) return;
     if (b.classList.contains('anircard')) {

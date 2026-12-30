@@ -161,13 +161,20 @@ fn load_items(data_dir: &Path) -> Vec<Item> {
         .unwrap_or_default()
 }
 
-/// 原子写 Store（失败只留痕）。
-fn save_items(data_dir: &Path, items: &[Item]) {
+/// 原子写 Store；失败返回带原因的 Err（写失败留痕由调用方决定是否上报）。
+fn save_items_checked(data_dir: &Path, items: &[Item]) -> Result<(), String> {
     let arr: Vec<Value> = items.iter().map(Item::to_json).collect();
     let doc = json!({ "ver": 1, "items": arr });
     if let Err(e) = mh_core::atomic::atomic_json(&state_file(data_dir), &doc, Some(1)) {
         tracing::warn!(error = %e, "写 recycle_state.json 失败");
+        return Err(format!("写 recycle_state.json 失败：{e}"));
     }
+    Ok(())
+}
+
+/// 原子写 Store（失败只留痕）。
+fn save_items(data_dir: &Path, items: &[Item]) {
+    let _ = save_items_checked(data_dir, items);
 }
 
 /// 内容指纹（按 id 排序后序列化），用于「无变化不写盘」。
@@ -226,30 +233,51 @@ fn merge_item(
 }
 
 /// 与当前配置双向/单向同步，返回同步后的条目；**仅有变化时写盘**。
-fn sync_with_config(data_dir: &Path, cfg: &Map<String, Value>) -> Vec<Item> {
+///
+/// `recycleDismissed`：用户已从回收站卡片列表 dismiss 的路径（文件与屏蔽/隐藏名单保留）。
+/// 这些路径不再并入回收站 items；陈旧记录（既不在 hiddenBooks 也不在 animeBlocked）自动剔除。
+fn sync_with_config(st: &AppState, cfg: &Map<String, Value>) -> Vec<Item> {
+    let data_dir = &st.data_dir;
     let mut items = load_items(data_dir);
     let before = items_signature(&items);
 
+    let dismissed: std::collections::HashSet<String> = str_array(cfg, "recycleDismissed")
+        .iter()
+        .map(|s| norm_path(s))
+        .filter(|s| !s.is_empty())
+        .collect();
+
     // 漫画：hiddenBooks 是存活成员源（双向）。
     let hidden = str_array(cfg, "hiddenBooks");
-    let hidden_keys: std::collections::HashSet<String> =
-        hidden.iter().map(|s| norm_path(s)).filter(|s| !s.is_empty()).collect();
+    let hidden_keys: std::collections::HashSet<String> = hidden
+        .iter()
+        .map(|s| norm_path(s))
+        .filter(|s| !s.is_empty())
+        .collect();
     for h in &hidden {
-        if norm_path(h).is_empty() {
+        let key = norm_path(h);
+        if key.is_empty() || dismissed.contains(&key) {
             continue;
         }
         merge_item(&mut items, "manga", &title_from_path(h), h, "hidden", false);
     }
-    // 已不在 hiddenBooks 里的 manga 条目移除（用户从别处恢复了漫画）。
-    items.retain(|it| it.kind != "manga" || hidden_keys.contains(&norm_path(&it.path)));
 
     // 本地动画：animeBlocked 里非 online: 的字符串并入（单向；不删不在其中的 anime）。
-    for b in str_array(cfg, "animeBlocked") {
+    let blocked = str_array(cfg, "animeBlocked");
+    let blocked_keys: std::collections::HashSet<String> = blocked
+        .iter()
+        .map(|s| norm_path(s))
+        .filter(|s| !s.is_empty())
+        .collect();
+    for b in &blocked {
         let bt = b.trim().to_string();
         if bt.is_empty() || is_online_prefix(&bt) {
             continue;
         }
         let key = norm_path(&bt);
+        if dismissed.contains(&key) {
+            continue;
+        }
         // 同路径若已是 online 条目，别再叠一条 anime（防重复）。
         if items
             .iter()
@@ -260,8 +288,38 @@ fn sync_with_config(data_dir: &Path, cfg: &Map<String, Value>) -> Vec<Item> {
         merge_item(&mut items, "anime", &title_from_path(&bt), &bt, "block", false);
     }
 
+    // 已 dismiss 的路径不进回收站列表；manga 原有「不在 hiddenBooks 即移除」逻辑保留。
+    items.retain(|it| {
+        let key = norm_path(&it.path);
+        if !it.path.is_empty() && dismissed.contains(&key) {
+            return false;
+        }
+        it.kind != "manga" || hidden_keys.contains(&key)
+    });
+
     if items_signature(&items) != before {
         save_items(data_dir, &items);
+    }
+
+    // 自动清理陈旧 dismissed：非 online: 条目若既不在 hiddenBooks 也不在 animeBlocked，剔除。
+    let raw_dismissed = str_array(cfg, "recycleDismissed");
+    let cleaned: Vec<String> = dedup(
+        raw_dismissed
+            .iter()
+            .filter(|x| {
+                if is_online_prefix(x) {
+                    return true;
+                }
+                let k = norm_path(x);
+                !k.is_empty() && (hidden_keys.contains(&k) || blocked_keys.contains(&k))
+            })
+            .cloned()
+            .collect(),
+    );
+    if cleaned != raw_dismissed {
+        let mut patch = Map::new();
+        patch.insert("recycleDismissed".into(), json!(cleaned));
+        st.store.save_config(&patch);
     }
     items
 }
@@ -281,6 +339,9 @@ pub(crate) fn trashed_paths(data_dir: &Path, cfg: &Map<String, Value>) -> Vec<St
         .collect();
     for b in str_array(cfg, "animeBlocked") {
         out.push(norm_path(&b));
+    }
+    for d in str_array(cfg, "recycleDismissed") {
+        out.push(norm_path(&d));
     }
     dedup(out)
 }
@@ -313,6 +374,42 @@ pub(crate) fn remove_trashed_by_path(data_dir: &Path, path: &str) {
     if items.len() != before {
         save_items(data_dir, &items);
     }
+}
+
+/// 从 `recycleDismissed` 批量移除若干路径（规范化匹配；有变化才写配置）。
+fn purge_dismissed_paths(store: &mh_core::store::Store, paths: &[String]) {
+    let keys: std::collections::HashSet<String> = paths
+        .iter()
+        .map(|p| norm_path(p))
+        .filter(|s| !s.is_empty())
+        .collect();
+    if keys.is_empty() {
+        return;
+    }
+    let cfg = store.config();
+    let cur = str_array(&cfg, "recycleDismissed");
+    let before = cur.len();
+    let kept: Vec<String> = cur
+        .into_iter()
+        .filter(|x| !keys.contains(&norm_path(x)))
+        .collect();
+    if kept.len() == before {
+        return;
+    }
+    let mut patch = Map::new();
+    patch.insert("recycleDismissed".into(), json!(kept));
+    let after = store.save_config(&patch);
+    if str_array(&after, "recycleDismissed")
+        .iter()
+        .any(|x| keys.contains(&norm_path(x)))
+    {
+        tracing::warn!("从 recycleDismissed 移除路径失败");
+    }
+}
+
+/// 从 `recycleDismissed` 移除单条路径（显式取消屏蔽/恢复时用）。
+pub(crate) fn remove_dismissed_path(store: &mh_core::store::Store, path: &str) {
+    purge_dismissed_paths(store, &[path.to_string()]);
 }
 
 // ---------------------------------------------------------------------------
@@ -638,8 +735,16 @@ fn restore_one(st: &AppState, item: &Item) -> Result<(), String> {
     // 再由上层从 Store 移除记录。任何一步失败都返回 Err（上层保留 Store 条目），
     // 绝不出现「Store 删了、config 没删」的重启后分叉。
 
-    // ② animeBlocked 镜像：本地动画（非 online:）若在屏蔽表里就一起摘掉并校验。
-    if !online && !path.is_empty() && Path::new(path).is_absolute() {
+    // ② animeBlocked 镜像：非 manga 且非 `online:` 前缀的路径（含 kind=online 的真实
+    // 目录路径，dismiss 时被并入 animeBlocked）若在屏蔽表里就一起摘掉并校验。
+    if item.kind != "manga"
+        && !path.is_empty()
+        && !is_online_prefix(path)
+        && Path::new(path).is_absolute()
+        && str_array(&st.store.config(), "animeBlocked")
+            .iter()
+            .any(|x| norm_path(x) == norm_path(path))
+    {
         unblock_checked(st, path)?;
     }
 
@@ -751,7 +856,7 @@ fn guard_manga_purge_path(
     Ok(target)
 }
 
-fn purge_one(st: &AppState, item: &Item) -> Result<(), String> {
+async fn purge_one(st: &AppState, item: &Item) -> Result<(), String> {
     let path = item.path.trim();
 
     // online 虚拟卡：没有本地文件，只移除记录（属正常清理）。
@@ -773,6 +878,8 @@ fn purge_one(st: &AppState, item: &Item) -> Result<(), String> {
             if !path_under_any(path, &roots) {
                 return Err("目录不在动画库根内，拒绝删除".to_string());
             }
+            // 彻底删除前先摘掉这部番的下载任务（不删文件）：任务还在跑会把目录重新建出来。
+            let _ = crate::anime_online::stop_tasks_under(st, path).await;
             let v = crate::anime_online::anime_purge(&st.store, &st.data_dir, path)?;
             if v.get("ok").and_then(Value::as_bool).unwrap_or(false) != true {
                 let e = v
@@ -815,6 +922,7 @@ fn do_restore(st: &AppState, items: &mut Vec<Item>, ids: &[String]) -> Value {
     let mut done: Vec<Value> = Vec::new();
     let mut failed: Vec<Value> = Vec::new();
     let mut removed_any = false;
+    let mut restored_paths: Vec<String> = Vec::new();
     // restore 必须指名 ids；空则什么都不做（避免误恢复整库）。
     if ids.is_empty() {
         return json!({
@@ -834,6 +942,7 @@ fn do_restore(st: &AppState, items: &mut Vec<Item>, ids: &[String]) -> Value {
         match restore_one(st, &item) {
             Ok(()) => {
                 items.remove(pos);
+                restored_paths.push(item.path.clone());
                 done.push(json!(id));
                 removed_any = true;
             }
@@ -841,6 +950,7 @@ fn do_restore(st: &AppState, items: &mut Vec<Item>, ids: &[String]) -> Value {
         }
     }
     if removed_any {
+        purge_dismissed_paths(&st.store, &restored_paths);
         save_items(&st.data_dir, items.as_slice());
     }
     json!({
@@ -851,9 +961,10 @@ fn do_restore(st: &AppState, items: &mut Vec<Item>, ids: &[String]) -> Value {
     })
 }
 
-fn do_purge(st: &AppState, items: &mut Vec<Item>, ids: &[String]) -> Value {
+async fn do_purge(st: &AppState, items: &mut Vec<Item>, ids: &[String]) -> Value {
     let mut done: Vec<Value> = Vec::new();
     let mut failed: Vec<Value> = Vec::new();
+    let mut purged_paths: Vec<String> = Vec::new();
     // purge 必须指名 ids；空则什么都不做（避免误删全库）。
     if ids.is_empty() {
         return json!({
@@ -870,16 +981,140 @@ fn do_purge(st: &AppState, items: &mut Vec<Item>, ids: &[String]) -> Value {
             continue;
         };
         let item = items[pos].clone();
-        match purge_one(st, &item) {
+        match purge_one(st, &item).await {
             Ok(()) => {
                 items.remove(pos);
+                purged_paths.push(item.path.clone());
                 done.push(json!(id));
             }
             Err(e) => failed.push(json!({"id": id, "error": e})),
         }
     }
     if !done.is_empty() {
+        purge_dismissed_paths(&st.store, &purged_paths);
         save_items(&st.data_dir, items.as_slice());
+    }
+    json!({
+        "ok": true,
+        "done": done,
+        "failed": failed,
+        "removedCount": done.len(),
+    })
+}
+
+/// 从回收站卡片列表移除条目，但保留磁盘文件与下载任务，保留 animeBlocked/hiddenBooks 成员。
+fn do_dismiss(st: &AppState, items: &mut Vec<Item>, ids: &[String]) -> Value {
+    // dismiss 必须指名 ids；空则什么都不做。
+    if ids.is_empty() {
+        return json!({
+            "ok": true,
+            "done": Vec::<Value>::new(),
+            "failed": Vec::<Value>::new(),
+            "removedCount": 0,
+        });
+    }
+    let mut failed: Vec<Value> = Vec::new();
+    let mut targets: Vec<(String, String)> = Vec::new();
+    let mut need_dismiss: Vec<String> = Vec::new();
+    // 非 manga 条目（anime / online）的原始 path：dismiss 时同时并入 animeBlocked，
+    // 避免 sync 的陈旧 dismissed 清理把真实目录路径 online 卡的记录误删导致卡片复活。
+    let mut need_block: Vec<(String, String)> = Vec::new();
+    for id in ids {
+        let Some(it) = items.iter().find(|it| &it.id == id) else {
+            failed.push(json!({"id": id, "error": "未找到该条目"}));
+            continue;
+        };
+        let key = norm_path(&it.path);
+        if !key.is_empty() && !need_dismiss.contains(&key) {
+            need_dismiss.push(key.clone());
+        }
+        if !key.is_empty()
+            && it.kind != "manga"
+            && !need_block.iter().any(|(k, _)| k == &key)
+        {
+            need_block.push((key, it.path.trim().to_string()));
+        }
+        targets.push((id.clone(), it.path.clone()));
+    }
+
+    // 1) 幂等并入 recycleDismissed（基于最新配置合并，防并发覆盖）；
+    //    非 manga 条目同一次原子 patch 里并入 animeBlocked（不调 anime_block(on=true)，
+    //    以免触发 record_trashed 把卡片加回回收站）。
+    let mut cfg_failed: std::collections::HashSet<String> = std::collections::HashSet::new();
+    if !need_dismiss.is_empty() {
+        let cfg = st.store.config();
+        let mut dismissed = str_array(&cfg, "recycleDismissed");
+        let mut present: std::collections::HashSet<String> =
+            dismissed.iter().map(|s| norm_path(s)).collect();
+        for k in &need_dismiss {
+            if present.insert(k.clone()) {
+                dismissed.push(k.clone());
+            }
+        }
+        let mut patch = Map::new();
+        patch.insert("recycleDismissed".into(), json!(dismissed));
+        let mut blocked = str_array(&cfg, "animeBlocked");
+        let mut blocked_changed = false;
+        if !need_block.is_empty() {
+            let mut bpresent: std::collections::HashSet<String> =
+                blocked.iter().map(|s| norm_path(s)).collect();
+            for (k, raw) in &need_block {
+                if bpresent.insert(k.clone()) {
+                    blocked.push(raw.clone());
+                    blocked_changed = true;
+                }
+            }
+        }
+        if blocked_changed {
+            patch.insert("animeBlocked".into(), json!(blocked));
+        }
+        let after = st.store.save_config(&patch);
+        let after_keys: std::collections::HashSet<String> = str_array(&after, "recycleDismissed")
+            .iter()
+            .map(|s| norm_path(s))
+            .collect();
+        let after_blocked: std::collections::HashSet<String> =
+            str_array(&after, "animeBlocked")
+                .iter()
+                .map(|s| norm_path(s))
+                .collect();
+        for k in &need_dismiss {
+            if !after_keys.contains(k) {
+                cfg_failed.insert(k.clone());
+            }
+        }
+        for (k, _) in &need_block {
+            if !after_blocked.contains(k) {
+                cfg_failed.insert(k.clone());
+            }
+        }
+    }
+
+    // 2) 配置保存确认后才移除 Store 条目；online 空路径条目直接可移除。
+    let mut next_items = items.clone();
+    let mut done: Vec<Value> = Vec::new();
+    for (id, path) in targets {
+        let key = norm_path(&path);
+        if !key.is_empty() && cfg_failed.contains(&key) {
+            failed.push(json!({"id": id, "error": "写入 recycleDismissed 失败"}));
+            continue;
+        }
+        if let Some(pos) = next_items.iter().position(|it| &it.id == &id) {
+            next_items.remove(pos);
+            done.push(json!(id));
+        }
+    }
+    if !done.is_empty() {
+        if let Err(e) = save_items_checked(&st.data_dir, &next_items) {
+            return json!({
+                "ok": false,
+                "error": e,
+                "done": Vec::<Value>::new(),
+                "failed": Vec::<Value>::new(),
+                "removedCount": 0,
+            });
+        }
+        *items = next_items;
     }
     json!({
         "ok": true,
@@ -924,7 +1159,7 @@ fn do_clear_lost(st: &AppState, items: &mut Vec<Item>, ids: &[String]) -> Value 
 /// `GET /api/recycle` —— 回收站快照（先同步配置，再补 count/bytes/cover）。
 pub async fn get_recycle(State(st): State<Arc<AppState>>) -> Response {
     let cfg = st.store.config();
-    let items = sync_with_config(&st.data_dir, &cfg);
+    let items = sync_with_config(&st, &cfg);
     let payload = st.anime.list_payload(&cfg, &st.data_dir);
     let series = payload
         .get("series")
@@ -966,7 +1201,7 @@ pub async fn get_recycle(State(st): State<Arc<AppState>>) -> Response {
     .into_response()
 }
 
-/// `POST /api/recycle` —— `{action: restore|purge|clear_lost, ids: [...]}`。
+/// `POST /api/recycle` —— `{action: restore|purge|clear_lost|dismiss, ids: [...]}`。
 pub async fn post_recycle(State(st): State<Arc<AppState>>, body: Bytes) -> Response {
     let req: Map<String, Value> = match serde_json::from_slice::<Value>(&body) {
         Ok(Value::Object(m)) => m,
@@ -989,13 +1224,14 @@ pub async fn post_recycle(State(st): State<Arc<AppState>>, body: Bytes) -> Respo
         .unwrap_or_default();
 
     let cfg = st.store.config();
-    let mut items = sync_with_config(&st.data_dir, &cfg);
+    let mut items = sync_with_config(&st, &cfg);
 
     let result = match action.as_str() {
         "restore" => do_restore(&st, &mut items, &ids),
-        "purge" => do_purge(&st, &mut items, &ids),
+        "purge" => do_purge(&st, &mut items, &ids).await,
+        "dismiss" => do_dismiss(&st, &mut items, &ids),
         "clear_lost" => do_clear_lost(&st, &mut items, &ids),
-        _ => return crate::json_fail("未知 action（应为 restore/purge/clear_lost）"),
+        _ => return crate::json_fail("未知 action（应为 restore/purge/clear_lost/dismiss）"),
     };
 
     let removed = result.get("removedCount").and_then(Value::as_u64).unwrap_or(0);
@@ -1084,23 +1320,27 @@ mod tests {
 
     #[test]
     fn sync_is_idempotent_and_drops_removed_manga() {
-        let d = tmp("sync");
-        let cfg = set_cfg(&[
-            ("hiddenBooks", vec![r"F:\Comics\A".to_string()]),
-            ("animeBlocked", vec![r"D:\Anime\Bad".to_string(), "online:99".to_string()]),
-        ]);
-        let first = sync_with_config(&d, &cfg);
+        let (st, d) = app("sync");
+        let mut patch = Map::new();
+        patch.insert("hiddenBooks".into(), json!([r"F:\Comics\A"]));
+        patch.insert(
+            "animeBlocked".into(),
+            json!([r"D:\Anime\Bad", "online:99"]),
+        );
+        st.store.save_config(&patch);
+        let cfg = st.store.config();
+        let first = sync_with_config(&st, &cfg);
         let n_first = first.len();
         assert_eq!(n_first, 2, "一条 manga + 一条 anime（online: 跳过）：{first:?}");
         // 跑第二次不得重复。
-        let second = sync_with_config(&d, &cfg);
+        let second = sync_with_config(&st, &cfg);
         assert_eq!(second.len(), n_first, "同步必须幂等");
         // hiddenBooks 移除后 manga item 应自动消失。
-        let cfg2 = set_cfg(&[
-            ("hiddenBooks", Vec::new()),
-            ("animeBlocked", vec![r"D:\Anime\Bad".to_string()]),
-        ]);
-        let third = sync_with_config(&d, &cfg2);
+        let mut patch2 = Map::new();
+        patch2.insert("hiddenBooks".into(), json!([]));
+        st.store.save_config(&patch2);
+        let cfg2 = st.store.config();
+        let third = sync_with_config(&st, &cfg2);
         assert!(
             third.iter().all(|it| it.kind != "manga"),
             "hiddenBooks 移除后 manga 应消失：{third:?}"
@@ -1171,7 +1411,7 @@ mod tests {
         st.store.save_config(&patch);
 
         let cfg = st.store.config();
-        let mut items = sync_with_config(&d, &cfg);
+        let mut items = sync_with_config(&st, &cfg);
         let manga_count = items.iter().filter(|it| it.kind == "manga").count();
         assert_eq!(manga_count, 1, "迁移应产生一条 manga：{items:?}");
         let id = items
@@ -1283,5 +1523,244 @@ mod tests {
             "online 不参与重名统计：{}",
             items[3]
         );
+    }
+
+    #[test]
+    fn dismiss_removes_card_but_keeps_block_and_file() {
+        let (st, d) = app("dismiss-anime");
+        let p = r"D:\Anime\Bad";
+        let mut patch = Map::new();
+        patch.insert("animeBlocked".into(), json!([p]));
+        st.store.save_config(&patch);
+        let cfg = st.store.config();
+        let mut items = sync_with_config(&st, &cfg);
+        assert_eq!(items.len(), 1, "{items:?}");
+        let id = items[0].id.clone();
+        let out = do_dismiss(&st, &mut items, &[id]);
+        assert_eq!(out["ok"], true, "{out}");
+        assert_eq!(out["removedCount"], 1, "{out}");
+        assert_eq!(out["failed"].as_array().map(|a| a.len()), Some(0), "{out}");
+        // Store 移除条目。
+        assert!(load_items(&d).iter().all(|it| it.path != p));
+        // recycleDismissed 写入规范化路径；animeBlocked 保留。
+        let cfg2 = st.store.config();
+        let dismissed = str_array(&cfg2, "recycleDismissed");
+        assert!(
+            dismissed.iter().any(|x| norm_path(x) == norm_path(p)),
+            "{dismissed:?}"
+        );
+        assert!(
+            str_array(&cfg2, "animeBlocked")
+                .iter()
+                .any(|x| norm_path(x) == norm_path(p)),
+            "animeBlocked 必须保留"
+        );
+        // 再次同步不会把卡片捞回回收站；trashed_paths 仍含该路径。
+        let items2 = sync_with_config(&st, &cfg2);
+        assert!(items2.is_empty(), "dismiss 后不应再出现在回收站：{items2:?}");
+        assert!(trashed_paths(&d, &cfg2).contains(&norm_path(p)));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn dismiss_empty_ids_does_nothing() {
+        let (st, d) = app("dismiss-empty");
+        let mut items = vec![item_manga("A", r"F:\Comics\A")];
+        let before = items_signature(&items);
+        let out = do_dismiss(&st, &mut items, &[]);
+        assert_eq!(out["ok"], true, "{out}");
+        assert_eq!(out["removedCount"], 0, "{out}");
+        assert_eq!(items_signature(&items), before, "空 ids 不得改 items");
+        assert!(str_array(&st.store.config(), "recycleDismissed").is_empty());
+        assert!(load_items(&d).is_empty(), "空 ids 不得写 Store");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn dismiss_manga_keeps_hidden_but_leaves_recycle_list() {
+        let (st, d) = app("dismiss-manga");
+        let p = r"F:\Comics\A";
+        let mut patch = Map::new();
+        patch.insert("hiddenBooks".into(), json!([p]));
+        st.store.save_config(&patch);
+        let cfg = st.store.config();
+        let mut items = sync_with_config(&st, &cfg);
+        assert_eq!(items.len(), 1, "{items:?}");
+        let id = items[0].id.clone();
+        let out = do_dismiss(&st, &mut items, &[id]);
+        assert_eq!(out["removedCount"], 1, "{out}");
+        let cfg2 = st.store.config();
+        assert!(
+            str_array(&cfg2, "hiddenBooks")
+                .iter()
+                .any(|x| norm_path(x) == norm_path(p)),
+            "hiddenBooks 必须保留（卡片不回书架）"
+        );
+        assert!(str_array(&cfg2, "recycleDismissed")
+            .iter()
+            .any(|x| norm_path(x) == norm_path(p)));
+        let items2 = sync_with_config(&st, &cfg2);
+        assert!(items2.is_empty(), "回收站列表不含该 manga：{items2:?}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn sync_auto_cleans_stale_dismissed_keeps_online() {
+        let (st, d) = app("dismiss-stale");
+        let p = r"D:\Anime\Gone";
+        let mut patch = Map::new();
+        patch.insert("recycleDismissed".into(), json!([p, "online:42"]));
+        st.store.save_config(&patch);
+        let cfg = st.store.config();
+        let items = sync_with_config(&st, &cfg);
+        assert!(items.is_empty(), "{items:?}");
+        let after = str_array(&st.store.config(), "recycleDismissed");
+        assert!(
+            !after.iter().any(|x| norm_path(x) == norm_path(p)),
+            "陈旧非 online 记录应剔除：{after:?}"
+        );
+        assert!(
+            after.iter().any(|x| x == "online:42"),
+            "online 记录不应被自动清理：{after:?}"
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn restore_clears_dismissed_record() {
+        let (st, d) = app("dismiss-restore");
+        let p = r"F:\Comics\A";
+        let mut patch = Map::new();
+        patch.insert("hiddenBooks".into(), json!([p]));
+        patch.insert("recycleDismissed".into(), json!([norm_path(p)]));
+        st.store.save_config(&patch);
+        let mut items = vec![item_manga("A", p)];
+        let id = items[0].id.clone();
+        let out = do_restore(&st, &mut items, &[id]);
+        assert_eq!(out["removedCount"], 1, "{out}");
+        assert!(
+            str_array(&st.store.config(), "recycleDismissed").is_empty(),
+            "恢复成功后应清理 dismiss 记录：{:?}",
+            st.store.config()
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// online 卡（kind="online" 但 path 是真实目录）dismiss 后：路径并入 animeBlocked，
+    /// sync 不会清理它的 dismissed 记录，卡片不会重新冒回；解屏蔽后两表都清干净。
+    #[test]
+    fn dismiss_online_dir_path_does_not_resurrect_after_sync() {
+        let (st, d) = app("dismiss-online-dir");
+        let p = d.join("online_series_dir").to_string_lossy().to_string();
+        record_trashed(&d, &st.store.config(), "online", "在线番", &p, "removed");
+        let mut items = load_items(&d);
+        assert_eq!(items.len(), 1, "{items:?}");
+        let id = items[0].id.clone();
+        let key = norm_path(&p);
+
+        let out = do_dismiss(&st, &mut items, &[id.clone()]);
+        assert_eq!(out["ok"], true, "{out}");
+        assert_eq!(out["removedCount"], 1, "{out}");
+        assert_eq!(out["failed"].as_array().map(|a| a.len()), Some(0), "{out}");
+        assert!(
+            load_items(&d).iter().all(|it| it.id != id),
+            "Store items 中该 id 应消失"
+        );
+        let cfg2 = st.store.config();
+        assert!(
+            str_array(&cfg2, "animeBlocked")
+                .iter()
+                .any(|x| norm_path(x) == key),
+            "真实目录路径应并入 animeBlocked：{:?}",
+            str_array(&cfg2, "animeBlocked")
+        );
+        assert!(
+            str_array(&cfg2, "recycleDismissed")
+                .iter()
+                .any(|x| norm_path(x) == key),
+            "{:?}",
+            str_array(&cfg2, "recycleDismissed")
+        );
+
+        // 连续两次 sync：卡片不应被捞回，dismissed 记录也不应被陈旧清理剔掉。
+        for round in 0..2 {
+            let cfg = st.store.config();
+            let items2 = sync_with_config(&st, &cfg);
+            assert!(
+                items2.iter().all(|it| it.id != id),
+                "第 {round} 次 sync 后不应复活：{items2:?}"
+            );
+            let cfg_now = st.store.config();
+            assert!(
+                str_array(&cfg_now, "recycleDismissed")
+                    .iter()
+                    .any(|x| norm_path(x) == key),
+                "第 {round} 次 sync 后 recycleDismissed 仍应含该路径：{:?}",
+                str_array(&cfg_now, "recycleDismissed")
+            );
+            assert!(
+                trashed_paths(&d, &cfg_now).contains(&key),
+                "trashed_paths 仍应含该路径（在线卡继续被过滤）"
+            );
+        }
+
+        // 解屏蔽后 animeBlocked 与 recycleDismissed 都不再残留该路径。
+        crate::anime_online::anime_block(&st.store, &d, &p, false).expect("解屏蔽应成功");
+        let cfg3 = st.store.config();
+        assert!(
+            !str_array(&cfg3, "animeBlocked")
+                .iter()
+                .any(|x| norm_path(x) == key),
+            "animeBlocked 应清干净：{:?}",
+            str_array(&cfg3, "animeBlocked")
+        );
+        assert!(
+            !str_array(&cfg3, "recycleDismissed")
+                .iter()
+                .any(|x| norm_path(x) == key),
+            "recycleDismissed 应清干净：{:?}",
+            str_array(&cfg3, "recycleDismissed")
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// online 真实目录路径在 animeBlocked + recycleDismissed 中时可被 do_restore 正常恢复，
+    /// 恢复后两表与 Store 均无残留。
+    #[test]
+    fn restore_online_dir_path_clears_block_and_dismiss() {
+        let (st, d) = app("restore-online-dir");
+        let p = d.join("online_series_dir").to_string_lossy().to_string();
+        let key = norm_path(&p);
+        let mut patch = Map::new();
+        patch.insert("animeBlocked".into(), json!([p.clone()]));
+        patch.insert("recycleDismissed".into(), json!([key.clone()]));
+        st.store.save_config(&patch);
+        record_trashed(&d, &st.store.config(), "online", "在线番", &p, "removed");
+        let mut items = load_items(&d);
+        assert_eq!(items.len(), 1, "{items:?}");
+        let id = items[0].id.clone();
+        let out = do_restore(&st, &mut items, &[id.clone()]);
+        assert_eq!(out["removedCount"], 1, "{out}");
+        assert_eq!(out["failed"].as_array().map(|a| a.len()), Some(0), "{out}");
+        let cfg = st.store.config();
+        assert!(
+            !str_array(&cfg, "animeBlocked")
+                .iter()
+                .any(|x| norm_path(x) == key),
+            "animeBlocked 应无残留：{:?}",
+            str_array(&cfg, "animeBlocked")
+        );
+        assert!(
+            !str_array(&cfg, "recycleDismissed")
+                .iter()
+                .any(|x| norm_path(x) == key),
+            "recycleDismissed 应无残留：{:?}",
+            str_array(&cfg, "recycleDismissed")
+        );
+        assert!(
+            load_items(&d).iter().all(|it| it.id != id),
+            "Store 记录应移除"
+        );
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

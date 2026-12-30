@@ -235,7 +235,8 @@ pub(crate) fn pick_by_season<'a>(list: &'a [Value], want: u32) -> Option<&'a Val
 /// 搜索结果里挑季数对得上、且与查询词最相关的那条。
 ///
 /// - `want > 0`：必须精确匹配季号；没有就 `None`（绝不回落 first，防跨季污染绑定/合并键）。
-/// - `want == 0`：候选任何一条含季标记 → 拒绝盲选；全无季标记时按相关性挑。
+/// - `want == 0`：过滤掉明确的高季续作候选（season_no > 1，或含无法识别季号的季标记），
+///   保留主条目/S1 候选后按相关性挑；若候选全是续作（没有任何主条目/S1）才返回 `None`。
 /// - `query`：原始查询词，用于相关性优先（精确 > 前缀 > 包含 > 无关），再按非特别篇/长度/序号。
 pub(crate) fn pick_by_season_q<'a>(
     list: &'a [Value],
@@ -246,15 +247,24 @@ pub(crate) fn pick_by_season_q<'a>(
         return None;
     }
     if want == 0 {
-        let all: Vec<(&Value, String)> = list.iter().map(|it| (it, item_title(it))).collect();
-        if all
+        let main: Vec<(&Value, String)> = list
             .iter()
-            .any(|(_, t)| has_season_marker(t) || season_no(t) > 0)
-        {
-            tracing::warn!(want = 0, "候选含季标记但查询未识别季号，拒绝盲选 first");
+            .filter_map(|it| {
+                let t = item_title(it);
+                let s = season_no(&t);
+                // 保留无季标记的主条目（0）与第一季（1）；明确高季或无季号的季标记视为续作。
+                if s > 1 || (s == 0 && has_season_marker(&t)) {
+                    None
+                } else {
+                    Some((it, t))
+                }
+            })
+            .collect();
+        if main.is_empty() {
+            tracing::warn!(want = 0, "候选全为高季续作（无主条目/S1），拒绝盲选");
             return None;
         }
-        return pick_main(&all, query);
+        return pick_main(&main, query);
     }
     let exact: Vec<(&Value, String)> = list
         .iter()
@@ -472,7 +482,13 @@ mod tests {
         let only_s1 = vec![entry(1, "某番", "某番")];
         assert!(pick_by_season(&only_s1, 11).is_none());
         let s1_s2 = vec![entry(1, "某番", "某番 第一季"), entry(2, "某番", "某番 第二季")];
-        assert!(pick_by_season(&s1_s2, 0).is_none(), "未知季不得盲取多季候选");
+        assert_eq!(
+            pick_by_season(&s1_s2, 0).and_then(|v| v.get("id")).and_then(Value::as_u64),
+            Some(1),
+            "混合候选含第一季时应过滤掉第二季并命中第一季"
+        );
+        let only_s2 = vec![entry(2, "某番 第二季", "某番 Season 2")];
+        assert!(pick_by_season(&only_s2, 0).is_none(), "全是高季续作时 want=0 必须拒绝盲选");
         assert_eq!(
             pick_by_season(&only_s1, 0).and_then(|v| v.get("id")).and_then(Value::as_u64),
             Some(1)

@@ -54,7 +54,7 @@ test('1) index.html #tab-look 静态结构：控件契约齐全、无 hint/ws-ro
   });
 
   ['autoAccent', 'pdNextCard', 'pdMiniSw', 'pdPeekSw'].forEach((id) => {
-    assert.ok(new RegExp('<input type="checkbox" id="' + id + '" checked>').test(seg), '开关 checkbox 缺失：' + id);
+    assert.ok(new RegExp('<sl-switch id="' + id + '" checked>').test(seg), '开关 checkbox 缺失：' + id);
   });
   assert.equal((seg.match(/class="check ws-row lk-checkrow"/g) || []).length, 4, '应有 4 个原生开关行');
 
@@ -320,5 +320,19 @@ test('3) 色板无 .gp-sheen、壁纸 8 滑条 class 契约、取色钮只剩色
   });
   assert.equal(read('appearance/look-ui.js').includes('syncLookPreview'), false, 'look-ui.js 不得再有 syncLookPreview');
   assert.equal(read('ui-appearance.js').includes('syncLookPreview'), false, 'ui-appearance.js 不得再调 syncLookPreview');
+});
+
+/* ---------------- 4) 外观页居中契约：与设置页同宽 .setstack ---------------- */
+test('4) 外观页与设置页 .setstack 共用 max-width:960px + margin:0 auto 居中', () => {
+  const chrome = read('css/05d-chrome.css');
+  const rules = chrome.match(/[^{}]+\{[^{}]*\}/g) || [];
+  const rule = rules.find((r) => {
+    const sel = r.slice(0, r.indexOf('{'));
+    return sel.includes('#tab-set .setstack') && sel.includes('#tab-look .setstack');
+  });
+  assert.ok(rule, '05d-chrome.css 应有同时包含 #tab-set .setstack 与 #tab-look .setstack 的选择器规则');
+  const decl = rule.slice(rule.indexOf('{') + 1, rule.lastIndexOf('}'));
+  assert.ok(/(?:^|;)\s*max-width\s*:\s*960px\b/.test(decl), '外观页/设置页 .setstack 应同为 max-width:960px');
+  assert.ok(/(?:^|;)\s*margin\s*:\s*0\s+auto\b/.test(decl), '外观页/设置页 .setstack 应 margin:0 auto 居中');
 });
 

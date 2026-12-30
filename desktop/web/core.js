@@ -121,10 +121,10 @@ window.ANICTX_ITEMS = [
   { sep: true },
   { id: 'bgm',   icon: 'info',     label: '在 Bangumi 看资料' },
   { sep: true },
-  // ⚠ 只有一个是「删除」。另一个必须叫隐藏 —— 两个都像删除，用户点错就会以为
- // 「删除只是屏蔽」（那条 P0 的根因）。
-  { id: 'block', icon: 'eye',      label: '隐藏（文件保留）' },
-  { id: 'purge', icon: 'trash',    label: '删除这部（含文件 / 任务）', danger: true }
+  // 普通「删除卡片」只移除卡片：文件与下载任务保留，并进应用内回收站可放回；
+  // 红色「彻底删除」先停任务，再把整个目录移入 Windows 系统回收站。
+  { id: 'block', icon: 'setout',   label: '删除卡片（保留文件）' },
+  { id: 'purge', icon: 'trash',    label: '彻底删除（含文件 / 任务）', danger: true }
 ];
 
 const SECRETS = ['telegraphToken', 'tgBotToken'];

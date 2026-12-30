@@ -30,3 +30,4 @@ mod part_a;
 mod part_b;
 pub use part_a::*;
 pub use part_b::*;
+pub(crate) use part_b::stop_tasks_under;

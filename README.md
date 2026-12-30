@@ -178,6 +178,12 @@ python tools\rs_panic_audit.py        # 非测试 unwrap 只允许启动期那�
 
 见 [CONTRIBUTING.md](CONTRIBUTING.md)，安全报告见 [SECURITY.md](SECURITY.md)，版本变更见 [CHANGELOG.md](CHANGELOG.md)。
 
+## AI 协作工具
+
+开发过程中借助以下 AI 工具作为辅助：Gemini、DeepSeek、GLM、Kimi、MiniMax、Claude。
+
+这些工具仅在开发过程中作为辅助使用，不代表相关公司或产品的官方参与、赞助或背书；项目代码责任由维护者承担。GitHub 仓库的 Contributors 侧栏仅显示提交邮箱已绑定 GitHub 账号的贡献者。
+
 ## 许可证
 
 [MIT](LICENSE) © 2026 MangaNest

@@ -292,7 +292,8 @@ fn season_no_reads_all_three_forms() {
 }
 
 /// 搜索列表第一条常是第一季：want=3 必须挑到第三季。
-/// META-01：want=0 时候选含季标记不得盲选第一季；仅在候选全无季标记时允许按主条目规则选中。
+/// Bug-2：want=0 时混合候选（主条目/S1 + 高季续作）应过滤掉续作、选中主条目/S1；
+/// 若候选全是高季续作则返回 None（绝不把续作错配成第一季）。
 #[test]
 fn pick_by_season_skips_first_season() {
     let list = vec![
@@ -304,9 +305,17 @@ fn pick_by_season_skips_first_season() {
         .and_then(|v| v.get("large"))
         .and_then(Value::as_str);
     assert_eq!(got, Some("s3"));
+    let got = pick_by_season(&list, 0)
+        .and_then(|v| v.get("images"))
+        .and_then(|v| v.get("large"))
+        .and_then(Value::as_str);
+    assert_eq!(got, Some("s1"), "混合候选应过滤掉第三季续作、选中主条目");
+    let only_sequel = vec![
+        json!({"name":"無職転生 Ⅲ","name_cn":"无职转生 第三季","images":{"large":"s3"}}),
+    ];
     assert!(
-        pick_by_season(&list, 0).is_none(),
-        "want=0 且候选含季标记时拒绝盲选第一季（META-01）"
+        pick_by_season(&only_sequel, 0).is_none(),
+        "候选全是高季续作且 want=0 时必须拒绝盲选"
     );
     let no_season = vec![json!({"name":"無職転生","name_cn":"无职转生","images":{"large":"s1"}})];
     let got = pick_by_season(&no_season, 0)
@@ -314,6 +323,32 @@ fn pick_by_season_skips_first_season() {
         .and_then(|v| v.get("large"))
         .and_then(Value::as_str);
     assert_eq!(got, Some("s1"), "候选无季标记时仍可选中主条目");
+}
+
+/// 真实场景：搜索「败犬女主太多了」混入第二季时，want=0 必须命中第一季主条目。
+#[test]
+fn pick_by_season_want_zero_filters_real_sequel_candidates() {
+    let mixed = vec![
+        json!({"name":"敗北ヒロインが多すぎる！ 第2期","name_cn":"败犬女主太多了！ 第二季","images":{"large":"s2"}}),
+        json!({"name":"敗北ヒロインが多すぎる！","name_cn":"败犬女主太多了！","images":{"large":"s1"}}),
+    ];
+    fn large(v: Option<&Value>) -> Option<&str> {
+        v.and_then(|x| x.get("images"))
+            .and_then(|x| x.get("large"))
+            .and_then(Value::as_str)
+    }
+    // 混合：want=0 命中第一季，want=2 命中第二季
+    assert_eq!(large(pick_by_season_q(&mixed, 0, "败犬女主太多了")), Some("s1"));
+    assert_eq!(large(pick_by_season_q(&mixed, 2, "败犬女主太多了")), Some("s2"));
+    // 纯第二季候选：want=0 必须 None
+    let only_s2 = vec![json!({"name":"敗北ヒロインが多すぎる！ 第2期","name_cn":"败犬女主太多了！ 第二季","images":{"large":"s2"}})];
+    assert!(pick_by_season(&only_s2, 0).is_none());
+    // 显式第一季 + 第二季：want=0 保留 S1 命中第一季
+    let s1_s2 = vec![
+        json!({"name":"某番 第二季","name_cn":"某番 第二季","images":{"large":"b"}}),
+        json!({"name":"某番 第一季","name_cn":"某番 第一季","images":{"large":"a"}}),
+    ];
+    assert_eq!(large(pick_by_season(&s1_s2, 0)), Some("a"));
 }
 
 /// 换叫法重试：整名搜不到时至少能退回主名。

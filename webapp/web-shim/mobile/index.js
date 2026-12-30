@@ -210,7 +210,6 @@
     watchText('libSelCount', ALL_SCOPES.capsule);
     watchText('aniSelCount', ALL_SCOPES.capsule);
     watchText('rcCount', ALL_SCOPES.capsule | ALL_SCOPES.chrome);
-    watchText('railRecycleN', ALL_SCOPES.settings | ALL_SCOPES.chrome);
     var lookTextIds = ['valBgZoom', 'valMask', 'valScrimBlur', 'valCardAlpha', 'valRadius', 'valPdBarAlpha'];
     for (var li = 0; li < lookTextIds.length; li += 1) watchText(lookTextIds[li], ALL_SCOPES.lookPreview | ALL_SCOPES.look);
 

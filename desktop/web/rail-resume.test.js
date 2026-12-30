@@ -307,22 +307,6 @@ function clickCard(env, key) {
   return card;
 }
 
-function clickSourceBtn(env, key) {
-  const card = cardFromHtml(env, key);
-  const srcBtn = makeEl('span');
-  srcBtn.className = 'rr-srcbtn';
-  srcBtn.closest = function (sel) {
-    if (sel === '.rr-srcbtn') return srcBtn;
-    if (sel === '.anircard' || sel === '.rrcard') return card;
-    return null;
-  };
-  env.aniBox.dispatch('click', {
-    target: srcBtn,
-    preventDefault() {},
-    stopPropagation() {},
-  });
-}
-
 function clickMenu(env, act) {
   const rrCtx = env.sandbox.document.getElementById('rrCtx');
   assert.ok(rrCtx, 'context menu should exist');
@@ -500,6 +484,8 @@ test('02 §G: DTO targets jump independently (local path vs online sid/onlineEp)
 
   assert.ok(env.aniBox.innerHTML.indexOf('data-key="bgm:501963"') !== -1);
   assert.ok(env.aniBox.innerHTML.indexOf('data-key="bgm:999"') !== -1);
+  assert.equal(env.aniBox.innerHTML.indexOf('rr-srcbtn'), -1, 'removed source dropdown badge must not render');
+  assert.equal(env.aniBox.innerHTML.indexOf('data-rsrc'), -1, 'removed source dropdown badge must not render');
 
   clickCard(env, 'bgm:501963');
   assert.equal(env.resumeOnlineCalls.length, 1);

@@ -113,6 +113,14 @@ function gotoTab(name, opts) {
   try { if (window.MHPLAYER && typeof MHPLAYER.onTabEnter === 'function') MHPLAYER.onTabEnter(name, prev); } catch (e) { }
   try { if (typeof window.syncDrawerLock === 'function') window.syncDrawerLock(); } catch (e) { }
   if (name === 'recycle') { try { if (typeof RECYCLE !== 'undefined') RECYCLE.render(); } catch (e) { } }
+  else {
+    /* 离开回收站：摘掉回收站自己的 MARQUEE 句柄，否则动画/漫画库的框选会被它顶掉 */
+    try { if (typeof window !== 'undefined' && window.RECYCLE && typeof window.RECYCLE.leave === 'function') window.RECYCLE.leave(); } catch (e) { }
+  }
+  if (name === 'anime') {
+    /* MARQUEE 是全局单实例：每次切回动画库幂等重挂，回收站/重渲染后框选不失效 */
+    try { if (typeof window !== 'undefined' && window.AC && typeof window.AC.wireAniMarquee === 'function') window.AC.wireAniMarquee(); } catch (e) { }
+  }
   if (name === 'lib' && typeof loadLibrary === 'function'
       && typeof LIB !== 'undefined' && LIB && typeof LIB.isLoaded === 'function' && !LIB.isLoaded()) {
     try { loadLibrary(); } catch (e) { }

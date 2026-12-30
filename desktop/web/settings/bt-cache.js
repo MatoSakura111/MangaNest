@@ -71,12 +71,11 @@
       host.innerHTML = '';
       list.forEach(function (s) {
         var lab = document.createElement('label');
-        var cb = document.createElement('input');
-        cb.type = 'checkbox';
+        var cb = document.createElement('sl-switch');
         cb.setAttribute('data-os', s.id);
         cb.checked = os[s.id] !== false;
         lab.appendChild(cb);
-        lab.appendChild(document.createTextNode(' ' + (s.label || s.id)));
+        lab.appendChild(document.createTextNode(s.label || s.id));
         host.appendChild(lab);
       });
       if (!list.length) host.textContent = '源清单读取失败';

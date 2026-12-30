@@ -75,7 +75,7 @@ window.MHANIME_DETAIL_FILL = function (D) {
           }
           dlState = 'local';
           m.textContent = '第 ' + ex.join('、') + ' 集本地已有，正在刷新剧集…';
-          scanThrottled();
+          scanDirThrottled(15000);
           dlTick = { at: Date.now(), step: 0 };
         });
       };

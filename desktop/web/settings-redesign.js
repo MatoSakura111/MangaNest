@@ -28,7 +28,7 @@
           if (SWITCH_TEXT_RE.test(String(node.textContent || '').trim())) {
             node.parentNode.removeChild(node);
           }
-        } else if (node.nodeType === 1 && node.tagName !== 'INPUT' && !node.children.length) {
+        } else if (node.nodeType === 1 && node.tagName !== 'INPUT' && node.tagName !== 'SL-SWITCH' && !node.children.length) {
           if (SWITCH_TEXT_RE.test(String(node.textContent || '').trim())) {
             node.parentNode.removeChild(node);
           }

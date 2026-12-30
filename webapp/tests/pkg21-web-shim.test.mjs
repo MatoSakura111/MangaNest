@@ -231,7 +231,8 @@ test('04 mirror PL-12: unified isEpDone table including short clips', () => {
 
 test('WEB-01/02 §F: progress writes bgmSid, keeps per-source targets, degraded persisted:false', async () => {
   const localEp = '/anime/无职转生 S03/14.mkv';
-  const localAt = '2026-12-30T08:00:00.000Z';
+  // 相对当前时间取确定未来值：保证 local 的 updatedAt 永远新于进度路由写入的在线记录（Date.now()）
+  const localAt = new Date(Date.now() + 60_000).toISOString();
   const env = makeAnimeEnv({
     anime_bgm_meta: { '无职转生 第三季': { id: 501963 } },
     anime_watch: { [localEp]: { pos: 1200, duration: 1400, done: false, at: localAt } },

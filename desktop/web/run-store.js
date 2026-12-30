@@ -168,7 +168,7 @@ var RUNSTORE = (function () {
           + '<b>云端</b><span>云端清单</span>'
           + '<em>看云端库有什么，能取回本机</em></button>') : '') + '</div>'
         + (cat
-          ? '<label class="storechk"><input type="checkbox" id="storeRemember">'
+          ? '<label class="storechk"><sl-switch id="storeRemember"></sl-switch>'
             + '<span>以后「' + esc(cat) + '」这个分类都用它</span></label>'
           : (opts.hint ? '<p class="hint">' + esc(opts.hint) + '</p>'
             : '<p class="hint">选中的库会作为默认上传库，新加入队列的书都传到它。</p>'))

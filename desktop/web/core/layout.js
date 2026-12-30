@@ -236,7 +236,7 @@ function bindCatPanels() {
       }
     }
     if (!top) return;
-    var nodes = top.querySelectorAll('a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])');
+    var nodes = top.querySelectorAll('a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),sl-switch:not([disabled]),[tabindex]:not([tabindex="-1"])');
     var list = [];
     for (var j = 0; j < nodes.length; j++) {
       if (nodes[j].getClientRects().length && !nodes[j].closest('[hidden]')) list.push(nodes[j]);

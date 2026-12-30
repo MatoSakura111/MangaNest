@@ -330,7 +330,7 @@ function initLibrary() {
     var tab = get('tab-lib');
     if (!tab || !tab.classList.contains('active')) return;
     var t = ev.target || {};
-    if (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || '') || t.isContentEditable) return;
+    if (/^(INPUT|TEXTAREA|SELECT|SL-SWITCH)$/.test(t.tagName || '') || t.isContentEditable) return;
     if ((ev.ctrlKey || ev.metaKey) && (ev.key === 'a' || ev.key === 'A')) {
       ev.preventDefault();
       SEL.toggleAllVisible();

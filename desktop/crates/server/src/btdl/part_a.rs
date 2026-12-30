@@ -102,10 +102,169 @@ pub(super) async fn engine(state: &AppState) -> Result<Arc<Api>, String> {
             let session = Session::new_with_opts(out, opts)
                 .await
                 .map_err(|e| format!("BT 引擎起不来：{e:#}"))?;
-            Ok::<_, String>(Arc::new(Api::new(session, None)))
+            let api = Arc::new(Api::new(session, None));
+            // 恢复持久化会话后立刻对账清理：上次卡 99%/关闭的冗余任务会被续下、旧会话留下的
+            // 已完成做种任务会一直挂着。这里先全量暂停止血，再判定「目标集本地已完整→forget」
+            // 的冗余任务、恢复真正缺集的任务续下（详见 reconcile_api）。单条失败只 warn 不影响引擎。
+            reconcile_api(&api, true).await;
+            Ok::<_, String>(api)
         })
         .await
         .cloned()
+}
+
+/// 扫一个目录，收集其中视频文件名（与 `anime_fill::part_b::disk_episodes` 同一 `walk_dir` 口径：
+/// 只收视频、跳过 junction/体积不足项）。供恢复后对账判定「本地已有集」用。
+pub(super) fn scan_file_names(dir: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let root = Path::new(dir);
+    if !root.is_dir() {
+        return out;
+    }
+    mh_core::anime::walk_dir(
+        root,
+        &[] as &[String],
+        &[] as &[String],
+        &|| false,
+        &mut |f| out.push(f.name),
+        &mut || {},
+    );
+    out
+}
+
+/// 一个待对账任务的运行时快照（librqbit 侧收集、纯函数侧消费）。
+struct ReconcileRow {
+    idx: usize,
+    hash: String,
+    name: String,
+    path: String,
+    included: Vec<String>,
+    finished: bool,
+}
+
+/// 一次「恢复后 / 运行期对账」：暂停（可选）→ 取每个任务选中文件 → 扫各落点目录 →
+/// 纯函数 `reconcile_plan` 判定 → 执行 forget / 恢复续下。返回被清理的冗余任务数。
+///
+/// - `pause_first = true`（引擎启动恢复场景）：先全量暂停止血再比对；完成后把仍缺集的
+///   `Keep` 任务 unpause 恢复续下，已 done 的保持暂停不做种。
+/// - `pause_first = false`（运行期节流场景）：不动正在下的任务，只把「全部目标集本地已完整」
+///   的冗余任务 forget 掉。
+pub(super) async fn reconcile_api(api: &Api, pause_first: bool) -> usize {
+    let list = api.api_torrent_list_ext(ApiTorrentListOpts { with_stats: true });
+    let mut rows: Vec<ReconcileRow> = Vec::new();
+    for t in &list.torrents {
+        let Some(idx) = t.id else { continue };
+        let (state, finished) = match &t.stats {
+            Some(s) => (format!("{}", s.state), s.finished),
+            None => (String::new(), false),
+        };
+        // error 失败终态保持原样：不暂停、不对账（前端有失败清理逻辑）。
+        if state.eq_ignore_ascii_case("error") {
+            continue;
+        }
+        if pause_first {
+            if let Err(e) = api.api_torrent_action_pause(TorrentIdOrHash::Id(idx)).await {
+                tracing::warn!(idx, error = %format!("{e:#}"), "对账：暂停任务失败，跳过");
+                continue;
+            }
+        }
+        let included = match api.api_torrent_details(TorrentIdOrHash::Id(idx)) {
+            Ok(d) => d
+                .files
+                .map(|fs| {
+                    fs.into_iter()
+                        .filter(|f| f.included)
+                        .map(|f| f.name)
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default(),
+            Err(e) => {
+                tracing::warn!(idx, error = %format!("{e:#}"), "对账：取任务文件列表失败，仅保守暂停");
+                Vec::new()
+            }
+        };
+        rows.push(ReconcileRow {
+            idx,
+            hash: t.info_hash.clone(),
+            name: t.name.clone().unwrap_or_default(),
+            path: t.output_folder.clone(),
+            included,
+            finished,
+        });
+    }
+    // 扫盘：每个落点目录一次，阻塞 IO 丢 spawn_blocking，避免拖住 runtime。
+    let mut disk: std::collections::BTreeMap<String, Vec<String>> = std::collections::BTreeMap::new();
+    let mut seen: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    for r in &rows {
+        let key = norm_key(&r.path);
+        if key.is_empty() || !seen.insert(key.clone()) {
+            continue;
+        }
+        let p = r.path.clone();
+        let names = tokio::task::spawn_blocking(move || scan_file_names(&p))
+            .await
+            .unwrap_or_default();
+        disk.insert(key, names);
+    }
+    let tasks: Vec<ReconcileTask> = rows
+        .iter()
+        .map(|r| ReconcileTask {
+            hash: r.hash.clone(),
+            name: r.name.clone(),
+            path: r.path.clone(),
+            included: r.included.clone(),
+            finished: r.finished,
+            error: false,
+        })
+        .collect();
+    let plan = reconcile_plan(&tasks, &disk);
+    let mut forgotten = 0usize;
+    for (row, (_h, action)) in rows.iter().zip(plan.iter()) {
+        match action {
+            ReconcileAction::Forget => {
+                match api.api_torrent_action_forget(TorrentIdOrHash::Id(row.idx)).await {
+                    Ok(_) => {
+                        forgotten += 1;
+                        tracing::info!(hash = %row.hash, "对账：目标集本地已完整，移出冗余任务（保留文件）");
+                    }
+                    Err(e) => tracing::warn!(hash = %row.hash, error = %format!("{e:#}"), "对账：forget 失败，保留任务"),
+                }
+            }
+            ReconcileAction::Keep if pause_first && !row.finished => {
+                if let Err(e) = api.api_torrent_action_start(TorrentIdOrHash::Id(row.idx)).await {
+                    tracing::warn!(hash = %row.hash, error = %format!("{e:#}"), "对账：恢复续下失败，保持暂停");
+                }
+            }
+            _ => {}
+        }
+    }
+    forgotten
+}
+
+/// 运行期对账节流时间戳：前端 1.8s 轮询时最多 ~9s 跑一次，避免每次轮询都扫盘。
+static RECONCILE_AT: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+
+/// 运行期低开销节流对账：节流到 ~9s 一次，清掉「本地已完整却还挂在列表里一直显示下载中」的
+/// 冗余任务。`get_dl_list` 每次轮询调用；引擎没起 / 冷却中直接跳过，绝不冷启动。
+pub async fn maybe_reconcile(state: &AppState) {
+    if !started() {
+        return;
+    }
+    {
+        let mut at = RECONCILE_AT.lock().unwrap_or_else(|e| e.into_inner());
+        let now = Instant::now();
+        if let Some(prev) = *at {
+            if now.saturating_duration_since(prev) < Duration::from_secs(9) {
+                return;
+            }
+        }
+        *at = Some(now);
+    }
+    let api = match engine(state).await {
+        Ok(a) => a,
+        Err(_) => return,
+    };
+    reconcile_api(&api, false).await;
 }
 
 /// 纯查询类接口（状态 / 任务列表）只在引擎已启动时才允许触碰引擎。

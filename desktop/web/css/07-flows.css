@@ -410,7 +410,7 @@ body.online-mode-on .railresume#railResume{display:none;}
 
 .railresume .rrscroll{
   display:flex;flex-direction:row;flex-wrap:nowrap;
-  gap:14px;overflow-x:auto;overflow-y:hidden;margin:0;padding:0 0 5px;
+  gap:14px;overflow-x:auto;overflow-y:hidden;margin:0;padding:0 0 12px;
   overscroll-behavior-x:contain;
   scrollbar-width:none;-webkit-overflow-scrolling:touch;
   background-image:linear-gradient(var(--thumb, rgba(15,17,21,.20)),var(--thumb, rgba(15,17,21,.20))),linear-gradient(var(--track, rgba(128,140,155,.16)),var(--track, rgba(128,140,155,.16)));

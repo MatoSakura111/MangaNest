@@ -92,6 +92,159 @@ pub(super) fn peek_doc(doc: Value) -> Value {
     })
 }
 
+/// 路径归一化键：分隔符统一 `/`、去尾斜杠、小写（Windows 大小写不敏感）。
+/// 与 `anime_fill` 侧同口径，仅用于把「任务落点」和「扫盘目录」对齐到同一个 key。
+pub(super) fn norm_key(p: &str) -> String {
+    p.trim()
+        .replace('\\', "/")
+        .trim_end_matches('/')
+        .to_lowercase()
+}
+
+/// 取路径 / 文件名最后一段（去掉目录前缀）。btdl 侧只关心文件名本身。
+fn base_name(p: &str) -> String {
+    p.trim()
+        .rsplit(|c| c == '/' || c == '\\')
+        .next()
+        .unwrap_or(p)
+        .trim()
+        .to_string()
+}
+
+/// 单个待对账任务的纯数据快照（不依赖 librqbit 类型，便于表驱动单测）。
+///
+/// - `included`：`api_torrent_details` 里 `included==true` 的选中文件全名（含相对路径/扩展名）。
+/// - `finished`：引擎 `TorrentStats::finished`（已选文件下完，做种/暂停态仍为 true）。
+/// - `error`：`state == "error"` 失败终态。
+pub(super) struct ReconcileTask {
+    pub hash: String,
+    pub name: String,
+    pub path: String,
+    pub included: Vec<String>,
+    pub finished: bool,
+    pub error: bool,
+}
+
+/// 单个任务的对账判定。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ReconcileAction {
+    /// 全部目标集本地已完整存在 → forget（保留磁盘文件，仅移出任务列表）。
+    Forget,
+    /// 还有缺集 / 无法确认 → 保持任务（未完成恢复续下、完成保持暂停）。
+    Keep,
+    /// 无法解析目标集号（数据文件/选集解析不出集号）→ 保守只暂停，绝不 forget。
+    PauseOnly,
+    /// error 失败终态 → 原样保持，不暂停不对账（前端有失败清理逻辑）。
+    Ignore,
+}
+
+/// 某个磁盘文件是不是「仍在下载任务的残片」。
+///
+/// 命中条件（任一）：文件名与任一未完成任务的选中文件全名相同（librqbit 预分配到最终名），
+/// 或文件名与任一未完成任务名满足 `belongs_to_active_partial` 同口径（去扩展名相等 / 包含 / 长包含）。
+/// 这样「任务自己的未完成残片」不会被当成「本地已有完整集」，避免误杀自己。
+fn is_active_partial(
+    file: &str,
+    selected_names: &std::collections::BTreeSet<String>,
+    torrent_names: &std::collections::BTreeSet<String>,
+) -> bool {
+    let fb = base_name(file);
+    if fb.is_empty() {
+        return false;
+    }
+    if selected_names.contains(&fb) {
+        return true;
+    }
+    let stem = Path::new(&fb)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&fb);
+    torrent_names.iter().any(|n| {
+        let n = n.trim();
+        !n.is_empty() && (stem == n || fb.contains(n) || (n.contains(stem) && stem.len() >= 8))
+    })
+}
+
+/// 单个任务 → 对账动作。纯函数，无 IO、无 librqbit 句柄。
+fn plan_one(
+    t: &ReconcileTask,
+    selected_names: &std::collections::BTreeSet<String>,
+    torrent_names: &std::collections::BTreeSet<String>,
+    disk: &std::collections::BTreeMap<String, Vec<String>>,
+) -> ReconcileAction {
+    if t.error {
+        return ReconcileAction::Ignore;
+    }
+    // 目标集号：只认真值，解析不出任何集号 → 保守只暂停。
+    let task_eps: std::collections::BTreeSet<i32> = t
+        .included
+        .iter()
+        .map(|f| mh_core::anime::episode_of(f).1 as i32)
+        .filter(|e| *e > 0)
+        .collect();
+    if task_eps.is_empty() {
+        return ReconcileAction::PauseOnly;
+    }
+    let Some(files) = disk.get(&norm_key(&t.path)) else {
+        // 拿不到该目录的扫盘结果 → 不冒险，保持任务。
+        return ReconcileAction::Keep;
+    };
+    let mut disk_have: std::collections::BTreeSet<i32> = std::collections::BTreeSet::new();
+    for f in files {
+        if is_active_partial(f, selected_names, torrent_names) {
+            continue; // 残片不算「本地已有」
+        }
+        let ep = mh_core::anime::episode_of(&base_name(f)).1 as i32;
+        if ep > 0 {
+            disk_have.insert(ep);
+        }
+    }
+    if task_eps.iter().all(|e| disk_have.contains(e)) {
+        ReconcileAction::Forget
+    } else {
+        ReconcileAction::Keep
+    }
+}
+
+/// 恢复后 / 运行期对账的核心纯判定：给定任务快照与各目录扫盘文件名 → 每个任务的动作。
+///
+/// 判定表（见单测）：
+/// - 全部目标集在「扣除未完成任务残片后的本地集号」里齐了 → Forget；
+/// - 目标集只解析出空集 / 不可解析 → PauseOnly；
+/// - 部分缺 / 目录未知 → Keep；
+/// - error → Ignore。
+///
+/// `disk` 的 key 必须是 `norm_key(dir)`，value 是该目录扫到的视频文件名列表（与
+/// `disk_episodes` 同一 `walk_dir` 口径）；残片扣除在函数内按 `selected_names`/`torrent_names` 完成，
+/// 保证「任务自己的未完成文件」永远不被算成完整集。
+pub(super) fn reconcile_plan(
+    tasks: &[ReconcileTask],
+    disk: &std::collections::BTreeMap<String, Vec<String>>,
+) -> Vec<(String, ReconcileAction)> {
+    let mut selected_names: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    let mut torrent_names: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    for t in tasks {
+        if t.error || t.finished {
+            continue; // 已完成/失败任务的产物是完整文件，不算残片
+        }
+        for f in &t.included {
+            let b = base_name(f);
+            if !b.is_empty() {
+                selected_names.insert(b);
+            }
+        }
+        let n = t.name.trim();
+        if !n.is_empty() {
+            torrent_names.insert(n.to_string());
+        }
+    }
+    tasks
+        .iter()
+        .map(|t| (t.hash.clone(), plan_one(t, &selected_names, &torrent_names, disk)))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -293,6 +446,139 @@ mod tests {
         assert!(!keep_folder(None));
         assert!(!keep_folder(Some("  ")));
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    // ───────────────────────── reconcile_plan 表驱动 ─────────────────────────
+
+    type DiskMap = std::collections::BTreeMap<String, Vec<String>>;
+
+    fn disk(dir: &str, files: &[&str]) -> DiskMap {
+        let mut m = DiskMap::new();
+        m.insert(
+            norm_key(dir),
+            files.iter().map(|s| (*s).to_string()).collect(),
+        );
+        m
+    }
+
+    fn task(
+        hash: &str,
+        name: &str,
+        path: &str,
+        included: &[&str],
+        finished: bool,
+        error: bool,
+    ) -> ReconcileTask {
+        ReconcileTask {
+            hash: hash.into(),
+            name: name.into(),
+            path: path.into(),
+            included: included.iter().map(|s| (*s).to_string()).collect(),
+            finished,
+            error,
+        }
+    }
+
+    const DIR: &str = "D:/Anime/某番";
+    // 单集任务自己的选中文件名（残片会以这个名字落盘）
+    const OWN11: &str = "某番 - 11 [1080p].mkv";
+    // 同集的另一版本（异名完整文件）
+    const ALT11: &str = "某番 - 11 [1080p][v2].mkv";
+    const OWN12: &str = "某番 - 12 [1080p].mkv";
+    const ALT12: &str = "某番 - 12 [1080p][v2].mkv";
+
+    fn action_of(plan: &[(String, ReconcileAction)], hash: &str) -> ReconcileAction {
+        plan.iter()
+            .find(|(h, _)| h == hash)
+            .map(|(_, a)| *a)
+            .expect("plan 必须含该 hash")
+    }
+
+    /// a) 单集任务 ep11：目录已有完整 ep11（异名 / done 同名）→ Forget。
+    #[test]
+    fn reconcile_single_ep_complete_is_forget() {
+        // 异名完整：任务还在下 OWN11，但目录里已有 ALT11 完整版 → 同集重复，Forget
+        let tasks = vec![task("h1", "某番 S01", DIR, &[OWN11], false, false)];
+        let d = disk(DIR, &[ALT11, OWN11]); // 含自己的残片，不影响 ALT11 被认完整
+        assert_eq!(action_of(&reconcile_plan(&tasks, &d), "h1"), ReconcileAction::Forget);
+
+        // 同名且任务已完成（finished）：自己下完的完整文件 → Forget
+        let tasks = vec![task("h2", "某番 S01", DIR, &[OWN11], true, false)];
+        let d = disk(DIR, &[OWN11]);
+        assert_eq!(action_of(&reconcile_plan(&tasks, &d), "h2"), ReconcileAction::Forget);
+    }
+
+    /// b) 单集任务 ep11：目录只有它自己的未完成残片（同名）→ Keep（绝不误杀自己）。
+    #[test]
+    fn reconcile_own_partial_is_keep() {
+        let tasks = vec![task("h1", "某番 S01", DIR, &[OWN11], false, false)];
+        let d = disk(DIR, &[OWN11]); // 只有自己的残片
+        assert_eq!(action_of(&reconcile_plan(&tasks, &d), "h1"), ReconcileAction::Keep);
+    }
+
+    /// c) 单集任务 ep11：异名完整 ep11 + 同名残片都在 → Forget（同集重复，合理）。
+    #[test]
+    fn reconcile_alt_complete_plus_own_partial_is_forget() {
+        let tasks = vec![task("h1", "某番 S01", DIR, &[OWN11], false, false)];
+        let d = disk(DIR, &[ALT11, OWN11]);
+        assert_eq!(action_of(&reconcile_plan(&tasks, &d), "h1"), ReconcileAction::Forget);
+    }
+
+    /// d) 合集任务选中 ep11,12，本地只有 ep11 完整 → Keep（保留继续下 ep12）。
+    #[test]
+    fn reconcile_pack_partial_is_keep() {
+        let tasks = vec![task("h1", "某番 S01", DIR, &[OWN11, OWN12], false, false)];
+        let d = disk(DIR, &[ALT11, OWN11, OWN12]); // 只有 11 完整，12 只是自己的残片
+        assert_eq!(action_of(&reconcile_plan(&tasks, &d), "h1"), ReconcileAction::Keep);
+    }
+
+    /// e) 合集任务选中 ep11,12，本地 11、12 都完整 → Forget。
+    #[test]
+    fn reconcile_pack_all_complete_is_forget() {
+        let tasks = vec![task("h1", "某番 S01", DIR, &[OWN11, OWN12], false, false)];
+        let d = disk(DIR, &[ALT11, ALT12, OWN11, OWN12]);
+        assert_eq!(action_of(&reconcile_plan(&tasks, &d), "h1"), ReconcileAction::Forget);
+    }
+
+    /// f) 不可解析集号的任务 → PauseOnly（保守不删）。
+    #[test]
+    fn reconcile_unparsable_is_pause_only() {
+        let tasks = vec![task("h1", "某番 特典", DIR, &["特典映像.mkv"], false, false)];
+        let d = disk(DIR, &["特典映像.mkv"]);
+        assert_eq!(action_of(&reconcile_plan(&tasks, &d), "h1"), ReconcileAction::PauseOnly);
+    }
+
+    /// g) 边界：error 任务 → Ignore；done 且齐全 → Forget；目录未知 → Keep。
+    #[test]
+    fn reconcile_boundaries() {
+        // error 原样不动
+        let tasks = vec![task("e1", "某番 S01", DIR, &[OWN11], false, true)];
+        let d = disk(DIR, &[ALT11]);
+        assert_eq!(action_of(&reconcile_plan(&tasks, &d), "e1"), ReconcileAction::Ignore);
+
+        // done 且齐全 → Forget
+        let tasks = vec![task("d1", "某番 S01", DIR, &[OWN11], true, false)];
+        let d = disk(DIR, &[OWN11]);
+        assert_eq!(action_of(&reconcile_plan(&tasks, &d), "d1"), ReconcileAction::Forget);
+
+        // 目录未知（没扫到）→ Keep（不冒险）
+        let tasks = vec![task("k1", "某番 S01", "D:/Elsewhere", &[OWN11], false, false)];
+        let d = disk(DIR, &[OWN11]);
+        assert_eq!(action_of(&reconcile_plan(&tasks, &d), "k1"), ReconcileAction::Keep);
+    }
+
+    /// 混合同目录多任务：一个完整冗余、一个正缺集，互不误伤。
+    #[test]
+    fn reconcile_mixed_tasks_same_dir() {
+        let tasks = vec![
+            task("done", "某番 S01", DIR, &[OWN11], true, false), // 11 已下完
+            task("live", "某番 S01", DIR, &[OWN12], false, false), // 12 只自己的残片
+        ];
+        // 磁盘：11 完整（done 产物）+ 12 残片
+        let d = disk(DIR, &[OWN11, OWN12]);
+        let plan = reconcile_plan(&tasks, &d);
+        assert_eq!(action_of(&plan, "done"), ReconcileAction::Forget);
+        assert_eq!(action_of(&plan, "live"), ReconcileAction::Keep, "12 只有自己残片，不能被 done 任务的产物误判");
     }
 }
 

@@ -220,6 +220,7 @@ window.MHANIME_DETAIL = function (ctx) {
       var fill = FILL.create({
         s: s, wrap: wrap, haveEps: haveEps, missing: missing,
         bindResearch: function (scope) { return bindResearch(scope); },
+        bindCancelDl: function (scope) { return bindCancelDl(scope); },
         isClosed: function () { return closed; },
         isInLib: function () { return inLib; },
         setBgm: function (url, sid) { bgmUrl = url; bgmSid = sid; }
@@ -525,6 +526,37 @@ window.MHANIME_DETAIL = function (ctx) {
           });
       }
       bindResearch();
+      /* 「取消」= 只从下载列表移除任务，绝不删硬盘文件。行上的 hash 记录要移除的任务。 */
+      function bindCancelDl(scope) {
+        (scope || wrap).querySelectorAll('[data-a="dlcancel"]').forEach(function (b) {
+          b.onclick = function () { cancelDlTask(b); };
+        });
+      }
+      function cancelDlTask(btn) {
+        var rowEl = (btn.closest && btn.closest('.andepending')) || null;
+        var hash = (rowEl && rowEl.getAttribute('data-hash'))
+          || btn.getAttribute('data-hash') || '';
+        if (!hash) { toast('找不到任务标识'); return; }
+        var go = function () {
+          post('/api/anime/task/remove', { hash: hash, files: false }).then(function (r) {
+            if (!r || r.ok === false) {
+              toast('取消失败：' + ((r && r.error) || '未知原因'));
+              return;
+            }
+            if (rowEl && rowEl.parentNode) rowEl.remove();
+            toast('已取消下载（文件已保留）');
+            if (window.ANIDL && ANIDL.poll) { try { ANIDL.poll(); } catch (e) { /* 面板刷新失败无妨 */ } }
+            try { refreshDetail(); } catch (e) { /* 刷新失败无妨 */ }
+          }).catch(function (e) {
+            toast('取消失败：' + ((e && e.message) || e));
+          });
+        };
+        if (appConfirm) {
+          appConfirm('取消这个下载任务？\n只会从下载列表移除，**不会删除硬盘上已下载的文件**。')
+            .then(function (ok) { if (ok) go(); });
+        } else { go(); }
+      }
+      bindCancelDl();
 
       fill.liveTick();
       liveT = setInterval(function () { fill.liveTick(); }, 1800);

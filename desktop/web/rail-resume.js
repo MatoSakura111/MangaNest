@@ -242,7 +242,35 @@
     var animRaf = 0;
     var animLastT = 0;
     var xFlashTimer = 0;
-    var HOT = 10;             /* 底部提示条热区高度(px) */
+    var HOTGAP = 6;           /* 热区下沿允许超出元素底边的像素 */
+    var THUMB_TOL = 24;       /* thumb 左右横向抓取宽容(px) */
+
+    /* 卡片底边几何：优先取第一个 .rrcard 的 rect.bottom；测试桩无子卡时回退 rect.bottom - padBottom */
+    function cardsBottomOf(rect) {
+      var rb = (Number(rect && rect.bottom) || 0);
+      var card = null;
+      try { card = (typeof sc.querySelector === 'function') ? sc.querySelector('.rrcard') : null; } catch (err) { card = null; }
+      if (card && typeof card.getBoundingClientRect === 'function') {
+        var cb = card.getBoundingClientRect();
+        var bottom = Number(cb && cb.bottom);
+        if (isFinite(bottom)) return bottom;
+      }
+      var padBottom = 12;
+      try {
+        if (typeof getComputedStyle === 'function') {
+          var cs = getComputedStyle(sc);
+          var pb = cs && parseFloat(cs.paddingBottom);
+          if (isFinite(pb)) padBottom = pb;
+        }
+      } catch (err) { }
+      return rb - padBottom;
+    }
+    /* 滑条热区：上界=卡片底边(允许 -1 容差)，下沿到元素底边 +6px；y 低于卡片底边不算热区 */
+    function inHotZone(rect, cy) {
+      if (!rect) return false;
+      var cb = cardsBottomOf(rect);
+      return cy >= cb - 1 && cy <= (Number(rect.bottom) || 0) + HOTGAP;
+    }
 
     function flashX(ms) {
       if (!sc.classList || typeof sc.classList.add !== 'function') return;
@@ -398,7 +426,8 @@
       var ratio = max > 0 ? clampV(left / max, 0, 1) : 0;
       var thumbLeft = ratio * range;
       var localX = (Number(e.clientX) || 0) - (Number(rect && rect.left) || 0);
-      var onThumb = range <= 0 ? true : (localX >= thumbLeft - 6 && localX <= thumbLeft + thumbW + 6);
+      /* 左右各 THUMB_TOL px 宽容：落在 thumb 附近即抓 thumb，超过则按 track 平滑跳转 */
+      var onThumb = range <= 0 ? true : (localX >= thumbLeft - THUMB_TOL && localX <= thumbLeft + thumbW + THUMB_TOL);
       thumbDrag = {
         id: e.pointerId,
         mode: onThumb ? 'thumb' : 'track',
@@ -485,8 +514,9 @@
       var rect = rectOf();
       var cy = Number(e.clientY) || 0;
       /* 底部提示条热区：按下进入 thumb/track 交互，阻止卡片拖拽与 click */
-      if (rect && cy >= (Number(rect.bottom) || 0) - HOT && cy <= (Number(rect.bottom) || 0) + 2) {
+      if (rect && inHotZone(rect, cy)) {
         if (typeof e.preventDefault === 'function') e.preventDefault();
+        if (typeof e.stopPropagation === 'function') e.stopPropagation();
         suppressClickUntil = nowMs() + 120;
         startTrackPointer(e, rect);
         return;
@@ -516,7 +546,7 @@
       /* 悬停反馈：底部热区显示可拖光标并略微加粗 */
       var rect = rectOf();
       var cy = Number(e.clientY) || 0;
-      setHover(!!rect && cy >= (Number(rect.bottom) || 0) - HOT && cy <= (Number(rect.bottom) || 0) + 2);
+      setHover(inHotZone(rect, cy));
     });
 
     function endDrag(e) {

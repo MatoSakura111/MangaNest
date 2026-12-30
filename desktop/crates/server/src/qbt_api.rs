@@ -258,6 +258,9 @@ pub async fn get_dl_list(
         .ok()
         .unwrap_or(40)
         .clamp(1, 200);
+    // 低开销节流对账（~9s 一次）：把「本地已完整却还挂着一直显示下载中」的冗余任务清掉，
+    // 返回前就清理，前端下次拿到的 items 不再含已清理任务。引擎没起/冷却中自动跳过。
+    btdl::maybe_reconcile(&st).await;
     axum::Json(btdl::tasks(&st, limit).await).into_response()
 }
 

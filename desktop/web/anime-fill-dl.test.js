@@ -200,3 +200,64 @@ test('card.haveEps 对重复集号去重并过滤非正整数', () => {
   assert.equal(have.length, 3);
   assert.ok(have.includes(12) && !have.includes(0));
 });
+
+/* 用真实 CARD.build 输出（非源码字符串断言）验证「正在下载」行的取舍与取消按钮。 */
+function buildCardHtml(s) {
+  const sandbox = {
+    window: {},
+    document: { createElement: () => ({}) },
+    fmtBytes: () => '0 B',
+    Number, Math, String, Object, Array, JSON,
+    mhAnimeCoverSrc: () => '',
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(CARD_SRC, sandbox, { filename: 'detail/card.js' });
+  const D = {
+    ctx: { seriesWatchInfo: () => null },
+    esc: (x) => String(x == null ? '' : x),
+    post: () => Promise.resolve({ ok: true }),
+    toast: () => {},
+    scoreBadge: () => '',
+    dayStr: () => '',
+    SITES: [],
+    openSite: () => {},
+    pendLine: (p) => ('DL ' + Math.round((Number(p.progress) || 0) * 100) + '%'),
+    load: () => {},
+    removeLocalAnime: () => {},
+  };
+  const CARD = sandbox.window.MHANIME_DETAIL_CARD(D);
+  return CARD.build({ s, stacked: false, inLib: true });
+}
+
+test('card.html：本地已齐（放送数已覆盖）不再渲染 .andepending', () => {
+  const eps = [];
+  for (let i = 1; i <= 12; i++) eps.push({ e: i, path: 'p' + i });
+  const s = {
+    name: 't', dir: 'D:\\A', online: false, bytes: 0, count: 12,
+    bgmEps: 12, bgmAired: 12, bgmFinished: true, eps,
+    pending: { hash: 'h1', progress: 0.11, state: 'live' },
+  };
+  const out = buildCardHtml(s);
+  assert.equal(out.wrap.innerHTML.includes('andepending'), false, '齐了不显示正在下载');
+});
+
+test('card.html：pending.state=paused 不当成正在下载', () => {
+  const s = {
+    name: 't', dir: 'D:\\A', online: false, bytes: 0, count: 0, eps: [],
+    pending: { hash: 'hp', progress: 0.11, state: 'paused' },
+  };
+  const out = buildCardHtml(s);
+  assert.equal(out.wrap.innerHTML.includes('andepending'), false, 'paused 不显示');
+});
+
+test('card.html：真活动下载渲染取消按钮并携带任务 hash', () => {
+  const s = {
+    name: 't', dir: 'D:\\A', online: false, bytes: 0, count: 0, eps: [],
+    pending: { hash: 'abc123', progress: 0.11, state: 'live' },
+  };
+  const out = buildCardHtml(s);
+  const html = out.wrap.innerHTML;
+  assert.ok(html.includes('andepending'), '渲染活动下载行');
+  assert.ok(html.includes('data-a="dlcancel"'), '带取消按钮');
+  assert.ok(html.includes('data-hash="abc123"'), '带任务 hash');
+});

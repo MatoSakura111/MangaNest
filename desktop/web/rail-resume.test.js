@@ -767,3 +767,70 @@ test('重绘时取消遗留 rAF（组件销毁清理）', async () => {
   await paintAnime(env, simpleCard('bgm:T6', 'cleanup2'));
   assert.equal(env.rafSize(), 0, '重绘后旧 rail 的 rAF 已被取消');
 });
+
+test('新热区：卡片底部上方(cardsBottom-8)按下仍走内容拖拽，不误判滑条、不触发 track 跳转', async () => {
+  const env = createEnv();
+  installRaf(env);
+  await paintAnime(env, simpleCard('bgm:N1', 'above'));
+  const sc = railSc(env); // bottom=40 => cardsBottom 回退 28
+  const dragTarget = { closest(sel) { return sel === '.rrcard' ? { classList: { contains() { return true; } } } : null; } };
+  pdown(sc, { clientX: 200, clientY: 20, target: dragTarget }); // 20 < cardsBottom-1=27
+  assert.equal(sc.captureCalls.length, 0, '不应进入滑条（不立即 capture）');
+  assert.equal(env.rafSize(), 0, '不应启动 track 平滑动画');
+  assert.equal(sc.scrollLeft, 0, '落点不触发 track 跳转');
+  pmove(sc, { clientX: 197, clientY: 20 }); // dx=3 <=6 不算拖拽
+  assert.equal(sc.scrollLeft, 0, '内容区未超阈值不滚动');
+  pup(sc, {});
+});
+
+test('新热区：卡片下方滑条专属区按下立即 capture 并拦截卡片 click', async () => {
+  const env = createEnv();
+  installRaf(env);
+  await paintAnime(env, mergedCard());
+  const sc = railSc(env);
+  pdown(sc, { clientX: 10, clientY: 38, target: sc }); // 38 >= cardsBottom-1 且 <= bottom+6
+  assert.equal(sc.captureCalls.length, 1, '滑条热区按下立即 capture');
+  pup(sc, {});
+  // 拖动/热区操作后 120ms 内 click 被捕获阶段守卫拦截，不打开卡片
+  env.aniBox.dispatch = function (type, ev) {
+    const arr = (this._listeners[type] || []).slice();
+    for (const fn of arr) { if (ev && ev.__stopImmediate) break; fn(ev || {}); }
+  };
+  const card = cardFromHtml(env, 'bgm:501963');
+  env.aniBox.dispatch('click', {
+    target: card,
+    preventDefault() {},
+    stopPropagation() {},
+    stopImmediatePropagation() { this.__stopImmediate = true; },
+  });
+  assert.equal(env.resumeOnlineCalls.length, 0, '滑条热区操作后 click 被拦截，未打开卡片');
+});
+
+test('新热区：thumb ±24px 宽容内抓 thumb（不 track 跳转），超过 24px 走 track 平滑目标', async () => {
+  // 落在 thumb 左右 24px 宽容内 => thumb 拖动，起始不突跳、不启 track 动画
+  const env = createEnv();
+  installRaf(env);
+  await paintAnime(env, simpleCard('bgm:N3', 'tol'));
+  const sc = railSc(env); // clientWidth=300, scrollWidth=1000 => max=700, thumbW=90, range=210
+  sc.scrollLeft = 350; // ratio=0.5 => thumbLeft=105, thumbRight=195
+  pdown(sc, { clientX: 85, clientY: 38, target: sc }); // 105-20=85 落在左侧宽容内 => thumb
+  assert.equal(sc.captureCalls.length, 1);
+  assert.equal(sc.scrollLeft, 350, 'thumb 命中不立即 track 跳转');
+  assert.equal(env.rafSize(), 0, 'thumb 命中不启动 track 平滑');
+  pmove(sc, { clientX: 90, clientY: 38 }); // dx=5 => +5/210*700
+  assert.ok(Math.abs(sc.scrollLeft - (350 + 5 / 210 * 700)) < 0.001, 'thumb 跟手相对位移，实际=' + sc.scrollLeft);
+  pup(sc, {});
+
+  // 超过 thumbRight+24 => track 平滑滚到落点比例
+  const env2 = createEnv();
+  installRaf(env2);
+  await paintAnime(env2, simpleCard('bgm:N4', 'tol2'));
+  const sc2 = railSc(env2);
+  sc2.scrollLeft = 350;
+  pdown(sc2, { clientX: 235, clientY: 38, target: sc2 }); // 235 > 195+24 => track
+  assert.equal(sc2.captureCalls.length, 1);
+  assert.ok(env2.rafSize() >= 1, '超过 24px 走 track 平滑动画');
+  for (let i = 0; i < 90; i += 1) env2.stepFrame(16 * (i + 1));
+  assert.ok(Math.abs(sc2.scrollLeft - (235 / 300) * 700) < 2, 'track 平滑收敛到落点比例，实际=' + sc2.scrollLeft);
+  pup(sc2, {});
+});

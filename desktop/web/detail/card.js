@@ -18,6 +18,31 @@ window.MHANIME_DETAIL_CARD = function (D) {
     return (n && n !== '在线') ? n : '在线源';
   }
 
+  /* 只把真正活动下载中的任务显示成「正在下载」：已完成 / 近满 / 挂起 / 排队 /
+     停住 / 出错都不算（librqbit 重启自动恢复的旧冗余任务常卡在 paused）。
+     seeding 因 done 已先排除；initializing / live 算活动。与 detail/fill.js 同口径。 */
+  function isActiveDl(t) {
+    if (!t) return false;
+    if (t.done === true) return false;
+    if ((Number(t.progress) || 0) >= 0.999) return false;
+    var st = String(t.state || '').toLowerCase();
+    if (st === 'error' || st === 'stopped') return false;
+    if (st.indexOf('paused') === 0) return false;
+    if (st === 'queued' || st === 'stalled') return false;
+    return true;
+  }
+  /* 本地是否已齐：放送数据优先，没有就按本地无缺集判。齐了就不再渲染「正在下载」。 */
+  function localComplete(s, haveEps, missing) {
+    var localN = haveEps.length;
+    if (localN <= 0) return false;
+    var aired = Math.max(0, Number(s && s.bgmAired) || 0);
+    var epTotal = Math.max(0, Number(s && s.bgmEps) || 0);
+    if (aired > 0) return localN >= aired;
+    if (epTotal > 0 && s && s.bgmFinished) return localN >= epTotal;
+    var count = Math.max(0, Number(s && s.count) || 0);
+    return (!missing || missing.length === 0) && count > 0 && localN >= count;
+  }
+
   /** 详情卡片 DOM（K = { s, stacked, inLib }）；返回主文件还要用的值。 */
   function build(K) {
     var s = K.s, stacked = K.stacked, inLib = K.inLib;
@@ -66,11 +91,15 @@ window.MHANIME_DETAIL_CARD = function (D) {
     }).join('');
 
     var pend = s.pending || null;
-    var pendHtml = pend
-      ? '<div class="andepending" data-pendrow="1">'
+    var pendShow = !!(pend && isActiveDl(pend) && !localComplete(s, haveEps, missing));
+    var pendHash = pend ? esc(String(pend.hash || '')) : '';
+    var pendHtml = pendShow
+      ? '<div class="andepending" data-pendrow="1" data-hash="' + pendHash + '">'
         + '<b>正在下载</b><span>' + esc(pendLine(pend)) + '</span>'
         + '<span class="sp"></span>'
         + '<button class="ghost small" type="button" data-a="research">换源</button>'
+        + '<button class="ghost small" type="button" data-a="dlcancel" data-hash="'
+        + pendHash + '">取消</button>'
         + '</div>'
       : '';
     var wrap = document.createElement('div');

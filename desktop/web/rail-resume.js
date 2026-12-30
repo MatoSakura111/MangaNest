@@ -294,10 +294,11 @@
         if (max > 4 && sw > 0) {
           /* thumb 宽度保留 2 位小数，避免整数四舍五入造成端点差几像素 */
           var pct = Math.max(18, Math.min(100, cw / sw * 100));
-          var ratio = Math.max(0, Math.min(1, (Number(sc.scrollLeft) || 0) / max));
+          var leftNow = Number(sc.scrollLeft) || 0;
+          var ratio = Math.max(0, Math.min(1, leftNow / max));
           /* 端点吸附：极近两端直接取满，保证滑条真正贴边到尽头/原点 */
-          if (ratio <= 0.001) ratio = 0;
-          else if (ratio >= 0.999) ratio = 1;
+          if (leftNow <= 0.5) ratio = 0;
+          else if (leftNow >= max - 1) ratio = 1;
           var pos = ratio * 100;
           sc.style.setProperty('--rr-pct', pct.toFixed(2) + '%');
           sc.style.setProperty('--rr-w', pct.toFixed(2) + '%');
@@ -315,6 +316,10 @@
 
     function maxScroll() { return Math.max(0, (Number(sc.scrollWidth) || 0) - (Number(sc.clientWidth) || 0)); }
     function clampV(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v); }
+    /* 设备像素网格对齐：DPR 非整数时 CSS 整数像素并非整物理像素，滚动写入必须落到 round(v*dpr)/dpr，否则合成器会留下亚像素残影。 */
+    function dprNow() { var d = (typeof window !== 'undefined' && window.devicePixelRatio) || 1; return d > 0 ? d : 1; }
+    function devAlign(v) { var d = dprNow(); return Math.round(v * d) / d; }
+    function writeSL(v) { try { sc.scrollLeft = devAlign(v); } catch (err) { try { sc.scrollLeft = v; } catch (e2) { } } }
 
     /* 端点吸附：max<=0 归 0；离端点 px 内吸到精确端点，中间值原样保留（不吸附正常中段滚动） */
     function snapEnd(v, max, px) {
@@ -344,8 +349,10 @@
       animTarget = clampV(animTarget, 0, max);
       var cur = Number(sc.scrollLeft) || 0;
       var diff = animTarget - cur;
-      if (Math.abs(diff) <= 1.2) {
-        sc.scrollLeft = Math.round(animTarget);
+      if (Math.abs(diff) <= 1.5) {
+        /* 收敛：端点精确强制 0 / max（浏览器会原生 clamp 到真实最大），中间点落设备像素网格，杜绝残留偏差切掉首卡左缘。 */
+        var endTarget = (animTarget <= 0.6) ? 0 : ((animTarget >= max - 0.6) ? max : devAlign(animTarget));
+        try { sc.scrollLeft = endTarget; } catch (err) { }
         animTarget = null;
         animLastT = 0;
         reportXProgress();
@@ -355,7 +362,7 @@
       var next = cur + diff * k;
       if ((diff > 0 && next > animTarget) || (diff < 0 && next < animTarget)) next = animTarget;
       /* 写整数像素：避免桌面 Chromium 在合成滚动层里按不同亚像素偏移栅格化文字层/图片层产生残影 */
-      sc.scrollLeft = Math.round(clampV(next, 0, max));
+      writeSL(clampV(next, 0, max));
       reportXProgress();
       animRaf = requestAnimationFrame(animLoop);
     }
@@ -363,7 +370,7 @@
     function startAnim(target) {
       animTarget = clampV(Number(target) || 0, 0, maxScroll());
       if (typeof requestAnimationFrame !== 'function') {
-        sc.scrollLeft = Math.round(animTarget); animTarget = null; reportXProgress(); return;
+        writeSL(animTarget); animTarget = null; reportXProgress(); return;
       }
       if (animRaf) return;
       animLastT = 0;
@@ -425,11 +432,17 @@
       var raw = Math.abs(dy);
       var step = (raw >= 50) ? 110 : Math.min(110, raw);
       var dir = dy > 0 ? 1 : -1;
-      var nextTarget = clampV(base + dir * step, 0, max);
+      var nextTarget = snapEnd(clampV(base + dir * step, 0, max), max, SNAP_PX);
       /* 边界：继续朝边界外滚不拦截，把竖滚交还页面（不 preventDefault） */
       if (max <= 0) return;
-      if (dir > 0 && left >= max - 1 && nextTarget >= max - 1) return;
-      if (dir < 0 && left <= 0 && nextTarget <= 0) return;
+      /* 只有真实 scrollLeft 已到端点且无向该端点的在途追赶，才把滚轮交还页面竖滚；
+         目标已到端点但实际尚未追到位时，继续 preventDefault 并平滑追赶至精确 0 / max，绝不半路丢给原生。 */
+      var atRight = left >= max - 1.5;
+      var atLeft = left <= 1.0;
+      var chasingRight = animTarget !== null && animTarget >= max - 1.5;
+      var chasingLeft = animTarget !== null && animTarget <= 1.0;
+      if (dir > 0 && atRight && (animTarget === null || chasingRight)) return;
+      if (dir < 0 && atLeft && (animTarget === null || chasingLeft)) return;
       if (typeof e.preventDefault === 'function') e.preventDefault();
       flashX(450);
       startAnim(nextTarget);
@@ -493,7 +506,7 @@
       if (thumbDrag.range > 0) {
         var dx = cx - thumbDrag.startX;
         var next = clampV(thumbDrag.startLeft + dx / thumbDrag.range * thumbDrag.max, 0, thumbDrag.max);
-        sc.scrollLeft = Math.round(next);
+        writeSL(next);
         reportXProgress();
       }
       pushSample(thumbDrag, cx);
@@ -529,7 +542,7 @@
           sc.style.webkitUserSelect = 'none';
         }
       }
-      sc.scrollLeft = Math.round(drag.startLeft - dx);
+      writeSL(drag.startLeft - dx);
       reportXProgress();
       pushSample(drag, Number(e.clientX) || 0);
       if (typeof e.preventDefault === 'function') e.preventDefault();

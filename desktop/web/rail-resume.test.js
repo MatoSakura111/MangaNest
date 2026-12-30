@@ -999,3 +999,55 @@ test('滑条端点精确：scrollLeft 达 max / ratio>0.999 时 --rr-pos 精确�
   assert.strictEqual(sc.style._props['--rr-pos'], '0.00%', '原点 --rr-pos 精确 0.00%');
 });
 
+/* 设备像素网格：DPR 非整数时 CSS 整数像素非整物理像素，滚轮写入须落 round(v*dpr)/dpr 且端点精确 */
+function recordScrollLeft(sc) {
+  let _sl = 0;
+  const writes = [];
+  Object.defineProperty(sc, 'scrollLeft', {
+    configurable: true,
+    enumerable: true,
+    get() { return _sl; },
+    set(v) {
+      const max = Math.max(0, (Number(sc.scrollWidth) || 0) - (Number(sc.clientWidth) || 0));
+      const val = Math.min(max, Math.max(0, Number(v) || 0));
+      writes.push(val);
+      _sl = val;
+    },
+  });
+  sc._writes = writes;
+  return sc;
+}
+
+test('设备像素对齐：DPR 1.25/1.5 下滚轮写入均落设备像素网格、两端精确、滑条精确 0%/100%', async () => {
+  for (const dpr of [1.25, 1.5]) {
+    const env = createEnv();
+    installRaf(env);
+    await paintAnime(env, simpleCard('bgm:DPR' + String(dpr).replace('.', '_'), 'dpr'));
+    env.sandbox.devicePixelRatio = dpr;
+    const sc = recordScrollLeft(railSc(env)); // clientWidth=300, scrollWidth=1000 => max=700
+    sc.scrollLeft = 0;
+    sc.dispatch('wheel', { deltaY: 100, deltaX: 0, preventDefault() {} });
+    for (let i = 0; i < 120; i += 1) { env.stepFrame(16 * (i + 1)); if (env.rafSize() === 0 && i > 2) break; }
+    for (const v of sc._writes) {
+      assert.ok(Math.abs(v * dpr - Math.round(v * dpr)) < 1e-6, `dpr=${dpr} 写入 ${v} 未落设备像素网格`);
+    }
+    assert.ok(Math.abs(sc.scrollLeft - 110) < 0.75, `dpr=${dpr} 中间目标近 110，实际=${sc.scrollLeft}`);
+
+    sc.scrollLeft = 0;
+    for (let k = 0; k < 12; k += 1) sc.dispatch('wheel', { deltaY: 200, deltaX: 0, preventDefault() {} });
+    for (let i = 0; i < 240; i += 1) { env.stepFrame(16 * (i + 1)); if (env.rafSize() === 0) break; }
+    assert.strictEqual(sc.scrollLeft, 700, `dpr=${dpr} 滚轮右端精确 700`);
+
+    for (let k = 0; k < 12; k += 1) sc.dispatch('wheel', { deltaY: -200, deltaX: 0, preventDefault() {} });
+    for (let i = 0; i < 240; i += 1) { env.stepFrame(16 * (i + 1)); if (env.rafSize() === 0) break; }
+    assert.strictEqual(sc.scrollLeft, 0, `dpr=${dpr} 滚轮左端精确 0`);
+
+    sc.scrollLeft = 700;
+    sc.dispatch('scroll', {});
+    assert.strictEqual(sc.style._props['--rr-pos'], '100.00%', `dpr=${dpr} 滑条满端精确 100%`);
+    sc.scrollLeft = 0;
+    sc.dispatch('scroll', {});
+    assert.strictEqual(sc.style._props['--rr-pos'], '0.00%', `dpr=${dpr} 滑条原点精确 0%`);
+  }
+});
+

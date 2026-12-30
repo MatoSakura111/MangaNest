@@ -8,6 +8,7 @@
 .librow {
   display:flex;align-items:center;gap:var(--sp-3);padding:10px 12px;
   border:0;border-bottom:1px solid var(--hair);border-radius:var(--radius-sm);box-shadow:none;
+  content-visibility:auto;contain-intrinsic-size:auto 78px;
   transition:background var(--t-fast) var(--ease-out), box-shadow var(--t-fast) var(--ease-out);
 }
 .librow:last-child {border-bottom-color:transparent;}

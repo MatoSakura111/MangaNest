@@ -20,7 +20,7 @@ use serde_json::json;
 
 use mh_core::media;
 use mh_core::paths::norm_path;
-use mh_core::thumbs::{cache_key, THUMB_QUALITY, THUMB_SIZE};
+use mh_core::thumbs::{cache_key_with_fit, THUMB_QUALITY, THUMB_SIZE};
 
 use crate::state::AppState;
 
@@ -129,6 +129,17 @@ fn size_param(q: &std::collections::HashMap<String, String>) -> u32 {
         .map(|w| w.clamp(48, THUMB_MAX_W))
         .unwrap_or(THUMB_SIZE)
 }
+
+/// `?fit=cover` 时走 3:4 顶部对齐裁切；缺省/其他值保持原比例行为。
+fn fit_cover_param(q: &std::collections::HashMap<String, String>) -> bool {
+    q.get("fit")
+        .map(|v| v.trim().eq_ignore_ascii_case("cover"))
+        .unwrap_or(false)
+}
+
+/// 生成并发闸门：限制同时解码/缩放的阻塞任务数，避免大图同时解码把内存顶爆。
+static THUMB_GEN_SEM: LazyLock<tokio::sync::Semaphore> =
+    LazyLock::new(|| tokio::sync::Semaphore::new(4));
 
 /// 目录首图元数据缓存条目：命中时需同时校验目录 mtime 与首图精确 mtime/长度。
 struct DirFirstEntry {
@@ -282,18 +293,19 @@ fn respond(
     key_src: &str,
     err: &str,
     size: u32,
+    cover: bool,
 ) -> Response {
     let norm_src = norm_path(key_src);
     if target.is_dir() {
         if let Some((first_p, stamp)) = dir_first_meta(target, start) {
-            let key = cache_key(&norm_src, &stamp, size);
+            let key = cache_key_with_fit(&norm_src, &stamp, size, cover);
             if let Some(cached) = state.thumbs.get_cached(&key) {
                 return cached_jpeg_response(cached);
             }
             if let Ok(data) = std::fs::read(&first_p) {
                 let mime = media_mime(&data, &first_p);
-                let quality = if size <= 160 { 90 } else { THUMB_QUALITY };
-                let (out, hit) = state.thumbs.serve_with(&key, &data, size, quality);
+                let quality = if size <= 160 { 88 } else { THUMB_QUALITY };
+                let (out, hit) = state.thumbs.serve_with_fit(&key, &data, size, quality, cover);
                 let ctype = if hit || out != data { "image/jpeg" } else { mime };
                 let mut resp = Response::new(Body::from(out));
                 resp.headers_mut()
@@ -308,7 +320,7 @@ fn respond(
     } else if target.is_file() {
         if let Ok(md) = std::fs::metadata(target) {
             let stamp = format!("{}:{}", mtime_nanos(&md), md.len());
-            let key = cache_key(&norm_src, &stamp, size);
+            let key = cache_key_with_fit(&norm_src, &stamp, size, cover);
             if let Some(cached) = state.thumbs.get_cached(&key) {
                 return cached_jpeg_response(cached);
             }
@@ -323,10 +335,10 @@ fn respond(
             .into_response();
     };
 
-    let key = cache_key(&norm_src, &img.stamp, size);
-    // 小图给高一档质量：108px 的 JPEG 用 86 仍易起块，小图提到 90
-    let quality = if size <= 160 { 90 } else { THUMB_QUALITY };
-    let (out, hit) = state.thumbs.serve_with(&key, &img.data, size, quality);
+    let key = cache_key_with_fit(&norm_src, &img.stamp, size, cover);
+    // 小图给高一档质量：108px 的 JPEG 用 84 仍易起块，小图提到 88
+    let quality = if size <= 160 { 88 } else { THUMB_QUALITY };
+    let (out, hit) = state.thumbs.serve_with_fit(&key, &img.data, size, quality, cover);
     // 压不成时 out 就是原图 —— content-type 要跟着变（现版同样处理）
     let ctype = if hit || out != img.data {
         "image/jpeg"
@@ -352,6 +364,7 @@ pub async fn get_thumb(
     Query(q): Query<HashMap<String, String>>,
 ) -> Response {
     let size = size_param(&q);
+    let cover = fit_cover_param(&q);
     let cfg = state.store.config();
     let roots = mh_core::library::scan_roots(&cfg);
     if roots.is_empty() {
@@ -383,7 +396,8 @@ pub async fn get_thumb(
         return (StatusCode::NOT_FOUND, axum::Json(json!({"error": "找不到这本书"}))).into_response();
     };
     let st = Arc::clone(&state);
-    tokio::task::spawn_blocking(move || respond(&st, &target, start, &key_src, "这本书没有可用封面", size))
+    let _permit = THUMB_GEN_SEM.acquire().await.ok();
+    tokio::task::spawn_blocking(move || respond(&st, &target, start, &key_src, "这本书没有可用封面", size, cover))
         .await
         .unwrap_or_else(|_| (StatusCode::INTERNAL_SERVER_ERROR, axum::Json(json!({"error": "缩略图任务失败"}))).into_response())
 }
@@ -413,8 +427,10 @@ pub async fn get_thumbfile(
         };
     }
     let size = size_param(&params);
+    let cover = fit_cover_param(&params);
 
     let st = Arc::clone(&state);
+    let _permit = THUMB_GEN_SEM.acquire().await.ok();
     tokio::task::spawn_blocking(move || {
         // 虚拟路径 `<zip>#<子目录>` → 先校验真实文件路径再解包
         let (target, start) = match vpath.split_once('#') {
@@ -444,7 +460,7 @@ pub async fn get_thumbfile(
                 (p, 0)
             }
         };
-        respond(&st, &target, start, &vpath, "取不到首图", size)
+        respond(&st, &target, start, &vpath, "取不到首图", size, cover)
     })
     .await
     .unwrap_or_else(|_| (StatusCode::INTERNAL_SERVER_ERROR, axum::Json(json!({"error": "缩略图任务失败"}))).into_response())

@@ -23,6 +23,10 @@ pub async fn get_cover(
         .get("w")
         .and_then(|w| w.parse::<u32>().ok())
         .map(|w| w.clamp(48, 560));
+    let cover = q
+        .get("fit")
+        .map(|v| v.trim().eq_ignore_ascii_case("cover"))
+        .unwrap_or(false);
     let fresh = q.get("retry").map(|v| v == "1" || v == "true").unwrap_or(false);
     if fresh {
         state.covers.clear_cover_fail_for_dir(&dir, &path);
@@ -39,12 +43,14 @@ pub async fn get_cover(
             if let Some(w) = want {
                 /* 缓存键必须带**内容指纹**：同一个 dir/path 的封面会被修正规则换掉，
                 只按路径做键会永远回旧小图。 */
-                let key = mh_core::thumbs::cache_key(
+                let key = mh_core::thumbs::cache_key_with_fit(
                     &format!("animecover|{dir}|{path}"),
                     &sha1_hex(&blob),
                     w,
+                    cover,
                 );
-                let (out, _hit) = state.thumbs.serve_with(&key, &blob, w, 88);
+                let quality = if w <= 160 { 88 } else { mh_core::thumbs::THUMB_QUALITY };
+                let (out, _hit) = state.thumbs.serve_with_fit(&key, &blob, w, quality, cover);
                 return image_response(out, "image/jpeg", "no-cache");
             }
             image_response(blob, &mime, "no-cache")

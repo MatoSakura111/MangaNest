@@ -16,13 +16,13 @@ use sha1::{Digest, Sha1};
 
 /// 缩略图长边。与现版 `render.THUMB_SIZE` 一致。
 pub const THUMB_SIZE: u32 = 420;
-/// 压缩质量（82 → 86：配合 Lanczos3 减少小字/线条的块效应）。
-pub const THUMB_QUALITY: u8 = 86;
+/// 压缩质量（82 → 86 → 84：配合 Lanczos3 并兼顾体积/内存）。
+pub const THUMB_QUALITY: u8 = 84;
 /// 缩略图缓存键版本前缀；缩放算法/尺寸语义变更时递增，旧文件留在原地靠新键自然失效。
-const CACHE_KEY_VERSION: &str = "v2";
-/// 内存热点封面缓存上限（条数 / 约 16 MiB），命中零磁盘 IO。
-const MEM_CACHE_MAX_ITEMS: usize = 512;
-const MEM_CACHE_MAX_BYTES: usize = 16 * 1024 * 1024;
+const CACHE_KEY_VERSION: &str = "v3";
+/// 内存热点封面缓存上限（条数 / 约 8 MiB），命中零磁盘 IO。
+const MEM_CACHE_MAX_ITEMS: usize = 256;
+const MEM_CACHE_MAX_BYTES: usize = 8 * 1024 * 1024;
 /// 单张解码尺寸与分配上限，防止畸形大图 OOM。
 const MAX_DECODE_DIM: u32 = 16_384;
 const MAX_DECODE_ALLOC_BYTES: u64 = 256 * 1024 * 1024;
@@ -100,9 +100,15 @@ impl MemThumbLru {
     }
 }
 
-/// 缓存键：`sha1("{version}|{src}|{stamp}|{size}")` 前 24 个 hex。
+/// 缓存键：`sha1("{version}|{fit}|{src}|{stamp}|{size}")` 前 24 个 hex。
 pub fn cache_key(src: &str, stamp: &str, size: u32) -> String {
-    let raw = format!("{CACHE_KEY_VERSION}|{src}|{stamp}|{size}");
+    cache_key_with_fit(src, stamp, size, false)
+}
+
+/// 同上，但区分 `fit=cover` 裁切与默认保持比例两种产出。
+pub fn cache_key_with_fit(src: &str, stamp: &str, size: u32, cover: bool) -> String {
+    let fit = if cover { "cover" } else { "fit" };
+    let raw = format!("{CACHE_KEY_VERSION}|{fit}|{src}|{stamp}|{size}");
     let mut h = Sha1::new();
     h.update(raw.as_bytes());
     let d = h.finalize();
@@ -153,12 +159,24 @@ impl ThumbCache {
         size: u32,
         quality: u8,
     ) -> (Vec<u8>, bool) {
+        self.serve_with_fit(key, original, size, quality, false)
+    }
+
+    /// 同上，`cover=true` 时按 3:4 顶部对齐裁切后再缩放。
+    pub fn serve_with_fit(
+        &self,
+        key: &str,
+        original: &[u8],
+        size: u32,
+        quality: u8,
+        cover: bool,
+    ) -> (Vec<u8>, bool) {
         if let Some(hit) = self.get_cached(key) {
             return (hit, true);
         }
 
         let p = self.path_of(key);
-        match thumb_bytes(original, size, quality) {
+        match thumb_bytes_with_fit(original, size, quality, cover) {
             Some(out) => {
                 // 先写 tmp 再 rename：并发请求同一张时不会读到半截文件
                 self.write_raw(&p, &out);
@@ -263,7 +281,7 @@ impl ThumbCache {
     }
 }
 
-/// 原图字节 → 缩略图字节（JPEG，质量 82）。
+/// 原图字节 → 缩略图字节（JPEG，默认质量见 `THUMB_QUALITY`）。
 ///
 /// ⚠ 现版输出的是 **webp**（`thumb_webp`）。这里先用 JPEG：`image` 的 webp
 /// 编码器只支持无损（体积反而更大），有损 webp 要绑 libwebp（要编 C 代码）。
@@ -323,7 +341,48 @@ pub fn target_size(ow: u32, oh: u32, size: u32) -> (u32, u32) {
     }
 }
 
+/// `fit=cover` 的裁切矩形（等价 object-fit:cover; object-position:top center）。
+///
+/// 返回 `(x, y, w, h)`：竖/方图保持全宽、从顶部裁高；横图保持全高、水平居中裁宽。
+pub fn cover_crop_rect(ow: u32, oh: u32) -> (u32, u32, u32, u32) {
+    if ow == 0 || oh == 0 {
+        return (0, 0, ow, oh);
+    }
+    let (ow64, oh64) = (u64::from(ow), u64::from(oh));
+    if ow64 * 4 <= oh64 * 3 {
+        // round(ow * 4 / 3) = (8*ow + 3) / 6
+        let crop_h = ((8 * ow64 + 3) / 6).min(oh64).max(1) as u32;
+        (0, 0, ow, crop_h)
+    } else {
+        // round(oh * 3 / 4) = (3*oh + 2) / 4
+        let crop_w = ((3 * oh64 + 2) / 4).min(ow64).max(1) as u32;
+        ((ow - crop_w) / 2, 0, crop_w, oh)
+    }
+}
+
+/// `fit=cover` 的目标尺寸：按 3:4 裁切后，目标宽 `min(crop_w, size)`，高按 4/3 圆整，不放大。
+pub fn cover_target_size(ow: u32, oh: u32, size: u32) -> (u32, u32) {
+    if ow == 0 || oh == 0 || size == 0 {
+        return (ow, oh);
+    }
+    let (_, _, crop_w, _) = cover_crop_rect(ow, oh);
+    let tw = crop_w.min(size).max(1);
+    // round(tw * 4 / 3) = (8*tw + 3) / 6
+    let th = (((8 * u64::from(tw) + 3) / 6).max(1)) as u32;
+    (tw, th)
+}
+
 pub fn thumb_bytes(data: &[u8], size: u32, quality: u8) -> Option<Vec<u8>> {
+    thumb_bytes_with_fit(data, size, quality, false)
+}
+
+/// 解码 → 白底 RGB → （可选 cover 裁切）→ Lanczos3 缩放 → JPEG。
+pub fn thumb_bytes_with_fit(
+    data: &[u8],
+    size: u32,
+    quality: u8,
+    cover: bool,
+) -> Option<Vec<u8>> {
     if data.is_empty() {
         return None;
     }
@@ -337,13 +396,25 @@ pub fn thumb_bytes(data: &[u8], size: u32, quality: u8) -> Option<Vec<u8>> {
     limits.max_alloc = Some(MAX_DECODE_ALLOC_BYTES);
     reader.limits(limits);
     let img = reader.decode().ok()?;
-    let (tw, th) = target_size(img.width(), img.height(), size);
     // 先平铺白底转 RGB，再做 Lanczos3 高质量缩放（替代快速整数抽样，避免糊/锯齿）。
     let rgb = to_rgb8_white(&img);
-    let thumb = if tw != rgb.width() || th != rgb.height() {
-        image::imageops::resize(&rgb, tw, th, image::imageops::FilterType::Lanczos3)
+    let (ow, oh) = rgb.dimensions();
+    let thumb = if cover {
+        let (cx, cy, cw, ch) = cover_crop_rect(ow, oh);
+        let cropped = image::imageops::crop_imm(&rgb, cx, cy, cw, ch).to_image();
+        let (tw, th) = cover_target_size(ow, oh, size);
+        if tw != cw || th != ch {
+            image::imageops::resize(&cropped, tw, th, image::imageops::FilterType::Lanczos3)
+        } else {
+            cropped
+        }
     } else {
-        rgb
+        let (tw, th) = target_size(ow, oh, size);
+        if tw != ow || th != oh {
+            image::imageops::resize(&rgb, tw, th, image::imageops::FilterType::Lanczos3)
+        } else {
+            rgb
+        }
     };
     let mut buf: Vec<u8> = Vec::new();
     let enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buf, quality);
@@ -405,7 +476,80 @@ mod tests {
         let now = cache_key("f:/lib/a", "100:200", 420);
         assert_eq!(now.len(), 24);
         assert_ne!(now, legacy, "带版本前缀的新键必须与旧缓存键不同");
-        assert!(format!("{CACHE_KEY_VERSION}|{legacy_raw}").starts_with("v2|"));
+        assert!(format!("{CACHE_KEY_VERSION}|{legacy_raw}").starts_with("v3|"));
+        // v2 旧键（带 v2|fit 前缀）也不再命中
+        let v2_raw = "v2|f:/lib/a|100:200|420";
+        let mut h2 = Sha1::new();
+        h2.update(v2_raw.as_bytes());
+        let d2 = h2.finalize();
+        let v2_hex: String = d2.iter().map(|b| format!("{b:02x}")).collect();
+        assert_ne!(now, v2_hex[..24]);
+    }
+
+    #[test]
+    fn cache_key_distinguishes_cover_and_fit() {
+        let a = cache_key_with_fit("f:/lib/a", "100:200", 400, false);
+        let b = cache_key_with_fit("f:/lib/a", "100:200", 400, true);
+        let c = cache_key("f:/lib/a", "100:200", 400);
+        assert_eq!(a, c, "默认路径等价 cache_key");
+        assert_ne!(a, b, "fit=cover 必须与默认保持比例分键");
+        assert_eq!(b.len(), 24);
+    }
+
+    #[test]
+    fn cover_crop_and_target_match_contract() {
+        // (ow, oh, size, crop_x, crop_y, crop_w, crop_h, tw, th, 说明)
+        let cases = [
+            (600, 900, 400, 0, 0, 600, 800, 400, 533, "竖图 400 宽出 400×533"),
+            (1600, 900, 400, 462, 0, 675, 900, 400, 533, "横图居中裁 3:4 出 400×533"),
+            (300, 400, 720, 0, 0, 300, 400, 300, 400, "不放大原图"),
+            (100, 100, 400, 12, 0, 75, 100, 75, 100, "方图裁 3:4 不放大"),
+            (1920, 1080, 720, 555, 0, 810, 1080, 720, 960, "16:9 请求 720"),
+        ];
+        for (ow, oh, size, cx, cy, cw, ch, tw, th, why) in cases {
+            assert_eq!(cover_crop_rect(ow, oh), (cx, cy, cw, ch), "crop: {why}");
+            assert_eq!(cover_target_size(ow, oh, size), (tw, th), "target: {why}");
+        }
+    }
+
+    #[test]
+    fn cover_thumb_bytes_exact_dimensions() {
+        let portrait = png(600, 900);
+        let out = thumb_bytes_with_fit(&portrait, 400, THUMB_QUALITY, true).unwrap();
+        let img = image::load_from_memory(&out).unwrap();
+        assert_eq!((img.width(), img.height()), (400, 533), "竖图 cover");
+        assert!(out.starts_with(&[0xFF, 0xD8, 0xFF]));
+
+        let landscape = png(1600, 900);
+        let out = thumb_bytes_with_fit(&landscape, 400, THUMB_QUALITY, true).unwrap();
+        let img = image::load_from_memory(&out).unwrap();
+        assert_eq!((img.width(), img.height()), (400, 533), "横图 cover 不再 996×560");
+    }
+
+    #[test]
+    fn cover_small_image_is_not_upscaled() {
+        let src = png(100, 80);
+        let out = thumb_bytes_with_fit(&src, 400, THUMB_QUALITY, true).unwrap();
+        let img = image::load_from_memory(&out).unwrap();
+        assert_eq!((img.width(), img.height()), (60, 80), "cover 小图按 3:4 裁切且不放大");
+    }
+
+    #[test]
+    fn non_cover_behavior_unchanged() {
+        let src = png(1600, 900);
+        let out = thumb_bytes_with_fit(&src, 400, THUMB_QUALITY, false).unwrap();
+        let img = image::load_from_memory(&out).unwrap();
+        assert_eq!((img.width(), img.height()), target_size(1600, 900, 400));
+        assert_eq!((img.width(), img.height()), (949, 534));
+    }
+
+    #[test]
+    fn default_mem_lru_limits_are_8mib_and_256_items() {
+        let lru = MemThumbLru::default();
+        assert_eq!(lru.max_bytes, 8 * 1024 * 1024, "内存缓存上限 8 MiB");
+        assert_eq!(lru.max_items, 256, "内存缓存条数上限 256");
+        assert_eq!(MEM_CACHE_MAX_BYTES, 8 * 1024 * 1024);
+        assert_eq!(MEM_CACHE_MAX_ITEMS, 256);
     }
 
     #[test]

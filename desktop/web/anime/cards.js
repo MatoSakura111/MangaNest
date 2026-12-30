@@ -53,13 +53,26 @@ window.MHANIME_CARDS = function (AC) {
     return 'n:' + String((s && s.name) || '');
   }
 
-  /** 动画网格卡片封面请求宽度：随 DPR 升档，最大 560（与后端 /api/anime/cover clamp 560 对齐）。
-      dpr<=1 → 400，1.25 → 480，1.5 及以上 → 560。 */
-  function animeGridCoverWidth(dpr) {
+  /* 动画网格卡片估算 CSS 宽（默认 198，与漫画列宽理想值一致）；paintList 时按容器/列数更新。 */
+  var _gridCardW = 198;
+  var _GRID_IDEAL_W = 198;
+
+  /** 动画网格卡片封面请求宽度：按实际卡片 CSS 宽 × DPR 向上取档（复用书库档位，上限 560
+      与后端 /api/anime/cover clamp 560 对齐）。198 CSS px：1x→240，1.5x→300，2x→420，不超采。 */
+  function animeGridCoverWidth(cardW, dpr) {
+    var cw = Number(cardW);
+    if (!(cw > 0)) cw = _GRID_IDEAL_W;
     var d = Number(dpr);
     if (!(d > 0)) d = 1;
-    if (d <= 1) return 400;
-    if (d <= 1.25) return 480;
+    var target = Math.round(cw * d);
+    if (target <= 0) target = 300;
+    if (target >= 560) return 560;
+    var buckets = (typeof LIB_COVER_W_BUCKETS !== 'undefined' && LIB_COVER_W_BUCKETS)
+      ? LIB_COVER_W_BUCKETS : [180, 240, 300, 360, 420, 480, 560];
+    for (var i = 0; i < buckets.length; i++) {
+      if (buckets[i] >= 560) return 560;
+      if (target <= buckets[i]) return buckets[i];
+    }
     return 560;
   }
 
@@ -76,7 +89,7 @@ window.MHANIME_CARDS = function (AC) {
        不用被合并进来的在线 cover 覆盖本地卡；纯在线卡用源站 cover 并在失败时回落本地目录封面。 */
     var hasLocal = !s.online && ((s.eps && s.eps.length > 0) || s.dir);
     var dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
-    var localUrl = localCoverUrlOf(s, animeGridCoverWidth(dpr));
+    var localUrl = localCoverUrlOf(s, animeGridCoverWidth(_gridCardW, dpr));
     var src = safeImgUrl(hasLocal
       ? localUrl
       : (s.cover ? mhAnimeCoverSrc(s.cover, 240) : localUrl));
@@ -290,6 +303,16 @@ window.MHANIME_CARDS = function (AC) {
 
   function paintList(list, dim) {
     var seq = ++_paintSeq;
+    var gw = 0;
+    try {
+      var g = body && body.querySelector ? body.querySelector('.thumbgrid') : null;
+      gw = g && g.clientWidth ? g.clientWidth : 0;
+    } catch (e) {}
+    if (gw > 0) {
+      var gcols = Math.max(5, Math.min(10, Math.round(gw / _GRID_IDEAL_W)));
+      var cellW = (gw - (gcols - 1) * 16) / gcols;
+      if (cellW > 0) _gridCardW = cellW;
+    }
     var card = AC.view() === 'card';
     var wrapSel = card ? '.librows' : '.thumbgrid';
     var make = card ? rowOf : cardOf;
@@ -363,6 +386,9 @@ window.MHANIME_CARDS = function (AC) {
         return;
       }
       wrap.removeAttribute('aria-busy');
+      var LT = (typeof LIBTHUMB !== 'undefined') ? LIBTHUMB
+        : (typeof window !== 'undefined' ? window.LIBTHUMB : null);
+      if (LT && LT.wireRelease) { try { LT.wireRelease(body); } catch (e) {} }
     }
     appendChunk();
     if (window.applyThumbSize) { try { window.applyThumbSize(); } catch (e) {} }

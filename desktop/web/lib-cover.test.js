@@ -31,28 +31,28 @@ function loadCover(env) {
   return sandbox;
 }
 
-test('libCoverUrl only appends ?w= when a width is supplied', () => {
+test('libCoverUrl appends ?w= when supplied and always fit=cover', () => {
   const s = loadCover();
-  assert.equal(s.libCoverUrl({ thumbSource: 'local', id: 42 }), '/api/thumb/42');
-  assert.equal(s.libCoverUrl({ thumbSource: 'local', id: 42 }, false, 300), '/api/thumb/42?w=300');
+  assert.equal(s.libCoverUrl({ thumbSource: 'local', id: 42 }), '/api/thumb/42?fit=cover');
+  assert.equal(s.libCoverUrl({ thumbSource: 'local', id: 42 }, false, 300), '/api/thumb/42?w=300&fit=cover');
   assert.equal(
     s.libCoverUrl({ archiveFile: true, path: 'F:/a b/c.zip' }, false, 281),
-    '/api/thumbfile?path=' + encodeURIComponent('F:/a b/c.zip') + '&w=281');
+    '/api/thumbfile?path=' + encodeURIComponent('F:/a b/c.zip') + '&w=281&fit=cover');
   assert.equal(
     s.libCoverUrl({ thumbSource: 'arch', path: 'F:/x/y.zip' }, false, 300),
-    '/api/thumbfile?path=' + encodeURIComponent('F:/x/y.zip') + '&w=300');
+    '/api/thumbfile?path=' + encodeURIComponent('F:/x/y.zip') + '&w=300&fit=cover');
   assert.equal(
     s.libCoverUrl({ path: 'F:/lib/book', localExists: true }, false, 300),
-    '/api/thumbdir?path=' + encodeURIComponent('F:/lib/book') + '&w=300');
+    '/api/thumbdir?path=' + encodeURIComponent('F:/lib/book') + '&w=300&fit=cover');
 });
 
 test('libCoverUrl clamps width to server range 48..720 and ignores invalid values', () => {
   const s = loadCover();
-  assert.equal(s.libCoverUrl({ thumbSource: 'local', id: 7 }, false, 10), '/api/thumb/7?w=48');
-  assert.equal(s.libCoverUrl({ thumbSource: 'local', id: 7 }, false, 999), '/api/thumb/7?w=720');
-  assert.equal(s.libCoverUrl({ thumbSource: 'local', id: 7 }, false, 0), '/api/thumb/7');
-  assert.equal(s.libCoverUrl({ thumbSource: 'local', id: 7 }, false, 'abc'), '/api/thumb/7');
-  assert.equal(s.libCoverUrl({ thumbSource: 'local', id: 7 }, false, -5), '/api/thumb/7');
+  assert.equal(s.libCoverUrl({ thumbSource: 'local', id: 7 }, false, 10), '/api/thumb/7?w=48&fit=cover');
+  assert.equal(s.libCoverUrl({ thumbSource: 'local', id: 7 }, false, 999), '/api/thumb/7?w=720&fit=cover');
+  assert.equal(s.libCoverUrl({ thumbSource: 'local', id: 7 }, false, 0), '/api/thumb/7?fit=cover');
+  assert.equal(s.libCoverUrl({ thumbSource: 'local', id: 7 }, false, 'abc'), '/api/thumb/7?fit=cover');
+  assert.equal(s.libCoverUrl({ thumbSource: 'local', id: 7 }, false, -5), '/api/thumb/7?fit=cover');
 });
 
 test('cloud / pack / prebaked cover branches are not modified by width', () => {
@@ -92,9 +92,9 @@ test('MH_THUMB_W jitter within a few px yields identical thumb URLs (cache hit)'
     return s.libMeta(b).thumb;
   }
   const localUrls = [281, 283, 286].map((w) => thumbFor(w, { thumbSource: 'local', id: 42 }));
-  assert.deepEqual(localUrls, ['/api/thumb/42?w=300', '/api/thumb/42?w=300', '/api/thumb/42?w=300']);
+  assert.deepEqual(localUrls, ['/api/thumb/42?w=300&fit=cover', '/api/thumb/42?w=300&fit=cover', '/api/thumb/42?w=300&fit=cover']);
   const archUrls = [281, 283, 286].map((w) => thumbFor(w, { archiveFile: true, path: 'F:/c.zip' }));
-  const expectedArch = '/api/thumbfile?path=' + encodeURIComponent('F:/c.zip') + '&w=300';
+  const expectedArch = '/api/thumbfile?path=' + encodeURIComponent('F:/c.zip') + '&w=300&fit=cover';
   assert.deepEqual(archUrls, [expectedArch, expectedArch, expectedArch]);
 });
 
@@ -110,15 +110,15 @@ test('libMeta feeds libCoverThumbWidth into the card thumbnail URL', () => {
     return s;
   }
   const s = loadMeta(281);
-  assert.equal(s.libMeta({ thumbSource: 'local', id: 42 }).thumb, '/api/thumb/42?w=300');
+  assert.equal(s.libMeta({ thumbSource: 'local', id: 42 }).thumb, '/api/thumb/42?w=300&fit=cover');
   assert.equal(
     s.libMeta({ archiveFile: true, path: 'F:/c.zip' }).thumb,
-    '/api/thumbfile?path=' + encodeURIComponent('F:/c.zip') + '&w=300');
+    '/api/thumbfile?path=' + encodeURIComponent('F:/c.zip') + '&w=300&fit=cover');
   const fallback = loadMeta(0);
-  assert.equal(fallback.libMeta({ thumbSource: 'local', id: 5 }).thumb, '/api/thumb/5?w=300');
+  assert.equal(fallback.libMeta({ thumbSource: 'local', id: 5 }).thumb, '/api/thumb/5?w=300&fit=cover');
   // 大屏 / 150% 缩放：自动升到 720 档，避免放大发糊
   const big = loadMeta(900);
-  assert.equal(big.libMeta({ thumbSource: 'local', id: 5 }).thumb, '/api/thumb/5?w=720');
+  assert.equal(big.libMeta({ thumbSource: 'local', id: 5 }).thumb, '/api/thumb/5?w=720&fit=cover');
 });
 
 test('applyThumbSize records MH_THUMB_W from column width x dpr', () => {
@@ -158,15 +158,15 @@ test('applyThumbSize records MH_THUMB_W from column width x dpr', () => {
   assert.equal(ctx.window.MH_THUMB_W, 187);
 });
 
-test('coverThumbSrc(u, w)：默认 280，显式 w=320 生效，已有 w= 不重复叠加', () => {
+test('coverThumbSrc(u, w)：默认 280，显式 w=320 生效，已有 w= 不重复叠加，统一带 fit=cover', () => {
   const s = loadCover();
-  assert.equal(s.coverThumbSrc('/api/thumb/12'), '/api/thumb/12?w=280');
-  assert.equal(s.coverThumbSrc('/api/thumb/12', 320), '/api/thumb/12?w=320');
-  assert.equal(s.coverThumbSrc('/api/thumbfile?path=x', 320), '/api/thumbfile?path=x&w=320');
-  assert.equal(s.coverThumbSrc('/api/thumb/12?w=320', 280), '/api/thumb/12?w=320');
-  assert.equal(s.coverThumbSrc('/api/thumb/12?w=180', 320), '/api/thumb/12?w=180');
-  assert.equal(s.coverThumbSrc('/api/thumb/12', 0), '/api/thumb/12?w=280');
-  assert.equal(s.coverThumbSrc('/api/thumb/12', 'abc'), '/api/thumb/12?w=280');
+  assert.equal(s.coverThumbSrc('/api/thumb/12'), '/api/thumb/12?w=280&fit=cover');
+  assert.equal(s.coverThumbSrc('/api/thumb/12', 320), '/api/thumb/12?w=320&fit=cover');
+  assert.equal(s.coverThumbSrc('/api/thumbfile?path=x', 320), '/api/thumbfile?path=x&w=320&fit=cover');
+  assert.equal(s.coverThumbSrc('/api/thumb/12?w=320', 280), '/api/thumb/12?w=320&fit=cover');
+  assert.equal(s.coverThumbSrc('/api/thumb/12?w=180', 320), '/api/thumb/12?w=180&fit=cover');
+  assert.equal(s.coverThumbSrc('/api/thumb/12', 0), '/api/thumb/12?w=280&fit=cover');
+  assert.equal(s.coverThumbSrc('/api/thumb/12', 'abc'), '/api/thumb/12?w=280&fit=cover');
   assert.equal(s.coverThumbSrc('https://cdn/x.jpg', 320), 'https://cdn/x.jpg');
   assert.equal(s.coverThumbSrc('/api/anime/cover?dir=x&w=320', 320), '/api/anime/cover?dir=x&w=320');
 });
@@ -178,7 +178,7 @@ test('coverImgHtml 默认属性顺序与书卡/列表行模板逐字符一致', 
       cls: 'skel', width: 300, height: 400, loading: 'lazy', decoding: 'async',
       alt: '', dataAct: 'img',
     }),
-    '<img class="skel" width="300" height="400" src="/api/thumb/7?w=280"'
+    '<img class="skel" width="300" height="400" src="/api/thumb/7?w=280&amp;fit=cover"'
       + ' loading="lazy" decoding="async" alt="" data-act="img">');
 });
 
@@ -190,7 +190,7 @@ test('coverImgHtml 自定义 order：合集轮播、云端卡/行、继续阅读
       alt: '', dataAct: 'img',
       order: ['class', 'data-act', 'width', 'height', 'src', 'loading', 'decoding', 'alt'],
     }),
-    '<img class="skel on" data-act="img" width="300" height="400" src="/api/thumb/9?w=280"'
+    '<img class="skel on" data-act="img" width="300" height="400" src="/api/thumb/9?w=280&amp;fit=cover"'
       + ' loading="lazy" decoding="async" alt="">');
   assert.equal(
     s.coverImgHtml('https://img.test/a.jpg', {
@@ -206,7 +206,7 @@ test('coverImgHtml 自定义 order：合集轮播、云端卡/行、继续阅读
       loading: 'lazy', decoding: 'async',
       order: ['class', 'width', 'height', 'src', 'alt', 'loading', 'decoding'],
     }),
-    '<img class="rrcov skel" width="300" height="400" src="/api/thumb/a1?w=320"'
+    '<img class="rrcov skel" width="300" height="400" src="/api/thumb/a1?w=320&amp;fit=cover"'
       + ' alt="" loading="lazy" decoding="async">');
 });
 
@@ -218,7 +218,7 @@ test('coverImgHtml 属性值经 escAttr 转义：& / " / \' 不破坏属性边�
       alt: '', w: 320,
     }),
     '<img class="skel" width="300" height="400"'
-      + ' src="/api/thumbfile?path=A%20B&amp;x=1&amp;w=320"'
+      + ' src="/api/thumbfile?path=A%20B&amp;x=1&amp;w=320&amp;fit=cover"'
       + ' loading="lazy" decoding="async" alt="">');
   assert.equal(
     s.coverImgHtml('https://cdn/x.jpg?a="1"&b=2', {
@@ -261,7 +261,7 @@ test('rail-resume cardOf/aniCardOf 走 coverImgHtml：卡片结构不变、漫�
   assert.match(boxes.railResume.innerHTML, /<button class="rrcard" type="button" data-id="a1"/);
   assert.ok(boxes.railResume.innerHTML.includes(
     '<span class="rrpic"><img class="rrcov skel" width="300" height="400"'
-    + ' src="/api/thumb/a1?w=320" alt="" loading="lazy" decoding="async">'));
+    + ' src="/api/thumb/a1?w=320&amp;fit=cover" alt="" loading="lazy" decoding="async">'));
   assert.equal((boxes.railResume.innerHTML.match(/w=320/g) || []).length, 1);
   assert.ok(boxes.aniResume.innerHTML.includes(
     '<button class="rrcard anircard" type="button" data-key="local:D:/a"'));

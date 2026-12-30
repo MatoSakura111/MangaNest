@@ -70,10 +70,33 @@ test('libCoverThumbWidth 档位含 640/720 且不超过 720', () => {
     assert.ok(buckets.indexOf(got) >= 0, `${w} → ${got} 不在档位内`);
     assert.ok(got <= 720, `${w} → ${got} 超 720`);
   }
-  /* libCoverUrl 上限同步到 720 */
+  /* libCoverUrl 上限同步到 720，并统一带 fit=cover */
   const c = loadCover();
-  assert.equal(c.libCoverUrl({ thumbSource: 'local', id: 3 }, false, 720), '/api/thumb/3?w=720');
-  assert.equal(c.libCoverUrl({ thumbSource: 'local', id: 3 }, false, 1000), '/api/thumb/3?w=720');
+  assert.equal(c.libCoverUrl({ thumbSource: 'local', id: 3 }, false, 720), '/api/thumb/3?w=720&fit=cover');
+  assert.equal(c.libCoverUrl({ thumbSource: 'local', id: 3 }, false, 1000), '/api/thumb/3?w=720&fit=cover');
+});
+
+test('所有封面缩略图 URL 统一追加 fit=cover，非封面地址不动', () => {
+  const c = loadCover();
+  assert.equal(c.libCoverUrl({ thumbSource: 'local', id: 3 }), '/api/thumb/3?fit=cover');
+  assert.equal(
+    c.libCoverUrl({ archiveFile: true, path: 'F:/a b.zip' }, false, 300),
+    '/api/thumbfile?path=' + encodeURIComponent('F:/a b.zip') + '&w=300&fit=cover');
+  assert.equal(
+    c.libCoverUrl({ path: 'F:/lib/book', localExists: true }, false, 0),
+    '/api/thumbdir?path=' + encodeURIComponent('F:/lib/book') + '&fit=cover');
+  assert.equal(c.coverThumbSrc('/api/thumb/12'), '/api/thumb/12?w=280&fit=cover');
+  assert.equal(c.coverThumbSrc('/api/thumb/12?w=320'), '/api/thumb/12?w=320&fit=cover');
+  assert.equal(c.coverThumbSrc('/api/thumb/12?w=320&fit=cover'), '/api/thumb/12?w=320&fit=cover');
+  assert.equal(c.coverThumbSrc('/api/anime/cover?dir=x&w=320', 320), '/api/anime/cover?dir=x&w=320');
+  assert.equal(c.coverThumbSrc('https://cdn/x.jpg', 320), 'https://cdn/x.jpg');
+  assert.equal(
+    c.mhAnimeCoverSrc('https://example.com/a.jpg', 240),
+    '/api/anime/pic?u=' + encodeURIComponent('https://example.com/a.jpg') + '&w=240&fit=cover');
+  assert.equal(c.mhAnimeCoverSrc('https://example.com/a.jpg', 0),
+    '/api/anime/pic?u=' + encodeURIComponent('https://example.com/a.jpg') + '&fit=cover');
+  assert.equal(c.mhAnimeCoverSrc('/prebaked/covers/a.jpg', 100), '/prebaked/covers/s/a.jpg');
+  assert.equal(c.mhAnimeCoverSrc('/prebaked/covers/m/a.jpg', 100), '/prebaked/covers/m/a.jpg');
 });
 
 test('core/layout.js 的 MH_THUMB_W clamp 放宽到 720 且不影响列数', () => {
@@ -103,25 +126,27 @@ test('core/layout.js 的 MH_THUMB_W clamp 放宽到 720 且不影响列数', () 
   assert.equal(vars['--thumb-cols'], '10');
 });
 
-test('动画网格卡片封面宽度按 DPR 升档：1→400 / 1.25→480 / 1.5→560 / 2→560，≤560', () => {
+test('动画网格卡片封面宽度按卡片 CSS 宽×DPR 取档：198px 1x→240 / 1.5x→300 / 2x→420，≤560', () => {
   const { C } = loadAnimeCards(1);
   assert.equal(typeof C.animeGridCoverWidth, 'function');
-  const w1 = C.animeGridCoverWidth(1);
-  const w125 = C.animeGridCoverWidth(1.25);
-  const w15 = C.animeGridCoverWidth(1.5);
-  const w2 = C.animeGridCoverWidth(2);
-  assert.equal(w1, 400);
-  assert.equal(w125, 480);
-  assert.ok(w15 === 480 || w15 === 560, '1.5 应为 480 或 560，实际 ' + w15);
-  assert.equal(w2, 560);
-  assert.ok(w1 < w125 && w125 <= w15 && w15 <= w2, 'DPR 升档应单调递增');
+  const w1 = C.animeGridCoverWidth(198, 1);
+  const w125 = C.animeGridCoverWidth(198, 1.25);
+  const w15 = C.animeGridCoverWidth(198, 1.5);
+  const w2 = C.animeGridCoverWidth(198, 2);
+  assert.equal(w1, 240);
+  assert.equal(w125, 300);
+  assert.equal(w15, 300);
+  assert.equal(w2, 420);
+  assert.ok(w1 < w125 && w125 <= w15 && w15 < w2, 'DPR 升档应单调递增');
   assert.ok(w2 <= 560, '最大 560');
-  assert.equal(C.animeGridCoverWidth(0), 400);
-  assert.equal(C.animeGridCoverWidth(undefined), 400);
-  assert.equal(C.animeGridCoverWidth(3), 560);
+  assert.ok(w2 < 560, '2x 198px 不应超采到 560');
+  assert.equal(C.animeGridCoverWidth(0, 1), 240);
+  assert.equal(C.animeGridCoverWidth(198, 0), 240);
+  assert.equal(C.animeGridCoverWidth(198, 3), 560);
+  assert.equal(C.animeGridCoverWidth(600, 2), 560);
 });
 
-test('动画网格卡片不再硬编码 400：2x DPR 输出 w=560，列表行仍 108', () => {
+test('动画网格卡片不再硬编码 400：2x DPR 输出 w=420，列表行仍 108', () => {
   const cardsSrc = read(path.join('anime', 'cards.js'));
   assert.ok(!/localCoverUrlOf\(\s*s\s*,\s*400\s*\)/.test(cardsSrc),
     '封面不应再硬编码 localCoverUrlOf(s, 400)');
@@ -131,7 +156,28 @@ test('动画网格卡片不再硬编码 400：2x DPR 输出 w=560，列表行仍
     eps: [{ path: 'D:/anime/demo/01.mkv' }], online: false, score: 8,
   };
   const html = C.cardOf(s);
-  assert.match(html, /\/api\/anime\/cover\?dir=[^"]*&w=560/);
+  assert.match(html, /\/api\/anime\/cover\?dir=[^"]*&w=420/);
   const row = C.rowOf(s);
   assert.match(row, /\/api\/anime\/cover\?dir=[^"]*&w=108/);
+});
+
+test('动画封面离屏释放接入 LIBTHUMB.wireRelease，且覆盖 .anicell/.librow 封面', () => {
+  const cardsSrc = read(path.join('anime', 'cards.js'));
+  const thumbsSrc = read('lib-thumbs.js');
+  assert.match(cardsSrc, /LIBTHUMB\.wireRelease|wireRelease\(body\)/);
+  assert.match(thumbsSrc, /wireRelease\s*:\s*wireRelease/);
+  assert.match(thumbsSrc, /querySelectorAll\('img\[data-act="img"\], \.anicell img, \.librow \.librthumb img'\)/);
+  /* data-src 保持不被误删 / releaseOne 写入 data-src */
+  assert.match(thumbsSrc, /setAttribute\('data-src', cur\)/);
+});
+
+test('content-visibility 契约：.anicell/.librow 启用，.thumbcell 已有，无强制覆盖', () => {
+  const CASCADE_FORCE = '!' + 'important';
+  const anime = read(path.join('css', '07b-anime-grid.css'));
+  const chrome = read(path.join('css', '05d-chrome.css'));
+  const controls = read(path.join('css', '05c-controls.css'));
+  assert.match(anime, /\.anicell\{[\s\S]*?content-visibility:auto;contain-intrinsic-size:auto 330px/);
+  assert.match(chrome, /\.librow \{[\s\S]*?content-visibility:auto;contain-intrinsic-size:auto 78px/);
+  assert.match(controls, /\.thumbcell \{[\s\S]*?content-visibility:auto;contain-intrinsic-block-size:auto 330px/);
+  for (const css of [anime, chrome, controls]) assert.ok(css.indexOf(CASCADE_FORCE) < 0);
 });

@@ -48,10 +48,17 @@ function coverImgHtml(src, opts) {
 function coverThumbSrc(u, w) {
   var s = u == null ? '' : String(u);
   if (s.indexOf('/api/thumb') !== 0) return s;
-  if (/[?&]w=/.test(s)) return s;
-  var n = Number(w);
-  var ww = (n > 0) ? Math.round(n) : COVER_THUMB_W;
-  return s + (s.indexOf('?') >= 0 ? '&' : '?') + 'w=' + ww;
+  var hasW = /[?&]w=/.test(s);
+  var hasFit = /[?&]fit=cover(?:&|$)/.test(s);
+  if (hasW && hasFit) return s;
+  var out = s;
+  if (!hasW) {
+    var n = Number(w);
+    var ww = (n > 0) ? Math.round(n) : COVER_THUMB_W;
+    out += (out.indexOf('?') >= 0 ? '&' : '?') + 'w=' + ww;
+  }
+  if (!hasFit) out += (out.indexOf('?') >= 0 ? '&' : '?') + 'fit=cover';
+  return out;
 }
 
 /** 给服务端缩略图 URL 选固定档位宽度：相邻几像素归到同一档，保证 URL 稳定命中缓存。
@@ -87,8 +94,8 @@ function libCoverThumbWidth() {
 function libCoverUrl(b, containerBook, width) {
   b = b || {};
   var w = Number(width) || 0;
-  var wq = '';
-  if (w > 0) wq = 'w=' + Math.max(48, Math.min(720, Math.round(w)));
+  var wq = 'fit=cover';
+  if (w > 0) wq = 'w=' + Math.max(48, Math.min(720, Math.round(w))) + '&fit=cover';
   var thumbNone = b.thumbSource === 'none';
   var isArchBook = !!(b.archiveFile || b.archiveExt || b.rawArchive || b.archiveKind || b.archiveCount);
   var fileGone = (b.localExists === false);
@@ -146,5 +153,5 @@ function mhAnimeCoverSrc(u, w) {
     return u;
   }
   var ww = Number(w) || 0;
-  return '/api/anime/pic?u=' + encodeURIComponent(u) + (ww > 0 ? ('&w=' + ww) : '');
+  return '/api/anime/pic?u=' + encodeURIComponent(u) + (ww > 0 ? ('&w=' + ww) : '') + '&fit=cover';
 }

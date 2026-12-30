@@ -99,7 +99,7 @@ test('书库里置封面请求宽度高于原 280（按 dpr 升档到 480 / 560 
   assert.equal(w, 720);
   // 书卡实际拼出的 URL：宽档生效
   const url = high.libCoverUrl({ thumbSource: 'local', id: 42 }, false, w);
-  assert.equal(url, '/api/thumb/42?w=720');
+  assert.equal(url, '/api/thumb/42?w=720&fit=cover');
   // coverThumbSrc 传来的宽档保持不被降回 280
   const passed = high.coverThumbSrc('/api/thumb/42?w=720');
   const sw = Number((/w=(\d+)/.exec(passed) || [])[1]);

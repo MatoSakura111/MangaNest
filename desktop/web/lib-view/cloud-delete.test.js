@@ -440,14 +440,14 @@ test('云端卡片/行封面走 coverImgHtml：外层 class 原样、在库书 /
   const cellHtml = sandbox.cloudCard(inLibBook, { key: 'r2' });
   assert.ok(cellHtml.startsWith('<div class="cloudcell inlib" data-cid="x1"><div class="ccimg">'));
   assert.ok(cellHtml.includes(
-    '<img class="skel" loading="lazy" decoding="async" alt="" src="/api/thumb/x1?w=280"'
+    '<img class="skel" loading="lazy" decoding="async" alt="" src="/api/thumb/x1?w=280&amp;fit=cover"'
     + ' onerror="this.style.display=&#39;none&#39;">'));
   assert.equal((cellHtml.match(/w=280/g) || []).length, 1);
 
   const rowHtml = sandbox.cloudRow(inLibBook, { key: 'r2' });
   assert.ok(rowHtml.startsWith('<div class="cloudrow inlib" data-cid="x1"><div class="cloudthumbwrap">'));
   assert.ok(rowHtml.includes(
-    '<img class="cloudthumb skel" loading="lazy" decoding="async" alt="" src="/api/thumb/x1?w=280"'
+    '<img class="cloudthumb skel" loading="lazy" decoding="async" alt="" src="/api/thumb/x1?w=280&amp;fit=cover"'
     + ' onerror="this.parentNode.hidden=true">'));
   assert.equal((rowHtml.match(/w=280/g) || []).length, 1);
 

@@ -126,7 +126,7 @@ var LIBTHUMB = (function () {
   function wireRelease(box) {
     stopRelease();
     if (typeof IntersectionObserver !== 'function' || !box || !box.querySelectorAll) return;
-    var imgs = box.querySelectorAll('img[data-act="img"]');
+    var imgs = box.querySelectorAll('img[data-act="img"], .anicell img, .librow .librthumb img');
     releaseIO = new IntersectionObserver(function (entries) {
       for (var i = 0; i < entries.length; i++) {
         var e = entries[i], img = e && e.target;
@@ -289,5 +289,5 @@ var LIBTHUMB = (function () {
     })();
   }
 
-  return { watch: watch, stop: stop, sweep: sweep, bust: bust };
+  return { watch: watch, stop: stop, sweep: sweep, bust: bust, wireRelease: wireRelease };
 })();

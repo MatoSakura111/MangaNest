@@ -67,8 +67,8 @@ test('本地 /api/thumb 接口追加 w=，已有 query 用 & 连接', () => {
   const box = {};
   vm.createContext(box);
   vm.runInContext(HELPER, box);
-  assert.equal(box.coverThumbSrc('/api/thumb/12'), '/api/thumb/12?w=280');
-  assert.equal(box.coverThumbSrc('/api/thumbfile?path=C%3A%2Fa.pdf'), '/api/thumbfile?path=C%3A%2Fa.pdf&w=280');
+  assert.equal(box.coverThumbSrc('/api/thumb/12'), '/api/thumb/12?w=280&fit=cover');
+  assert.equal(box.coverThumbSrc('/api/thumbfile?path=C%3A%2Fa.pdf'), '/api/thumbfile?path=C%3A%2Fa.pdf&w=280&fit=cover');
 });
 
 test('已带 w= 不重复叠加，重复调用幂等', () => {
@@ -76,8 +76,8 @@ test('已带 w= 不重复叠加，重复调用幂等', () => {
   vm.createContext(box);
   vm.runInContext(HELPER, box);
   const f = box.coverThumbSrc;
-  assert.equal(f('/api/thumb/12?w=320'), '/api/thumb/12?w=320');
-  assert.equal(f('/api/thumbfile?path=x&w=120'), '/api/thumbfile?path=x&w=120');
+  assert.equal(f('/api/thumb/12?w=320'), '/api/thumb/12?w=320&fit=cover');
+  assert.equal(f('/api/thumbfile?path=x&w=120'), '/api/thumbfile?path=x&w=120&fit=cover');
   const once = f('/api/thumb/12');
   assert.equal(f(once), once);
   const withQuery = f('/api/thumbfile?path=x');
@@ -108,9 +108,10 @@ test('宽度落在后端 48..420 内且覆盖 200~240px 卡片的 1.25x 缩放',
 
 test('libRow 的封面 src 走同一个 helper', () => {
   const html = callRow(loadRow('/api/thumb/7'), { id: 7 });
-  assert.match(html, /src="\/api\/thumb\/7\?w=280"/);
+  assert.match(html, /src="\/api\/thumb\/7\?w=280&amp;fit=cover"/);
   assert.match(html, /width="300" height="400"/);
   assert.equal((html.match(/w=280/g) || []).length, 1);
+  assert.equal((html.match(/fit=cover/g) || []).length, 1);
 });
 
 test('libRow 遇到外链封面不加 w', () => {
@@ -152,9 +153,9 @@ function callCell(box, b) {
 test('网格卡封面：同源 /api/thumb 追加 w=280 且只一次', () => {
   const box = loadCell('/api/thumb/42');
   const html = callCell(box, { id: 42 });
-  assert.match(html, /src="\/api\/thumb\/42\?w=280"/);
+  assert.match(html, /src="\/api\/thumb\/42\?w=280&amp;fit=cover"/);
   assert.equal((html.match(/w=280/g) || []).length, 1);
-  assert.equal(html.indexOf('w=280&amp;'), -1);
+  assert.equal((html.match(/fit=cover/g) || []).length, 1);
 });
 
 test('网格卡外链封面原样不加 w', () => {

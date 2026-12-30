@@ -321,14 +321,14 @@ a.tclinkdot:hover{color:var(--accent);opacity:1}
 
 .setpick .modalbox{width:var(--modal-w-md);height:var(--modal-h-sm)}
 .setpick [data-note]{min-height:2.8em}
-.btcachebox .field select,
-.btcachebox .field .csel > .csel-face{height:32px;min-height:32px;padding:0 9px;border:1px solid var(--line);
+.btcachebox .field select{height:32px;min-height:32px;padding:0 9px;border:1px solid var(--line);
   border-radius:var(--radius-sm);background:var(--btn);color:var(--text);
   font-size:12.5px;outline:none}
+.btcachebox .field .csel > .csel-face{height:32px;min-height:32px;padding:0 9px;font-size:12.5px;}
 .btcachebox .field select:focus{border-color:var(--line-strong);box-shadow:var(--focus-ring)}
 
 .btcachebox .field select.risky,
-.btcachebox .field .csel:has(> select.risky) > .csel-face{border-color:var(--danger-line);color:var(--danger);font-weight:600}
+.btcachebox .field .csel:has(> select.risky) > .csel-face{border:1px solid var(--danger-line);color:var(--danger);font-weight:600}
 .btcachebox [data-oslist]{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px}
 .btcachebox [data-oslist] > label{display:inline-flex;align-items:center;gap:8px;
   font-size:12.5px;color:var(--ink);margin:0;cursor:pointer}

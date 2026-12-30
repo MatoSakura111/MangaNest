@@ -261,20 +261,12 @@ body:not(.dark) .modal.anidetail.dl-c .modalbox{
 }
 .modal.anidetail.dl-c .dlrnav-season .csel>.csel-face{
   min-height:28px;height:28px;padding:0 10px 0 12px;gap:7px;
-  border:1px solid var(--glass-sheet-edge);border-radius:var(--radius-sm);
-  background:var(--pill-bg);
   font-size:12px;color:var(--ink-2);
-}
-.modal.anidetail.dl-c .dlrnav-season .csel>.csel-face:hover{
-  background:var(--pill-hover);border-color:var(--glass-sheet-edge);
 }
 .modal.anidetail.dl-c .dlrnav-season .csel>.csel-face .lab{
   flex:1 1 auto;max-width:100%;font-weight:600;color:var(--ink);
 }
 .modal.anidetail.dl-c .dlrnav-season .csel>.csel-face .cv{width:9px;height:5.5px}
-.modal.anidetail.dl-c .dlrnav-season .csel.open>.csel-face{
-  border-color:color-mix(in srgb,var(--accent) 48%,var(--line-strong));box-shadow:0 0 0 2px var(--accent-soft);
-}
 .modal.anidetail.dl-c .dlrightbody{
   flex:1 1 auto;min-height:0;overflow:auto;padding-right:4px;
   scroll-padding-block:24px;

@@ -23,17 +23,21 @@
 #onlinePane #onHead{background:transparent;border:0;border-radius:0;box-shadow:none;
   -webkit-backdrop-filter:none;backdrop-filter:none}
 .onbar .sp{flex:1 1 auto}
-.onbar .storetab,
 .onbar .onsrc{display:inline-flex;align-items:center;gap:6px;flex:0 0 auto;
   height:32px;min-height:32px;padding:0 12px;font-size:12.5px;font-weight:600;
-  border-radius:999px;border:1px solid transparent;
+  border-radius:var(--radius-sm);corner-shape:squircle;border:1px solid transparent;
   box-shadow:none;color:var(--ink);
   -webkit-backdrop-filter:none;
   backdrop-filter:none}
-.onbar .storetab{background:transparent}
-.onbar .storetab:hover:not(:disabled){background:var(--hover);border-color:transparent}
-.onbar .onsrc{background:rgba(128,140,155,.12)}
-.onbar .onsrc:hover:not(:disabled){background:rgba(128,140,155,.20);border-color:transparent}
+.onbar .storetab{display:inline-flex;align-items:center;gap:6px;flex:0 0 auto;
+  height:32px;min-height:32px;padding:0 12px;font-size:12.5px;font-weight:600;
+  border-radius:var(--radius-sm);corner-shape:squircle;border:1px solid transparent;
+  background:transparent;box-shadow:none;color:var(--ink);
+  -webkit-backdrop-filter:none;
+  backdrop-filter:none}
+.onbar .storetab:hover:not(:disabled){background:var(--hover);border-color:transparent;box-shadow:none}
+.onbar .onsrc{background:transparent}
+.onbar .onsrc:hover:not(:disabled){background:var(--hover);border-color:transparent;box-shadow:none}
 .onbar .storetab svg,
 .onbar .onsrc svg{width:14px;height:14px;flex:0 0 auto;fill:none;stroke:currentColor;
   stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}

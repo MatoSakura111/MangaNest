@@ -28,18 +28,6 @@
   font-variant-numeric:tabular-nums;
 }
 
-.libhead .cloudtab{
-  min-height:32px;
-  
-  }
-.libhead .cloudtab svg{
-  stroke-linejoin:round}
-
-.libhead .storetab{
-  min-height:32px;}
-.libhead .storetab svg{
-  stroke-linejoin:round}
-
 .tchover .tcstore{font-style:normal;color:var(--accent);font-weight:600;margin-right:6px}
 .tchover .tcstore::after{content:'';display:inline-block;width:1px;height:9px;
   background:currentColor;opacity:.35;margin-left:6px;vertical-align:-1px}

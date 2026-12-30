@@ -21,12 +21,10 @@
   function paint(r) {
     mark(box.querySelector('[data-bt-total]'), gb(r.totalBytes) + ' GB');
     mark(box.querySelector('[data-bt-bt]'), (Number(r.tasks) || 0) + ' 个');
-    mark(box.querySelector('[data-bt-media]'), gb(r.streamBytes) + ' GB');
+    mark(box.querySelector('[data-bt-media]'), gb(r.partialBytes) + ' GB');
     var note = box.querySelector('[data-bt-note]');
     if (note) {
-      var big = Number(r.totalLogicalBytes || 0) > Number(r.totalBytes || 0) * 1.15;
-      note.textContent = '上限 ' + r.limitGB + ' GB'
-        + (big ? ' · 逻辑大小 ' + gb(r.totalLogicalBytes) + ' GB（稀疏文件，不额外占盘）' : '');
+      note.textContent = '上限 ' + r.limitGB + ' GB（仅作提示，不会自动删除；清理需你手动确认）';
     }
     var cap = box.querySelector('#btCapGB');
     if (cap && document.activeElement !== cap) cap.value = String(r.limitGB);
@@ -175,13 +173,14 @@
       + '<div class="mbody">'
       + '<div class="btstat">'
       + '<div class="btcell"><b data-bt-total>统计中…</b><span>缓存总量</span></div>'
-      + '<div class="btcell"><b data-bt-bt>统计中…</b><span>下载任务</span></div>'
-      + '<div class="btcell"><b data-bt-media>统计中…</b><span>种子分片</span></div>'
+      + '<div class="btcell"><b data-bt-bt>统计中…</b><span>未完成任务</span></div>'
+      + '<div class="btcell"><b data-bt-media>统计中…</b><span>未完成残片</span></div>'
       + '</div>'
       + '<div class="field"><label>缓存上限<span class="tagpill">GB</span></label>'
       + '<input type="text" id="btCapGB" spellcheck="false" autocomplete="off" placeholder="20">'
-      + '<p class="hint">这里统计 BT 缓存目录（data/bt）里的种子分片与已下临时媒体；'
-      + '补缺集下载完成会移入动画库、不在缓存里。「下载任务」是引擎里还没下完的任务数，清空缓存不会动它们。</p></div>'
+      + '<p class="hint">现在 BT 直接下到番剧目录、不做边下边播。这里统计和清理的是'
+      + '<b>还没下完的未完成种子分片</b>（清理会移除对应未完成任务并删除这些残缺文件，'
+      + '不影响已下完的正片与动画库）。</p></div>'
       + '<div class="btacts">'
       + '<button class="primary small" type="button" data-bt="save">保存</button>'
       + '<button class="ghost small" type="button" data-bt="clear">清空缓存</button>'
@@ -218,16 +217,20 @@
 
     wrap.querySelector('[data-bt="clear"]').onclick = function (ev) {
       var btn = ev.currentTarget;
-      appConfirm('清空动画播放与 BT 的缓存？已下好的临时片子会一起删掉'
-        + '（动画库里的文件不受影响）。').then(function (yes) {
+      appConfirm('清理 BT 缓存？会移除所有未完成下载任务并删除它们的残缺分片'
+        + '（不影响已下完的正片与动画库里的文件）。').then(function (yes) {
         if (!yes) return;
         btn.disabled = true;
-        post('/api/anime/bt/cache/clear', {}).then(function (r) {
+        post('/api/cache/purge', { ids: ['bt'] }).then(function (r) {
           btn.disabled = false;
-          if (!r || !r.ok) { toast('没清成：' + ((r && r.error) || '未知原因'), 4600); return; }
-          toast('缓存已清空', 3200);
+          if (!r || !r.ok) {
+            var why = (r && r.failed && r.failed[0] && r.failed[0].why) || '未知原因';
+            toast('没清成：' + why, 4600);
+            return;
+          }
+          toast('BT 缓存已清理', 3200);
           load();
-          if (window.MHCACHE) MHCACHE.reload();      /* 维护·缓存那一行跟着归零 */
+          if (window.MHCACHE) MHCACHE.reload();      /* 维护·缓存那一行跟着更新 */
         }).catch(function (e) {
           btn.disabled = false;
           toast('没清成：' + ((e && e.message) || e), 4600);

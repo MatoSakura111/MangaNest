@@ -31,6 +31,14 @@ pub const MANGA_DUMP_KEEP_NEWEST: usize = 3;
 /// WebView2 Crashpad 报告的保留时长：超过 7 天才删（避开运行中的 crashpad）。
 pub const CRASHPAD_MAX_AGE_SECS: u64 = 7 * 24 * 3600;
 
+/// 软件专属临时根（`%TEMP%/MangaNest`）里残留的保留时长：超过 24 小时才清。
+pub const APP_TEMP_MAX_AGE_SECS: u64 = 24 * 3600;
+
+/// 纯函数：`now - modified` 严格大于 `max_age` 才算过期（恰好等于阈值不算）。
+pub fn is_stale_temp(modified_secs: u64, now_secs: u64, max_age_secs: u64) -> bool {
+    now_secs.saturating_sub(modified_secs) > max_age_secs
+}
+
 /// 当前 Unix 秒（拿不到就回 0，绝不 panic）。
 pub(crate) fn now_secs() -> u64 {
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -292,6 +300,37 @@ pub fn clean_danmaku_cache(dir: &Path, now_secs: u64, ttl_secs: u64, max_bytes: 
     removed
 }
 
+/// 递归清理 `root`（软件专属临时根）内陈旧的文件，并顺手删掉清空后的空目录。
+/// 只删 mtime 超过 `max_age_secs` 的文件；被占用/删除失败一律忽略（不 panic、不中断）。
+/// 返回删除的文件数。`root` 本身绝不被删除。
+pub fn clean_stale_app_temp(root: &Path, now_secs: u64, max_age_secs: u64) -> usize {
+    let Ok(rd) = std::fs::read_dir(root) else {
+        return 0;
+    };
+    let mut removed = 0usize;
+    for ent in rd.flatten() {
+        let path = ent.path();
+        let Ok(ft) = ent.file_type() else {
+            continue;
+        };
+        if ft.is_dir() {
+            removed += clean_stale_app_temp(&path, now_secs, max_age_secs);
+            let _ = std::fs::remove_dir(&path); // 仅当已空才成功，失败忽略
+        } else if ft.is_file() {
+            let stale = ent
+                .metadata()
+                .ok()
+                .and_then(|m| mtime_secs(&m))
+                .map(|t| is_stale_temp(t, now_secs, max_age_secs))
+                .unwrap_or(false);
+            if stale && std::fs::remove_file(&path).is_ok() {
+                removed += 1;
+            }
+        }
+    }
+    removed
+}
+
 /// 启动时跑一次存储卫生。失败全程静默（不阻断启动），有清理时打一行 info。
 pub fn run_startup(data_dir: &Path) {
     let now = now_secs();
@@ -302,6 +341,12 @@ pub fn run_startup(data_dir: &Path) {
         now,
         DANMAKU_CACHE_TTL_SECS,
         DANMAKU_CACHE_MAX_BYTES,
+    );
+    /* 软件专属临时根（%TEMP%\MangaNest）里的旧残留：只删超过 24h 的，正在用的近期文件保留。 */
+    let n_app_tmp = clean_stale_app_temp(
+        &mh_core::atomic::app_temp_root(),
+        now,
+        APP_TEMP_MAX_AGE_SECS,
     );
 
     let mut n_dump = 0usize;
@@ -322,12 +367,13 @@ pub fn run_startup(data_dir: &Path) {
         n_cp = clean_crashpad_reports(&cp_reports, now, CRASHPAD_MAX_AGE_SECS);
     }
 
-    if n_tmp > 0 || n_dump > 0 || n_cp > 0 || n_dm > 0 {
+    if n_tmp > 0 || n_dump > 0 || n_cp > 0 || n_dm > 0 || n_app_tmp > 0 {
         tracing::info!(
             orphan_tmps = n_tmp,
             crash_dumps = n_dump,
             crashpad = n_cp,
             danmaku_cache = n_dm,
+            app_temp = n_app_tmp,
             "启动存储卫生清理完成"
         );
     }
@@ -483,5 +529,76 @@ mod tests {
         assert!(!dm.join("keep.json").exists());
         assert!(dm.join("drop.txt").exists(), "非 json 不删");
         let _ = fs::remove_dir_all(&d);
+    }
+
+    /// `is_stale_temp`：严格大于阈值才算过期（恰好 24h 不算）。
+    #[test]
+    fn stale_temp_boundary() {
+        let day = 24 * 3600u64;
+        assert!(!is_stale_temp(1000, 1000 + day, day), "恰好 24h 不算过期");
+        assert!(!is_stale_temp(1000, 1000 + day - 1, day));
+        assert!(is_stale_temp(1000, 1000 + day + 1, day), "超过 24h 才过期");
+        assert!(is_stale_temp(0, day + 1, day));
+        assert!(!is_stale_temp(day + 1, 0, day), "now 早于 mtime 不判过期");
+    }
+
+    /// `clean_stale_app_temp`：陈旧文件删、近期文件留、空目录收走、根本身不删。
+    #[test]
+    fn clean_stale_app_temp_recurses_and_protects_fresh() {
+        use std::time::{Duration, SystemTime};
+        let root = tdir("apptmp");
+        let old = root.join("old.bin");
+        let fresh = root.join("fresh.bin");
+        fs::write(&old, vec![1u8; 10]).unwrap();
+        fs::write(&fresh, vec![2u8; 10]).unwrap();
+        // 把 old 的 mtime 倒推到 25 小时前
+        let past = SystemTime::now() - Duration::from_secs(25 * 3600);
+        if let Ok(f) = std::fs::OpenOptions::new().write(true).open(&old) {
+            let _ = f.set_times(std::fs::FileTimes::new().set_modified(past));
+        }
+        let nested = root.join("sub").join("deeper");
+        fs::create_dir_all(&nested).unwrap();
+        let old2 = nested.join("old2.bin");
+        fs::write(&old2, vec![3u8; 5]).unwrap();
+        if let Ok(f) = std::fs::OpenOptions::new().write(true).open(&old2) {
+            let _ = f.set_times(std::fs::FileTimes::new().set_modified(past));
+        }
+
+        let removed = clean_stale_app_temp(&root, now_secs(), APP_TEMP_MAX_AGE_SECS);
+        assert_eq!(removed, 2, "两枚超过 24h 的文件应被删");
+        assert!(!old.exists());
+        assert!(!old2.exists());
+        assert!(fresh.exists(), "近期文件必须保留");
+        assert!(!root.join("sub").exists(), "清空后的空目录应被收走");
+        assert!(root.is_dir(), "根目录本身绝不删");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// `clean_stale_app_temp` 只作用于传入的 `MangaNest` 根子树：绝不下钻删除同级
+    /// `MangaNest-UserData`（登录数据兜底目录），即便它名字前缀相同、同样是「老文件」。
+    #[test]
+    fn clean_stale_app_temp_stays_in_subtree_not_sibling() {
+        use std::time::{Duration, SystemTime};
+        let parent = tdir("apptmp-scope");
+        let app = parent.join("MangaNest");
+        let sibling = parent.join("MangaNest-UserData");
+        fs::create_dir_all(&app).unwrap();
+        fs::create_dir_all(&sibling).unwrap();
+        let app_old = app.join("a.bin");
+        let sib_old = sibling.join("login.json");
+        fs::write(&app_old, vec![1u8; 4]).unwrap();
+        fs::write(&sib_old, b"token").unwrap();
+        let past = SystemTime::now() - Duration::from_secs(30 * 3600);
+        for p in [&app_old, &sib_old] {
+            if let Ok(f) = std::fs::OpenOptions::new().write(true).open(p) {
+                let _ = f.set_times(std::fs::FileTimes::new().set_modified(past));
+            }
+        }
+        let removed = clean_stale_app_temp(&app, now_secs(), APP_TEMP_MAX_AGE_SECS);
+        assert_eq!(removed, 1, "只删 MangaNest 根内的老文件");
+        assert!(!app_old.exists(), "MangaNest 内老文件被清");
+        assert!(sib_old.exists(), "同级 MangaNest-UserData 绝不能被清");
+        assert!(sibling.is_dir(), "同级目录本身保留");
+        let _ = fs::remove_dir_all(&parent);
     }
 }

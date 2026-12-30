@@ -526,7 +526,7 @@ pub async fn post_download(
 /// 用 TEMP 而不是 data\：安装包是一次性的，卸载/清理时不该留在用户书库里；
 /// 系统清理临时目录时顺手删掉也无所谓。
 fn download_dir() -> std::path::PathBuf {
-    std::env::temp_dir().join("MangaNest-update")
+    mh_core::atomic::app_temp_dir().join("MangaNest-update")
 }
 
 /// 真下载。失败一律清理 `.part` 并回人话，不把 reqwest 的英文错误直接甩给用户。

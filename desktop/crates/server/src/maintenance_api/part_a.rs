@@ -102,13 +102,17 @@ pub(super) struct CacheRow {
     pub(super) label: &'static str,
     pub(super) hint: &'static str,
     pub(super) paths: Vec<PathBuf>,
-    /// 清理守卫：路径必须真的落在这个根下（配置写坏也不许删外面）
+    /// 清理守卫（保留字段，tmp 行孤儿扫描用它当 data 根）：路径必须真的落在缓存根下。
     pub(super) guard: PathBuf,
+    /// 允许清理的精确根列表：待删路径必须位于其中某个根之内（目录边界比较，含等于）。
+    /// 大多数行只有单根（= `guard`）；「临时文件」行有两个不同盘的根（data 与 `%TEMP%\MangaNest`）。
+    pub(super) allowed_roots: Vec<PathBuf>,
 }
 
 /// 这一版真实的缓存落点。**六类固定全列**，不因本机有没有生成而增删。
 pub(super) fn cache_rows(state: &AppState) -> Vec<CacheRow> {
     let d = &state.data_dir;
+    let app_temp = mh_core::atomic::app_temp_root();
     vec![
         CacheRow {
             id: "thumbs",
@@ -116,20 +120,23 @@ pub(super) fn cache_rows(state: &AppState) -> Vec<CacheRow> {
             hint: "书架封面；删了会按需重画",
             paths: vec![d.join("cache").join("thumbs")],
             guard: d.clone(),
+            allowed_roots: vec![d.clone()],
         },
         CacheRow {
             id: "read",
             label: "阅读页缓存",
-            hint: "翻过的页；删了重翻会再取一次",
+            hint: "漫画正文页图片；非缩略图，删后重翻会再取",
             paths: vec![d.join("cache").join("read")],
             guard: d.clone(),
+            allowed_roots: vec![d.clone()],
         },
         CacheRow {
             id: "cloudimg",
             label: "云端与在线图缓存",
-            hint: "云端书页、书卡封面与在线源缓存",
+            hint: "云端与在线漫画正文图、书卡封面缓存",
             paths: vec![d.join("imgcache"), d.join("online").join("cache")],
             guard: d.clone(),
+            allowed_roots: vec![d.clone()],
         },
         CacheRow {
             id: "acover",
@@ -137,23 +144,48 @@ pub(super) fn cache_rows(state: &AppState) -> Vec<CacheRow> {
             hint: "本地内嵌 / Bangumi 封面",
             paths: vec![d.join("anime_covers")],
             guard: d.clone(),
+            allowed_roots: vec![d.clone()],
         },
         CacheRow {
             id: "tmp",
             label: "临时文件",
-            hint: "解包/转码中间产物",
-            paths: vec![d.join("tmp")],
+            hint: "软件专属临时目录与系统临时残留；自动清理超 24 小时残留，不影响书库",
+            // data/tmp（解包/转码中间产物）+ 软件专属临时根（%TEMP%\MangaNest）。
+            paths: vec![d.join("tmp"), app_temp.clone()],
             guard: d.clone(),
+            allowed_roots: vec![d.clone(), app_temp],
         },
         CacheRow {
             id: "bt",
             label: "动画播放 / BT 缓存",
-            hint: "种子分片与临时媒体；清空不影响动画库",
+            hint: "未下完的 BT 残缺分片；清理只移除未完成分片，不影响已下完的正片",
             // 与 btdl 实际写入同一来源（<data>/bt）：downloads/ + 根目录种子分片。
+            // get_cache_list 里还会补上「当前未完成 BT 任务」的真实落盘文件（在番剧目录里）。
             paths: crate::anime_bt::bt_cache_paths(state),
             guard: crate::anime_bt::bt_cache_root(state),
+            allowed_roots: vec![crate::anime_bt::bt_cache_root(state)],
         },
     ]
+}
+
+/// 「`path` 是否位于 `root` 之内（目录边界比较，含等于）」。
+///
+/// 用 `components()` 逐段比较，杜绝 `%TEMP%\MangaNest_evil` 这种「前缀字符串相似但
+/// 不是子目录」的绕过；`root` 的每一段都必须与 `path` 对应段完全相同。
+pub(super) fn within_root(path: &Path, root: &Path) -> bool {
+    let mut pc = path.components();
+    for rc in root.components() {
+        match pc.next() {
+            Some(c) if c == rc => {}
+            _ => return false,
+        }
+    }
+    true
+}
+
+/// `path` 是否落在 `roots` 里任意一个根之内。
+pub(super) fn within_any_root(path: &Path, roots: &[PathBuf]) -> bool {
+    roots.iter().any(|r| within_root(path, r))
 }
 
 /// 目录占用：`(字节, 文件数)`。优先复用目录项自带元数据，避免逐文件二次系统调用。
@@ -206,15 +238,104 @@ fn tmp_row_totals(data: &Path, now_secs: u64) -> (u64, u64) {
     (size, files)
 }
 
+/// 「临时文件」行的完整统计：`data/tmp` + `<data>` 根陈旧孤儿 + 额外根（软件专属临时根）。
+/// 额外根可空；多根时逐根 `usage` 求和，方便纯函数单测「多根大小相加正确」。
+fn tmp_size_with_extra(data: &Path, now_secs: u64, extra_roots: &[PathBuf]) -> (u64, u64) {
+    let (mut size, mut files) = tmp_row_totals(data, now_secs);
+    for r in extra_roots {
+        let (b, n) = usage(r);
+        size += b;
+        files += n;
+    }
+    (size, files)
+}
+
+/// 「临时文件」行的**安全清理**（与展示口径分开，便于单测）。
+///
+/// 真正被遍历删除的目标**只有**：
+/// 1. `data/tmp` 的子内容（目录留存）；
+/// 2. 每个额外临时根（如 `%TEMP%/MangaNest`）的子内容（目录留存）；
+/// 3. `data` 根下**精确 `.tmp-<pid>-<seq>` 命名且陈旧**的孤儿文件（按 [`crate::storage_hygiene::orphan_tmp_files`] 原规则）。
+///
+/// **绝不**把 `data` 根目录本身或其下其它文件（`sentinel.json`/`config.json` 等非临时命名）
+/// 交给 `clear_dir`。`data` 只用于边界校验与孤儿扫描，绝不当清理目标。
+pub(super) fn purge_tmp_row(data: &Path, extra_roots: &[PathBuf], now: u64) -> (u64, u64, Vec<String>) {
+    let mut freed = 0u64;
+    let mut files = 0u64;
+    let mut errors: Vec<String> = Vec::new();
+
+    // 1) 精确目录的子内容：data/tmp + 各额外临时根。目录本身留存，绝不碰 data 根其它文件。
+    let data_tmp = data.join("tmp");
+    let mut dir_targets: Vec<PathBuf> = vec![data_tmp.clone()];
+    dir_targets.extend(extra_roots.iter().cloned());
+    for t in &dir_targets {
+        // 边界：data/tmp 必须落在 data 内；额外根必须落在其自身根内。两者都不得是 data 根本身。
+        let allowed = if t == &data_tmp {
+            within_root(t, data)
+        } else {
+            extra_roots.iter().any(|r| within_root(t, r))
+        };
+        if !allowed || t.as_path() == data {
+            errors.push(format!("{}：不在允许清理的临时根内", t.to_string_lossy()));
+            continue;
+        }
+        if !t.exists() {
+            continue;
+        }
+        let (b, n) = usage(t);
+        match clear_dir(t) {
+            Ok(()) => {
+                freed = freed.saturating_add(b);
+                files = files.saturating_add(n);
+            }
+            Err(e) => errors.push(format!("{}：{e}", t.to_string_lossy())),
+        }
+    }
+
+    // 2) data 根下精确 `.tmp-<pid>-<seq>` 命名且陈旧的孤儿文件（非此类命名一律不碰）。
+    for p in crate::storage_hygiene::orphan_tmp_files(
+        data,
+        now,
+        crate::storage_hygiene::ORPHAN_TMP_MAX_AGE_SECS,
+    ) {
+        if !within_root(&p, data) {
+            continue;
+        }
+        let len = std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
+        match std::fs::remove_file(&p) {
+            Ok(()) => {
+                freed = freed.saturating_add(len);
+                files += 1;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => errors.push(format!("{}：{e}", p.to_string_lossy())),
+        }
+    }
+
+    (freed, files, errors)
+}
+
 /// `GET /api/cache/list`
 pub async fn get_cache_list(State(state): State<Arc<AppState>>) -> Response {
-    let rows = cache_rows(&state);
+    let mut rows = cache_rows(&state);
+    // 「bt」行：除 data/bt 缓存外，补上当前未完成 BT 任务真实落盘的选中文件（在番剧目录里）。
+    // 引擎没启动就是空集合（绝不为此冷启动 DHT），此时显示 0 也是真实正确的。
+    let bt_extra = if rows.iter().any(|r| r.id == "bt") {
+        crate::anime_bt::unfinished_partial_paths(&state).await
+    } else {
+        Vec::new()
+    };
+    if let Some(bt) = rows.iter_mut().find(|r| r.id == "bt") {
+        bt.paths.extend(bt_extra);
+    }
     let data_dir = state.data_dir.clone();
     let doc = tokio::task::spawn_blocking(move || {
+        let now = crate::storage_hygiene::now_secs();
         let mut items = Vec::new();
         for row in rows {
             let (size, files) = if row.id == "tmp" {
-                tmp_row_totals(&data_dir, crate::storage_hygiene::now_secs())
+                // data/tmp + data 根陈旧孤儿 + 软件专属临时根（%TEMP%\MangaNest）。
+                tmp_size_with_extra(&data_dir, now, &[mh_core::atomic::app_temp_root()])
             } else {
                 let mut size = 0u64;
                 let mut files = 0u64;
@@ -275,6 +396,13 @@ pub async fn post_cache_purge(
         return jerr("没选要清理的缓存");
     }
     let rows = cache_rows(&state);
+    // BT 走专门的安全清理（要 async 触碰引擎：重算未完成任务、摘除任务、删残片）。
+    // 先把结果算出来，再进阻塞线程做其它行的纯文件清理。
+    let bt_res = if want.iter().any(|id| id == "bt") {
+        Some(crate::anime_bt::purge_bt_cache(&state).await)
+    } else {
+        None
+    };
 
     let res = tokio::task::spawn_blocking(move || {
         let mut freed = 0u64;
@@ -282,6 +410,49 @@ pub async fn post_cache_purge(
         let mut done = Vec::new();
         let mut failed = Vec::new();
         for id in want {
+            if id == "bt" {
+                match &bt_res {
+                    Some(b) => {
+                        freed += b.freed;
+                        files += b.files;
+                        if b.errors.is_empty() {
+                            done.push(id);
+                        } else {
+                            for why in &b.errors {
+                                failed.push(json!({"id": "bt", "why": why}));
+                            }
+                        }
+                    }
+                    None => failed.push(json!({"id": "bt", "why": "BT 清理未执行"})),
+                }
+                continue;
+            }
+            if id == "tmp" {
+                // 临时文件行走专门的安全清理：只清 data/tmp、%TEMP%/MangaNest 的子内容 +
+                // data 根下精确 .tmp-<pid>-<seq> 孤儿；**绝不**用 allowed_roots 里的 data 去 clear_dir。
+                let data_dir = match rows.iter().find(|r| r.id == "tmp") {
+                    Some(r) => r.guard.clone(),
+                    None => {
+                        failed.push(json!({"id": "tmp", "why": "没有这一组缓存"}));
+                        continue;
+                    }
+                };
+                let (b, n, errs) = purge_tmp_row(
+                    &data_dir,
+                    &[mh_core::atomic::app_temp_root()],
+                    crate::storage_hygiene::now_secs(),
+                );
+                freed += b;
+                files += n;
+                if errs.is_empty() {
+                    done.push(id);
+                } else {
+                    for why in errs {
+                        failed.push(json!({"id": "tmp", "why": why}));
+                    }
+                }
+                continue;
+            }
             let Some(row) = rows.iter().find(|r| r.id == id) else {
                 failed.push(json!({"id": id, "why": "没有这一组缓存"}));
                 continue;
@@ -290,8 +461,8 @@ pub async fn post_cache_purge(
             let mut files_row = 0u64;
             let mut ok = true;
             for path in &row.paths {
-                // 守卫：路径必须真的落在这一组的缓存根下（配置坏了也不许删外面）
-                if !path.starts_with(&row.guard) {
+                // 守卫：路径必须落在这一组允许清理的精确根之内（多根行逐个校验，越界一律拒）。
+                if !within_any_root(path, &row.allowed_roots) {
                     failed.push(json!({"id": id, "why": "路径不在缓存根内"}));
                     ok = false;
                     continue;
@@ -311,31 +482,7 @@ pub async fn post_cache_purge(
                     }
                 }
             }
-            // 「临时文件」还要清掉 <data> 根目录下陈旧的孤儿 `.tmp-*`（与服务端启动清理同源规则）。
-            // 只删匹配 `.tmp-<pid>-<seq>` 的陈旧残骸：config.json 等正常文件绝不匹配、绝不误删；
-            // 也绝不递归删 data/ 目录本身。
-            if row.id == "tmp" {
-                for p in crate::storage_hygiene::orphan_tmp_files(
-                    &row.guard,
-                    crate::storage_hygiene::now_secs(),
-                    crate::storage_hygiene::ORPHAN_TMP_MAX_AGE_SECS,
-                ) {
-                    if !p.starts_with(&row.guard) {
-                        continue;
-                    }
-                    let len = std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
-                    match std::fs::remove_file(&p) {
-                        Ok(()) => {
-                            freed_row += len;
-                            files_row += 1;
-                        }
-                        Err(e) => {
-                            failed.push(json!({"id": id, "why": format!("删不掉 {}：{e}", p.to_string_lossy())}));
-                            ok = false;
-                        }
-                    }
-                }
-            }
+            // 「临时文件」行的孤儿清理已在上面 tmp 分支走 purge_tmp_row，这里不再重复处理。
             if ok {
                 freed += freed_row;
                 files += files_row;
@@ -379,7 +526,11 @@ mod tests {
     use crate::host::NullHost;
 
     fn tmp(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("mh-mnt-{}-{}", tag, std::process::id()));
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let id = N.fetch_add(1, Ordering::SeqCst);
+        let d = std::env::temp_dir()
+            .join(format!("mh-mnt-{}-{}-{}", tag, std::process::id(), id));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
@@ -400,6 +551,86 @@ mod tests {
         let resp = f.await;
         let b = axum::body::to_bytes(resp.into_body(), 1 << 22).await.unwrap();
         serde_json::from_slice(&b).unwrap()
+    }
+
+    /// 安全守卫：`%TEMP%\MangaNest` 根只放行自身/其子路径；拒绝 `%TEMP%` 根本身、
+    /// 前缀相似但不同目录的 `%TEMP%\MangaNest_evil`（必须逐段比较）、以及盘外路径。
+    #[test]
+    fn within_root_rejects_prefix_bypass_and_parent() {
+        let temp = std::env::temp_dir();
+        let root = temp.join("MangaNest");
+        let evil = temp.join("MangaNest_evil").join("x.zip");
+        let inside = root.join("sub").join("a.zip");
+        assert!(within_root(&root, &root), "根自身（含等于）必须放行");
+        assert!(within_root(&inside, &root), "子路径必须放行");
+        assert!(!within_root(&temp, &root), "%TEMP% 根目录本身必须拒绝");
+        assert!(
+            !within_root(&evil, &root),
+            "MangaNest_evil 前缀相似但不是子目录，必须拒绝"
+        );
+        let data = temp.join("mn-data-guard");
+        assert!(within_any_root(&inside, &[data.clone(), root.clone()]));
+        assert!(within_any_root(&data.join("tmp").join("x"), &[data.clone(), root.clone()]));
+        assert!(!within_any_root(&evil, &[data, root]));
+    }
+
+    /// `tmp` 多根统计：`data/tmp`（含根孤儿）与额外根的字节/文件数必须相加正确。
+    #[test]
+    fn tmp_multi_root_usage_sums_both_roots() {
+        let a = tmp("tmpmulti-a");
+        let b = tmp("tmpmulti-b");
+        std::fs::create_dir_all(a.join("tmp")).unwrap();
+        std::fs::write(a.join("tmp").join("x.part"), vec![1u8; 100]).unwrap();
+        std::fs::write(a.join("config.json.tmp-9-9"), vec![2u8; 40]).unwrap();
+        std::fs::create_dir_all(b.join("sub")).unwrap();
+        std::fs::write(b.join("sub").join("y.zip"), vec![3u8; 25]).unwrap();
+        // now 推后 2 小时：data 根的孤儿才被算作陈旧
+        let now = crate::storage_hygiene::now_secs() + 2 * 3600;
+        let (size, files) = tmp_size_with_extra(&a, now, &[b.clone()]);
+        assert_eq!(size, 100 + 40 + 25, "tmp 100 + 孤儿 40 + 额外根 25：{size}");
+        assert_eq!(files, 3, "{files}");
+        let _ = std::fs::remove_dir_all(&a);
+        let _ = std::fs::remove_dir_all(&b);
+    }
+
+    /// `tmp` 行安全清理：只清 `data/tmp` 子内容与精确 `.tmp-<pid>-<seq>` 孤儿 + 额外根子内容；
+    /// `data` 根下 `sentinel.json` / `config.json` 等非临时命名文件、`data` 根本身都必须原样保留。
+    #[test]
+    fn purge_tmp_row_only_clears_tmp_and_precise_orphans() {
+        let data = tmp("tmppurge");
+        let extra = tmp("tmppurge-extra");
+        std::fs::create_dir_all(data.join("tmp")).unwrap();
+        std::fs::write(data.join("tmp").join("a.bin"), vec![1u8; 10]).unwrap();
+        std::fs::write(data.join("sentinel.json"), b"keep").unwrap();
+        std::fs::write(data.join("config.json"), b"cfg").unwrap();
+        // 只有一个数字段：不是 `.tmp-<pid>-<seq>` 孤儿，必须保留
+        std::fs::write(data.join("config.json.tmp-123"), b"x").unwrap();
+        // 精确孤儿：`.tmp-<pid>-<seq>`，now 推后会判陈旧 → 应被清
+        let orphan = data.join(format!("config.json.tmp-{}-9", std::process::id()));
+        std::fs::write(&orphan, vec![2u8; 5]).unwrap();
+        // 额外临时根内容：应被清，目录留存
+        std::fs::write(extra.join("tmpfile.bin"), vec![3u8; 7]).unwrap();
+
+        let now = crate::storage_hygiene::now_secs()
+            + crate::storage_hygiene::ORPHAN_TMP_MAX_AGE_SECS
+            + 1;
+        let (_freed, _files, errs) = purge_tmp_row(&data, &[extra.clone()], now);
+        assert!(errs.is_empty(), "不应有错误：{errs:?}");
+
+        assert!(!data.join("tmp").join("a.bin").exists(), "data/tmp 内容应被清");
+        assert!(data.join("tmp").is_dir(), "data/tmp 目录本身保留");
+        assert!(data.join("sentinel.json").exists(), "根下普通文件绝不能被删");
+        assert!(data.join("config.json").exists(), "根下 config.json 绝不能被删");
+        assert!(
+            data.join("config.json.tmp-123").exists(),
+            "非精确孤儿命名 .tmp-123 不能被删"
+        );
+        assert!(!orphan.exists(), "精确 .tmp-<pid>-<seq> 孤儿应被清");
+        assert!(data.is_dir(), "data 根目录本身必须保留");
+        assert!(!extra.join("tmpfile.bin").exists(), "额外临时根内容应被清");
+        assert!(extra.is_dir(), "额外根目录本身保留");
+        let _ = std::fs::remove_dir_all(&data);
+        let _ = std::fs::remove_dir_all(&extra);
     }
 
     #[tokio::test]

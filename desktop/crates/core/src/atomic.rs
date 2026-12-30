@@ -49,6 +49,24 @@ pub fn file_name(p: &Path) -> String {
         .to_string()
 }
 
+/// 软件专属临时目录根（纯路径，不建目录）：`%TEMP%/MangaNest`。
+///
+/// 生产代码里所有「软件自己的临时落点」都应从这里起拼，别直接写 `%TEMP%` 根，
+/// 这样「临时文件」缓存行才能精确统计/清理、且绝不误删 `%TEMP%` 下别的软件的文件。
+/// 与 [`app_temp_dir`] 的区别：这里**不做** `create_dir_all`，便于纯路径断言。
+pub fn app_temp_root() -> PathBuf {
+    std::env::temp_dir().join("MangaNest")
+}
+
+/// 软件专属临时目录：返回 [`app_temp_root`] 并尽力确保目录存在。
+///
+/// 建目录失败不 panic（返回路径交给调用方原有错误处理兜底）。
+pub fn app_temp_dir() -> PathBuf {
+    let p = app_temp_root();
+    let _ = fs::create_dir_all(&p);
+    p
+}
+
 static TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// 写字节：同目录临时文件 → flush → fsync → rename。
@@ -304,6 +322,14 @@ mod tests {
         let p = std::env::temp_dir().join(format!("mh-atomic-{}-{}", std::process::id(), id));
         let _ = fs::create_dir_all(&p);
         p
+    }
+
+    /// 软件临时根固定是 `%TEMP%/MangaNest`：名字以 MangaNest 结尾、父目录就是系统临时目录。
+    #[test]
+    fn app_temp_root_is_under_system_temp() {
+        let root = app_temp_root();
+        assert_eq!(root.file_name().and_then(|s| s.to_str()), Some("MangaNest"));
+        assert_eq!(root.parent(), Some(std::env::temp_dir().as_path()));
     }
 
     #[test]

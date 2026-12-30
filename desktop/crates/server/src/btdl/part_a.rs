@@ -1,4 +1,5 @@
 use super::*;
+use std::path::PathBuf;
 
 /// 界面上要报的引擎版本。librqbit 没有把 crate 版本导出成常量，升级依赖时改这一处。
 pub(super) const ENGINE_VERSION: &str = "librqbit 9.1.0";
@@ -471,6 +472,26 @@ mod overwrite_tests {
         let o = add_opts("D:/x", None, false);
         assert!(!o.overwrite, "默认不得静默覆盖同名文件");
     }
+
+    /// 种子内文件相对路径绝不允许逃出 output_folder：`..` / 绝对路径 / 盘符全部拒绝。
+    #[test]
+    fn safe_join_rel_rejects_escapes() {
+        assert!(safe_join_rel("D:/Anime/某番", "E01.mkv").is_some());
+        assert!(safe_join_rel("D:/Anime/某番", "sub/E01.mkv").is_some());
+        assert!(
+            safe_join_rel("D:/Anime/某番", "../evil.mkv").is_none(),
+            ".. 逃逸必须拒绝"
+        );
+        assert!(
+            safe_join_rel("D:/Anime/某番", "a/../../b.mkv").is_none(),
+            "中间 .. 逃逸必须拒绝"
+        );
+        assert!(
+            safe_join_rel("D:/Anime/某番", "/abs/evil.mkv").is_none(),
+            "绝对路径必须拒绝"
+        );
+        assert!(safe_join_rel("D:/Anime/某番", "").is_none());
+    }
 }
 
 /// `add_*` 对「已存在」的统一判定：librqbit 的 `add_torrent` 对同 infohash 会
@@ -595,6 +616,84 @@ pub(super) fn folder_from_list(doc: &Value, hash: &str) -> Option<String> {
         .and_then(|t| t.get("output_folder").and_then(Value::as_str))
         .map(str::to_string)
         .filter(|s| !s.trim().is_empty())
+}
+
+/// 一个 BT 任务当前选中文件的落盘快照（只读，不改变引擎状态）。
+pub struct BtTaskFiles {
+    pub hash: String,
+    pub done: bool,
+    pub output_folder: PathBuf,
+    /// 选中文件（相对路径安全过滤后）拼出的完整落盘路径；是否真在盘上要再查 metadata。
+    pub files: Vec<PathBuf>,
+}
+
+/// `folder + rel` 拼完整路径；`rel` 里只要出现 `..`(ParentDir) / 根 / 盘符前缀就判为
+/// 逃逸并丢弃（防种子把文件写到 `output_folder` 之外）。`rel` 为空也丢弃。
+pub(super) fn safe_join_rel(folder: &str, rel: &str) -> Option<PathBuf> {
+    let relp = Path::new(rel);
+    if relp.as_os_str().is_empty() {
+        return None;
+    }
+    for comp in relp.components() {
+        if !matches!(comp, std::path::Component::Normal(_)) {
+            return None;
+        }
+    }
+    Some(Path::new(folder).join(relp))
+}
+
+/// 只读列出全部 BT 任务（含 done 标记）与其选中文件的完整落盘路径。
+///
+/// 引擎没启动就回空（**绝不**为此冷启动 DHT）。error 失败终态跳过。
+/// 文件路径经 [`safe_join_rel`] 防逃逸。供「未完成 BT 残片」统计与安全清理共用。
+pub async fn task_file_lists(state: &AppState) -> Vec<BtTaskFiles> {
+    if !started() {
+        return Vec::new();
+    }
+    let api = match engine(state).await {
+        Ok(a) => a,
+        Err(_) => return Vec::new(),
+    };
+    let list = api.api_torrent_list_ext(ApiTorrentListOpts { with_stats: true });
+    let mut out = Vec::new();
+    for t in &list.torrents {
+        let Some(idx) = t.id else { continue };
+        let st = t.stats.as_ref();
+        let state_s = st.map(|s| format!("{}", s.state)).unwrap_or_default();
+        if state_s.eq_ignore_ascii_case("error") {
+            continue;
+        }
+        let done = st.map(|s| s.finished).unwrap_or(false);
+        let folder = t.output_folder.clone();
+        let files = match api.api_torrent_details(TorrentIdOrHash::Id(idx)) {
+            Ok(d) => d
+                .files
+                .map(|fs| {
+                    fs.into_iter()
+                        .filter(|f| f.included)
+                        .filter_map(|f| safe_join_rel(&folder, &f.name))
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default(),
+            Err(_) => Vec::new(),
+        };
+        out.push(BtTaskFiles {
+            hash: t.info_hash.clone(),
+            done,
+            output_folder: PathBuf::from(&folder),
+            files,
+        });
+    }
+    out
+}
+
+/// 只读列出**未下完**任务（`done != true`）的选中文件；供缓存统计/清理使用。
+pub async fn unfinished_task_files(state: &AppState) -> Vec<BtTaskFiles> {
+    task_file_lists(state)
+        .await
+        .into_iter()
+        .filter(|t| !t.done)
+        .collect()
 }
 
 /// 删任务时 librqbit 会对 `output_folder` 调 `remove_directory_if_empty("")` ——

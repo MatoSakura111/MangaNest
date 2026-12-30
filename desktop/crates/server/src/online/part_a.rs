@@ -61,10 +61,20 @@ pub(super) fn next_available_key(base: &str, exists: impl Fn(&str) -> bool) -> S
 /// `Online::with_home(dir, seed, tmp_home)`，每个用例自己的临时目录 ——
 /// 否则测试会写进用户真登录态（踩过一次：测试写的键混进了用户真实的
 /// `online-data.json`，还把用户的 picacg token 一起搅了）。
+/// `APPDATA` 缺失时的用户登录数据**兜底基础目录**。
+///
+/// **绝不能**落到 `std::env::temp_dir()` 根下的 `MangaNest`：那是软件临时根
+/// （`mh_core::atomic::app_temp_root()`），`storage_hygiene::clean_stale_app_temp`
+/// 会定期清理其下超 24h 的内容，会把这里的登录态当临时残留误删。用独立目录名隔离，
+/// 天然不在 `app_temp_root()` 子树内，不受临时清理影响。正常 APPDATA 主路径不动。
+pub(super) fn fallback_user_base() -> PathBuf {
+    std::env::temp_dir().join("MangaNest-UserData")
+}
+
 pub fn user_base() -> PathBuf {
     let base = std::env::var("APPDATA")
         .map(PathBuf::from)
-        .unwrap_or_else(|_| std::env::temp_dir());
+        .unwrap_or_else(|_| fallback_user_base());
     let new = base.join("MangaNest");
     let old = base.join("MangaHaul");
     if !new.is_dir() && old.is_dir() {
@@ -809,5 +819,20 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(&data);
         let _ = std::fs::remove_dir_all(&seed);
+    }
+
+    /// APPDATA 缺失时的用户登录数据兜底目录必须落在 `%TEMP%/MangaNest`（软件临时根，
+    /// 会被 `clean_stale_app_temp` 定期清理）之外，否则登录态会被当临时残留删掉。
+    #[test]
+    fn fallback_user_base_outside_app_temp_root() {
+        let fb = fallback_user_base();
+        let app = mh_core::atomic::app_temp_root();
+        assert!(!fb.starts_with(&app), "兜底基础目录不得位于 app_temp_root 内：{fb:?}");
+        let home = fb.join("MangaNest");
+        assert!(!home.starts_with(&app), "实际用户目录也不得位于 app_temp_root 内：{home:?}");
+        assert!(
+            fb.starts_with(std::env::temp_dir()),
+            "兜底目录应仍在系统临时目录下"
+        );
     }
 }

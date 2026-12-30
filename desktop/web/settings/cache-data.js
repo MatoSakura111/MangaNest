@@ -116,7 +116,7 @@ async function purgeCaches() {
   var picked = CACHE_ROWS.filter(function (x) { return ids.indexOf(x.id) >= 0; });
   var bytes = picked.reduce(function (a, x) { return a + (Number(x.size) || 0); }, 0);
   var ok = await ask('清理选中的 ' + ids.length + ' 组缓存？\n约 **' + cacheSizeText(bytes)
-    + '**。\n只删缓存文件，书库、配置、播放进度一个都不动。');
+    + '**。\n只删可再生的缓存文件与未完成的 BT 残缺分片，书库、配置、观看进度都不动。');
   if (!ok) return;
   if (btn) { btn.disabled = true; btn.textContent = '正在清理…'; }
   try {

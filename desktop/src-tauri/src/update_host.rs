@@ -310,8 +310,8 @@ fn kill_target_for(exe_name: &str) -> Option<String> {
         return None;
     }
     if !t
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+        .chars()
+        .all(|c| c.is_alphanumeric() || matches!(c, '.' | '-' | '_'))
     {
         return None;
     }
@@ -334,6 +334,9 @@ fn taskkill_args_for(exe_name: &str, self_pid: u32) -> Option<Vec<String>> {
 /// 纯函数：需要清理的镜像名列表（当前 exe 名 + 已知两种安装形态变体）。
 fn variant_image_names(current_exe: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
+    if kill_target_for(current_exe).is_none() {
+        return out;
+    }
     for cand in [current_exe, "MangaNest.exe", "MangaNest-自用版.exe"] {
         if let Some(name) = kill_target_for(cand) {
             if !out.iter().any(|x| x.eq_ignore_ascii_case(&name)) {

@@ -843,8 +843,8 @@ test('新热区：thumb ±24px 宽容内抓 thumb（不 track 跳转），超过
   assert.equal(sc.captureCalls.length, 1);
   assert.equal(sc.scrollLeft, 350, 'thumb 命中不立即 track 跳转');
   assert.equal(env.rafSize(), 0, 'thumb 命中不启动 track 平滑');
-  pmove(sc, { clientX: 90, clientY: 38 }); // dx=5 => +5/210*700
-  assert.ok(Math.abs(sc.scrollLeft - (350 + 5 / 210 * 700)) < 0.001, 'thumb 跟手相对位移，实际=' + sc.scrollLeft);
+  pmove(sc, { clientX: 90, clientY: 38 }); // dx=5 => +5/210*700，整数像素写入
+  assert.ok(Math.abs(sc.scrollLeft - Math.round(350 + 5 / 210 * 700)) < 0.001, 'thumb 跟手相对位移（整数像素），实际=' + sc.scrollLeft);
   pup(sc, {});
 
   // 超过 thumbRight+24 => track 平滑滚到落点比例
@@ -943,5 +943,59 @@ test('原生横向 deltaX 取消在途动画，不被旧 animTarget 拉回', asy
   sc.scrollLeft = 260;
   for (let i = 0; i < 40; i += 1) env.stepFrame(16 * (i + 1));
   assert.strictEqual(sc.scrollLeft, 260, '原生位置保留，未被旧目标拉回');
+});
+
+test('整数 scrollLeft：滚动中间帧/末帧与内容拖拽写入均为整数像素，末帧精确等于目标', async () => {
+  const env = createEnv();
+  installRaf(env);
+  await paintAnime(env, simpleCard('bgm:INT1', 'int-scroll'));
+  const sc = railSc(env); // clientWidth=300, scrollWidth=1000 => max=700
+  sc.scrollLeft = 0;
+  sc.dispatch('wheel', { deltaY: 100, deltaX: 0, preventDefault() {} });
+  assert.ok(env.rafSize() >= 1, '滚轮已启动 rAF');
+  let frames = 0;
+  for (let i = 0; i < 240; i += 1) {
+    env.stepFrame(16 * (i + 1));
+    assert.ok(Number.isInteger(sc.scrollLeft), '中间帧 scrollLeft 必须为整数，实际=' + sc.scrollLeft);
+    frames += 1;
+    if (env.rafSize() === 0) break;
+  }
+  assert.ok(frames > 2, '确实经过多个中间帧');
+  assert.strictEqual(sc.scrollLeft, 110, '末帧精确收敛到 wheel 目标 110（raw=100>=50 => step 110）');
+  pup(sc, {});
+
+  const env2 = createEnv();
+  installRaf(env2);
+  await paintAnime(env2, simpleCard('bgm:INT2', 'int-drag'));
+  const sc2 = railSc(env2);
+  sc2.scrollLeft = 0;
+  const dragTarget = { closest(sel) { return sel === '.rrcard' ? { classList: { contains() { return true; } } } : null; } };
+  pdown(sc2, { clientX: 100, clientY: 5, target: dragTarget });
+  pmove(sc2, { clientX: 63.3, clientY: 5 }); // dx=-36.7 => startLeft - dx = 36.7 => round 37
+  assert.ok(Number.isInteger(sc2.scrollLeft), '拖拽后 scrollLeft 必须为整数，实际=' + sc2.scrollLeft);
+  assert.strictEqual(sc2.scrollLeft, 37, '内容拖拽小数位移按整数像素映射为 37');
+  pup(sc2, {});
+});
+
+test('滑条端点精确：scrollLeft 达 max / ratio>0.999 时 --rr-pos 精确满端且 --rr-w 无整数四舍五入误差', async () => {
+  const env = createEnv();
+  await paintAnime(env, simpleCard('bgm:PB', 'progress'));
+  const sc = railSc(env);
+  // 构造让 max-1 比例仍 >0.999 的尺寸：clientWidth=300, scrollWidth=1300 => max=1000
+  sc.clientWidth = 300;
+  sc.scrollWidth = 1300;
+
+  sc.scrollLeft = 1000; // 满端
+  sc.dispatch('scroll', {});
+  assert.strictEqual(sc.style._props['--rr-pos'], '100.00%', '满端 --rr-pos 必须精确 100.00%');
+  assert.strictEqual(sc.style._props['--rr-w'], '23.08%', '300/1300=23.076..% 保留两位小数，不做整数四舍五入成 23%');
+
+  sc.scrollLeft = 999; // ratio=0.999 >= 0.999 => 吸附满端
+  sc.dispatch('scroll', {});
+  assert.strictEqual(sc.style._props['--rr-pos'], '100.00%', 'ratio>=0.999 时 --rr-pos 吸附精确 100.00%');
+
+  sc.scrollLeft = 0; // 回到原点
+  sc.dispatch('scroll', {});
+  assert.strictEqual(sc.style._props['--rr-pos'], '0.00%', '原点 --rr-pos 精确 0.00%');
 });
 

@@ -292,11 +292,15 @@
         var max = sw - cw;
         if (!sc.style || typeof sc.style.setProperty !== 'function') return;
         if (max > 4 && sw > 0) {
-          var pct = Math.max(18, Math.min(100, Math.round(cw / sw * 100)));
+          /* thumb 宽度保留 2 位小数，避免整数四舍五入造成端点差几像素 */
+          var pct = Math.max(18, Math.min(100, cw / sw * 100));
           var ratio = Math.max(0, Math.min(1, (Number(sc.scrollLeft) || 0) / max));
+          /* 端点吸附：极近两端直接取满，保证滑条真正贴边到尽头/原点 */
+          if (ratio <= 0.001) ratio = 0;
+          else if (ratio >= 0.999) ratio = 1;
           var pos = ratio * 100;
-          sc.style.setProperty('--rr-pct', pct + '%');
-          sc.style.setProperty('--rr-w', pct + '%');
+          sc.style.setProperty('--rr-pct', pct.toFixed(2) + '%');
+          sc.style.setProperty('--rr-w', pct.toFixed(2) + '%');
           sc.style.setProperty('--rr-track', '100%');
           sc.style.setProperty('--rr-pos', pos.toFixed(2) + '%');
         } else {
@@ -341,7 +345,7 @@
       var cur = Number(sc.scrollLeft) || 0;
       var diff = animTarget - cur;
       if (Math.abs(diff) <= 1.2) {
-        sc.scrollLeft = animTarget;
+        sc.scrollLeft = Math.round(animTarget);
         animTarget = null;
         animLastT = 0;
         reportXProgress();
@@ -350,7 +354,8 @@
       var k = 1 - Math.exp(-dt / 55);
       var next = cur + diff * k;
       if ((diff > 0 && next > animTarget) || (diff < 0 && next < animTarget)) next = animTarget;
-      sc.scrollLeft = clampV(next, 0, max);
+      /* 写整数像素：避免桌面 Chromium 在合成滚动层里按不同亚像素偏移栅格化文字层/图片层产生残影 */
+      sc.scrollLeft = Math.round(clampV(next, 0, max));
       reportXProgress();
       animRaf = requestAnimationFrame(animLoop);
     }
@@ -358,7 +363,7 @@
     function startAnim(target) {
       animTarget = clampV(Number(target) || 0, 0, maxScroll());
       if (typeof requestAnimationFrame !== 'function') {
-        sc.scrollLeft = animTarget; animTarget = null; reportXProgress(); return;
+        sc.scrollLeft = Math.round(animTarget); animTarget = null; reportXProgress(); return;
       }
       if (animRaf) return;
       animLastT = 0;
@@ -488,7 +493,7 @@
       if (thumbDrag.range > 0) {
         var dx = cx - thumbDrag.startX;
         var next = clampV(thumbDrag.startLeft + dx / thumbDrag.range * thumbDrag.max, 0, thumbDrag.max);
-        sc.scrollLeft = next;
+        sc.scrollLeft = Math.round(next);
         reportXProgress();
       }
       pushSample(thumbDrag, cx);
@@ -505,6 +510,7 @@
       setDragCls(false);
       suppressClickUntil = nowMs() + 120;
       if (d.moved) applyMomentum(d);
+      reportXProgress();
     }
 
     function moveContent(e) {
@@ -523,7 +529,7 @@
           sc.style.webkitUserSelect = 'none';
         }
       }
-      sc.scrollLeft = drag.startLeft - dx;
+      sc.scrollLeft = Math.round(drag.startLeft - dx);
       reportXProgress();
       pushSample(drag, Number(e.clientX) || 0);
       if (typeof e.preventDefault === 'function') e.preventDefault();
@@ -586,6 +592,7 @@
         suppressClickUntil = nowMs() + 120;
       }
       if (d.moved) applyMomentum(d);
+      reportXProgress();
     }
     sc.addEventListener('pointerup', function (e) { endThumb(e); endDrag(e); });
     sc.addEventListener('pointercancel', function (e) { endThumb(e); endDrag(e); });

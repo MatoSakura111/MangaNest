@@ -412,7 +412,7 @@ body.online-mode-on .railresume#railResume{display:none;}
   display:flex;flex-direction:row;flex-wrap:nowrap;
   gap:14px;overflow-x:auto;overflow-y:hidden;margin:0;padding:0 0 12px;
   overscroll-behavior-x:contain;
-  scrollbar-width:none;-webkit-overflow-scrolling:touch;
+  scrollbar-width:none;
   background-image:linear-gradient(var(--thumb, rgba(15,17,21,.20)),var(--thumb, rgba(15,17,21,.20))),linear-gradient(var(--track, rgba(128,140,155,.16)),var(--track, rgba(128,140,155,.16)));
   background-repeat:no-repeat;
   background-position:var(--rr-pos,0%) 100%,0 100%;
@@ -464,6 +464,7 @@ body.online-mode-on .railresume#railResume{display:none;}
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.35;
 }
 .railresume .rrbody i{
+  display:block;min-width:0;max-width:100%;
   font-size:11px;font-style:normal;font-weight:400;color:var(--sub);
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
 }

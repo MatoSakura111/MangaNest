@@ -163,7 +163,20 @@ async fn sid_by_name(state: &Arc<AppState>, name: &str) -> Option<u64> {
             }
         }
     }
-    None
+    // 本周放送表没有（老番/非当季）→ 复用评分模块的 Bangumi 关键词搜索兜底解析条目号。
+    // 外层限时 5s，冷查太久直接放弃返回 None（不 panic），避免拖慢 aired 请求。
+    match tokio::time::timeout(
+        Duration::from_secs(5),
+        state.scores.sid_for_lookup(state, name),
+    )
+    .await
+    {
+        Ok(sid) => sid.filter(|&s| s > 0),
+        Err(_) => {
+            tracing::warn!(name, "sid 名称搜索兜底超时（5s）");
+            None
+        }
+    }
 }
 
 // ---------------------------------------------------------------- aired：缓存 + 单飞 + stale 回退
@@ -185,6 +198,9 @@ const WARM_MAX_SIDS: usize = 500;
 
 /// 后台预热每次请求之间的间隔（Bangumi 限流友好）。
 const WARM_GAP: Duration = Duration::from_millis(350);
+
+/// 同轮额外真抓了 subject 元数据后的追加间隔（与集数间隔叠加，总间隔仍温和）。
+const WARM_SUBJECT_GAP: Duration = Duration::from_millis(250);
 
 /// 后台预热单条失败后的退避（不在单条上死循环重试）。
 const WARM_FAIL_BACKOFF: Duration = Duration::from_secs(15);
@@ -221,8 +237,14 @@ fn pick_sid(
         .or(name_sid.filter(|&s| s > 0))
 }
 
+/// 名字/目录归一：trim + 折叠连续空白（含全角空格）+ 小写。
+/// 保留完整串（含「第二季」「S2」等季度词），不截断 → 不同季绝不串键。
+fn norm_token(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+}
+
 fn identity_key(dir: &str, name: &str) -> String {
-    format!("{}|{}", dir.trim(), name.trim())
+    format!("{}|{}", norm_token(dir), norm_token(name))
 }
 
 fn now_secs() -> u64 {
@@ -678,13 +700,31 @@ fn collect_warm_sids(state: &Arc<AppState>) -> Vec<u64> {
     )
 }
 
+/// 后台预热单步规划：给定「集数是否新鲜」「subject 是否新鲜」，返回
+/// `(是否需补 subject, 是否需补集数)`。纯函数，覆盖「集数新鲜但 subject 缺缓存也要补」的边界。
+fn warm_plan(eps_fresh: bool, subject_fresh: bool) -> (bool, bool) {
+    (!subject_fresh, !eps_fresh)
+}
+
 /// 后台逐条预热（跳过已有新鲜缓存；成功 350ms 间隔、失败退避 15s；每 20 条落盘一次）。
+///
+/// 每个候选 sid 都顺带确保 subject 元数据已缓存：`scores.subject` 内部先查新鲜度，
+/// 新鲜即 1ms 内存返回不出网，只有缺缓存才真抓；真抓后额外 sleep `WARM_SUBJECT_GAP` 节流。
+/// subject 抓失败不中断集数循环（`subject` 自身不返回 Err，只会回 stale/ok:false）。
 async fn run_bgm_eps_warm(state: &Arc<AppState>) {
     ensure_aired_loaded(&state.data_dir);
     let sids = collect_warm_sids(state);
     let mut n = 0usize;
     for sid in sids {
-        if aired_fresh_sid(sid) {
+        let (need_subject, need_eps) = warm_plan(
+            aired_fresh_sid(sid),
+            state.scores.subject_sid_fresh(&state.data_dir, sid),
+        );
+        if need_subject {
+            let _ = state.scores.subject(state, "", Some(sid)).await;
+            tokio::time::sleep(WARM_SUBJECT_GAP).await;
+        }
+        if !need_eps {
             continue;
         }
         match fetch_eps_value(state, sid, "").await {
@@ -1000,6 +1040,48 @@ mod meta_tests {
         assert_eq!(pick_sid(None, None, None, Some(8)), Some(8));
         assert_eq!(pick_sid(Some(0), None, None, None), None);
         assert_eq!(pick_sid(None, None, None, None), None);
+    }
+
+    /// resolve 缓存键：空白/大小写归一，但绝不截断季度词 → 不同季不串键。
+    #[test]
+    fn resolve_key_normalizes_and_keeps_season() {
+        // trim + 大小写/空白折叠后等价
+        assert_eq!(identity_key("", " 水星领航员 "), identity_key("", "水星领航员"));
+        assert_eq!(identity_key(" D:/A ", "Steins;Gate"), identity_key("d:/a", "steins;gate"));
+        assert_eq!(
+            identity_key("", "水星领航员  第二季"),
+            identity_key("", "水星领航员 第二季"),
+            "多空格与单空格归一"
+        );
+        // 季度词不同不能串键（防串季）
+        assert_ne!(identity_key("", "水星领航员"), identity_key("", "水星领航员 第二季"));
+        assert_ne!(identity_key("", "某番"), identity_key("", "某番 S2"));
+    }
+
+    /// `resolve` 映射读写往返：名字→sid 能完整落盘再读回，且不同季各自独立。
+    #[test]
+    fn resolve_map_roundtrip_via_doc() {
+        let now = 1000u64;
+        let mut resolve: HashMap<String, u64> = HashMap::new();
+        let k1 = identity_key("", "水星领航员");
+        let k2 = identity_key("", "水星领航员 第二季");
+        resolve.insert(k1.clone(), 111);
+        resolve.insert(k2.clone(), 222);
+        let doc = build_aired_doc(&HashMap::new(), &resolve, now);
+        let (cache, r2) = parse_aired_doc(&doc, now);
+        assert!(cache.is_empty());
+        assert_eq!(r2.get(&k1), Some(&111));
+        assert_eq!(r2.get(&k2), Some(&222));
+        assert_ne!(r2.get(&k1), r2.get(&k2), "不同季映射不串");
+    }
+
+    /// 后台预热分步规划：集数新鲜但 subject 缺缓存也要补 subject；都新鲜则完全不出网。
+    #[test]
+    fn warm_plan_handles_stale_subject_with_fresh_eps() {
+        assert_eq!(warm_plan(true, false), (true, false), "集数新鲜但 subject 缺：只补 subject");
+        assert_eq!(warm_plan(false, true), (false, true), "subject 新鲜但集数过期：只补集数");
+        assert_eq!(warm_plan(true, true), (false, false), "都新鲜：跳过不出网");
+        assert_eq!(warm_plan(false, false), (true, true), "都缺：两个都补");
     }
 
     #[test]

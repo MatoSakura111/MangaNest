@@ -174,6 +174,19 @@ impl ScoreService {
         None
     }
 
+    /// 供 `anime_aired` 无 sid 名称解析兜底：直接复用 [`ScoreService::sid_for`] 的
+    /// manual > `[bgm-N]` > 旧映射 root > Bangumi 关键词搜索整套逻辑（不改其内部超时/优先级）。
+    /// 调用方负责在外层用 `tokio::time::timeout` 限时，防首次冷查过久拖慢请求。
+    pub(crate) async fn sid_for_lookup(&self, state: &Arc<AppState>, name: &str) -> Option<u64> {
+        self.sid_for(state, name, "").await
+    }
+
+    /// 供后台预热判断：该 sid 的 subject 元数据是否已在缓存里新鲜。
+    /// 新鲜时 [`ScoreService::subject`] 会 1ms 内存返回、不出网；据此决定是否需要额外节流。
+    pub(crate) fn subject_sid_fresh(&self, data_dir: &Path, sid: u64) -> bool {
+        fresh_row_by_sid(&self.snapshot(data_dir), sid, now()).is_some()
+    }
+
     /// META-03：bind/unbind 后清掉该番名的派生评分缓存（内存 + `anime_scores.json`）。
     pub fn purge_cached(&self, data_dir: &Path, name: &str) -> bool {
         let nk = mh_core::anime::name_key(name);

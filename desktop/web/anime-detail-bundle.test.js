@@ -306,9 +306,10 @@ test('1) 单包合并：openDetail 无本地集只发 1 次 detail-bundle，0 �
   assert.equal(h.calls.bundleUrls.length, 1, 'detail-bundle 只发 1 次');
   assert.equal(h.calls.airedUrls.length, 0, '不再单独发 /api/anime/aired');
   assert.equal(h.calls.subjectPosts.length, 0, '不再单独发 /api/anime/subject');
-  assert.ok(epList.innerHTML.indexOf('启航') >= 0, 'bundle aired 升级出真实集标题');
-  assert.ok(epList.innerHTML.indexOf('2005-10-06') >= 0, 'bundle aired 升级出放送日期');
-  assert.ok(epList.innerHTML.indexOf('data-ep="1"') >= 0, '真实行带 data-ep 集号属性');
+  assert.ok(epList.innerHTML.indexOf('启航') < 0, 'bundle aired 不再往本地 .eplist 铺第二份放送列表');
+  assert.ok(epList.innerHTML.indexOf('2005-10-06') < 0, '不再生成放送日期行');
+  assert.equal(epList.hidden, true, '在线看页激活时本地 .eplist 保持隐藏');
+  assert.equal(s.bgmSid, 123, 'bundle aired 的 sid 仍正常回填');
 });
 
 /* ---------------- 2) 结果共享 ---------------- */
@@ -350,7 +351,8 @@ test('3) 缓存已热不发包：先 loadSubject+loadAired 填充缓存再 openD
   assert.equal(h.calls.bundleUrls.length, before, '缓存双热时 openDetail 不发 detail-bundle');
   assert.equal(h.calls.bundleUrls.length, 0, '确实 0 次 bundle');
   const epList = h.built[0].wrap.querySelector('.eplist');
-  assert.ok(epList.innerHTML.indexOf('预热集') >= 0, '命中缓存的 aired 也可升级集标题（0 出网）');
+  assert.ok(epList.innerHTML.indexOf('预热集') < 0, '命中缓存的 aired 也不再往本地 .eplist 铺第二份放送列表');
+  assert.equal(epList.hidden, true, '本地 .eplist 在在线看页保持隐藏');
 });
 
 /* ---------------- 4) bundle 失败回退 ---------------- */

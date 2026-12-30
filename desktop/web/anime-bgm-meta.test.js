@@ -305,28 +305,28 @@ test('2) loadAired：URL 含 sid，同参命中缓存，不同 sid 缓存隔离'
   assert.ok(h.calls.airedUrls[1].indexOf('sid=202') >= 0, '第二个 URL 含 sid=202');
 });
 
-/* ---------------- 3) openDetail 真实集行 + DET_SEQ 守卫 ---------------- */
-test('3) openDetail 无本地集：aired 回来后基础行升级为真实标题/日期（不再加载中占位）', async () => {
+/* ---------------- 3) openDetail 不再铺底部 Bangumi 放送列表 + DET_SEQ 守卫 ---------------- */
+test('3) openDetail 无本地集：aired 回来后不再往本地 .eplist 铺第二份放送列表', async () => {
   const h = loadDetail();
   h.setAired(() => Promise.resolve({
     ok: true, sid: 100,
     eps: [{ e: 1, name: '启航', nameCn: '启航', date: '2005-10-06' },
           { e: 2, name: '第二集', nameCn: '第二集', date: '2005-10-13' }],
   }));
-  h.setOnsrc(() => new Promise(function () { }));   // 在线源挂起，验证只靠 Bangumi 数据也能升级
+  h.setOnsrc(() => new Promise(function () { }));
   const s = { dir: 'D:\\Anime\\Aqua', name: '水星领航员 第一季', online: false, count: 0, eps: [], bgmAired: 2 };
   h.DETAIL.openDetail(s);
   const epList = h.built[0].wrap.querySelector('.eplist');
   const ph0 = (epList.innerHTML.match(/data-ph="1"/g) || []).length;
   assert.equal(ph0, 2, '首帧同步铺 2 集基础编号占位');
   await h.flush(); await h.runTimers();
-  assert.ok(epList.innerHTML.indexOf('启航') >= 0, '升级出真实标题「启航」');
-  assert.ok(epList.innerHTML.indexOf('2005-10-06') >= 0, '升级出放送日期');
-  assert.ok(epList.innerHTML.indexOf('在线线路加载中') < 0, '不再停留在「在线线路加载中…」');
-  assert.ok(epList.innerHTML.indexOf('data-ep="1"') >= 0, '真实行带 data-ep 集号属性');
+  assert.ok(epList.innerHTML.indexOf('启航') < 0, '不再生成底部 E01 真实标题放送列表');
+  assert.ok(epList.innerHTML.indexOf('2005-10-06') < 0, '不再生成放送日期行');
+  assert.equal(epList.hidden, true, '在线看页激活时本地 .eplist 保持隐藏，不出现第二份列表');
+  assert.equal(s.bgmSid, 100, 'aired 的 sid 仍正常回填');
 });
 
-test('3b) DET_SEQ 守卫：打开 A 再打开 B，A 的 aired 晚到不改 B 的 DOM', async () => {
+test('3b) DET_SEQ 守卫：打开 A 再打开 B，A 的 aired 晚到不污染 B', async () => {
   const h = loadDetail();
   let resolveA;
   const pA = new Promise((res) => { resolveA = res; });
@@ -340,14 +340,13 @@ test('3b) DET_SEQ 守卫：打开 A 再打开 B，A 的 aired 晚到不改 B 的
   const B = { dir: 'D:\\Anime\\B', name: '番B', online: false, count: 0, eps: [], bgmAired: 1 };
   h.DETAIL.openDetail(A);
   h.DETAIL.openDetail(B);
-  const epA = h.built[0].wrap.querySelector('.eplist');
-  const epB = h.built[1].wrap.querySelector('.eplist');
   await h.flush(); await h.runTimers();
-  assert.ok(epB.innerHTML.indexOf('B标题') >= 0, 'B 自己的 aired 正常升级');
+  assert.equal(B.bgmSid, 201, 'B 自己的 aired 正常回填 sid');
   resolveA({ ok: true, sid: 101, eps: [{ e: 1, name: 'A标题', date: '1999-01-01' }] });
   await h.flush(); await h.runTimers();
-  assert.ok(epB.innerHTML.indexOf('A标题') < 0, 'A 迟到响应不污染 B 的 DOM');
-  assert.ok(epA.innerHTML.indexOf('A标题') < 0, 'A 迟到响应被代数守卫丢弃');
+  assert.equal(A.bgmSid, undefined, 'A 迟到响应被代数守卫丢弃，不回填 A sid');
+  const epB = h.built[1].wrap.querySelector('.eplist');
+  assert.ok(epB.innerHTML.indexOf('A标题') < 0 && epB.innerHTML.indexOf('B标题') < 0, '本地 .eplist 不出现放送列表行');
 });
 
 /* ---------------- 4) prewarm idle 拉 subject，0 fill/warm + 0 onsrc/prepare ---------------- */

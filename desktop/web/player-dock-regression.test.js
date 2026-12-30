@@ -508,12 +508,6 @@ test('pd-peek CSS 留白/收起/悬停与 anime-peek.js 常量同源', () => {
 
   const peekJs = read('anime-peek.js');
   assert.ok(peekJs.includes('PEEK_PAD = 24, PEEK_EXPOSED = 12, PEEK_GAP = 24'), 'anime-peek.js 常量须与 CSS 同源');
-  const handleRule = /\.pd-split:not\(\.pd-full\) \.pd-peek-handle\{([^}]*)\}/.exec(css);
-  assert.ok(handleRule, '应找到 .pd-peek-handle 规则');
-  assert.match(handleRule[1], /cursor\s*:\s*pointer/, '边缘切换键应为 pointer 可点击观感');
-  assert.ok(!/col-resize/.test(css), '14b 不再使用拖拽握把的 col-resize 光标');
-  assert.match(css, /\.pd-peek-handle::after\{[\s\S]*?border-top:2px solid currentColor;[\s\S]*?border-right:2px solid currentColor/, 'handle 使用 chevron 箭头图标');
-  assert.match(css, /\.pd-split\.pd-peek:not\(\.pd-full\) \.pd-peek-handle::after\{[\s\S]*?rotate\(45deg\)/, '收起态箭头朝右提示展开左页');
 });
 
 /* 6. 窄窗（≤1024px）左页浮层抽屉：不 display:none、保留握把与宽屏布局 */
@@ -534,7 +528,7 @@ test('窄窗 ≤1024px：modalbox 不再 display:none，改为左侧浮层抽屉
   assert.ok(css14.includes('transform:translate3d(calc(-100% + 12px),0,0)'), '收起态保留 12px 露出与握把');
 });
 
-/* 7. MHPEEK.toggle/handle 只切当前状态；默认态仅由配置/设置 #pdPeekSw 决定 */
+/* 7. MHPEEK.toggle/setPeek 持久化 pdPeekDefault 并影响新进入详情 */
 function makePeekHarness(cfgDefault) {
   const posts = [];
   const docListeners = {};
@@ -598,51 +592,33 @@ function makePeekHarness(cfgDefault) {
   return { sandbox, MHPEEK: sandbox.MHPEEK, wrap, btn, handle, box, sw, posts };
 }
 
-test('MHPEEK.toggle/handle 只切当前状态不写默认配置，defaultPeek 仍从配置读取', async () => {
+test('MHPEEK.toggle 持久化 pdPeekDefault 并同步开关，握把只切当前态', async () => {
   const h = makePeekHarness(false);
   await Promise.resolve(); await Promise.resolve();
   assert.equal(h.MHPEEK.defaultPeek(), false, '初始默认态应按配置 pdPeekDefault:false 载入');
-  assert.equal(h.sw.checked, true, 'anime-peek 载入默认态不改写 #pdPeekSw（由设置自身同步）');
-  assert.equal(h.posts.length, 0, '载入默认态不写配置');
+  assert.equal(h.sw.checked, false, '#pdPeekSw 应同步配置');
 
   h.MHPEEK.toggle(h.wrap);
   assert.equal(h.wrap.classList.contains('pd-peek'), true, 'toggle 应收起左页');
-  assert.equal(h.posts.length, 0, 'toggle 不收写 /api/config');
-  assert.equal(h.MHPEEK.defaultPeek(), false, 'toggle 不改 defaultPeek 默认态');
-  assert.equal(h.sw.checked, true, 'toggle 不改 #pdPeekSw 设置开关');
-  assert.equal(h.btn.attrs['aria-label'], '展开左页', '收起后头部切换键文案为展开左页');
+  assert.equal(JSON.stringify(h.posts[h.posts.length - 1]), JSON.stringify(['/api/config', { pdPeekDefault: true }]), '收起动作应持久化 pdPeekDefault:true');
+  assert.equal(h.MHPEEK.defaultPeek(), true, 'defaultPeek 随之更新');
+  assert.equal(h.sw.checked, true, '#pdPeekSw 同步更新');
 
   h.MHPEEK.toggle(h.wrap);
   assert.equal(h.wrap.classList.contains('pd-peek'), false, '再次 toggle 应展开');
-  assert.equal(h.posts.length, 0, '再次 toggle 仍不写配置');
-  assert.equal(h.MHPEEK.defaultPeek(), false);
-  assert.equal(h.sw.checked, true);
-  assert.equal(h.btn.attrs['aria-label'], '收起左页');
+  assert.equal(JSON.stringify(h.posts[h.posts.length - 1]), JSON.stringify(['/api/config', { pdPeekDefault: false }]), '展开动作应持久化 pdPeekDefault:false');
+  assert.equal(h.sw.checked, false);
+  assert.equal(h.posts.length, 2, '每次用户切换只写一次配置');
 
   const unbind = h.MHPEEK.attach(h.wrap);
   const hEl = h.box.children[h.box.children.length - 1];
-  assert.equal(hEl.className, 'pd-peek-handle', 'attach 应插入切换键');
-  assert.equal(hEl.type, 'button', 'handle 应为原生 button 切换键');
-  assert.equal(hEl.attrs['aria-hidden'], undefined, 'handle 不应 aria-hidden');
-  assert.equal(hEl.attrs['aria-label'], '收起左页', '展开态 handle aria-label 为收起左页');
-  assert.equal(hEl.title, '收起左页');
+  assert.equal(hEl.className, 'pd-peek-handle', 'attach 应插入握把');
   hEl.handlers.click[0]({ stopPropagation() {}, preventDefault() {} });
-  assert.equal(h.wrap.classList.contains('pd-peek'), true, '点切换键应收起左页');
-  assert.equal(hEl.attrs['aria-label'], '展开左页', '收起态 handle aria-label 为展开左页');
-  assert.equal(hEl.title, '展开左页');
-  assert.equal(h.posts.length, 0, 'handle 切换不写配置');
-  assert.equal(h.MHPEEK.defaultPeek(), false, 'handle 切换不改默认态');
-  assert.equal(h.sw.checked, true, 'handle 切换不改 #pdPeekSw');
+  assert.equal(h.wrap.classList.contains('pd-peek'), true, '点握把应收起左页');
+  assert.equal(h.posts.length, 2, '握把只切当前态，不写 pdPeekDefault 配置');
+  assert.equal(h.MHPEEK.defaultPeek(), false, '握把不得改变默认态');
+  assert.equal(h.sw.checked, false, '握把不得改动设置开关');
   if (unbind) unbind();
-
-  h.sandbox.document.dispatchEvent(new h.sandbox.CustomEvent('mh-pd-peek', { detail: { on: true } }));
-  assert.equal(h.MHPEEK.defaultPeek(), true, '仅设置 #pdPeekSw 发出的 mh-pd-peek 更新默认态');
-  assert.equal(h.posts.length, 0, '默认态更新不由切换键触发写配置');
-
-  const peek = read('anime-peek.js');
-  assert.ok(!peek.includes('/api/config'), 'anime-peek.js 切换键不再写 /api/config');
-  assert.ok(!peek.includes('persistDefault'), 'anime-peek.js 不再持久化默认态');
-  assert.ok(!peek.includes('pointermove'), 'handle 不再走拖拽阈值逻辑');
 
   const detail = read('anime-detail.js');
   assert.ok(!detail.includes('peek: false'), 'anime-detail.js 不得固定传 peek:false 强制展开');

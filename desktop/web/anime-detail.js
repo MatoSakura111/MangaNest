@@ -283,28 +283,6 @@
   var PREWARM_QUEUE = { q: [], active: 0, lastAt: 0, timer: 0 };
   var PREWARM_COVER_SEEN = {};
 
-  /* 单集行（真实标题 + 放送日期）。沿用 .eprow/.tpep/.epname，带 data-ep 集号属性，
-     与在线源 .eprow[data-ep] 同构，便于数据回来后原位合并。 */
-  function renderAiredEps(epList, eps) {
-    if (!epList || !Array.isArray(eps) || !eps.length) return;
-    var list = eps.slice().sort(function (a, b) {
-      return (Number(a && a.e) || 0) - (Number(b && b.e) || 0);
-    });
-    epList.innerHTML = list.map(function (ep) {
-      var e = Number(ep && ep.e) || 0;
-      var title = String((ep && ep.name) || '') || ('第 ' + e + ' 集');
-      var date = String((ep && ep.date) || '');
-      var cn = String((ep && ep.nameCn) || '');
-      var tip = (cn && cn !== title) ? (title + ' · ' + cn) : title;
-      return '<div class="eprow" data-ep="' + e + '" title="' + esc(tip) + '">'
-        + '<span class="tpep">E' + (e < 10 ? '0' : '') + e + '</span>'
-        + '<span class="epname"><span class="ep-title">' + esc(title) + '</span>'
-        + (date ? '<span class="ep-date">' + esc(date) + '</span>' : '')
-        + '</span></div>';
-    }).join('');
-    epList.hidden = false;
-  }
-
   /* 把 loadSubject 结果原位补进左栏（标签 / 简介 / 评分 / 年份），只补空缺不造重复块；
      合并不了就不硬塞，至少把 s 字段补上，供切 tab / 再开命中。 */
   function mergeSubjectIntoCard(wrap, s, r) {
@@ -1074,7 +1052,6 @@
         var sid0 = bgmIdOf(s);
         var applyAired = function (r) {
           if (!r || !r.ok) return 0;
-          if (Array.isArray(r.eps) && r.eps.length) renderAiredEps(epList, r.eps);
           var rsid = normSid(r.sid);
           if (rsid && !bgmIdOf(s)) s.bgmSid = rsid;
           return rsid || sid0;

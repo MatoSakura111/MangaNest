@@ -193,7 +193,9 @@
     var fbDir = img.getAttribute('data-fbdir') || '';
     if (fbDir && n === 0 && !img.getAttribute('data-fbused')) {
       img.setAttribute('data-fbused', '1');
-      var fu = '/api/anime/cover?dir=' + encodeURIComponent(fbDir) + '&w=108';
+      var fbW = parseInt(img.getAttribute('data-w') || '0', 10);
+      if (!(fbW > 0)) fbW = 108;
+      var fu = '/api/anime/cover?dir=' + encodeURIComponent(fbDir) + '&w=' + fbW;
       img.setAttribute('data-src', fu);
       img.src = fu;
       return;
@@ -222,6 +224,8 @@
           again.className = 'skel';
           again.setAttribute('data-src', img.getAttribute('data-src') || '');
           again.setAttribute('data-try', '0');
+          if (img.getAttribute('data-w')) again.setAttribute('data-w', img.getAttribute('data-w'));
+          if (fbDir) again.setAttribute('data-fbdir', fbDir);
           again.alt = '';
           again.onload = function () { again.classList.add('skeldone'); box.classList.add('ok'); };
           again.onerror = function () { aniCoverRetry(again); };

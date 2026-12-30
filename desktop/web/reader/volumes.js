@@ -175,7 +175,7 @@ function readerVolTipShow() {
      `cloud:/…`）永远 403，那张小卡片就是一块空白。 */
   var cv = readerEl("readerVolTipCover");
   if (cv) {
-    var url = (nm.book && typeof libCoverUrl === "function") ? libCoverUrl(nm.book) : "";
+    var url = (nm.book && typeof libCoverUrl === "function") ? libCoverUrl(nm.book, undefined, LIB_W_VOLTIP) : "";
     if (url) {
       cv.style.backgroundImage = 'url(' + url + ')';
       cv.hidden = false;

@@ -242,7 +242,7 @@ function cloudCard(b, store) {
   return '<div class="cloudcell' + (b.inLib ? ' inlib' : '') + '" data-cid="' + escAttr(b.id) + '">'
     + '<div class="ccimg">'
     + (src ? coverImgHtml(src, {
-      cls: 'skel', loading: 'lazy', decoding: 'async', alt: '',
+      cls: 'skel', w: libCoverFitWidth(150), loading: 'lazy', decoding: 'async', alt: '',
       onerror: "this.style.display='none'",
       order: ['class', 'loading', 'decoding', 'alt', 'src', 'onerror'],
     })
@@ -261,7 +261,7 @@ function cloudRow(b, store) {
   return '<div class="cloudrow' + (b.inLib ? ' inlib' : '') + '" data-cid="' + escAttr(b.id) + '">'
     + '<div class="cloudthumbwrap">'
     + (src ? coverImgHtml(src, {
-      cls: 'cloudthumb skel', loading: 'lazy', decoding: 'async', alt: '',
+      cls: 'cloudthumb skel', w: LIB_W_CLOUD_ROW, loading: 'lazy', decoding: 'async', alt: '',
       onerror: 'this.parentNode.hidden=true',
       order: ['class', 'loading', 'decoding', 'alt', 'src', 'onerror'],
     }) : '')

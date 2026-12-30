@@ -11,7 +11,14 @@
    书架在 125%/150% 系统缩放或大屏上会把 MH_THUMB_W 推到 420 以上 —— 档位上限放到 720，
    免得 280/420px 的图被放大显示，出现"微微发糊"。 */
 var LIB_COVER_W_FALLBACK = 300;
-var LIB_COVER_W_BUCKETS = [180, 240, 300, 360, 420, 480, 560, 640, 720];
+var LIB_COVER_W_BUCKETS = [72, 96, 120, 144, 180, 240, 300, 360, 420, 480, 560, 640, 720];
+
+/* 小尺寸封面固定档位（按位置缩略图尺寸，均已对齐 LIB_COVER_W_BUCKETS）： */
+var LIB_W_ROW = 96;        /* 漫画/动画列表行 44×58 */
+var LIB_W_CLOUD_ROW = 96;  /* 云端行 48×64 */
+var LIB_W_DLM = 96;        /* 下载弹窗 30×40 */
+var LIB_W_VOLTIP = 120;    /* 阅读器下一卷 40×54 */
+var LIB_W_RECYCLE = 120;   /* 回收站行 60×80 */
 
 /* 书架封面缩略图请求宽度：只对同源 /api/thumb* 追加 ?w=（后端 clamp 48..720）。
    这是"没有显式 w"时的兜底默认（280）；书卡走 libCoverThumbWidth() 按 dpr 自动升档到 720。
@@ -70,6 +77,26 @@ function libCoverThumbWidth() {
     if (w <= LIB_COVER_W_BUCKETS[i]) return LIB_COVER_W_BUCKETS[i];
   }
   return 720;
+}
+
+/** 通用向上取档：把物理宽度吸附到 >= w 的最小档位，夹在 72..720，非法输入回 72。 */
+function snapUp(w, buckets) {
+  var b = buckets || LIB_COVER_W_BUCKETS;
+  var n = Number(w);
+  if (!(n > 0)) return b[0];
+  for (var i = 0; i < b.length; i++) {
+    if (n <= b[i]) return b[i];
+  }
+  return b[b.length - 1];
+}
+
+/** 按位置缩略图尺寸：css 宽 × devicePixelRatio 后向上取档，夹在 72..720，不抛异常。 */
+function libCoverFitWidth(cssW) {
+  var dpr = (typeof window !== 'undefined' && window.devicePixelRatio) ? Number(window.devicePixelRatio) : 1;
+  if (!(dpr > 0)) dpr = 1;
+  var n = Number(cssW);
+  if (!(n > 0)) n = 0;
+  return snapUp(n * dpr, LIB_COVER_W_BUCKETS);
 }
 
 /** 一本书的封面地址 —— **全项目唯一实现**。

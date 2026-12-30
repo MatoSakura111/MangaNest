@@ -2,11 +2,12 @@
 
 /* ---------------- 列表行 ---------------- */
 function libRow(b) {
-  var m = libMeta(b);
+  var rowW = (typeof LIB_W_ROW === 'number') ? LIB_W_ROW : 96;
+  var m = libMeta(b, rowW);
   var img = m.thumb
     ? coverImgHtml(m.thumb, {
       cls: 'skel', width: 300, height: 400, loading: 'lazy', decoding: 'async',
-      alt: '', dataAct: 'img',
+      alt: '', dataAct: 'img', w: rowW,
     })
     : archThumbPh(m, false);
   var warn = m.container

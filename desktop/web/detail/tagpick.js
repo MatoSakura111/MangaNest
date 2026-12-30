@@ -148,9 +148,10 @@ window.MHANIME_DETAIL_TAGPICK = function (D) {
        以前是 `this.remove()` —— 一次超时这张就永久空着，
        12 条里偶发一条白框，「进击的巨人标签也是缺个图」。 */
     function cardHtml(it, i) {
-      var src = mhAnimeCoverSrc(it.cover, 400);
+      var coverW = (typeof LIB_W_ROW === 'number' && LIB_W_ROW > 0) ? LIB_W_ROW : 96;
+      var src = mhAnimeCoverSrc(it.cover, coverW);
       var cover = src
-        ? ('<img data-w="400" src="' + escAttr(src) + '" data-src="' + escAttr(src) + '" alt="" loading="lazy" decoding="async"'
+        ? ('<img data-w="' + coverW + '" src="' + escAttr(src) + '" data-src="' + escAttr(src) + '" alt="" loading="lazy" decoding="async"'
           + ' onload="this.parentElement&&this.parentElement.classList.add(\'ok\')"'
           + ' onerror="aniCoverRetry(this)">')
         : '';

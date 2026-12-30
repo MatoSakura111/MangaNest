@@ -212,6 +212,13 @@ function createEnv() {
     escAttr(s) { return String(s == null ? '' : s); },
     coverImgHtml(src) { return '<img src="' + src + '">'; },
     mhAnimeCoverSrc(c) { return String(c || ''); },
+    libCoverFitWidth(cssW) {
+      var dpr = (Number(sandbox.devicePixelRatio) > 0) ? Number(sandbox.devicePixelRatio) : 1;
+      var buckets = [72, 96, 120, 180, 240, 300, 360, 480, 560, 720];
+      var target = Math.max(1, Number(cssW) || 0) * dpr;
+      for (var i = 0; i < buckets.length; i++) if (target <= buckets[i]) return buckets[i];
+      return 720;
+    },
     CustomEvent: function CustomEvent(type, init) {
       this.type = type;
       this.detail = init && init.detail;

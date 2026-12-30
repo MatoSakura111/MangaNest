@@ -108,8 +108,12 @@ test('书库里置封面请求宽度高于原 280（按 dpr 升档到 480 / 560 
 
 test('动画搜索页封面保持中等宽度且低于书库', () => {
   const cardsSrc = read(path.join('anime', 'cards.js'));
-  assert.ok(/mhAnimeCoverSrc\(\s*s\.cover\s*,\s*240\s*\)/.test(cardsSrc),
-    '动画搜索卡片应以中等宽度 240 请求封面');
+  assert.ok(/mhAnimeCoverSrc\(\s*s\.cover\s*,\s*gW\s*\)/.test(cardsSrc),
+    '动画卡片封面应按位置档位 gW 请求（1x 下为中等宽度 240）');
+  assert.ok(/var gW = animeGridCoverWidth\(_gridCardW, dpr\)/.test(cardsSrc),
+    '动画卡片封面宽度须按卡片 CSS 宽×DPR 取档，不再写死 240');
+  assert.ok(!/mhAnimeCoverSrc\(\s*s\.cover\s*,\s*240\s*\)/.test(cardsSrc),
+    '动画卡片封面不应再写死 240');
 
   const c = loadCover();
   const searchUrl = c.mhAnimeCoverSrc('https://example.com/a.jpg', 240);

@@ -43,7 +43,7 @@ function libOpenDownloadModal(all, mergeName) {
   function rowFor(b, i) {
     var n = pagesOf(b);
     var thumb = '';
-    try { thumb = (typeof libCoverUrl === 'function') ? libCoverUrl(b) : ''; } catch (e) { thumb = ''; }
+    try { thumb = (typeof libCoverUrl === 'function') ? libCoverUrl(b, undefined, LIB_W_DLM) : ''; } catch (e) { thumb = ''; }
     /* 勾选框直接复用全站卡片多选的 .cellchk 资源，不再自画一套。 */
     return '<label class="dlm-vol on" data-i="' + i + '">'
       + '<span class="cellchk dlm-ck"><input type="checkbox" data-i="' + i + '" checked><span></span></span>'

@@ -88,9 +88,13 @@ window.MH_ONSRC_DOM = function (OS) {
       return /^(?:https?:\/\/|data:image\/|\/(?!\/))/i.test(s) ? s : '';
     }
     /** 源站封面走本机 /api/anime/pic 代理（直连会被防盗链挡）。 */
-    function onsrcCover(u) {
+    function onsrcCover(u, slim) {
       var raw = safeImgUrl(u);
-      var src = raw ? safeImgUrl(mhAnimeCoverSrc(raw, 240)) : '';
+      /* 默认 .oscov 116×155 用 240；.osslim 显示 240×320，按 DPR 取档（1x 240 / 1.5x 360 / 2x 480） */
+      var coverW = slim
+        ? ((typeof libCoverFitWidth === 'function') ? libCoverFitWidth(240) : 240)
+        : 240;
+      var src = raw ? safeImgUrl(mhAnimeCoverSrc(raw, coverW)) : '';
       if (!src) return '';
       return '<img class="cvimg" src="' + escAttr(src) + '" decoding="async" alt=""'
         + ' onload="this.classList.add(\'ok\');this.parentElement&&this.parentElement.classList.add(\'ok\')"'
@@ -232,7 +236,7 @@ window.MH_ONSRC_DOM = function (OS) {
            选集列表因此永远滚不动。 */
       var inner = '<div class="osbody"><section class="ossec oshead">'
         /* 封面常驻：换一部时那张图要跟着换，没有封面就露灰底 */
-        + '<div class="oscov" data-oscov>' + (o.cover ? onsrcCover(o.cover) : '') + '</div>'
+        + '<div class="oscov" data-oscov>' + (o.cover ? onsrcCover(o.cover, !!(embed && o.keepable && !o.compact)) : '') + '</div>'
         + '<div class="osinfo">'
         + (o.keepable && !o.compact ? '<div class="andair" data-osair hidden></div>' : '')
         + '<div class="osfacts" data-osfacts>' + osFacts(o, 0, 0) + '</div>'

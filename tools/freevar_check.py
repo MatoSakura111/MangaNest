@@ -103,7 +103,7 @@ GLOBALS = {
     "import", "static", "get", "set", "arguments",
     # 全局工具（core.js / icons.js / ui-*.js 提供）
     "api", "post", "toast", "esc", "escAttr", "fmtBytes", "fmtClock", "dotsHtml",
-    "mhAnimeCoverSrc", "libCoverUrl",
+    "mhAnimeCoverSrc", "libCoverUrl", "LIB_W_ROW", "libCoverFitWidth",
     "ICON", "ANIM", "MHESC", "MHUNDO", "MHCFG", "MHMOTION", "MHInput",
     "MHPlayerExtras", "PANEL", "appConfirm", "appAlert", "appPrompt",
     "segBuild", "syncDockForTab", "currentTab", "openExternal", "Sortable", "PY",

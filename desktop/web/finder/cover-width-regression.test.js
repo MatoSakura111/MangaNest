@@ -60,3 +60,18 @@ test('home strip covers request the 200px tier', () => {
   assert.match(src, /mhAnimeCoverSrc\(job\.url,\s*200\)/);
   assert.ok(!/mhAnimeCoverSrc\(job\.url,\s*dprH/.test(src), 'strip must not scale width by DPR');
 });
+
+test('动画小位置缩略图不再硬编 400/200：tagpick/suggest 用 LIB_W_ROW(96)，onsrc 默认 240、osslim 按 DPR 取档', () => {
+  const tagpick = read('detail/tagpick.js');
+  assert.ok(!/data-w="400"/.test(tagpick), 'tagpick 不应再写死 data-w=400');
+  assert.match(tagpick, /typeof LIB_W_ROW === 'number'[\s\S]*?LIB_W_ROW : 96/);
+  assert.match(tagpick, /mhAnimeCoverSrc\(it\.cover,\s*coverW\)/);
+  assert.match(tagpick, /data-w="' \+ coverW \+ '"/);
+  const suggest = read('finder/suggest.js');
+  assert.ok(!/mhAnimeCoverSrc\(it\.cover,\s*200\)/.test(suggest), 'suggest 不应再写死 200');
+  assert.match(suggest, /mhAnimeCoverSrc\(it\.cover,\s*sugCoverW\)/);
+  const dom = read('onsrc/dom.js');
+  assert.match(dom, /function onsrcCover\(u,\s*slim\)/);
+  assert.match(dom, /libCoverFitWidth\(240\)/);
+  assert.match(dom, /onsrcCover\(o\.cover,\s*!!\(embed && o\.keepable && !o\.compact\)\)/);
+});

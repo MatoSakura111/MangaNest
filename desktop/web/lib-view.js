@@ -463,7 +463,8 @@ window.addEventListener('mh:tabchange', function (ev) {
 });
 
 function thumbCell(b) {
-  var m = libMeta(b);
+  var gridW = (typeof libCoverThumbWidth === 'function') ? libCoverThumbWidth() : 0;
+  var m = libMeta(b, gridW || undefined);
  /*：**合集卡的封面轮播删了**。
       第二次说明：「这种模样而没右边那个悬浮的图片才是我要的」——
  那团会盖到隔壁格子的"看不同封面"的图就是它。他 说的"古老已淘汰的悬浮…
@@ -483,10 +484,10 @@ function thumbCell(b) {
          data-act="img" 不是点击语义，是**封面自愈的钩子**：lib-thumbs.js 只扫
          `img[data-act="img"]`，没这个标记的图首帧卡在启动遮罩里就再也不会重试。 */
       slide = '<div class="tcslide" data-n="' + urls.length + '" data-i="0"'
-        + ' data-covers="' + escAttr(JSON.stringify(urls.slice(1).map(function (u) { return coverThumbSrc(u); }))) + '">'
+        + ' data-covers="' + escAttr(JSON.stringify(urls.slice(1).map(function (u) { return coverThumbSrc(u, gridW); }))) + '">'
         + coverImgHtml(urls[0], {
           cls: 'skel on', width: 300, height: 400, loading: 'lazy', decoding: 'async',
-          alt: '', dataAct: 'img',
+          alt: '', dataAct: 'img', w: gridW,
           order: ['class', 'data-act', 'width', 'height', 'src', 'loading', 'decoding', 'alt'],
         })
         + '</div>';
@@ -500,7 +501,7 @@ function thumbCell(b) {
   var img = slide || (cover
     ? coverImgHtml(cover, {
       cls: 'skel', width: 300, height: 400, loading: 'lazy', decoding: 'async',
-      alt: '', dataAct: 'img',
+      alt: '', dataAct: 'img', w: gridW,
     })
     : archThumbPh(m, true));
  /* .9 合集：这一格代表"一套"而不是"一本"。

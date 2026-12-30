@@ -227,7 +227,8 @@ window.MHFINDER_SUGGEST = function (C) {
           var sub = [it.name && it.name !== cn ? it.name : '', it.year || '']
             .filter(Boolean).join(' · ');
           var thumbUrl = safeImgUrl(it.thumb);
-          var coverUrl = !thumbUrl && it.cover ? safeImgUrl(mhAnimeCoverSrc(it.cover, 200)) : '';
+          var sugCoverW = (typeof LIB_W_ROW === 'number' && LIB_W_ROW > 0) ? LIB_W_ROW : 96;
+          var coverUrl = !thumbUrl && it.cover ? safeImgUrl(mhAnimeCoverSrc(it.cover, sugCoverW)) : '';
           return '<div class="afsg' + (i === SUG_I ? ' on' : '') + '" data-si="' + i + '">'
             /* 池子里带 `thumb`（服务端压好的 60px data URL）就直接内联 —— 下拉是
                本地即时出现的，等 6 条 HTTP 连接排队会一直露白底。没有 thumb 的

@@ -25,6 +25,7 @@ function loadCover(env) {
     LIBMERGE: { others() { return []; } },
   };
   if (env && env.mhThumbW !== undefined) sandbox.window.MH_THUMB_W = env.mhThumbW;
+  if (env && env.dpr !== undefined) sandbox.window.devicePixelRatio = env.dpr;
   sandbox.window = sandbox.window || {};
   vm.createContext(sandbox);
   vm.runInContext(read('lib-cover.js'), sandbox);
@@ -69,20 +70,51 @@ test('cloud / pack / prebaked cover branches are not modified by width', () => {
   assert.equal(s.libCoverUrl({ localExists: false, path: 'F:/gone' }, false, 300), '');
 });
 
-test('libCoverThumbWidth snaps layout-measured width up to 180/240/300/360/420/480/560/640/720 buckets with 300 fallback', () => {
+test('libCoverThumbWidth snaps layout-measured width up to 72..720 buckets with 300 fallback', () => {
+  assert.deepEqual(
+    Array.from(loadCover().LIB_COVER_W_BUCKETS),
+    [72, 96, 120, 144, 180, 240, 300, 360, 420, 480, 560, 640, 720]);
   assert.equal(loadCover({ mhThumbW: 0 }).libCoverThumbWidth(), 300);
   assert.equal(loadCover().libCoverThumbWidth(), 300);
   assert.equal(loadCover({ mhThumbW: 281 }).libCoverThumbWidth(), 300);
-  assert.equal(loadCover({ mhThumbW: 90 }).libCoverThumbWidth(), 180);
+  assert.equal(loadCover({ mhThumbW: 90 }).libCoverThumbWidth(), 96);
+  assert.equal(loadCover({ mhThumbW: 60 }).libCoverThumbWidth(), 72);
+  assert.equal(loadCover({ mhThumbW: 120 }).libCoverThumbWidth(), 120);
   assert.equal(loadCover({ mhThumbW: 500 }).libCoverThumbWidth(), 560);
   assert.equal(loadCover({ mhThumbW: 600 }).libCoverThumbWidth(), 640);
   assert.equal(loadCover({ mhThumbW: 700 }).libCoverThumbWidth(), 720);
   assert.equal(loadCover({ mhThumbW: 900 }).libCoverThumbWidth(), 720);
 });
 
+test('libCoverFitWidth 按 css 宽 × DPR 取新档位并夹在 72..720，且小尺寸常量已导出', () => {
+  const fit = (cssW, dpr) => loadCover({ dpr }).libCoverFitWidth(cssW);
+  assert.equal(fit(100, 1), 120);
+  assert.equal(fit(100, 1.5), 180);
+  assert.equal(fit(100, 2), 240);
+  assert.equal(fit(150, 1), 180);
+  assert.equal(fit(150, 1.5), 240);
+  assert.equal(fit(150, 2), 300);
+  assert.equal(fit(30, 1), 72);
+  assert.equal(fit(30, 2), 72);
+  assert.equal(fit(5000, 2), 720);
+  assert.equal(loadCover().libCoverFitWidth(100), 120);
+  assert.equal(loadCover({ dpr: 1 }).libCoverFitWidth(undefined), 72);
+  assert.equal(loadCover({ dpr: 1 }).libCoverFitWidth('abc'), 72);
+  assert.equal(loadCover({ dpr: 0 }).libCoverFitWidth(100), 120);
+  const s = loadCover();
+  assert.equal(s.LIB_W_ROW, 96);
+  assert.equal(s.LIB_W_CLOUD_ROW, 96);
+  assert.equal(s.LIB_W_DLM, 96);
+  assert.equal(s.LIB_W_VOLTIP, 120);
+  assert.equal(s.LIB_W_RECYCLE, 120);
+  for (const n of [s.LIB_W_ROW, s.LIB_W_CLOUD_ROW, s.LIB_W_DLM, s.LIB_W_VOLTIP, s.LIB_W_RECYCLE]) {
+    assert.ok(s.LIB_COVER_W_BUCKETS.indexOf(n) >= 0, `${n} 不是档位值`);
+  }
+});
+
 test('MH_THUMB_W jitter within a few px yields identical thumb URLs (cache hit)', () => {
   const src = read('lib-actions.js');
-  const start = src.indexOf('function libMeta(b)');
+  const start = src.indexOf('function libMeta(b');
   const end = src.indexOf('function libCopyLine', start);
   assert.ok(start > 0 && end > start, 'libMeta block not found');
 
@@ -100,7 +132,7 @@ test('MH_THUMB_W jitter within a few px yields identical thumb URLs (cache hit)'
 
 test('libMeta feeds libCoverThumbWidth into the card thumbnail URL', () => {
   const src = read('lib-actions.js');
-  const start = src.indexOf('function libMeta(b)');
+  const start = src.indexOf('function libMeta(b');
   const end = src.indexOf('function libCopyLine', start);
   assert.ok(start > 0 && end > start, 'libMeta block not found');
 
@@ -119,6 +151,12 @@ test('libMeta feeds libCoverThumbWidth into the card thumbnail URL', () => {
   // 大屏 / 150% 缩放：自动升到 720 档，避免放大发糊
   const big = loadMeta(900);
   assert.equal(big.libMeta({ thumbSource: 'local', id: 5 }).thumb, '/api/thumb/5?w=720&fit=cover');
+  // 可选宽度参数优先于网格宽度（列表行/轮播按位置固定档位）
+  assert.equal(s.libMeta({ thumbSource: 'local', id: 9 }, 96).thumb, '/api/thumb/9?w=96&fit=cover');
+  assert.equal(
+    s.libMeta({ archiveFile: true, path: 'F:/c.zip' }, 120).thumb,
+    '/api/thumbfile?path=' + encodeURIComponent('F:/c.zip') + '&w=120&fit=cover');
+  assert.equal(big.libMeta({ thumbSource: 'local', id: 6 }, 96).thumb, '/api/thumb/6?w=96&fit=cover');
 });
 
 test('applyThumbSize records MH_THUMB_W from column width x dpr', () => {
@@ -261,14 +299,14 @@ test('rail-resume cardOf/aniCardOf 走 coverImgHtml：卡片结构不变、漫�
   assert.match(boxes.railResume.innerHTML, /<button class="rrcard" type="button" data-id="a1"/);
   assert.ok(boxes.railResume.innerHTML.includes(
     '<span class="rrpic"><img class="rrcov skel" width="300" height="400"'
-    + ' src="/api/thumb/a1?w=320&amp;fit=cover" alt="" loading="lazy" decoding="async">'));
-  assert.equal((boxes.railResume.innerHTML.match(/w=320/g) || []).length, 1);
+    + ' src="/api/thumb/a1?w=120&amp;fit=cover" alt="" loading="lazy" decoding="async">'));
+  assert.equal((boxes.railResume.innerHTML.match(/w=120/g) || []).length, 1);
   assert.ok(boxes.aniResume.innerHTML.includes(
     '<button class="rrcard anircard" type="button" data-key="local:D:/a"'));
   assert.ok(boxes.aniResume.innerHTML.includes(
     '<span class="rrpic"><img class="rrcov skel" width="300" height="400"'
     + ' alt="" loading="eager" decoding="async"'
-    + ' src="/api/anime/cover?dir=D%3A%2Fa&amp;path=D%3A%2Fa%2F1.mkv&amp;w=320"'
+    + ' src="/api/anime/cover?dir=D%3A%2Fa&amp;path=D%3A%2Fa%2F1.mkv&amp;w=120"'
     + ' data-fbdir="D:/a" onerror="rrCoverError(this)">'));
   assert.ok(boxes.aniResume.innerHTML.includes('data-fbdir="D:/a"'));
   assert.equal(typeof sandbox.rrCoverError, 'function');

@@ -20,7 +20,7 @@
       + ' title="' + esc(it.title) + '">'
       + '<span class="rrpic">'
       + coverImgHtml('/api/thumb/' + encodeURIComponent(it.id), {
-        cls: 'rrcov skel', width: 300, height: 400, w: 320, alt: '',
+        cls: 'rrcov skel', width: 300, height: 400, w: libCoverFitWidth(100), alt: '',
         loading: 'lazy', decoding: 'async',
         order: ['class', 'width', 'height', 'src', 'alt', 'loading', 'decoding'],
       })
@@ -107,14 +107,15 @@
     // 合并卡若本地有目录则本地封面优先（最稳，不走远程图床防盗链/熔断）；
     // 纯在线卡用远程 cover，onerror 时自动回退本地 dir 封面并重试，绝不裸破图。
     var hasLocalDir = !isOnlinePrimary && (v.path || v.dir);
+    var rw = libCoverFitWidth(100);
     var localCoverUrl = v.dir
       ? ('/api/anime/cover?dir=' + encodeURIComponent(v.dir)
-        + (hasLocalDir && v.path ? ('&path=' + encodeURIComponent(v.path)) : '') + '&w=320')
+        + (hasLocalDir && v.path ? ('&path=' + encodeURIComponent(v.path)) : '') + '&w=' + rw)
       : '';
     var src = hasLocalDir
       ? localCoverUrl
       : (v.cover
-        ? mhAnimeCoverSrc(v.cover, 320)
+        ? mhAnimeCoverSrc(v.cover, rw)
         : (localCoverUrl || (it.coverUrl || '')));
     var covHtml = src
       ? '<img class="rrcov skel" width="300" height="400" alt="" loading="eager" decoding="async"'
@@ -153,7 +154,7 @@
     var fb = img.getAttribute('data-fbdir') || '';
     var fbUsed = img.getAttribute('data-fbused') || '';
     var localU = fb
-      ? '/api/anime/cover?dir=' + encodeURIComponent(fb) + '&w=320'
+      ? '/api/anime/cover?dir=' + encodeURIComponent(fb) + '&w=' + libCoverFitWidth(100)
       : '';
     if (localU && fbUsed !== localU) {
       img.setAttribute('data-fbused', localU);

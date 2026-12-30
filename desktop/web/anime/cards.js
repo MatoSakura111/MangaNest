@@ -67,8 +67,9 @@ window.MHANIME_CARDS = function (AC) {
     var target = Math.round(cw * d);
     if (target <= 0) target = 300;
     if (target >= 560) return 560;
-    var buckets = (typeof LIB_COVER_W_BUCKETS !== 'undefined' && LIB_COVER_W_BUCKETS)
-      ? LIB_COVER_W_BUCKETS : [180, 240, 300, 360, 420, 480, 560];
+    var winBuckets = (typeof window !== 'undefined') ? window.LIB_COVER_W_BUCKETS : null;
+    var buckets = (winBuckets && winBuckets.length)
+      ? winBuckets : [180, 240, 300, 360, 420, 480, 560];
     for (var i = 0; i < buckets.length; i++) {
       if (buckets[i] >= 560) return 560;
       if (target <= buckets[i]) return buckets[i];
@@ -89,16 +90,20 @@ window.MHANIME_CARDS = function (AC) {
        不用被合并进来的在线 cover 覆盖本地卡；纯在线卡用源站 cover 并在失败时回落本地目录封面。 */
     var hasLocal = !s.online && ((s.eps && s.eps.length > 0) || s.dir);
     var dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
-    var localUrl = localCoverUrlOf(s, animeGridCoverWidth(_gridCardW, dpr));
+    var gW = animeGridCoverWidth(_gridCardW, dpr);
+    var localUrl = localCoverUrlOf(s, gW);
     var src = safeImgUrl(hasLocal
       ? localUrl
-      : (s.cover ? mhAnimeCoverSrc(s.cover, 240) : localUrl));
+      : (s.cover ? mhAnimeCoverSrc(s.cover, gW) : localUrl));
     if (!src) return '<div class="anicov">' + badge + '</div>';
+    var fbDir = (!hasLocal && s.dir) ? s.dir : '';
     /* 图失败了**不要 remove** —— 后台正在一部部补封面（anime.warm_covers），
        隔几秒再试就能拿到。以前一失败就 remove，界面看到的就是永久色块
        （他 2026-11-14 的原话：「无职转生这么热门的动画你都找不到封面？」）。 */
     return '<div class="anicov has-img">'
-      + '<img src="' + escAttr(src) + '" data-src="' + escAttr(src) + '" width="300" height="400" alt="" loading="lazy" decoding="async"'
+      + '<img src="' + escAttr(src) + '" data-src="' + escAttr(src) + '" width="300" height="400"'
+      + ' data-w="' + gW + '"' + (fbDir ? ' data-fbdir="' + escAttr(fbDir) + '"' : '')
+      + ' alt="" loading="lazy" decoding="async"'
       + ' onload="this.parentNode.classList.add(\'ok\')"'
       + ' onerror="aniCoverRetry(this)">'
 
@@ -386,8 +391,7 @@ window.MHANIME_CARDS = function (AC) {
         return;
       }
       wrap.removeAttribute('aria-busy');
-      var LT = (typeof LIBTHUMB !== 'undefined') ? LIBTHUMB
-        : (typeof window !== 'undefined' ? window.LIBTHUMB : null);
+      var LT = (typeof window !== 'undefined') ? window.LIBTHUMB : null;
       if (LT && LT.wireRelease) { try { LT.wireRelease(body); } catch (e) {} }
     }
     appendChunk();

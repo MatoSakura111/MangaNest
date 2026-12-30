@@ -11,7 +11,7 @@
 'use strict';
 
 /** 取一个书对象的常用字段（不变的取法只有这一处）。 */
-function libMeta(b) {
+function libMeta(b, thumbW) {
   b = b || {};
   // 归档书（thumbSource === 'none'）后端不给单张预览图 —— 这时 cover 指向的
   // 是压缩包文件本身，拿它当 <img src> 就是一排坏图，所以必须屏蔽。
@@ -21,8 +21,9 @@ function libMeta(b) {
   // 「整库/容器」提前算：下面 m.container 直接复用它，不重复算第二遍。
   var isContainerBook = !isArchBook && (typeof LIBPURE !== 'undefined')
     && LIBPURE.isContainerBook(b, LIB.books);
-  var thumb = libCoverUrl(b, isContainerBook,
-    (typeof libCoverThumbWidth === 'function') ? libCoverThumbWidth() : 0);
+  var tw = (thumbW != null && Number(thumbW) > 0) ? Number(thumbW)
+    : ((typeof libCoverThumbWidth === 'function') ? libCoverThumbWidth() : 0);
+  var thumb = libCoverUrl(b, isContainerBook, tw);
   var m = {
     url: ((b.pages || [])[0] || {}).url || '',
  //：这本书在哪个库（后端给的人话标签；没上传过的是空串）

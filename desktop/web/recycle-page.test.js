@@ -184,6 +184,7 @@ function loadRecycle(opts) {
   const slice = src.slice(start, endIdx);
 
   vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync(path.join(WEB, 'lib-cover.js'), 'utf8'), sandbox, { filename: 'lib-cover.js' });
   vm.runInContext(slice, sandbox, { filename: 'manage.js#RECYCLE' });
   assert.ok(sandbox.RECYCLE && typeof sandbox.RECYCLE.render === 'function', '导出 render');
   assert.equal(typeof sandbox.RECYCLE.refresh, 'function', '导出 refresh');

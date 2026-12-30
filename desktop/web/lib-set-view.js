@@ -23,8 +23,8 @@ var SETVIEW = (function () {
      旧实现是 `archiveFile ? thumbfile : thumbdir` —— 云库的书（"放进书库"写的是虚拟
      路径 `cloud:/<库>/<书id>`，本机没有这个目录）于是全部 404：合集卡封面整片空白、
      幻灯片在几张空图之间空转。 */
-  function coverUrlOf(b) {
-    return b ? libCoverUrl(b) : '';
+  function coverUrlOf(b, w) {
+    return b ? libCoverUrl(b, undefined, w) : '';
   }
 
   function keyOf(b) {
@@ -276,7 +276,8 @@ var SETVIEW = (function () {
       /* 去重：几卷共用同一张封面时（分话书、重复登记），轮播就是在原地闪
          —— 的原话是「同一张图在闪烁而不是换封面」。
          uniqUrls 在 lib-view.js（先于本文件加载）。 */
-      var urls = uniqUrls(members.map(coverUrlOf).filter(Boolean));
+      var peekW = (typeof libCoverFitWidth === 'function') ? libCoverFitWidth(150) : 0;
+      var urls = uniqUrls(members.map(function (b) { return coverUrlOf(b, peekW); }).filter(Boolean));
       if (typeof peekShow === 'function') {
         // 副标题与卡底同一份统计（PDF 套说「页」，别再说成「0 张」）
         var st = setStats(members);

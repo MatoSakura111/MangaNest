@@ -10,7 +10,10 @@ const vm = require('node:vm');
 const SRC = fs.readFileSync(path.join(__dirname, 'render.js'), 'utf8');
 /* helper 的唯一真源在 desktop/web/lib-cover.js（反补丁 Z4/Z6：render.js / lib-view.js 都不许再存一份）。 */
 const LC = fs.readFileSync(path.join(__dirname, '..', 'lib-cover.js'), 'utf8');
-const HELPER = /var COVER_THUMB_W = [\s\S]*?\nfunction coverThumbSrc\(u, w\) \{[\s\S]*?\n\}/.exec(LC)[0];
+const HELPER_CORE = /var COVER_THUMB_W = [\s\S]*?\nfunction coverThumbSrc\(u, w\) \{[\s\S]*?\n\}/.exec(LC)[0];
+const CONSTS = /var LIB_COVER_W_FALLBACK = [\s\S]*?var LIB_W_RECYCLE = \d+;/.exec(LC)[0];
+const WIDTH_FN = /function libCoverThumbWidth\(\) \{[\s\S]*?\n\}/.exec(LC)[0];
+const HELPER = CONSTS + '\n' + HELPER_CORE + '\n' + WIDTH_FN;
 const ROW_START = SRC.indexOf('function libRow');
 const ROW = SRC.slice(ROW_START, SRC.indexOf('\nfunction ', ROW_START + 10));
 const VIEW = fs.readFileSync(path.join(__dirname, '..', 'lib-view.js'), 'utf8');
@@ -33,19 +36,24 @@ function fillStubs(code, box) {
 }
 
 function loadRow(thumb) {
+  const metaWidths = [];
   const box = {
     String, Object, Array, JSON,
     escAttr: (s) => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;'),
     escText: (s) => String(s),
-    libMeta: () => ({
-      thumb, title: '书', category: '', container: '',
-      localGone: false, localExists: true, isArchive: false,
-    }),
+    libMeta: (b, w) => {
+      metaWidths.push(w);
+      return {
+        thumb, title: '书', category: '', container: '',
+        localGone: false, localExists: true, isArchive: false,
+      };
+    },
   };
   fillStubs(ROW, box);
   vm.createContext(box);
   vm.runInContext(HELPER, box);
   vm.runInContext(ROW, box);
+  box._metaWidths = metaWidths;
   return box;
 }
 
@@ -106,11 +114,14 @@ test('宽度落在后端 48..420 内且覆盖 200~240px 卡片的 1.25x 缩放',
   assert.ok(box.COVER_THUMB_W <= 420);
 });
 
-test('libRow 的封面 src 走同一个 helper', () => {
-  const html = callRow(loadRow('/api/thumb/7'), { id: 7 });
-  assert.match(html, /src="\/api\/thumb\/7\?w=280&amp;fit=cover"/);
+test('libRow 的封面 src 走同一个 helper 且固定 LIB_W_ROW=96', () => {
+  const box = loadRow('/api/thumb/7');
+  const html = callRow(box, { id: 7 });
+  assert.equal(box.LIB_W_ROW, 96);
+  assert.ok(box._metaWidths.length >= 1 && box._metaWidths.every((w) => w === 96));
+  assert.match(html, /src="\/api\/thumb\/7\?w=96&amp;fit=cover"/);
   assert.match(html, /width="300" height="400"/);
-  assert.equal((html.match(/w=280/g) || []).length, 1);
+  assert.equal((html.match(/w=96/g) || []).length, 1);
   assert.equal((html.match(/fit=cover/g) || []).length, 1);
 });
 
@@ -121,14 +132,16 @@ test('libRow 遇到外链封面不加 w', () => {
 });
 
 /* 网格卡（主书架 thumbCell）：封面必须和列表行走同一个 helper，且真跑函数看输出 HTML 的 src。 */
-function loadCell(thumb) {
+function loadCell(thumb, mhThumbW) {
   const box = {
     String, Object, Array, JSON, Math, Number, RegExp,
+    window: { MH_THUMB_W: mhThumbW },
     escAttr: (s) => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;'),
     escText: (s) => String(s),
     libMeta: () => ({ thumb, title: '书', category: '漫画', container: '', localGone: true }),
     archThumbPh: () => '<i class="ph"></i>',
     uniqUrls: (a) => a.filter((x, i) => a.indexOf(x) === i),
+    SETVIEW: { coverUrlOf: (x) => (x && x.cover) || '' },
   };
   fillStubs(CELL, box);
   vm.createContext(box);
@@ -150,12 +163,26 @@ function callCell(box, b) {
   throw new Error('thumbCell 兜底桩失败');
 }
 
-test('网格卡封面：同源 /api/thumb 追加 w=280 且只一次', () => {
-  const box = loadCell('/api/thumb/42');
+test('网格卡封面：同源 /api/thumb 用网格档位宽度且只一次', () => {
+  const box = loadCell('/api/thumb/42', 500);
   const html = callCell(box, { id: 42 });
-  assert.match(html, /src="\/api\/thumb\/42\?w=280&amp;fit=cover"/);
-  assert.equal((html.match(/w=280/g) || []).length, 1);
+  assert.match(html, /src="\/api\/thumb\/42\?w=560&amp;fit=cover"/);
+  assert.equal((html.match(/w=560/g) || []).length, 1);
   assert.equal((html.match(/fit=cover/g) || []).length, 1);
+});
+
+test('合集轮播 .tcslide 首图与 data-covers 都用网格档位宽度', () => {
+  const box = loadCell('', 500);
+  const html = callCell(box, {
+    id: 44,
+    _set: { keys: ['a', 'b'] },
+    _setMembers: [{ cover: '/api/thumb/44' }, { cover: '/api/thumb/45' }],
+  });
+  assert.match(html, /class="tcslide"/);
+  assert.match(html, /src="\/api\/thumb\/44\?w=560&amp;fit=cover"/);
+  const covers = /data-covers="([^"]*)"/.exec(html);
+  assert.ok(covers, 'data-covers 存在');
+  assert.ok(covers[1].includes('/api/thumb/45?w=560&amp;fit=cover'), covers[1]);
 });
 
 test('网格卡外链封面原样不加 w', () => {

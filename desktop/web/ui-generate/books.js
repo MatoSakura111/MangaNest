@@ -453,8 +453,8 @@ function bookCard(b) {
   // 尺寸也照抄漫画库缩略图的默认值（150px、3:4）—— 用户指定的。
   // 归档书走 /api/thumbfile（后端从归档内部取首图，返回 webp）；普通书仍走 /api/thumbdir。
   el.addEventListener('mouseenter', ev => peekShow(
-    isArch ? ('/api/thumbfile?path=' + encodeURIComponent(b.path))
-           : ('/api/thumbdir?path=' + encodeURIComponent(b.path)),
+    coverThumbSrc(isArch ? ('/api/thumbfile?path=' + encodeURIComponent(b.path))
+           : ('/api/thumbdir?path=' + encodeURIComponent(b.path)), libCoverFitWidth(150)),
     b.name,
     isArch ? archCardText(b) : (b.count + ' 张'), ev));
   el.addEventListener('mousemove', peekMove);

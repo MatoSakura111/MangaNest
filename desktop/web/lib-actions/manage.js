@@ -559,7 +559,7 @@ var RECYCLE = (function () {
       var title = String(it.title || baseName(it.path) || '未命名');
       var titleEsc = esc(title);
       var pathEsc = esc(String(it.path || ''));
-      var coverUrl = it.cover ? esc(String(it.cover)) : '';
+      var coverUrl = it.cover ? esc(coverThumbSrc(String(it.cover), LIB_W_RECYCLE)) : '';
       var thumb = it.cover
         ? ('<img src="' + coverUrl + '" alt="" loading="lazy" draggable="false">')
         : '<span class="thumbph"></span>';

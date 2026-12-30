@@ -586,6 +586,9 @@
 .modal.anidetail.dl-c.pd-split .mhead .iconbtn.pd-peek-tog,
 .modal.anifinder.pd-split .mhead .iconbtn.pd-peek-tog,
 .modal.tagpick.pd-split .mhead .iconbtn.pd-peek-tog{display:inline-grid}
+.modal.anidetail.dl-c .mhead .iconbtn.pd-peek-tog.on,
+.modal.anifinder .mhead .iconbtn.pd-peek-tog.on,
+.modal.tagpick .mhead .iconbtn.pd-peek-tog.on{background:var(--nav-active-bg);color:var(--ink);border-color:transparent}
 .anifinder .afsites{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
 .anifinder .afsites[hidden]{display:none}
 

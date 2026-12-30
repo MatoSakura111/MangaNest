@@ -599,15 +599,18 @@ test('MHPEEK.toggle 持久化 pdPeekDefault 并同步开关，握把只切当前
   assert.equal(h.sw.checked, false, '#pdPeekSw 应同步配置');
 
   h.MHPEEK.toggle(h.wrap);
-  assert.equal(h.wrap.classList.contains('pd-peek'), true, 'toggle 应收起左页');
-  assert.equal(JSON.stringify(h.posts[h.posts.length - 1]), JSON.stringify(['/api/config', { pdPeekDefault: true }]), '收起动作应持久化 pdPeekDefault:true');
+  assert.equal(h.wrap.classList.contains('pd-peek'), false, '默认态切换键不得改变当前左页展开/收起状态');
+  assert.equal(JSON.stringify(h.posts[h.posts.length - 1]), JSON.stringify(['/api/config', { pdPeekDefault: true }]), '切换默认收起应持久化 pdPeekDefault:true');
   assert.equal(h.MHPEEK.defaultPeek(), true, 'defaultPeek 随之更新');
   assert.equal(h.sw.checked, true, '#pdPeekSw 同步更新');
+  assert.equal(h.btn.attrs['aria-pressed'], 'true', '默认收起开关按钮应显示按下态');
+  assert.equal(h.btn.classList.contains('on'), true, '默认收起开关按钮应带按下视觉态');
 
   h.MHPEEK.toggle(h.wrap);
-  assert.equal(h.wrap.classList.contains('pd-peek'), false, '再次 toggle 应展开');
-  assert.equal(JSON.stringify(h.posts[h.posts.length - 1]), JSON.stringify(['/api/config', { pdPeekDefault: false }]), '展开动作应持久化 pdPeekDefault:false');
+  assert.equal(h.wrap.classList.contains('pd-peek'), false, '再次切换默认态仍不改变当前左页状态');
+  assert.equal(JSON.stringify(h.posts[h.posts.length - 1]), JSON.stringify(['/api/config', { pdPeekDefault: false }]), '切回默认展开应持久化 pdPeekDefault:false');
   assert.equal(h.sw.checked, false);
+  assert.equal(h.btn.attrs['aria-pressed'], 'false', '默认展开开关按钮应恢复未按下态');
   assert.equal(h.posts.length, 2, '每次用户切换只写一次配置');
 
   const unbind = h.MHPEEK.attach(h.wrap);

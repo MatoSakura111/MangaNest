@@ -52,29 +52,31 @@ window.MHPEEK = (function () {
       var c = (r && r.config) || {};
       defaultOn = c.pdPeekDefault !== false;
       syncSw(defaultOn);
+      if (document.querySelectorAll) {
+        Array.prototype.forEach.call(document.querySelectorAll('[data-a="peektog"]'), syncBtn);
+      }
     }).catch(function () { });
   }
 
-  /** 同步头部「收起/展开」键的 title/aria（收起态显示「展开左页」，反之「收起左页」）。 */
-  function syncTog(wrap) {
-    var btn = wrap && wrap.querySelector && wrap.querySelector('[data-a="peektog"]');
+  /** 同步头部「默认展开/默认收起」切换键的视觉按下态与 title/aria；不改变当前左页展开状态。 */
+  function syncBtn(btn) {
     if (!btn) return;
-    var peek = wrap.classList.contains('pd-peek');
-    var label = peek ? '展开左页' : '收起左页';
+    var collapsed = !!defaultOn;
+    var label = collapsed ? '默认进入时收起左页（点按改为默认展开）' : '默认进入时展开左页（点按改为默认收起）';
     btn.title = label;
     btn.setAttribute('aria-label', label);
+    btn.setAttribute('aria-pressed', collapsed ? 'true' : 'false');
+    try { btn.classList.toggle('on', collapsed); } catch (e) { /* 测试 stub 无 classList 时忽略 */ }
+  }
+  function syncTog(wrap) {
+    syncBtn(wrap && wrap.querySelector && wrap.querySelector('[data-a="peektog"]'));
   }
 
-  /** 头部「收起/展开」键：切换宿主 pd-peek 并同步视频窗矩形。 */
+  /** 头部默认态切换键：只切换「之后每次进入是否默认收起左页」并持久化，不动当前左页展开状态。 */
   function toggle(wrap) {
     if (!wrap || !wrap.classList.contains('pd-split') || wrap.classList.contains('pd-full')) return;
-    var on = !wrap.classList.contains('pd-peek');
-    wrap.classList.toggle('pd-peek', on);
-    var handle = wrap.querySelector('.pd-peek-handle');
-    if (handle) handle.title = on ? '点击或向右拉展开' : '点击或向左划收起';
+    persistDefault(!defaultOn);
     syncTog(wrap);
-    persistDefault(on);
-    if (window.MHPLAYER && MHPLAYER.watchLayout) MHPLAYER.watchLayout();
   }
 
   function attach(wrap) {
@@ -85,6 +87,7 @@ window.MHPEEK = (function () {
     handle.setAttribute('aria-hidden', 'true');
     handle.title = '点击或向右拉展开';
     cardBox.appendChild(handle);
+    syncTog(wrap);
 
     function setInnerOpacity(v) {
       var kids = cardBox.children;

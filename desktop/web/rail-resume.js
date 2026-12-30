@@ -244,6 +244,7 @@
     var xFlashTimer = 0;
     var HOTGAP = 6;           /* 热区下沿允许超出元素底边的像素 */
     var THUMB_TOL = 24;       /* thumb 左右横向抓取宽容(px) */
+    var SNAP_PX = 20;         /* 松手/落点离端点该像素内直接吸附到精确端点 */
 
     /* 卡片底边几何：优先取第一个 .rrcard 的 rect.bottom；测试桩无子卡时回退 rect.bottom - padBottom */
     function cardsBottomOf(rect) {
@@ -311,6 +312,15 @@
     function maxScroll() { return Math.max(0, (Number(sc.scrollWidth) || 0) - (Number(sc.clientWidth) || 0)); }
     function clampV(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
+    /* 端点吸附：max<=0 归 0；离端点 px 内吸到精确端点，中间值原样保留（不吸附正常中段滚动） */
+    function snapEnd(v, max, px) {
+      if (!(max > 0)) return 0;
+      v = Number(v) || 0;
+      if (v <= px) return 0;
+      if (v >= max - px) return max;
+      return v;
+    }
+
     function cancelAnim() {
       if (animRaf && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(animRaf);
       animRaf = 0;
@@ -357,16 +367,20 @@
 
     /* 惯性：松手按最近采样速度投一个自然衰减的滑行目标，再交给统一 rAF 平滑收敛 */
     function applyMomentum(d) {
-      var s = d && d.samples;
-      if (!s || s.length < 2) return;
-      var first = s[0];
-      var last = s[s.length - 1];
-      var dt = last.t - first.t;
-      if (!(dt > 0)) dt = 16;
-      var v = (last.left - first.left) / dt;   /* px/ms */
-      if (Math.abs(v) < 0.02) return;
+      var s = (d && d.samples) || [];
+      var v = 0;
+      if (s.length >= 2) {
+        var first = s[0];
+        var last = s[s.length - 1];
+        var dt = last.t - first.t;
+        if (!(dt > 0)) dt = 16;
+        v = (last.left - first.left) / dt;   /* px/ms */
+      }
+      /* 低速时 projected 自然≈0；统一 clamp 到 [0,max] 后吸附近端点，再走现有平滑收敛 */
       var projected = v * 140;
-      startAnim(clampV((Number(sc.scrollLeft) || 0) + projected, 0, maxScroll()));
+      var max = maxScroll();
+      var target = clampV((Number(sc.scrollLeft) || 0) + projected, 0, max);
+      startAnim(snapEnd(target, max, SNAP_PX));
     }
 
     function pushSample(d, x) {
@@ -393,8 +407,9 @@
     sc.addEventListener('wheel', function (e) {
       var dx = Number(e.deltaX) || 0;
       var dy = Number(e.deltaY) || 0;
-      /* 触控板原生横滑：走默认，仅视觉提示 */
+      /* 触控板原生横滑：取消在途平滑动画（防旧 animTarget 把位置拉回），走默认，仅视觉提示 */
       if (Math.abs(dx) > Math.abs(dy)) {
+        cancelAnim();
         if (Math.abs(dx) > 4) flashX(450);
         return;
       }
@@ -448,9 +463,15 @@
       setDragCls(true);
       setHover(false);
       if (!onThumb && range > 0) {
-        /* 点在 track 空白：平滑滚到对应比例（之后可继续拖动跟手） */
-        var clickRatio = trackW > 0 ? clampV(localX / trackW, 0, 1) : 0;
-        startAnim(clickRatio * max);
+        /* 点在 track 空白：左右端留白区精确贴边，其余按比例并吸附近端点（之后可继续拖动跟手） */
+        if (localX <= THUMB_TOL) {
+          startAnim(0);
+        } else if (localX >= trackW - THUMB_TOL) {
+          startAnim(max);
+        } else {
+          var clickRatio = trackW > 0 ? clampV(localX / trackW, 0, 1) : 0;
+          startAnim(snapEnd(clickRatio * max, max, 8));
+        }
       }
     }
 
@@ -568,6 +589,13 @@
     }
     sc.addEventListener('pointerup', function (e) { endThumb(e); endDrag(e); });
     sc.addEventListener('pointercancel', function (e) { endThumb(e); endDrag(e); });
+    sc.addEventListener('lostpointercapture', function (e) {
+      var pid = e && e.pointerId;
+      if (thumbDrag && thumbDrag.id === pid) endThumb(e);
+      if (drag && drag.id === pid) endDrag(e);
+      /* id 早退导致状态残留时统一清掉拖拽类 */
+      if (!thumbDrag && !drag) setDragCls(false);
+    });
     sc.addEventListener('pointerleave', function () { setHover(false); });
     sc.addEventListener('scroll', function () {
       reportXProgress();

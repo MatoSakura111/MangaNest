@@ -644,6 +644,32 @@ function railSc(env) {
   return sc;
 }
 
+/* 高保真 stub：scrollLeft 走 round+clamp、附真实子卡 rect，仅新回归用例使用，避免影响旧断言 */
+function railScHQ(env) {
+  const sc = env.aniBox.querySelector('.rrscroll');
+  assert.ok(sc, '.rrscroll should exist');
+  sc.getBoundingClientRect = () => ({ left: 0, top: 0, right: 300, bottom: 40, width: 300, height: 40 });
+  sc.captureCalls = [];
+  sc.setPointerCapture = function (id) { sc.captureCalls.push(id); };
+  sc.releasePointerCapture = function () {};
+  let _sl = 0;
+  Object.defineProperty(sc, 'scrollLeft', {
+    configurable: true,
+    enumerable: true,
+    get() { return _sl; },
+    set(v) {
+      const max = Math.max(0, (Number(sc.scrollWidth) || 0) - (Number(sc.clientWidth) || 0));
+      _sl = Math.min(max, Math.max(0, Math.round(Number(v) || 0)));
+    },
+  });
+  sc.scrollLeft = 0;
+  const card = makeEl('button');
+  card.className = 'rrcard';
+  card.getBoundingClientRect = () => ({ left: 0, top: 0, right: 300, bottom: 28, width: 300, height: 28 });
+  sc.appendChild(card);
+  return sc;
+}
+
 function pdown(sc, o) {
   const ev = Object.assign({ button: 0, pointerId: 1, clientX: 0, clientY: 0, preventDefault() { ev._pd = true; }, target: sc }, o || {});
   sc.dispatch('pointerdown', ev);
@@ -834,3 +860,88 @@ test('新热区：thumb ±24px 宽容内抓 thumb（不 track 跳转），超过
   assert.ok(Math.abs(sc2.scrollLeft - (235 / 300) * 700) < 2, 'track 平滑收敛到落点比例，实际=' + sc2.scrollLeft);
   pup(sc2, {});
 });
+
+/* ---------------- 端点吸附 / 高保真回归（sc.scrollLeft 真实 round+clamp） ---------------- */
+test('端点吸附：track 左端点击精确归 0（不残留 9px）', async () => {
+  const env = createEnv();
+  installRaf(env);
+  await paintAnime(env, simpleCard('bgm:S1', 'snap-left'));
+  const sc = railScHQ(env);
+  sc.scrollLeft = 350; // 中间位置，thumb 在 [81,219] 之外
+  pdown(sc, { clientX: 4, clientY: 38, target: sc }); // 左端留白区 => 精确 0
+  assert.ok(env.rafSize() >= 1, '应启动吸附动画');
+  for (let i = 0; i < 160; i += 1) env.stepFrame(16 * (i + 1));
+  assert.strictEqual(sc.scrollLeft, 0, '精确等于 0，不为 9');
+  pup(sc, {});
+});
+
+test('端点吸附：track 右端点击精确到 maxScroll，往返两端均精确', async () => {
+  const env = createEnv();
+  installRaf(env);
+  await paintAnime(env, simpleCard('bgm:S2', 'snap-right'));
+  const sc = railScHQ(env);
+  sc.scrollLeft = 0;
+  pdown(sc, { clientX: 296, clientY: 38, target: sc });
+  for (let i = 0; i < 160; i += 1) env.stepFrame(16 * (i + 1));
+  assert.strictEqual(sc.scrollLeft, 700, '精确到右端 700');
+  pup(sc, {});
+
+  sc.scrollLeft = 300; // 中段再点右端仍精确
+  pdown(sc, { clientX: 298, clientY: 38, target: sc });
+  for (let i = 0; i < 160; i += 1) env.stepFrame(16 * (i + 1));
+  assert.strictEqual(sc.scrollLeft, 700, '中段再点右端仍精确 700');
+  pup(sc, {});
+
+  pdown(sc, { clientX: 3, clientY: 38, target: sc });
+  for (let i = 0; i < 160; i += 1) env.stepFrame(16 * (i + 1));
+  assert.strictEqual(sc.scrollLeft, 0, '点左端精确回 0');
+  pup(sc, {});
+});
+
+test('端点吸附：低速拖拽松手离端点 3~6px 精确收敛', async () => {
+  const env = createEnv();
+  installRaf(env);
+  let fakeNow = 1000;
+  env.sandbox.performance = { now: () => fakeNow };
+  await paintAnime(env, simpleCard('bgm:S3', 'snap-drag'));
+  const sc = railScHQ(env);
+
+  // 从 0 拖到约 4px，低速度松手 => 精确回 0
+  sc.scrollLeft = 0;
+  pdown(sc, { clientX: 10, clientY: 38, target: sc }); // 命中 thumb(0..90)
+  fakeNow = 1200;
+  pmove(sc, { clientX: 11.2, clientY: 38 }); // dx=1.2 => 1.2/210*700=4
+  assert.strictEqual(sc.scrollLeft, 4, '拖动到约 4px');
+  pup(sc, {});
+  for (let i = 0; i < 160; i += 1) env.stepFrame(16 * (i + 1));
+  assert.strictEqual(sc.scrollLeft, 0, '低速松手吸附回 0');
+
+  // 从 max 拖回约 4px 内，低速度松手 => 精确到 700
+  sc.scrollLeft = 700;
+  pdown(sc, { clientX: 290, clientY: 38, target: sc }); // 右端 thumb
+  fakeNow = 1400;
+  pmove(sc, { clientX: 288.8, clientY: 38 }); // dx=-1.2 => 700-4=696
+  assert.strictEqual(sc.scrollLeft, 696, '拖回到约 696');
+  pup(sc, {});
+  for (let i = 0; i < 160; i += 1) env.stepFrame(16 * (i + 1));
+  assert.strictEqual(sc.scrollLeft, 700, '低速松手吸附到 700');
+});
+
+test('原生横向 deltaX 取消在途动画，不被旧 animTarget 拉回', async () => {
+  const env = createEnv();
+  installRaf(env);
+  await paintAnime(env, simpleCard('bgm:S4', 'wheel-x'));
+  const sc = railScHQ(env);
+  sc.scrollLeft = 100;
+  // 启动在途平滑动画（竖直滚轮目标约 210）
+  sc.dispatch('wheel', { deltaY: 100, deltaX: 0, preventDefault() {} });
+  assert.ok(env.rafSize() >= 1, '竖直滚轮已启动动画');
+  // 触控板原生横向滚：应 cancelAnim 丢弃旧 animTarget
+  sc.dispatch('wheel', { deltaX: 120, deltaY: 0, preventDefault() {} });
+  assert.strictEqual(env.rafSize(), 0, '原生横滑取消在途 rAF');
+  // 原生横滑把位置直接改到 260，步进 rAF 不得被拉回
+  sc.scrollLeft = 260;
+  for (let i = 0; i < 40; i += 1) env.stepFrame(16 * (i + 1));
+  assert.strictEqual(sc.scrollLeft, 260, '原生位置保留，未被旧目标拉回');
+});
+

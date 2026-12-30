@@ -141,11 +141,10 @@ body.dark .modal:is(.anidetail.dl-c,.tagpick,.anifinder).pd-split:not(.pd-full) 
   max-width:none;margin-inline:auto;
 }
 
-/* 窄窗（≤1024px）没有并排空间：左侧卡片整张收掉，播放器独占整窗并居中。
-   ⚠ 必须**同时**把 .pd-split 的 padding-left 归零 ——
-   抽屉宽是固定 312~384px，卡片 display:none 之后那段留白还在，
-   播放器会被挤到右侧、宽度只剩一半（实测 1000px 窗口下只剩 621px）。
-   pd-peek 的 24px 留白也要一起覆盖（它的选择器多一个类，优先级更高）。 */
+/* 窄窗（≤1024px）没有并排空间：左页改为贴左浮层抽屉（可滚动、盖在播放器/视频层之上），
+   收起态保留左侧 12px 露出条 + 贴边握把可点击/拖拽恢复；播放器仍独占整窗居中。
+   ⚠ 必须**同时**把 .pd-split 的 padding-left 归零 —— 抽屉是 position:fixed 浮层，
+   若保留并排态那段 padding-left，播放器会被挤到右侧、宽度只剩一半。 */
 @media (max-width:1024px){
   .modal:is(.anidetail.dl-c,.tagpick,.anifinder).pd-split:not(.pd-full),
   .modal:is(.anidetail.dl-c,.tagpick,.anifinder).pd-split.pd-peek:not(.pd-full){
@@ -156,10 +155,17 @@ body.dark .modal:is(.anidetail.dl-c,.tagpick,.anifinder).pd-split:not(.pd-full) 
     width:min(100%, calc((100vh - var(--rail-h,50px) - 24px) * 16 / 9));
     margin-inline:auto;
   }
-  /* 卡片已无空间可放：整张隐藏（含握把），避免握把悬在一条 0 宽的边上 */
-  .modal:is(.anidetail.dl-c,.tagpick,.anifinder).pd-split .modalbox{display:none}
+  .modal:is(.anidetail.dl-c,.tagpick,.anifinder).pd-split:not(.pd-full) .modalbox{
+    display:flex;
+    width:min(var(--pd-drawer-w), calc(100vw - 16px));
+    max-width:calc(100vw - 16px);
+    z-index:var(--z-drawer,72);
+  }
+  .modal:is(.anidetail.dl-c,.tagpick,.anifinder).pd-split:not(.pd-full) .modalbox > .mbody{
+    overflow-y:auto;
+    overscroll-behavior:contain;
+  }
 }
-
 .anosrcp .ossrc{
   font-style:normal;font-size:11px;line-height:22px;padding:0 10px;
   border-radius:var(--radius-xs);background:var(--pill-bg);color:var(--ink-2);

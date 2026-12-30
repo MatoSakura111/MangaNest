@@ -271,7 +271,7 @@
 .eprow.last .eplab,.eprow.nextup .eplab{color:var(--ink);font-weight:600}
 /* 选中态必须在 seen/last/nextup 之后且覆写其 :hover；遵循双端通透美学：
    极薄底色 + 细腻 1px 边 + 精致圆形勾选点，不铺满高饱和蓝块。 */
-.eplist.selecting{display:flex;flex-direction:column;gap:2px}
+.eplist.selecting{display:flex;flex-direction:column;gap:0}
 .eprow.sel,
 .eprow.seen.sel,
 .eprow.last.sel,
@@ -290,14 +290,15 @@
 }
 .eprow.sel .eplab{color:var(--ink);font-weight:600}
 .eprow.sel .epname{color:var(--ink)}
-/* 详情页选择模式圆形勾选点：平时隐藏，进入 .eplist.selecting 后才显现 */
+/* 详情页选择模式圆形勾选点：普通态也保留同一占位（visibility 隐藏），
+   进入 .eplist.selecting 才显现，保证两态列 x 坐标/行高/padding 完全一致。 */
 .eprow .epchk{
-  display:none;flex:none;width:15px;height:15px;border-radius:50%;
+  display:inline-block;visibility:hidden;flex:none;width:15px;height:15px;border-radius:50%;
   border:1.25px solid color-mix(in oklab,var(--ink-2) 55%,transparent);
   background:transparent;position:relative;box-sizing:border-box;
   transition:background var(--t-mid) var(--ease-out),border-color var(--t-mid) var(--ease-out);
 }
-.eplist.selecting .eprow .epchk{display:inline-block}
+.eplist.selecting .eprow .epchk{visibility:visible}
 .eplist.selecting .eprow:hover .epchk{border-color:color-mix(in oklab,var(--ink) 80%,transparent)}
 .eplist.selecting .eprow.sel .epchk{
   background:color-mix(in oklab,var(--accent) 86%,transparent);

@@ -453,7 +453,7 @@ impl TauriHost {
             }
 
             // 两个文件选择器自带大段注释，再分一层（120 行硬线）。
-            "mh_pick_folder" | "mh_pick_sub" => self.pick_call(method, args),
+            "mh_pick_folder" | "mh_pick_sub" | "mh_pick_save" => self.pick_call(method, args),
 
             other => Err(format!("宿主不支持方法 {other}")),
         }
@@ -564,6 +564,9 @@ impl TauriHost {
                 "字幕文件",
                 &["srt", "ass", "ssa", "vtt"],
             )?,
+            /* 另存为：arg0 是建议文件名（默认 manganest-snapshot-YYYY-MM-DD.json）。
+               同样走传统 GetSaveFileNameW，避免 IFileDialog::Show 静默退出。 */
+            "mh_pick_save" => crate::pick_folder::pick_save(hwnd, &initial, "导出配置备份")?,
             other => return Err(format!("宿主不支持方法 {other}")),
         };
         Ok(json!({"ok": true, "path": path}))
@@ -675,5 +678,6 @@ fn is_shell_method(m: &str) -> bool {
             | "mh_reader_full"
             | "mh_pick_folder"
             | "mh_pick_sub"
+            | "mh_pick_save"
     )
 }

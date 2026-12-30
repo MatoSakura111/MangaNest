@@ -425,6 +425,75 @@ test('MHESC: 播放器打开时 Esc 只调 MHPLAYER.escape，关闭后才退页�
   assert.equal(MHESC.size(), 1, 'hasLayer 时 page fn 未执行');
 });
 
+test('MHESC: 非小窗播放器停靠在当前标签页面栈顶时，Esc 先退栈顶（详情/标签/选择模式），再关播放器', () => {
+  const { sandbox, listeners, MHESC } = loadMhEsc();
+  const log = [];
+  const el = { id: 'detailWrap' };
+  let popPage;
+  popPage = MHESC.push(() => { log.push('page'); popPage(); }, { page: true, el });
+  sandbox.window.MHPLAYER = {
+    isOpen: () => true,
+    escape: () => log.push('player'),
+    hasLayer: () => false,
+    isDockedIn: (e) => e === el,
+  };
+  fireEscape(listeners);
+  assert.deepEqual(log, ['page'], '停靠在详情页时 Esc 先退详情栈，不关播放器');
+  assert.equal(MHESC.size(), 0, '详情栈已弹出');
+  assert.equal(log.includes('player'), false, '不得触发 player.escape');
+
+  // 选择模式等普通栈顶：先退普通层，再退停靠页面，最后才关播放器
+  const log2 = [];
+  let popPage2, popSel;
+  popPage2 = MHESC.push(() => { log2.push('page2'); popPage2(); }, { page: true, el });
+  popSel = MHESC.push(() => { log2.push('select'); popSel(); }, {});
+  sandbox.window.MHPLAYER = {
+    isOpen: () => true,
+    escape: () => log2.push('player2'),
+    hasLayer: () => false,
+    isDockedIn: (e) => e === el,
+  };
+  fireEscape(listeners);
+  assert.deepEqual(log2, ['select'], '普通栈顶（选择模式）先退');
+  fireEscape(listeners);
+  assert.deepEqual(log2, ['select', 'page2'], '再次 Esc 退停靠详情栈');
+  fireEscape(listeners);
+  assert.deepEqual(log2, ['select', 'page2', 'player2'], '栈空后 Esc 才关播放器');
+});
+
+test('MHESC: isComposing 或焦点在输入控件时放行原生 Esc，不 preventDefault', () => {
+  const { sandbox, listeners, MHESC } = loadMhEsc();
+  let popPage;
+  popPage = MHESC.push(() => { popPage(); }, { page: true });
+  let ev = fireEscape(listeners);
+  assert.equal(ev.defaultPrevented, true, '普通 Esc 仍被拦截');
+  assert.equal(MHESC.size(), 0);
+  popPage = MHESC.push(() => { popPage(); }, { page: true });
+  sandbox.document.activeElement = { tagName: 'INPUT' };
+  ev = fireEscape(listeners);
+  assert.equal(ev.defaultPrevented, false, '焦点在 INPUT 时不 preventDefault');
+  assert.equal(MHESC.size(), 1, '输入框内 Esc 不弹栈');
+  sandbox.document.activeElement = { tagName: 'DIV', isContentEditable: true };
+  ev = fireEscape(listeners);
+  assert.equal(ev.defaultPrevented, false, 'contentEditable 放行');
+  assert.equal(MHESC.size(), 1);
+  sandbox.document.activeElement = { tagName: 'DIV', getAttribute: (n) => (n === 'role' ? 'textbox' : null) };
+  ev = fireEscape(listeners);
+  assert.equal(ev.defaultPrevented, false, 'role=textbox 放行');
+  sandbox.document.activeElement = null;
+  const comp = {
+    key: 'Escape', isComposing: true, defaultPrevented: false,
+    preventDefault() { this.defaultPrevented = true; },
+    stopImmediatePropagation() {},
+  };
+  for (const l of listeners) if (l.type === 'keydown') l.fn(comp);
+  assert.equal(comp.defaultPrevented, false, 'isComposing 放行原生处理');
+  assert.equal(MHESC.size(), 1, 'isComposing 时不弹栈');
+  ev = fireEscape(listeners);
+  assert.equal(ev.defaultPrevented, true, '普通状态恢复拦截');
+  assert.equal(MHESC.size(), 0);
+});
+
 /* 5. CSS 与 JS 拖动常量对齐 */
 test('pd-peek CSS 留白/收起/悬停与 anime-peek.js 常量同源', () => {
   const css = read('css/14b-detail-d.css');
@@ -439,4 +508,124 @@ test('pd-peek CSS 留白/收起/悬停与 anime-peek.js 常量同源', () => {
 
   const peekJs = read('anime-peek.js');
   assert.ok(peekJs.includes('PEEK_PAD = 24, PEEK_EXPOSED = 12, PEEK_GAP = 24'), 'anime-peek.js 常量须与 CSS 同源');
+});
+
+/* 6. 窄窗（≤1024px）左页浮层抽屉：不 display:none、保留握把与宽屏布局 */
+test('窄窗 ≤1024px：modalbox 不再 display:none，改为左侧浮层抽屉且保留握把', () => {
+  const css14 = read('css/14b-detail-d.css');
+  const css12 = read('css/12b-player-menu.css');
+  const narrow14 = css14.slice(css14.indexOf('@media (max-width:1024px)'));
+  assert.ok(narrow14.length > 0, '14b 应含窄窗媒体查询');
+  assert.ok(!/\.modalbox\s*\{[^}]*display\s*:\s*none/.test(narrow14), '窄窗不得把 .modalbox display:none');
+  assert.match(narrow14, /min\(var\(--pd-drawer-w\),\s*calc\(100vw - 16px\)\)/, '窄窗抽屉宽度受视口约束');
+  assert.match(narrow14, /z-index\s*:/, '窄窗抽屉需压过播放器/视频层');
+  assert.match(narrow14, /overflow-y\s*:\s*auto/, '窄窗抽屉内容可滚动');
+  const narrow12 = css12.slice(css12.indexOf('@media (max-width:1024px)'));
+  assert.ok(narrow12.length > 0, '12b 应含窄窗媒体查询');
+  assert.ok(!/\.modalbox\s*\{[^}]*display\s*:\s*none/.test(narrow12), '12b 窄窗不得隐藏 .modalbox');
+  assert.ok(css14.includes('padding-left:calc(var(--pd-drawer-w) + 24px)'), '宽屏展开留白不回归');
+  assert.match(css14, /\.pd-split:not\(\.pd-full\) \.pd-peek-handle\{[\s\S]*?display:block/, '握把在停靠态可见');
+  assert.ok(css14.includes('transform:translate3d(calc(-100% + 12px),0,0)'), '收起态保留 12px 露出与握把');
+});
+
+/* 7. MHPEEK.toggle/setPeek 持久化 pdPeekDefault 并影响新进入详情 */
+function makePeekHarness(cfgDefault) {
+  const posts = [];
+  const docListeners = {};
+  function makeEl(cls) {
+    const set = new Set(String(cls || '').split(/\s+/).filter(Boolean));
+    const el = {
+      className: cls || '',
+      style: {},
+      children: [],
+      title: '',
+      attrs: {},
+      handlers: {},
+      classList: {
+        add(...cs) { cs.forEach((c) => set.add(c)); },
+        remove(...cs) { cs.forEach((c) => set.delete(c)); },
+        contains(c) { return set.has(c); },
+        toggle(c, force) {
+          if (force === undefined) { if (set.has(c)) { set.delete(c); return false; } set.add(c); return true; }
+          if (force) set.add(c); else set.delete(c);
+          return !!force;
+        },
+      },
+      setAttribute(k, v) { el.attrs[k] = v; },
+      addEventListener(type, fn) { (el.handlers[type] = el.handlers[type] || []).push(fn); },
+      appendChild(ch) { el.children.push(ch); ch.parentNode = el; return ch; },
+      contains(o) { return o === el || el.children.indexOf(o) >= 0; },
+      querySelector(sel) {
+        if (sel === '.modalbox') return box;
+        if (sel === '[data-a="peektog"]') return btn;
+        if (sel === '.pd-peek-handle') {
+          return box.children.find((c) => String(c.className).indexOf('pd-peek-handle') >= 0) || handle;
+        }
+        return null;
+      },
+    };
+    return el;
+  }
+  const btn = makeEl('pd-peek-tog');
+  const handle = makeEl('pd-peek-handle');
+  const box = makeEl('modalbox');
+  const wrap = makeEl('modal anidetail dl-c pd-split');
+  const sw = { checked: true };
+  const document = {
+    getElementById(id) { return id === 'pdPeekSw' ? sw : null; },
+    addEventListener(t, fn) { (docListeners[t] = docListeners[t] || []).push(fn); },
+    dispatchEvent(ev) { (docListeners[ev.type] || []).forEach((fn) => fn(ev)); return true; },
+    createElement() { return makeEl(''); },
+  };
+  const sandbox = {
+    console, Promise, Object, Array, String, Number, Math, Date, JSON,
+    document,
+    post(p, b) { posts.push([p, b]); return Promise.resolve({ ok: true }); },
+    MHCFG: { get() { return Promise.resolve({ config: { pdPeekDefault: cfgDefault } }); } },
+    matchMedia() { return { matches: false }; },
+    addEventListener() {}, removeEventListener() {},
+  };
+  sandbox.window = sandbox;
+  sandbox.CustomEvent = function CustomEvent(type, init) { this.type = type; this.detail = init && init.detail; };
+  vm.createContext(sandbox);
+  vm.runInContext(read('anime-peek.js'), sandbox, { filename: 'anime-peek.js' });
+  return { sandbox, MHPEEK: sandbox.MHPEEK, wrap, btn, handle, box, sw, posts };
+}
+
+test('MHPEEK.toggle/setPeek 持久化 pdPeekDefault 并同步开关与默认态', async () => {
+  const h = makePeekHarness(false);
+  await Promise.resolve(); await Promise.resolve();
+  assert.equal(h.MHPEEK.defaultPeek(), false, '初始默认态应按配置 pdPeekDefault:false 载入');
+  assert.equal(h.sw.checked, false, '#pdPeekSw 应同步配置');
+
+  h.MHPEEK.toggle(h.wrap);
+  assert.equal(h.wrap.classList.contains('pd-peek'), true, 'toggle 应收起左页');
+  assert.equal(JSON.stringify(h.posts[h.posts.length - 1]), JSON.stringify(['/api/config', { pdPeekDefault: true }]), '收起动作应持久化 pdPeekDefault:true');
+  assert.equal(h.MHPEEK.defaultPeek(), true, 'defaultPeek 随之更新');
+  assert.equal(h.sw.checked, true, '#pdPeekSw 同步更新');
+
+  h.MHPEEK.toggle(h.wrap);
+  assert.equal(h.wrap.classList.contains('pd-peek'), false, '再次 toggle 应展开');
+  assert.equal(JSON.stringify(h.posts[h.posts.length - 1]), JSON.stringify(['/api/config', { pdPeekDefault: false }]), '展开动作应持久化 pdPeekDefault:false');
+  assert.equal(h.sw.checked, false);
+  assert.equal(h.posts.length, 2, '每次用户切换只写一次配置');
+
+  const unbind = h.MHPEEK.attach(h.wrap);
+  const hEl = h.box.children[h.box.children.length - 1];
+  assert.equal(hEl.className, 'pd-peek-handle', 'attach 应插入握把');
+  hEl.handlers.click[0]({ stopPropagation() {}, preventDefault() {} });
+  assert.equal(h.wrap.classList.contains('pd-peek'), true, '点握把应收起左页');
+  assert.equal(JSON.stringify(h.posts[h.posts.length - 1]), JSON.stringify(['/api/config', { pdPeekDefault: true }]), '握把操作也应持久化默认态');
+  assert.equal(h.posts.length, 3, '握把切换只写一次配置');
+  if (unbind) unbind();
+
+  const detail = read('anime-detail.js');
+  assert.ok(!detail.includes('peek: false'), 'anime-detail.js 不得固定传 peek:false 强制展开');
+  assert.ok(detail.includes('MHPEEK.defaultPeek'), '进详情停靠应读取 MHPEEK.defaultPeek()');
+  const bind = read('player/dom-bind.js');
+  assert.ok(/hostModal\.classList\.toggle\('pd-peek', S\.pdPeekDefault !== false\)/.test(bind), 'mount 应按 S.pdPeekDefault 显式同步 pd-peek');
+  const mini = read('player/mini.js');
+  assert.ok(mini.includes('mh-pd-peek'), 'mini.js 应监听 mh-pd-peek 同步 S.pdPeekDefault');
+  const settings = read('player-settings.js');
+  assert.ok(settings.includes('mh-pd-peek'), 'player-settings.js 应监听 mh-pd-peek 同步开关');
 });

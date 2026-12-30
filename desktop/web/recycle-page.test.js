@@ -65,7 +65,7 @@ function loadRecycle(opts) {
   opts = opts || {};
 
   const els = {};
-  ['rcList', 'rcEmpty', 'rcCount', 'rcSearch', 'rcFilters', 'rcClearLost', 'rcBatchActs',
+  ['tab-recycle', 'rcHead', 'rcList', 'rcEmpty', 'rcCount', 'rcSearch', 'rcFilters', 'rcClearLost', 'rcBatchActs',
     'rcSelAll', 'rcSelN', 'rcRestore', 'rcDismiss', 'rcPurge', 'rcClearSel'].forEach((id) => { els[id] = makeEl(id); });
 
   const emptyB = makeEl('rcEmptyB');
@@ -619,9 +619,9 @@ test('⑫ leave()：detach 被调、dataset.mq 清理、dock 隐藏、body 类�
   h.RECYCLE.render();
   await h.flush();
   assert.equal(h.calls.attach, 1, 'render 应 attach MARQUEE 一次');
-  assert.equal(h.calls.attachBox, h.els.rcList, 'attach 目标为 #rcList');
+  assert.equal(h.calls.attachBox, h.els['tab-recycle'], 'attach 目标为 #tab-recycle（头部 + 列表整体起笔）');
   assert.equal(h.calls.attachSel, '.librow', '条目选择器为 .librow');
-  assert.equal(h.els.rcList.dataset.mq, '1', 'attach 后 dataset.mq 置 1');
+  assert.equal(h.els['tab-recycle'].dataset.mq, '1', 'attach 后 dataset.mq 置 1');
 
   h.RECYCLE.render();
   await h.flush();
@@ -634,8 +634,34 @@ test('⑫ leave()：detach 被调、dataset.mq 清理、dock 隐藏、body 类�
 
   h.RECYCLE.leave();
   assert.equal(h.calls.detach, 1, 'leave 应调用 MARQUEE 句柄 detach');
-  assert.equal(h.els.rcList.dataset.mq, undefined, 'leave 清掉 box.dataset.mq');
+  assert.equal(h.els['tab-recycle'].dataset.mq, undefined, 'leave 清掉 box.dataset.mq');
   assert.equal(h.els.rcBatchActs.hidden, true, 'leave 隐藏 dock');
   assert.equal(h.body.classList.contains('has-selbar'), false, 'leave 移除 has-selbar');
   assert.equal(h.body.classList.contains('rc-dock-on'), false, 'leave 移除 rc-dock-on');
+});
+
+test('⑬ 回收站头部 DOM/布局：计数移入 .libbar 紧邻筛选左侧，搜索框固定宽不被计数变化推挤', () => {
+  const html = fs.readFileSync(path.join(WEB, 'index.html'), 'utf8');
+  const css2 = fs.readFileSync(path.join(WEB, 'css', '08b-interactions2.css'), 'utf8');
+  const interCss = fs.readFileSync(path.join(WEB, 'css', '08-interactions.css'), 'utf8');
+
+  const headStart = html.indexOf('<div class="libhead" id="rcHead">');
+  const headEnd = html.indexOf('<div class="librows" id="rcList">', headStart);
+  assert.ok(headStart > 0 && headEnd > headStart, '定位 #rcHead 与 #rcList');
+  const head = html.slice(headStart, headEnd);
+  const titleIdx = head.indexOf('class="rc-title"');
+  const searchIdx = head.indexOf('id="rcSearch"');
+  const barIdx = head.indexOf('<div class="libbar">');
+  const countIdx = head.indexOf('id="rcCount"');
+  const filtersIdx = head.indexOf('id="rcFilters"');
+  assert.ok(titleIdx >= 0 && searchIdx > titleIdx && barIdx > searchIdx, '左侧只留标题 + 搜索框');
+  assert.ok(countIdx > barIdx && countIdx < filtersIdx, '#rcCount 位于 .libbar 内、#rcFilters 左侧');
+  assert.ok(head.indexOf('id="rcCount"', titleIdx) > barIdx, '#rcCount 不再夹在标题与搜索框之间');
+
+  assert.ok(/#tab-recycle \.rtsearch\.rc-search\{[^}]*flex:0 0 230px/.test(css2), '搜索框固定 230px 不伸缩');
+  assert.ok(/#tab-recycle #rcCount\{[^}]*flex:0 0 10\.5em/.test(css2), '计数固定 10.5em 占位');
+  assert.ok(/#tab-recycle #rcCount\{[^}]*text-align:right/.test(css2), '计数右对齐');
+  assert.ok(/#tab-recycle #rcCount\{[^}]*font-variant-numeric:tabular-nums/.test(css2), '计数等宽数字');
+  assert.ok(/#rcList,#rcHead\{user-select:none/.test(interCss), '#rcList/#rcHead 禁用原生选字');
+  assert.ok(!css2.includes('!' + 'important'), '08b 不引入层叠强制词');
 });

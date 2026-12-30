@@ -309,8 +309,20 @@ window.MHESC = (function () {
     var plOpen = !!(pl && pl.isOpen && pl.isOpen());
     /* 播放器自己压着的更上层（右键菜单/连播卡/抽屉/全屏）：Esc 弹层优先先收它。 */
     var plLayer = plOpen && typeof pl.hasLayer === 'function' && pl.hasLayer();
-    /* 非小窗：播放器打开时 Esc 照旧走 pl.escape()（先收弹层→全屏→关播放器），优先于页面栈。 */
+    /* 非小窗：若当前标签栈顶停靠在该页（详情/标签/选择模式等），Esc 先退当前标签栈顶，
+       不直接关掉整个播放器；无 isDockedIn（旧桩）或未停靠时仍走播放器优先。 */
     if (plOpen && !mini) {
+      if (typeof pl.isDockedIn === 'function') {
+        var curTop = findLast(function () { return true; }, tab);
+        if (curTop && !curTop.page) {
+          curTop.fn();
+          return true;
+        }
+        if (curTop && curTop.page && curTop.el && pl.isDockedIn(curTop.el)) {
+          curTop.fn();
+          return true;
+        }
+      }
       if (pl.escape) pl.escape();
       return true;
     }
@@ -333,7 +345,19 @@ window.MHESC = (function () {
     return false;
   }
 
+  function isEditableTarget(el) {
+    if (!el) return false;
+    var tag = el.tagName ? String(el.tagName).toUpperCase() : '';
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+    if (el.isContentEditable === true) return true;
+    var role = el.getAttribute ? el.getAttribute('role') : null;
+    return !!(role && String(role).toLowerCase() === 'textbox');
+  }
+
   function dispatchEsc(ev) {
+    if (ev && ev.isComposing) return false;
+    var ae = document && document.activeElement;
+    if (isEditableTarget(ae)) return false;
     if (!backAction()) return false;
     ev.preventDefault();
     ev.stopImmediatePropagation();

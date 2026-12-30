@@ -4,16 +4,28 @@
   if (expBtn) {
     expBtn.onclick = function () {
       expBtn.disabled = true;
-      api('/api/snapshot/export').then(function (snap) {
-        if (!snap || snap.ok === false) throw new Error((snap && snap.error) || '导出失败');
+      var stamp = new Date().toISOString().slice(0, 10);
+      var fileName = 'manganest-snapshot-' + stamp + '.json';
+      function downloadFallback(snap) {
         var blob = new Blob([JSON.stringify(snap, null, 2)], { type: 'application/json;charset=utf-8' });
         var a = document.createElement('a');
-        var stamp = new Date().toISOString().slice(0, 10);
         a.href = URL.createObjectURL(blob);
-        a.download = 'manganest-snapshot-' + stamp + '.json';
+        a.download = fileName;
         a.click();
         setTimeout(function () { URL.revokeObjectURL(a.href); }, 5000);
         toast('已导出配置快照文件', 3000);
+      }
+      /* 桌面壳优先走服务端原生保存框 + 直接落盘；网页版/旧宿主失败则回退浏览器下载。 */
+      post('/api/snapshot/export_to', { filename: fileName }).then(function (r) {
+        if (!r || typeof r !== 'object') throw new Error('响应无效');
+        if (r.canceled) { toast('已取消导出', 2200); return; }
+        if (!r.saved) throw new Error(r.error || '导出失败');
+        toast('已导出配置快照文件', 3000);
+      }).catch(function () {
+        return api('/api/snapshot/export').then(function (snap) {
+          if (!snap || snap.ok === false) throw new Error((snap && snap.error) || '导出失败');
+          downloadFallback(snap);
+        });
       }).catch(function (e) {
         toast('导出失败：' + ((e && e.message) || e), 4500);
       }).finally(function () { expBtn.disabled = false; });

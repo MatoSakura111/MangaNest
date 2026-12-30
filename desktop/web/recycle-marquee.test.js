@@ -148,7 +148,7 @@ function loadHooksRecycle() {
   const items = baseItems(['r1', 'r2']);
   const calls = makeCalls();
   const els = {};
-  ['rcList', 'rcEmpty', 'rcCount', 'rcSearch', 'rcFilters', 'rcClearLost', 'rcBatchActs',
+  ['tab-recycle', 'rcHead', 'rcList', 'rcEmpty', 'rcCount', 'rcSearch', 'rcFilters', 'rcClearLost', 'rcBatchActs',
     'rcSelAll', 'rcSelN', 'rcRestore', 'rcDismiss', 'rcPurge', 'rcClearSel'].forEach((id) => { els[id] = makeEl(id); });
   const emptyB = makeEl('rcEmptyB');
   els.rcEmpty.querySelector = (sel) => (sel === 'b' ? emptyB : null);
@@ -210,7 +210,7 @@ test('1) hooks 契约：isOn/set(90ms 节流落盘)/commit/leave 与 RECYCLE 联
 
   assert.equal(h.attachCount(), 1, 'render 应 attach 一次');
   const seen = h.getSeen();
-  assert.equal(seen.box, h.els.rcList, 'attach 目标为 #rcList');
+  assert.equal(seen.box, h.els['tab-recycle'], 'attach 目标为 #tab-recycle（含头部与列表）');
   assert.equal(seen.sel, '.librow', '条目选择器为 .librow');
   const hooks = h.getHooks();
   assert.ok(hooks && typeof hooks.isOn === 'function' && typeof hooks.set === 'function' && typeof hooks.commit === 'function', 'hooks 三函数齐全');
@@ -241,7 +241,7 @@ test('1) hooks 契约：isOn/set(90ms 节流落盘)/commit/leave 与 RECYCLE 联
 
   h.RECYCLE.leave();
   assert.equal(h.detachCount(), 1, 'leave 调用句柄 detach');
-  assert.equal(h.els.rcList.dataset.mq, undefined, 'leave 清掉 #rcList.dataset.mq');
+  assert.equal(h.els['tab-recycle'].dataset.mq, undefined, 'leave 清掉 #tab-recycle.dataset.mq');
   assert.equal(h.els.rcBatchActs.hidden, true, 'leave 隐藏 dock');
   assert.equal(h.body.classList.contains('rc-dock-on'), false, 'leave 移除 rc-dock-on');
   assert.equal(h.body.classList.contains('has-selbar'), false, 'leave 移除 has-selbar');
@@ -263,7 +263,7 @@ function loadRealDragRecycle() {
   const items = baseItems(['r1', 'r2', 'r3']);
   const calls = makeCalls();
   const els = {};
-  ['rcList', 'rcEmpty', 'rcCount', 'rcSearch', 'rcFilters', 'rcClearLost', 'rcBatchActs',
+  ['tab-recycle', 'rcHead', 'rcList', 'rcEmpty', 'rcCount', 'rcSearch', 'rcFilters', 'rcClearLost', 'rcBatchActs',
     'rcSelAll', 'rcSelN', 'rcRestore', 'rcDismiss', 'rcPurge', 'rcClearSel'].forEach((id) => { els[id] = makeEl(id); });
   const emptyB = makeEl('rcEmptyB');
   els.rcEmpty.querySelector = (sel) => (sel === 'b' ? emptyB : null);
@@ -296,7 +296,7 @@ function loadRealDragRecycle() {
   }
   rows.push(makeRow('r1', 0, 50), makeRow('r2', 50, 50), makeRow('r3', 100, 50));
 
-  const box = els.rcList;
+  const box = els['tab-recycle'];
   const boxTarget = makeWinTarget();
   box._boxTarget = boxTarget;
   box.addEventListener = boxTarget.addEventListener;
@@ -368,8 +368,9 @@ test('2) 真实 marquee.js 鼠标拖动滑选端到端：勾选 3 行 → commit
   h.RECYCLE.render();
   await flush();
 
-  assert.equal(h.box.dataset.mq, '1', '真实 MARQUEE.attach 给 #rcList 置 dataset.mq');
-  assert.equal(h.box.count('mousedown'), 1, '#rcList 绑上真实 mousedown');
+  assert.equal(h.box.dataset.mq, '1', '真实 MARQUEE.attach 给 #tab-recycle 置 dataset.mq');
+  assert.equal(h.box.count('mousedown'), 1, '#tab-recycle 绑上真实 mousedown');
+  assert.equal(h.box.count('dragstart'), 1, '#tab-recycle 绑上 dragstart 拦截');
   assert.equal(h.sandbox.count('blur'), 1, 'window blur 监听 1 个');
   assert.equal(h.document.count('visibilitychange'), 1, 'document visibilitychange 监听 1 个');
   assert.equal(h.els.rcSelN.textContent, '0');
@@ -426,9 +427,60 @@ test('2) 真实 marquee.js 鼠标拖动滑选端到端：勾选 3 行 → commit
   h.RECYCLE.leave();
   assert.equal(h.box.dataset.mq, undefined, 'leave 后 dataset.mq 清掉');
   assert.equal(h.box.count('mousedown'), 0, 'leave 后 mousedown 监听移除');
+  assert.equal(h.box.count('dragstart'), 0, 'leave 后 dragstart 监听移除');
   assert.equal(h.sandbox.count('blur'), 0, 'leave 后 window blur 监听移除');
   assert.equal(h.document.count('visibilitychange'), 0, 'leave 后 visibilitychange 监听移除');
   assert.equal(h.els.rcBatchActs.hidden, true, 'leave 隐藏 dock');
   assert.equal(h.body.classList.contains('rc-dock-on'), false);
   assert.equal(h.body.classList.contains('has-selbar'), false);
+});
+
+test('3) 起笔防阻断：行标题文字/头部空白可起笔并 preventDefault，dragstart 被拦截，交互控件仍放行', async () => {
+  const h = loadRealDragRecycle();
+  const [r0, r1, r2] = h.rows;
+  h.RECYCLE.render();
+  await flush();
+  const headBlank = { closest() { return null; } };
+  const titleOf = (row) => ({ closest(sel) { return (sel === '.librow' || sel === '.librow[data-rc-id]') ? row : null; } });
+  const input = { closest(sel) { return sel.indexOf('input') >= 0 ? input : null; } };
+  let prevented = false;
+  const downOn = (target, x, y) => {
+    prevented = false;
+    h.box.fire('mousedown', { button: 0, clientX: x, clientY: y, target, preventDefault() { prevented = true; } });
+    return prevented;
+  };
+
+  // 交互控件（搜索框/按钮）照常放行，不起笔也不 preventDefault
+  assert.equal(downOn(input, 10, 10), false, '输入框 mousedown 不被 preventDefault');
+  h.move(10, 160);
+  assert.equal(r0.classList.contains('sel'), false, '输入框起笔不进入框选');
+  h.up();
+
+  // 头部非控件空白处起笔：preventDefault + 拖选命中 r0/r1
+  assert.equal(downOn(headBlank, 10, 5), true, '头部空白起笔调用 preventDefault');
+  h.move(10, 60);
+  h.up();
+  assert.equal(r0.classList.contains('sel') && r1.classList.contains('sel'), true, '头部起笔拖选命中 r0+r1');
+  assert.equal(r2.classList.contains('sel'), false, '头部起笔未到 r2');
+
+  // 行标题文字起笔反向拖：取消 r0，preventDefault 防原生选字打断
+  assert.equal(downOn(titleOf(r0), 10, 10), true, '行标题起笔调用 preventDefault');
+  h.move(10, 22);
+  h.up();
+  assert.equal(r0.classList.contains('sel'), false, '行标题起笔反向拖取消 r0');
+  assert.equal(r1.classList.contains('sel'), true, 'r1 保持选中');
+
+  // 行标题文字起笔正向拖：选中 r2
+  assert.equal(downOn(titleOf(r2), 10, 120), true, '行标题起笔调用 preventDefault');
+  h.move(10, 130);
+  h.up();
+  assert.equal(r2.classList.contains('sel'), true, '行标题起笔正向拖选中 r2');
+
+  // dragstart：非输入控件被拦截，输入框放行
+  prevented = false;
+  h.box.fire('dragstart', { target: r0, preventDefault() { prevented = true; } });
+  assert.equal(prevented, true, '列表/头部 dragstart 被拦截');
+  prevented = false;
+  h.box.fire('dragstart', { target: input, preventDefault() { prevented = true; } });
+  assert.equal(prevented, false, '输入框 dragstart 放行');
 });

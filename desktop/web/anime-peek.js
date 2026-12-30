@@ -7,6 +7,53 @@
 window.MHPEEK = (function () {
   /* 与 14b-detail-d.css 的收起态留白/露出宽度/展开间隙同源；改 CSS 时同步改这里。 */
   var PEEK_PAD = 24, PEEK_EXPOSED = 12, PEEK_GAP = 24;
+  /* 每次进入详情/播放时的左页默认态（pdPeekDefault）；用户点/拖握把或右上按钮时持久化。 */
+  var defaultOn = true, defaultTouched = false;
+
+  function isNarrow() {
+    try { return !!(window.matchMedia && window.matchMedia('(max-width:1024px)').matches); }
+    catch (e) { return false; }
+  }
+  function syncSw(on) {
+    var sw = document.getElementById && document.getElementById('pdPeekSw');
+    if (sw && sw.checked !== on) sw.checked = on;
+  }
+  function emitDefault(on) {
+    defaultOn = !!on;
+    syncSw(defaultOn);
+    try {
+      if (document.dispatchEvent && typeof CustomEvent === 'function') {
+        document.dispatchEvent(new CustomEvent('mh-pd-peek', { detail: { on: defaultOn } }));
+      }
+    } catch (e) { /* 事件通知失败不影响切换 */ }
+  }
+  function persistDefault(on) {
+    defaultTouched = true;
+    emitDefault(on);
+    var body = { pdPeekDefault: defaultOn };
+    try {
+      var p = null;
+      if (typeof post === 'function') p = post('/api/config', body);
+      else if (typeof window.post === 'function') p = window.post('/api/config', body);
+      else if (typeof api === 'function') p = api('/api/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      if (p && typeof p.catch === 'function') p.catch(function (e) {
+        if (window.console && console.warn) console.warn('[anime-peek] 保存 pdPeekDefault 失败：', e);
+      });
+    } catch (e) { /* 配置保存失败不阻塞收起/展开 */ }
+  }
+  if (document && document.addEventListener) {
+    document.addEventListener('mh-pd-peek', function (ev) {
+      defaultOn = !(ev && ev.detail && ev.detail.on === false);
+    });
+  }
+  if (window.MHCFG && MHCFG.get) {
+    MHCFG.get().then(function (r) {
+      if (defaultTouched) return;
+      var c = (r && r.config) || {};
+      defaultOn = c.pdPeekDefault !== false;
+      syncSw(defaultOn);
+    }).catch(function () { });
+  }
 
   /** 同步头部「收起/展开」键的 title/aria（收起态显示「展开左页」，反之「收起左页」）。 */
   function syncTog(wrap) {
@@ -26,6 +73,7 @@ window.MHPEEK = (function () {
     var handle = wrap.querySelector('.pd-peek-handle');
     if (handle) handle.title = on ? '点击或向右拉展开' : '点击或向左划收起';
     syncTog(wrap);
+    persistDefault(on);
     if (window.MHPLAYER && MHPLAYER.watchLayout) MHPLAYER.watchLayout();
   }
 
@@ -53,6 +101,7 @@ window.MHPEEK = (function () {
       wrap.classList.toggle('pd-peek', want);
       handle.title = want ? '点击或向右拉展开' : '点击或向左划收起';
       syncTog(wrap);
+      persistDefault(want);
       if (window.MHPLAYER && MHPLAYER.relayout) MHPLAYER.relayout();
       else if (window.MHPLAYER && MHPLAYER.watchLayout) MHPLAYER.watchLayout();
     }
@@ -70,8 +119,10 @@ window.MHPEEK = (function () {
       drag.p = (x - drag.minX) / span;
       cardBox.style.transform = 'translate3d(' + x.toFixed(1) + 'px,0,0)';
       setInnerOpacity(String(Math.min(1, Math.max(0, drag.p * 1.25))));
-      var padL = PEEK_PAD + drag.p * (drag.cardW + PEEK_GAP - PEEK_PAD);
-      wrap.style.paddingLeft = padL.toFixed(1) + 'px';
+      if (!isNarrow()) {
+        var padL = PEEK_PAD + drag.p * (drag.cardW + PEEK_GAP - PEEK_PAD);
+        wrap.style.paddingLeft = padL.toFixed(1) + 'px';
+      }
       if (window.MHPLAYER && MHPLAYER.watchLayout) MHPLAYER.watchLayout();
     }
 
@@ -192,5 +243,5 @@ window.MHPEEK = (function () {
     };
   }
 
-  return { attach: attach, toggle: toggle, syncTog: syncTog };
+  return { attach: attach, toggle: toggle, syncTog: syncTog, defaultPeek: function () { return defaultOn; } };
 })();

@@ -20,12 +20,19 @@ window.MHPD_MINI = function (C) {
     if (sw && sw.checked !== !!S.pdMiniCfg) sw.checked = !!S.pdMiniCfg;
     if (window.MHROUTER && typeof window.MHROUTER.sync === 'function') window.MHROUTER.sync();
   }
+  var peekTouched = false;
+  function onPeekCfgEvt(ev) {
+    var on = !(ev && ev.detail && ev.detail.on === false);
+    S.pdPeekDefault = on;
+    peekTouched = true;
+  }
+  if (document && document.addEventListener) document.addEventListener('mh-pd-peek', onPeekCfgEvt);
   function miniCfgLoad() {
     S.pdMiniCfg = true;
     return (window.MHCFG ? MHCFG.get() : C.getJSON('/api/config')).then(function (r) {
       var c = (r && r.config) || {};
       S.pdMiniCfg = c.pdMini !== false;
-      S.pdPeekDefault = c.pdPeekDefault !== false;
+      if (!peekTouched) S.pdPeekDefault = c.pdPeekDefault !== false;
       syncMiniUi();
     }).catch(function () { syncMiniUi(); });
   }

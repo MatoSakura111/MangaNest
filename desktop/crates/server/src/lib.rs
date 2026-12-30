@@ -361,6 +361,10 @@ fn tool_routes(r: Router<Arc<AppState>>) -> Router<Arc<AppState>> {
         .route("/api/data/health", get(maintenance_api::get_data_health))
         .route("/api/data/backup", post(maintenance_api::post_data_backup))
         .route("/api/snapshot/export", get(maintenance_api::get_snapshot_export))
+        .route(
+            "/api/snapshot/export_to",
+            post(maintenance_api::post_snapshot_export_to),
+        )
         .route("/api/snapshot/import", post(maintenance_api::post_snapshot_import))
         .route("/api/webdav/list", get(webdav::get_list))
         .route("/api/webdav/test", post(webdav::post_test))

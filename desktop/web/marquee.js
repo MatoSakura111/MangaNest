@@ -153,6 +153,8 @@ var MARQUEE = (function () {
         var lb = lab.getBoundingClientRect();
         if (lb.width < 48 && lb.height < 48) return;
       }
+      // 合法起笔点：阻止浏览器原生选字/拖拽文本打断框选（交互控件已在上方放行）
+      if (ev.preventDefault) ev.preventDefault();
 
       items = box.querySelectorAll(itemSel);
       sx = cx = ev.clientX;
@@ -218,15 +220,23 @@ var MARQUEE = (function () {
       setTimeout(function () { document.removeEventListener('click', swallow, true); }, 0);
     }
 
+    function onDragStart(ev) {
+      var t = ev.target;
+      if (t && t.closest && t.closest('input,textarea,[contenteditable="true"]')) return;
+      if (ev.preventDefault) ev.preventDefault();
+    }
+
     function abort() { if (on) onUp(); }
     function onHidden() { if (document.hidden) abort(); }
 
     box.addEventListener('mousedown', onDown);
+    box.addEventListener('dragstart', onDragStart);
     window.addEventListener('blur', abort);
     document.addEventListener('visibilitychange', onHidden);
     var handle = {
       detach: function () {
         box.removeEventListener('mousedown', onDown);
+        box.removeEventListener('dragstart', onDragStart);
         window.removeEventListener('blur', abort);
         document.removeEventListener('visibilitychange', onHidden);
         if (raf) { cancelAnimationFrame(raf); raf = 0; scrollAcc = 0; }

@@ -431,10 +431,7 @@ body.pd-full #toast.show{transform:translate(-50%,0)}
 }
 
 @media (max-width:1024px){
-  .modal.anidetail.pd-split .modalbox{display:none}
-  /* .pdock 的宽度不在这里定：停靠态由 14-detail-c.css 的
-     `.pd-split:not(.pd-full) .pdock` 接管（那个选择器优先级更高）。
-     窄窗的 padding-left 归零也在那里，两处必须一起改。 */
+  /* 窄窗左页改为贴左浮层抽屉（见 14b-detail-d.css），不再整张隐藏；此处只保留 gap:0。 */
   .modal.anidetail.pd-split{gap:0}
 }
 

@@ -28,6 +28,9 @@ window.MHVAPI_ROUTES_G1 = function (C) {
       var snap = await MHWEB.sync.exportSnapshot();
       return jsonResp(Object.assign({ ok: true }, snap));
     }
+    if (pathname === '/api/snapshot/export_to') {
+      return jsonResp({ ok: false, unsupported: true, error: '浏览器版不支持系统保存对话框，已回退浏览器下载' }, 501);
+    }
     if (pathname === '/api/snapshot/import') {
       var snapDoc = await parseJsonBody(rawBody);
       try {

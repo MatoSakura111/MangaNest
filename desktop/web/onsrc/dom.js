@@ -375,16 +375,25 @@ window.MH_ONSRC_DOM = function (OS) {
         标题用 Bangumi 真实集名；data-ep=集号、data-oline 留空。在线 detail 回来后由
         onsrcPaintLines 正常分支原位替换，界面不闪白、不清空成骨架。
         行结构与真实集行一致（.eprow > .eplab + .epname + .epplay），点击走同一委托。 */
+    /** 从集标签提取真实集名：去掉「第 N 集 / EP N」前缀，纯集号/空标签返回 ''；
+        绝不回退番名（避免每行重复番名占位）。 */
+    function epNameFromLabel(lab) {
+      lab = String(lab || '').trim();
+      if (!lab) return '';
+      var tail = lab
+        .replace(/^第\s*\d+(?:\.\d+)?\s*[集话話回期]/, '')
+        .replace(/^EP?\s*\d+(?:\.\d+)?/i, '')
+        .replace(/^[\s·:：\-—_、.]+/, '')
+        .trim();
+      if (tail !== lab) return tail;
+      if (/^(?:第?\s*0*\d+(?:\.\d+)?\s*[集话話回期]?|EP?\s*\d+(?:\.\d+)?|正片)$/i.test(lab)) return '';
+      return lab;
+    }
+
     function renderBgmPlaceholder(ui, st, autoScroll) {
       function row(ep) {
-        var lab = String(ep.label || '').trim();
-        var tail = lab
-          .replace(/^第\s*\d+(?:\.\d+)?\s*[集话話回期]/, '')
-          .replace(/^EP?\s*\d+(?:\.\d+)?/i, '')
-          .replace(/^[\s·:：\-—_、.]+/, '')
-          .trim();
-        if (tail === lab) tail = '';
-        var nm = tail || lab || st.title || '在线播放';
+        /* 占位阶段：有 Bangumi 真实集名就显示，没有则显示中性加载占位，绝不拿番名充数 */
+        var nm = epNameFromLabel(ep.label) || '…';
         return '<button class="eprow" type="button" data-ep="' + escAttr(ep.no) + '">'
           + '<span class="eplab">' + epLabelText(st, ep) + '</span>'
           + '<span class="epname">' + esc(nm) + '</span>'
@@ -480,15 +489,11 @@ window.MH_ONSRC_DOM = function (OS) {
         var head = '<button class="' + cls + '" type="button" data-ep="' + escAttr(ep.no) + '"'
           + (own ? '' : ' data-oline="' + escAttr(who[0]) + '"')
           + (title ? ' title="' + escAttr(title) + '"' : '') + '>';
-        var _lab = String(ep.label || '').trim();
-        var _tail = _lab
-          .replace(/^第\s*\d+(?:\.\d+)?\s*[集话話回期]/, '')
-          .replace(/^EP?\s*\d+(?:\.\d+)?/i, '')
-          .replace(/^[\s·:：\-—_、.]+/, '')
-          .trim();
-        if (_tail === _lab) _tail = '';
-        var nm = _tail || st.title || '在线播放';
-        if (!own) nm += ' · 换线';
+        /* 真实线路优先用源站 ep.label 的真实集名；源站只给集号时回退 Bangumi 集名，绝不回退番名 */
+        var nm = epNameFromLabel(ep.label)
+          || epNameFromLabel((st.bgmNames && st.bgmNames[ep.no]) || '')
+          || '';
+        if (!own) nm = (nm ? nm + ' · ' : '') + '换线';
         return head
           + '<span class="eplab">' + epLabelText(st, ep) + '</span>'
           + '<span class="epname">' + esc(nm) + '</span>'
@@ -573,6 +578,7 @@ window.MH_ONSRC_DOM = function (OS) {
     isMovie: isMovie,
     isResolutionNo: isResolutionNo,
     epLabelText: epLabelText,
+    epNameFromLabel: epNameFromLabel,
     rebuildEps: rebuildEps,
     onsrcPaintLines: onsrcPaintLines
   };

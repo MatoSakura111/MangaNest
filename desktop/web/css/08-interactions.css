@@ -251,6 +251,8 @@ body.dark .wz-note.warn{border-color:rgba(240,180,41,.45);background:rgba(240,18
 }
 
 #libContent,#aniBody{user-select:none;-webkit-user-select:none}
+#rcList,#rcHead{user-select:none;-webkit-user-select:none}
+#rcHead input{user-select:text;-webkit-user-select:text}
 #libContent img{-webkit-user-drag:none;user-drag:none}
 body.marquee-drag,body.marquee-drag *{user-select:none;cursor:crosshair}
 body.marquee-drag .book:hover,body.marquee-drag .thumbcell:hover{transform:none}

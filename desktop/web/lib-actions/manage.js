@@ -710,7 +710,9 @@ var RECYCLE = (function () {
   }
 
   function wireRcMarquee() {
-    var box = el('rcList');
+    /* 监听整个 #tab-recycle（头部 + 列表），头部空白/标题与行内文字都能起笔框选；
+       输入框/按钮由 MARQUEE.onDown 的交互控件门禁放行，照常交互。 */
+    var box = el('tab-recycle') || el('rcList');
     if (!box || !window.MARQUEE || typeof window.MARQUEE.attach !== 'function') return;
     if (box.dataset && box.dataset.mq) return; // 当前盒已挂载，MARQUEE 幂等，无需重挂泄漏监听器
     rcMq = window.MARQUEE.attach(box, '.librow', {
@@ -909,7 +911,7 @@ var RECYCLE = (function () {
       try { rcMq.detach(); } catch (e) { }
     }
     rcMq = null;
-    var box = el('rcList');
+    var box = el('tab-recycle') || el('rcList');
     if (box && box.dataset) { try { delete box.dataset.mq; } catch (e) { } }
     setBodySel(false);
     var dock = el('rcBatchActs');

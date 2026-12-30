@@ -9,13 +9,16 @@ window.MH_ONSRC_RUN = function (OS) {
   var onsrcProbeNext = OS.onsrcProbeNext, osProbeOf = OS.osProbeOf;
   var onsrcScrollToHead = OS.onsrcScrollToHead, srcLabelOf = OS.srcLabelOf;
   var isMovie = OS.isMovie, removeLocalAnime = OS.removeLocalAnime;
+  var epNameFromLabel = typeof OS.epNameFromLabel === 'function'
+    ? OS.epNameFromLabel
+    : function (s) { return String(s || '').trim(); };
 
     /** 在线看那一页的**行为**：ui 已经建好（弹层或嵌入），close 由调用方给。 */
     function onsrcRun(ui, o, close) {
       var st = { lines: [], cur: 0, ep: 1, probe: {}, picked: false,
         halted: false, eps: [], have: {}, last: 0, epCtrl: null,
         scrollMoved: false,
-        allEps: [], title: '',
+        allEps: [], title: '', bgmNames: {},
  /* ★ /：这一部是从哪个源点进来的。搜索默认多家并行合并，返回里带 source；
            后面 detail / probe / play / warm 都带它，体检缓存按 source+sid 分开。
            recoverTried / recovering：线路全死时只自动跨源一次，且恢复期间不重复发。 */
@@ -255,12 +258,28 @@ window.MH_ONSRC_RUN = function (OS) {
           if (!aliveMy(my)) return;
           if (!r || r.ok === false || !r.eps || !r.eps.length) return;
           if (st.loadFailed) return;
-          /* 防晚到覆盖：真实在线线路已经就位，Bangumi 的集数绝不能盖回去。 */
-          if (st.lines && st.lines.length) return;
           var bgmEps = r.eps.map(function (x) {
             return { no: Number(x.e), label: x.name || ('第' + x.e + '集'), date: x.date || '', bgm: true };
           }).filter(function (x) { return x.no > 0; });
           if (!bgmEps.length) return;
+          /* Bangumi 真实集名单独留一份：即使在线线路先到，也可补源站只有集号的行 */
+          var bgmNames = {};
+          bgmEps.forEach(function (x) {
+            var nm = epNameFromLabel(x.label);
+            if (nm) bgmNames[x.no] = nm;
+          });
+          st.bgmNames = bgmNames;
+          /* 防晚到覆盖：真实在线线路已经就位，Bangumi 的集数绝不能盖回去；
+             仅当已就位集行缺真实集名时，用 Bangumi 集名补画。 */
+          if (st.lines && st.lines.length) {
+            var needName = false;
+            for (var ni = 0; ni < st.eps.length; ni++) {
+              var nep = st.eps[ni];
+              if (nep && !epNameFromLabel(nep.label) && bgmNames[nep.no]) { needName = true; break; }
+            }
+            if (needName) onsrcPaintLines(ui, st, false);
+            return;
+          }
           st.movie = isMovie(o);
           if (st.movie && bgmEps.length > 1) bgmEps = [bgmEps[0]];
           st.eps = bgmEps;
@@ -291,6 +310,7 @@ window.MH_ONSRC_RUN = function (OS) {
         st.picked = false;
         st.halted = false;
         st.allEps = [];
+        st.bgmNames = {};
         st.src = o.src || '';
         st.probe = osProbeOf(st.src, sid);
         ui.msgEl.className = 'osmsgtxt';

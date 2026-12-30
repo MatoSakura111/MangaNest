@@ -9,6 +9,7 @@
 //! |---|---|
 //! | 入库 / 改分类 / 书源 / 回收站 | **真实现**，直接调 `mh_core::drop`（与桌面壳同一份） |
 //! | `mh_pick_folder` / `mh_pick_sub` | `Err` → `/api/browse` 回 `needInternal`，前端用内置选择器 |
+//! | `mh_pick_save` | `Err` → 导出落盘接口回 unavailable，前端回退浏览器下载 |
 //! | `mh_take_drop` | 回 `[]`：浏览器拿不到本地绝对路径，本来就没有可取的队列 |
 //! | `mh_shell_*` / `mh_player_*` | `Err`：没有窗口，也没有进程内 libmpv |
 //!
@@ -61,6 +62,9 @@ impl HostOps for WebHost {
             "mh_pick_folder" | "mh_pick_sub" => {
                 Err("网页版没有系统文件夹对话框，请用内置选择器".into())
             }
+            "mh_pick_save" => {
+                Err("网页版没有系统保存对话框，请用浏览器下载".into())
+            }
 
             // ---- 窗口组：没有窗口 ----
             m if m.starts_with("mh_shell_") => Err(format!("网页版没有窗口，无法执行 {m}")),
@@ -103,6 +107,7 @@ mod tests {
         let (h, dir) = host("pick");
         assert!(h.call("mh_pick_folder", &[json!("")]).is_err());
         assert!(h.call("mh_pick_sub", &[json!("")]).is_err());
+        assert!(h.call("mh_pick_save", &[json!("a.json")]).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -121,6 +121,88 @@ pub async fn get_snapshot_export(State(state): State<Arc<AppState>>) -> Response
     axum::Json(doc).into_response()
 }
 
+/// 默认导出文件名：`manganest-snapshot-YYYY-MM-DD.json`（UTC 日期，与旧前端命名一致）。
+pub fn snapshot_name_for_days(days: i64) -> String {
+    /* civil_from_days（Howard Hinnant）：不引日期库，纯函数可单测。 */
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    format!("manganest-snapshot-{y:04}-{m:02}-{d:02}.json")
+}
+
+pub fn snapshot_default_name() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    snapshot_name_for_days(secs.div_euclid(86_400))
+}
+
+/// `POST /api/snapshot/export_to` —— 弹宿主原生保存对话框，把配置快照写到用户选的位置。
+///
+/// ⚠ 必须独立 `spawn_blocking`：原生保存框会阻塞到用户关掉窗口，而前端宿主桥
+/// `/api/host/*` 有 5 秒 abort 上限，不能走那条路。无桌面宿主（网页版/NullHost）
+/// 回 `ok:false + unsupported:true`，前端自动回退浏览器 `<a download>`。
+pub async fn post_snapshot_export_to(State(state): State<Arc<AppState>>) -> Response {
+    let mut doc = crate::sync_snapshot::build_snapshot(&state, None);
+    if let Some(o) = doc.as_object_mut() {
+        o.insert("ok".into(), json!(true));
+    }
+    let text = match serde_json::to_string_pretty(&doc) {
+        Ok(t) => t,
+        Err(e) => {
+            return axum::Json(json!({
+                "ok": false, "saved": false,
+                "error": format!("快照序列化失败：{e}"),
+            }))
+            .into_response()
+        }
+    };
+    let default_name = snapshot_default_name();
+    let unsupported_host = !matches!(
+        state.host.kind(),
+        crate::host::HostKind::Desktop
+    );
+    let host = state.host.clone();
+    let got = tokio::task::spawn_blocking(move || -> Result<Value, String> {
+        let picked = host.call("mh_pick_save", &[json!(default_name)])?;
+        let path = picked
+            .get("path")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if path.is_empty() {
+            return Ok(json!({"ok": true, "saved": false, "canceled": true}));
+        }
+        std::fs::write(&path, text.as_bytes()).map_err(|e| format!("写入失败：{e}"))?;
+        Ok(json!({"ok": true, "saved": true, "canceled": false, "path": path}))
+    })
+    .await;
+
+    match got {
+        Ok(Ok(v)) => axum::Json(v).into_response(),
+        Ok(Err(e)) => axum::Json(json!({
+            "ok": false, "saved": false,
+            "unsupported": unsupported_host,
+            "error": e,
+        }))
+        .into_response(),
+        Err(e) => axum::Json(json!({
+            "ok": false, "saved": false,
+            "error": format!("保存任务失败：{e}"),
+        }))
+        .into_response(),
+    }
+}
+
 /// `POST /api/snapshot/import` —— 导入单文件配置快照（导入前自动备份当前 data/，按条目合并，不覆盖本机路径与密钥）。
 pub async fn post_snapshot_import(
     State(state): State<Arc<AppState>>,
@@ -192,6 +274,73 @@ mod meta_route_tests {
             o.insert("__status".into(), json!(status.as_u16()));
         }
         v
+    }
+
+    #[test]
+    fn snapshot_name_for_days_formats_utc_date() {
+        assert_eq!(snapshot_name_for_days(0), "manganest-snapshot-1970-01-01.json");
+        assert_eq!(snapshot_name_for_days(10957), "manganest-snapshot-2000-01-01.json");
+        assert_eq!(snapshot_name_for_days(19782), "manganest-snapshot-2024-02-29.json");
+    }
+
+    struct FakeSaveHost {
+        path: String,
+    }
+
+    impl crate::host::HostOps for FakeSaveHost {
+        fn kind(&self) -> crate::host::HostKind {
+            crate::host::HostKind::Desktop
+        }
+        fn call(&self, method: &str, args: &[Value]) -> crate::host::HostResult {
+            assert_eq!(method, "mh_pick_save", "只应调用保存框方法");
+            let name = args[0].as_str().unwrap_or("");
+            assert!(name.starts_with("manganest-snapshot-") && name.ends_with(".json"), "{name}");
+            Ok(json!({"ok": true, "path": self.path}))
+        }
+    }
+
+    fn state_with_host(data: &Path, host: Arc<FakeSaveHost>) -> Arc<AppState> {
+        let cfg = json!({"mangaRoot": "D:/lib", "cacheRoot": data.join("btcache")});
+        std::fs::write(data.join("config.json"), serde_json::to_vec(&cfg).unwrap()).unwrap();
+        AppState::with_cloud(PathBuf::from("web"), data.to_path_buf(), host, Hub::real())
+    }
+
+    #[tokio::test]
+    async fn snapshot_export_to_writes_chosen_path_or_reports_canceled() {
+        let data = tmp("export-save");
+        let out = data.join("chosen.json");
+        let host = Arc::new(FakeSaveHost { path: out.to_string_lossy().to_string() });
+        let st = state_with_host(&data, host);
+        let r = call(Arc::clone(&st), "POST", "/api/snapshot/export_to", Some(json!({}))).await;
+        assert_eq!(r["ok"], true, "{r}");
+        assert_eq!(r["saved"], true, "{r}");
+        assert_eq!(r["canceled"], false, "{r}");
+        assert_eq!(r["path"], out.to_string_lossy().as_ref(), "{r}");
+        let doc: Value = serde_json::from_slice(&std::fs::read(&out).unwrap()).unwrap();
+        assert_eq!(doc["ok"], true, "{doc}");
+        assert!(doc.as_object().unwrap().len() > 1, "快照内容不应为空：{doc}");
+        let _ = std::fs::remove_dir_all(&data);
+
+        let data2 = tmp("export-cancel");
+        let host2 = Arc::new(FakeSaveHost { path: String::new() });
+        let st2 = state_with_host(&data2, host2);
+        let r2 = call(Arc::clone(&st2), "POST", "/api/snapshot/export_to", Some(json!({}))).await;
+        assert_eq!(r2["ok"], true, "{r2}");
+        assert_eq!(r2["saved"], false, "{r2}");
+        assert_eq!(r2["canceled"], true, "{r2}");
+        let _ = std::fs::remove_dir_all(&data2);
+    }
+
+    #[tokio::test]
+    async fn snapshot_export_to_reports_unsupported_without_native_host() {
+        let data = tmp("export-to-none");
+        let st = state_at(&data);
+        let r = call(Arc::clone(&st), "POST", "/api/snapshot/export_to", Some(json!({}))).await;
+        assert_eq!(r["ok"], false, "{r}");
+        assert_eq!(r["saved"], false, "{r}");
+        assert_eq!(r["unsupported"], true, "{r}");
+        assert!(r["error"].as_str().unwrap_or("").contains("没有窗口宿主"), "{r}");
+        let _ = std::fs::remove_dir_all(&data);
     }
 
     /// 元数据四条：读 → 写 → 批量 → 预演，走真路由。

@@ -157,21 +157,37 @@
   (function peekDefault() {
     var sw = document.getElementById('pdPeekSw');
     if (!sw) return;
+    var touched = false;
+    function emit(on) {
+      try {
+        if (document.dispatchEvent && typeof CustomEvent === 'function') {
+          document.dispatchEvent(new CustomEvent('mh-pd-peek', { detail: { on: on } }));
+        }
+      } catch (e) { }
+    }
     function push(save) {
+      var on = !!sw.checked;
+      emit(on);
       if (!save) return;
-      post('/api/config', { pdPeekDefault: !!sw.checked }).catch(function (e) {
+      post('/api/config', { pdPeekDefault: on }).catch(function (e) {
         if (window.toast) toast('保存左页默认态设置失败：' + ((e && e.message) || e));
       });
     }
-    sw.addEventListener('change', function () { push(true); });
+    sw.addEventListener('change', function () { touched = true; push(true); });
+    document.addEventListener('mh-pd-peek', function (ev) {
+      var on = !(ev && ev.detail && ev.detail.on === false);
+      touched = true;
+      if (sw.checked !== on) sw.checked = on;
+    });
     (window.MHCFG ? MHCFG.get() : api('/api/config', { cache: 'no-store' }))
       .then(function (r) {
+        if (touched) return;
         var c = (r && r.config) || {};
         sw.checked = c.pdPeekDefault !== false;
       })
       .catch(function (e) {
         if (window.console && console.warn) console.warn('[player-settings] load pdPeekDefault failed:', e);
-        sw.checked = true;
+        if (!touched) sw.checked = true;
       });
   })();
 

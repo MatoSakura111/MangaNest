@@ -157,3 +157,66 @@ pub fn pick_file(
 ) -> Result<String, String> {
     Err("这个平台没有原生文件选择器".into())
 }
+
+/// 原生「另存为」对话框（配置快照导出等）。用传统 `GetSaveFileNameW`（comdlg32）。
+/// 取消回空路径；真正的失败才回 Err。
+#[cfg(windows)]
+pub fn pick_save(owner: isize, suggested_name: &str, title: &str) -> Result<String, String> {
+    use windows58::core::{PCWSTR, PWSTR};
+    use windows58::Win32::Foundation::{BOOL, HWND};
+    use windows58::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
+    use windows58::Win32::UI::Controls::Dialogs::{
+        CommDlgExtendedError, GetSaveFileNameW, OPENFILENAMEW, OFN_EXPLORER,
+        OFN_NOCHANGEDIR, OFN_OVERWRITEPROMPT, OFN_PATHMUSTEXIST,
+    };
+
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    /* 过滤器格式：`显示名\0通配符\0` 以双 null 结尾。默认扩展名由系统补全。 */
+    let filter: Vec<u16> = "JSON 配置备份 (*.json)\0*.json\0\0".encode_utf16().collect();
+    let title_w = wide(title);
+    let def_ext = wide("json");
+
+    let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+    let inited = hr.0 == 0;
+
+    let mut buf = vec![0u16; 4096];
+    let name = suggested_name.trim();
+    if !name.is_empty() {
+        for (i, u) in name.encode_utf16().take(buf.len() - 1).enumerate() {
+            buf[i] = u;
+        }
+    }
+    let mut ofn: OPENFILENAMEW = unsafe { std::mem::zeroed() };
+    ofn.lStructSize = std::mem::size_of::<OPENFILENAMEW>() as u32;
+    ofn.hwndOwner = HWND(owner as *mut core::ffi::c_void);
+    ofn.lpstrFilter = PCWSTR(filter.as_ptr());
+    ofn.lpstrFile = PWSTR(buf.as_mut_ptr());
+    ofn.nMaxFile = buf.len() as u32;
+    ofn.lpstrTitle = PCWSTR(title_w.as_ptr());
+    ofn.lpstrDefExt = PCWSTR(def_ext.as_ptr());
+    ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_EXPLORER;
+
+    let ok: BOOL = unsafe { GetSaveFileNameW(&mut ofn) };
+    if inited {
+        unsafe { CoUninitialize() };
+    }
+    if ok.as_bool() {
+        let n = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        Ok(String::from_utf16_lossy(&buf[..n]))
+    } else {
+        let err = unsafe { CommDlgExtendedError() };
+        if err.0 == 0 {
+            Ok(String::new())
+        } else {
+            Err(format!("原生保存对话框失败：0x{:X}", err.0))
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn pick_save(_owner: isize, _suggested_name: &str, _title: &str) -> Result<String, String> {
+    Err("这个平台没有原生保存对话框".into())
+}

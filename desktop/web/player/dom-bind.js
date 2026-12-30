@@ -271,7 +271,7 @@ window.MHPD_DOM = function (C) {
       hostModal.classList.add('pd-split');
       if (hostModal.classList.contains('anidetail') || hostModal.classList.contains('anifinder')) {
         /* 首次打开按设置项 pdPeekDefault 决定左页默认收起（默认 true = 收起）。 */
-        if (S.pdPeekDefault !== false) hostModal.classList.add('pd-peek');
+        hostModal.classList.toggle('pd-peek', S.pdPeekDefault !== false);
       }
       hostModal.appendChild(root);
       S.wrap = hostModal;

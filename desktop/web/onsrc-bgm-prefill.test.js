@@ -294,3 +294,56 @@ test('⑥ st.lines 为空点 Bangumi 占位行：不播放、给 toast、不影�
   await flush(2);
   assert.deepEqual(h.plays, [1], '恢复正常后点击在线集行可播放');
 });
+
+function epNames(html) {
+  const out = [];
+  const re = /<span class="epname">([^<]*)<\/span>/g;
+  let m;
+  while ((m = re.exec(String(html)))) out.push(m[1]);
+  return out;
+}
+
+test('⑦ 占位阶段集名只有集号：不拿番名充数，显示中性加载占位', async () => {
+  const h = makeHarness();
+  await flush(2);
+  h.resolveAired({ ok: true, eps: [{ e: 1, name: '' }, { e: 2, name: '第2集' }] });
+  await flush(8);
+  assert.equal(countEp(h.ui.epEl.innerHTML), 2, '占位 2 行');
+  const names = epNames(h.ui.epEl.innerHTML);
+  assert.deepEqual(names, ['…', '…'], '无真实集名时用加载占位');
+  assert.equal(h.ui.epEl.innerHTML.indexOf('测试番'), -1, '占位集名绝不能重复番名');
+});
+
+test('⑧ 真实线路只有集号标签：用 Bangumi 真实集名补齐，不显示番名', async () => {
+  const h = makeHarness();
+  await flush(2);
+  /* 线路先到：源站标签只有「第N集」 */
+  h.resolveDetail({
+    ok: true,
+    lines: [{ line: 1, eps: [{ no: 1, label: '第1集' }, { no: 2, label: '第2集' }, { no: 3, label: '第3集' }] }],
+  });
+  await flush(14);
+  assert.equal(countEp(h.ui.epEl.innerHTML), 3);
+  assert.equal(h.ui.epEl.innerHTML.indexOf('测试番'), -1, '源站无标题时也不能显示番名');
+  assert.deepEqual(epNames(h.ui.epEl.innerHTML), ['', '', ''], '暂缺真实集名时留空而非番名');
+
+  /* Bangumi aired 晚到：只补真实集名并重绘，不覆盖真实线路/集数 */
+  h.resolveAired({ ok: true, eps: AIRED12 });
+  await flush(10);
+  assert.equal(countEp(h.ui.epEl.innerHTML), 3, '仍为在线线路 3 集');
+  const names = epNames(h.ui.epEl.innerHTML);
+  assert.deepEqual(names.slice(0, 3), ['标题1', '标题2', '标题3'], '初始可见页即真实集名');
+  assert.equal(h.airedCalls.length, 1, '不重复请求 aired');
+});
+
+test('⑨ 纯集名标签（无「第N集」前缀）原样保留，不误显示番名', async () => {
+  const h = makeHarness();
+  await flush(2);
+  h.resolveDetail({
+    ok: true,
+    lines: [{ line: 1, eps: [{ no: 1, label: '在线一' }, { no: 2, label: 'EP2 在线二' }] }],
+  });
+  await flush(14);
+  assert.deepEqual(epNames(h.ui.epEl.innerHTML), ['在线一', '在线二'], '真实集名正常显示');
+  assert.equal(h.ui.epEl.innerHTML.indexOf('测试番'), -1);
+});

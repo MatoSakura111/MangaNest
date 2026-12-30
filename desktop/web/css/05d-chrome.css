@@ -568,6 +568,7 @@ body:not(.dark) .ws-shell .ws-group{background:rgba(15,23,42,.045);box-shadow:in
 .ws-ctl-wide>input,.ws-ctl-wide>select,.ws-ctl-wide>.csel,.ws-ctl-wide>.ws-pathbox,.ws-ctl-wide>.ws-pair,.ws-ctl-wide>.ws-colctl{width:100%}
 .ws-row-ctl>select{min-width:180px}
 .ws-row-ctl>.csel{min-width:0}
+.ws-row-ctl>.csel>.csel-face{justify-self:end}
 .ws-pathbox{display:flex;align-items:center;gap:8px}
 .ws-pathbox>input{flex:1 1 auto;min-width:0}
 .ws-pathbox>button,.ws-row-ctl button{white-space:nowrap;flex:none;height:32px;min-height:32px;border-radius:var(--radius-sm);corner-shape:squircle;border-color:transparent}

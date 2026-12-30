@@ -159,7 +159,8 @@ pub async fn suggest(q: &str) -> Value {
 }
 
 /// 取一次候选：镜子回什么就按"标题里有没有这个词"筛，筛空了回空数组。
-async fn suggest_of(q: &str) -> Vec<Value> {
+/// `pub(crate)` 以便 `anime_aired` 的名称兜底复用同一搜索源（含 `name_cn` 中文别名）。
+pub(crate) async fn suggest_of(q: &str) -> Vec<Value> {
     let key = format!("sug2|{}", q.to_lowercase());
     let list = match cache_get(&key) {
         Some(v) => v,

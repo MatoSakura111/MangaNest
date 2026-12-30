@@ -163,7 +163,22 @@ async fn sid_by_name(state: &Arc<AppState>, name: &str) -> Option<u64> {
             }
         }
     }
-    // 本周放送表没有（老番/非当季）→ 复用评分模块的 Bangumi 关键词搜索兜底解析条目号。
+    // 第一兜底：复用联想下拉同一搜索源（BGMI 镜像，支持 name_cn 中文别名），
+    // 与前端联想下拉同源，实测能按中文名搜到条目。带防串季挑选，外层限时 7s。
+    match tokio::time::timeout(
+        Duration::from_secs(7),
+        crate::onsrc_series::suggest_of(name.trim()),
+    )
+    .await
+    {
+        Ok(cands) => {
+            if let Some(sid) = pick_bgm_id_by_name(&cands, name.trim()) {
+                return Some(sid);
+            }
+        }
+        Err(_) => tracing::warn!(name, "onsrc_series 联想搜索兜底超时（7s）"),
+    }
+    // 第二兜底：本周放送表/联想都没有（老番/非当季）→ 复用评分模块的 Bangumi 关键词搜索兜底解析条目号。
     // 外层限时 5s，冷查太久直接放弃返回 None（不 panic），避免拖慢 aired 请求。
     match tokio::time::timeout(
         Duration::from_secs(5),
@@ -177,6 +192,191 @@ async fn sid_by_name(state: &Arc<AppState>, name: &str) -> Option<u64> {
             None
         }
     }
+}
+
+// ---------------------------------------------------------------- 名称兜底：候选 → Bangumi id 纯函数（防串季）
+
+/// 名字归一：折叠空白、去首尾、小写（用于比较相等/前缀/包含）。
+fn norm_name(s: &str) -> String {
+    s.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+/// 中文/阿拉伯数字转季号（只处理常见的一~二十几，够用且稳）。
+fn season_num(s: &str) -> Option<u32> {
+    let s = s.trim();
+    if s.is_empty() {
+        return None;
+    }
+    if let Ok(n) = s.parse::<u32>() {
+        return Some(n);
+    }
+    let digit = |c: char| -> Option<u32> {
+        Some(match c {
+            '一' => 1,
+            '二' => 2,
+            '三' => 3,
+            '四' => 4,
+            '五' => 5,
+            '六' => 6,
+            '七' => 7,
+            '八' => 8,
+            '九' => 9,
+            '零' | '〇' => 0,
+            _ => return None,
+        })
+    };
+    match s.chars().collect::<Vec<char>>().as_slice() {
+        [c] if *c == '十' => Some(10),
+        [c] => digit(*c),
+        [a, '十'] => digit(*a).map(|n| n * 10),
+        ['十', b] => digit(*b).map(|n| 10 + n),
+        [a, '十', b] => digit(*a).and_then(|a| digit(*b).map(|b| a * 10 + b)),
+        _ => None,
+    }
+}
+
+/// 从字符串里抠出季度标记，统一成季号字符串（"1"/"2"/"3"…）。
+/// 支持：第X季 / 第X期 / Season N / S0N(S00N) / 结尾罗马数字（II~XII）。
+fn season_tag_of(s: &str) -> Option<String> {
+    // 第X季 / 第X期
+    if let Some(i) = s.find('第') {
+        let rest = &s[i + '第'.len_utf8()..];
+        if let Some(end) = rest.find(|c| c == '季' || c == '期') {
+            if let Some(n) = season_num(&rest[..end]) {
+                return Some(n.to_string());
+            }
+        }
+    }
+    let lower = s.to_lowercase();
+    // Season N / SeasonN
+    if let Some(pos) = lower.find("season") {
+        let rest = lower[pos + 6..].trim_start();
+        let num: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if let Ok(n) = num.parse::<u32>() {
+            return Some(n.to_string());
+        }
+    }
+    // S2 / S02 / S002（前面不能是字母数字，避免吃到正常单词里的 s）
+    let b = lower.as_bytes();
+    for i in 0..b.len() {
+        if b[i] == b's' && (i == 0 || !b[i - 1].is_ascii_alphanumeric()) {
+            let mut j = i + 1;
+            while j < b.len() && b[j].is_ascii_digit() {
+                j += 1;
+            }
+            if j > i + 1 {
+                if let Ok(n) = lower[i + 1..j].parse::<u32>() {
+                    return Some(n.to_string());
+                }
+            }
+        }
+    }
+    // 结尾罗马数字（II~XII，长度≥2 更保守，避免误伤普通英文尾巴）
+    let tail: String = lower
+        .chars()
+        .rev()
+        .take_while(|c| c.is_ascii_alphabetic() || *c == ' ')
+        .collect::<String>()
+        .chars()
+        .rev()
+        .collect();
+    let token = tail.split_whitespace().last().unwrap_or("");
+    let roman = match token {
+        "ii" => Some(2),
+        "iii" => Some(3),
+        "iv" => Some(4),
+        "vi" => Some(6),
+        "vii" => Some(7),
+        "viii" => Some(8),
+        "ix" => Some(9),
+        "xi" => Some(11),
+        "xii" => Some(12),
+        _ => None,
+    };
+    roman.map(|n| n.to_string())
+}
+
+/// 从搜索候选里挑出与 `q` 对应的 Bangumi 条目 id，重点防"串季"。
+///
+/// `cands` 为 `onsrc_series::suggest_of` 返回的候选数组（元素含 `id`/`name`/`name_cn`，
+/// 已按相关度排序）。规则：
+/// 1. 只收 `id` 为正整数的条目；
+/// 2. 若 `q` 带季度标记，候选标题必须含相同季号，否则跳过（防「第二季」挑中「第三季」/裸名第一季）；
+/// 3. 优先级：① 归一后完全相等 → ② 不含季号时裸名主标题前缀相等 → ③ 不含季号冲突的包含匹配（取靠前）。
+fn pick_bgm_id_by_name(cands: &[Value], q: &str) -> Option<u64> {
+    let qn = norm_name(q);
+    if qn.is_empty() {
+        return None;
+    }
+    let q_season = season_tag_of(q);
+    // (id, name_cn, name)
+    let mut items: Vec<(u64, String, String)> = Vec::new();
+    for it in cands {
+        let id = it
+            .get("id")
+            .and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse::<u64>().ok())));
+        let id = match id {
+            Some(n) if n > 0 => n,
+            _ => continue,
+        };
+        let cn = it.get("name_cn").and_then(Value::as_str).unwrap_or("").trim().to_string();
+        let jp = it.get("name").and_then(Value::as_str).unwrap_or("").trim().to_string();
+        if cn.is_empty() && jp.is_empty() {
+            continue;
+        }
+        items.push((id, cn, jp));
+    }
+    let season_ok = |cn: &str, jp: &str| match &q_season {
+        None => true,
+        Some(qs) => season_tag_of(&format!("{cn} {jp}")).as_deref() == Some(qs.as_str()),
+    };
+    // ① 完全相等（归一后）
+    for (id, cn, jp) in &items {
+        if !season_ok(cn, jp) {
+            continue;
+        }
+        if (!cn.is_empty() && norm_name(cn) == qn) || (!jp.is_empty() && norm_name(jp) == qn) {
+            return Some(*id);
+        }
+    }
+    // ② q 不带季号：裸名主标题前缀相等（保守；带季号的候选跳过，避免裸名串到某季）
+    if q_season.is_none() {
+        for (id, cn, jp) in &items {
+            if season_tag_of(&format!("{cn} {jp}")).is_some() {
+                continue;
+            }
+            for t in [cn, jp] {
+                let nt = norm_name(t);
+                if !nt.is_empty() && (nt == qn || nt.starts_with(&qn)) {
+                    return Some(*id);
+                }
+            }
+        }
+    }
+    // ③ 标题包含完整 q（受季号约束；裸名查询优先不带季号的候选）
+    for want_untagged in [true, false] {
+        for (id, cn, jp) in &items {
+            if !season_ok(cn, jp) {
+                continue;
+            }
+            let tagged = season_tag_of(&format!("{cn} {jp}")).is_some();
+            if q_season.is_none() {
+                if want_untagged && tagged {
+                    continue;
+                }
+                if !want_untagged && !tagged {
+                    continue;
+                }
+            }
+            if norm_name(cn).contains(&qn) || norm_name(jp).contains(&qn) {
+                return Some(*id);
+            }
+        }
+    }
+    None
 }
 
 // ---------------------------------------------------------------- aired：缓存 + 单飞 + stale 回退
@@ -852,6 +1052,63 @@ mod tests {
         let got = pct("命运石之门");
         assert!(!got.contains('命'), "{got}");
         assert!(got.starts_with("%"), "{got}");
+    }
+
+    fn mock_cands() -> Vec<Value> {
+        vec![
+            json!({"id": 1, "name": "水星领航员", "name_cn": "水星领航员"}),
+            json!({"id": 2, "name": "水星领航员 第二季", "name_cn": "水星领航员 第二季"}),
+            json!({"id": 3, "name": "水星领航员 第三季", "name_cn": "水星领航员 第三季"}),
+        ]
+    }
+
+    /// 裸名查询命中第一季，不许串去「第二季/第三季」。
+    #[test]
+    fn pick_bare_name_does_not_drift_to_season() {
+        assert_eq!(pick_bgm_id_by_name(&mock_cands(), "水星领航员"), Some(1));
+    }
+
+    /// 「第二季」只命中第二季，不串第一季或第三季。
+    #[test]
+    fn pick_season_two_not_third() {
+        assert_eq!(
+            pick_bgm_id_by_name(&mock_cands(), "水星领航员 第二季"),
+            Some(2)
+        );
+    }
+
+    /// 不存在的「第四季」→ None，不被模糊匹配误配。
+    #[test]
+    fn pick_missing_season_returns_none() {
+        assert_eq!(pick_bgm_id_by_name(&mock_cands(), "水星领航员 第四季"), None);
+    }
+
+    /// 候选只有 name 没 name_cn 时，用 name 匹配。
+    #[test]
+    fn pick_uses_name_when_no_name_cn() {
+        let c = vec![json!({"id": 2, "name": "水星领航员 第二季"})];
+        assert_eq!(pick_bgm_id_by_name(&c, "水星领航员 第二季"), Some(2));
+    }
+
+    /// id 为 0 / 非数字要跳过，取第一个合法 id。
+    #[test]
+    fn pick_skips_zero_and_non_numeric_id() {
+        let c = vec![
+            json!({"id": 0, "name_cn": "水星领航员"}),
+            json!({"id": "abc", "name_cn": "水星领航员"}),
+            json!({"id": 7, "name_cn": "水星领航员"}),
+        ];
+        assert_eq!(pick_bgm_id_by_name(&c, "水星领航员"), Some(7));
+    }
+
+    /// 季度标记提取：多种写法都要归一到同一季号。
+    #[test]
+    fn season_tag_extracts_common_forms() {
+        assert_eq!(season_tag_of("水星领航员 第二季").as_deref(), Some("2"));
+        assert_eq!(season_tag_of("某番 第3期").as_deref(), Some("3"));
+        assert_eq!(season_tag_of("Foo Season 2").as_deref(), Some("2"));
+        assert_eq!(season_tag_of("Foo S02").as_deref(), Some("2"));
+        assert_eq!(season_tag_of("水星领航员").as_deref(), None);
     }
 }
 

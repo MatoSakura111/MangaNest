@@ -108,6 +108,8 @@ pub async fn get_list(State(state): State<Arc<AppState>>) -> Response {
         .cloned()
         .unwrap_or_default();
     state.scores.warm(&state, &series);
+    /* 后台批量预热 Bangumi 集数（剧集表落盘），同刻单 worker，内部立即 spawn 不阻塞本请求。 */
+    crate::anime_aired::kick_bgm_eps_warm(&state).await;
     if let Some(o) = payload.as_object_mut() {
         o.insert("scores".into(), state.scores.state_json());
     }

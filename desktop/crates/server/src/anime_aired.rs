@@ -14,7 +14,9 @@
 //! 3. **换不到详情页时如实回 `exact:false`**，让前端提示"只换到了搜索页"，
 //!    不许当成功（「你提供的只是搜索页面搜到的而不是详情页」）。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -71,13 +73,13 @@ pub fn bgm_sid_of(dir: &str) -> Option<u64> {
     digits.parse::<u64>().ok()
 }
 
-/// 已放送几集 / 共几集。
+/// 已放送几集 / 共几集 / 每集元数据。
 ///
-/// 只数 `airdate <= 今天` 的（还没播的不算"缺"）。
-async fn aired_episodes(state: &Arc<AppState>, sid: u64) -> (u32, u32) {
+/// 只数 `airdate <= 今天` 的（还没播的不算"缺"）；`eps` 与 `total` 同一口径（同一数组）。
+async fn aired_episodes(state: &Arc<AppState>, sid: u64) -> (u32, u32, Vec<Value>) {
     let url = format!("https://api.bgm.tv/v0/episodes?subject_id={sid}&type=0&limit=100&offset=0");
     let Ok(doc) = bgm_json_pub(state, &url, 10).await else {
-        return (0, 0);
+        return (0, 0, Vec::new());
     };
     let arr = doc
         .get("data")
@@ -100,7 +102,32 @@ async fn aired_episodes(state: &Arc<AppState>, sid: u64) -> (u32, u32) {
         .filter_map(|e| e.get("sort").and_then(Value::as_u64))
         .max()
         .unwrap_or(0) as u32;
-    (aired, arr.len() as u32)
+    let eps = parse_eps(&arr);
+    (aired, arr.len() as u32, eps)
+}
+
+/// 单集元数据纯函数：`e` 取 `ep`（无则 `sort` 四舍五入、兜底 1..n），
+/// `name` 优先 `name_cn` 否则 `name`，`date` 取 `airdate` 原文，按集号升序。
+fn parse_eps(arr: &[Value]) -> Vec<Value> {
+    let mut tmp: Vec<(u64, Value)> = arr
+        .iter()
+        .enumerate()
+        .map(|(i, e)| {
+            let ep = e
+                .get("ep")
+                .and_then(Value::as_f64)
+                .map(|f| f.round() as u64)
+                .or_else(|| e.get("sort").and_then(Value::as_f64).map(|f| f.round() as u64))
+                .unwrap_or(i as u64 + 1);
+            let name_cn = e.get("name_cn").and_then(Value::as_str).unwrap_or("").trim().to_string();
+            let name = e.get("name").and_then(Value::as_str).unwrap_or("").trim().to_string();
+            let display = if name_cn.is_empty() { name } else { name_cn.clone() };
+            let date = e.get("airdate").and_then(Value::as_str).unwrap_or("").trim().to_string();
+            (ep, json!({"e": ep, "name": display, "nameCn": name_cn, "date": date}))
+        })
+        .collect();
+    tmp.sort_by_key(|(ep, _)| *ep);
+    tmp.into_iter().map(|(_, v)| v).collect()
 }
 
 /// 在本周放送表里按番名找条目号（没有 `[bgm-xxx]` 标记时的退路）。
@@ -141,14 +168,26 @@ async fn sid_by_name(state: &Arc<AppState>, name: &str) -> Option<u64> {
 
 // ---------------------------------------------------------------- aired：缓存 + 单飞 + stale 回退
 
-/// 新鲜缓存有效期：30 分钟内直接回缓存副本。
-const AIRED_TTL: Duration = Duration::from_secs(30 * 60);
+/// 新鲜缓存有效期：6 小时内直接回缓存副本（剧集表按天变，不必频繁外网）。
+const AIRED_TTL: Duration = Duration::from_secs(6 * 60 * 60);
 
 /// 外网失败后的最短退避：这期间再请求直接回 stale，不反复撞外网。
 const AIRED_STALE_RETRY: Duration = Duration::from_secs(60);
 
-/// 缓存最多留几条（只有超出才按最旧插入时间淘汰）。
-const AIRED_MAX: usize = 300;
+/// 缓存与落盘最多留几条（超出按最旧时间淘汰）。
+const AIRED_MAX: usize = 600;
+
+/// 磁盘缓存文件（剧集列表 + 计数 + 查到 sid 的映射一起落盘）。
+const AIRED_FILE: &str = "anime_aired_cache.json";
+
+/// 后台批量预热候选上限（超出下一轮再补）。
+const WARM_MAX_SIDS: usize = 500;
+
+/// 后台预热每次请求之间的间隔（Bangumi 限流友好）。
+const WARM_GAP: Duration = Duration::from_millis(350);
+
+/// 后台预热单条失败后的退避（不在单条上死循环重试）。
+const WARM_FAIL_BACKOFF: Duration = Duration::from_secs(15);
 
 /// aired 缓存项：成功值 + 产生时间 + 最近一次失败刷新时间。
 struct AiredEntry {
@@ -157,9 +196,41 @@ struct AiredEntry {
     failed_at: Option<Instant>,
 }
 
-/// 缓存 key =（目录名, 番名）都 trim 后取全量：目录里的 `[bgm-N]` 与番名共同决定条目，
-/// **绝不能只按裸番名**，否则同番不同季／不同番会串缓存。
-type AiredKey = (String, String);
+/// 缓存主键：解析出 Bangumi sid 时统一 `sid:{N}`（同番不同查询方式共享同一份），
+/// 未解析出时退回 `q:{dir}|{name}` 临时键。不同 sid 必不同 key，不串季。
+type AiredKey = String;
+
+fn aired_cache_key(sid: Option<u64>, dir: &str, name: &str) -> AiredKey {
+    match sid.filter(|&s| s > 0) {
+        Some(s) => format!("sid:{s}"),
+        None => format!("q:{}|{}", dir.trim(), name.trim()),
+    }
+}
+
+/// 解析 sid 的优先级：显式 sid > 目录 `[bgm-N]` > 已缓存映射 > 按名兜底。
+fn pick_sid(
+    explicit: Option<u64>,
+    dir_sid: Option<u64>,
+    cached: Option<u64>,
+    name_sid: Option<u64>,
+) -> Option<u64> {
+    explicit
+        .filter(|&s| s > 0)
+        .or(dir_sid.filter(|&s| s > 0))
+        .or(cached.filter(|&s| s > 0))
+        .or(name_sid.filter(|&s| s > 0))
+}
+
+fn identity_key(dir: &str, name: &str) -> String {
+    format!("{}|{}", dir.trim(), name.trim())
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
 
 fn aired_cache() -> &'static Mutex<HashMap<AiredKey, AiredEntry>> {
     static M: OnceLock<Mutex<HashMap<AiredKey, AiredEntry>>> = OnceLock::new();
@@ -169,6 +240,37 @@ fn aired_cache() -> &'static Mutex<HashMap<AiredKey, AiredEntry>> {
 fn aired_inflight() -> &'static Mutex<HashMap<AiredKey, Arc<OnceCell<Value>>>> {
     static M: OnceLock<Mutex<HashMap<AiredKey, Arc<OnceCell<Value>>>>> = OnceLock::new();
     M.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// 查询身份 (dir,name) → 已解析出的 sid，跨重启复用，避免只按名字时反复搜。
+fn aired_resolve() -> &'static Mutex<HashMap<String, u64>> {
+    static M: OnceLock<Mutex<HashMap<String, u64>>> = OnceLock::new();
+    M.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// 内存/映射有更新待落盘（真正写盘在请求尾部，避免每次 store 都写盘）。
+static AIRED_DIRTY: AtomicBool = AtomicBool::new(false);
+
+fn lookup_resolve(dir: &str, name: &str) -> Option<u64> {
+    let ident = identity_key(dir, name);
+    aired_resolve()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&ident)
+        .copied()
+        .filter(|&s| s > 0)
+}
+
+fn note_resolve(dir: &str, name: &str, sid: u64) {
+    let ident = identity_key(dir, name);
+    if ident == "|" || sid == 0 {
+        return;
+    }
+    let mut rm = aired_resolve().lock().unwrap_or_else(|e| e.into_inner());
+    if rm.get(&ident) != Some(&sid) {
+        rm.insert(ident, sid);
+        AIRED_DIRTY.store(true, Ordering::SeqCst);
+    }
 }
 
 fn aired_fresh(cache: &Mutex<HashMap<AiredKey, AiredEntry>>, key: &AiredKey) -> Option<Value> {
@@ -190,9 +292,7 @@ fn aired_backoff_stale(cache: &Mutex<HashMap<AiredKey, AiredEntry>>, key: &Aired
     let g = cache.lock().ok()?;
     let e = g.get(key)?;
     match e.failed_at {
-        Some(t) if t.elapsed() < AIRED_STALE_RETRY && e.at.elapsed() >= AIRED_TTL => {
-            Some(e.value.clone())
-        }
+        Some(t) if t.elapsed() < AIRED_STALE_RETRY && e.at.elapsed() >= AIRED_TTL => Some(e.value.clone()),
         _ => None,
     }
 }
@@ -205,12 +305,106 @@ fn aired_store(cache: &Mutex<HashMap<AiredKey, AiredEntry>>, key: &AiredKey, val
         }
     }
     g.insert(key.clone(), AiredEntry { at: Instant::now(), value, failed_at: None });
+    AIRED_DIRTY.store(true, Ordering::SeqCst);
 }
 
 fn aired_note_fail(cache: &Mutex<HashMap<AiredKey, AiredEntry>>, key: &AiredKey) {
     let Ok(mut g) = cache.lock() else { return };
     if let Some(e) = g.get_mut(key) {
         e.failed_at = Some(Instant::now());
+    }
+}
+
+fn aired_fresh_sid(sid: u64) -> bool {
+    aired_fresh(aired_cache(), &aired_cache_key(Some(sid), "", "")).is_some()
+}
+
+/// 把一次成功的 aired 结果按 sid 主键存进内存缓存（后台预热用，与前台共享）。
+fn store_aired_sid(sid: u64, value: Value) {
+    aired_store(aired_cache(), &aired_cache_key(Some(sid), "", ""), value);
+}
+
+/// 磁盘文档：`{version, entries:{key:{at,value}}, resolve:{ident:sid}}`，entries 有界按 at 淘汰。
+fn build_aired_doc(
+    cache: &HashMap<AiredKey, AiredEntry>,
+    resolve: &HashMap<String, u64>,
+    now_s: u64,
+) -> Value {
+    let mut rows: Vec<(String, u64, Value)> = cache
+        .iter()
+        .map(|(k, e)| (k.clone(), now_s.saturating_sub(e.at.elapsed().as_secs()), e.value.clone()))
+        .collect();
+    if rows.len() > AIRED_MAX {
+        rows.sort_by(|a, b| b.1.cmp(&a.1));
+        rows.truncate(AIRED_MAX);
+    }
+    let mut entries = Map::new();
+    for (k, at_s, value) in rows {
+        entries.insert(k, json!({"at": at_s, "value": value}));
+    }
+    let mut res = Map::new();
+    for (k, sid) in resolve {
+        res.insert(k.clone(), json!(sid));
+    }
+    json!({"version": 1, "entries": entries, "resolve": res})
+}
+
+fn parse_aired_doc(v: &Value, now_s: u64) -> (HashMap<AiredKey, AiredEntry>, HashMap<String, u64>) {
+    let mut cache: HashMap<AiredKey, AiredEntry> = HashMap::new();
+    if let Some(entries) = v.get("entries").and_then(Value::as_object) {
+        for (k, e) in entries {
+            let Some(val) = e.get("value") else { continue };
+            let at_s = e.get("at").and_then(Value::as_u64).unwrap_or(0);
+            let elapsed = now_s.saturating_sub(at_s);
+            let at = Instant::now()
+                .checked_sub(Duration::from_secs(elapsed))
+                .unwrap_or_else(Instant::now);
+            cache.insert(k.clone(), AiredEntry { at, value: val.clone(), failed_at: None });
+        }
+    }
+    let mut resolve: HashMap<String, u64> = HashMap::new();
+    if let Some(res) = v.get("resolve").and_then(Value::as_object) {
+        for (k, sid) in res {
+            if let Some(s) = sid.as_u64().filter(|&s| s > 0) {
+                resolve.insert(k.clone(), s);
+            }
+        }
+    }
+    (cache, resolve)
+}
+
+/// 启动后首次访问懒加载磁盘缓存进内存（一次性）。
+fn ensure_aired_loaded(data_dir: &Path) {
+    static LOADED: OnceLock<()> = OnceLock::new();
+    LOADED.get_or_init(|| {
+        let (v, _issue) =
+            mh_core::atomic::read_json(&data_dir.join(AIRED_FILE), json!({}), |x| x.is_object());
+        let (cache, resolve) = parse_aired_doc(&v, now_secs());
+        {
+            let mut g = aired_cache().lock().unwrap_or_else(|e| e.into_inner());
+            for (k, e) in cache {
+                g.insert(k, e);
+            }
+        }
+        {
+            let mut g = aired_resolve().lock().unwrap_or_else(|e| e.into_inner());
+            for (k, s) in resolve {
+                g.insert(k, s);
+            }
+        }
+    });
+}
+
+/// 把当前内存缓存与映射合并落盘（原子写；失败只留痕不 panic）。
+fn aired_disk_save(data_dir: &Path) {
+    let now_s = now_secs();
+    let doc = {
+        let cache = aired_cache().lock().unwrap_or_else(|e| e.into_inner());
+        let resolve = aired_resolve().lock().unwrap_or_else(|e| e.into_inner());
+        build_aired_doc(&cache, &resolve, now_s)
+    };
+    if let Err(e) = mh_core::atomic::atomic_json(&data_dir.join(AIRED_FILE), &doc, Some(1)) {
+        tracing::warn!(error = %e, "anime_aired 缓存写盘失败");
     }
 }
 
@@ -290,64 +484,234 @@ enum AiredFetch {
     NoAired(u64),
 }
 
-/// 真去打 Bangumi：先定条目号，再拉放送进度、算缺集。
-async fn fetch_aired(state: &Arc<AppState>, name: &str, dir: &str) -> AiredFetch {
-    let mut sid = bgm_sid_of(dir);
-    if sid.is_none() {
-        sid = sid_by_name(state, name).await;
-    }
-    let Some(sid) = sid else {
-        return AiredFetch::NoSid;
-    };
-    let (aired, total) = aired_episodes(state, sid).await;
+/// 抓一个 sid 的剧集表并组装 aired 成功响应（含 `sid` 与 `eps`）。前台与后台预热共用。
+async fn fetch_eps_value(state: &Arc<AppState>, sid: u64, name: &str) -> Result<Value, AiredFetch> {
+    let (aired, total, eps) = aired_episodes(state, sid).await;
     if aired == 0 {
-        return AiredFetch::NoAired(sid);
+        return Err(AiredFetch::NoAired(sid));
     }
     // 被「单纯删」掉的集不再冒出来（见 anime_online 的隐藏账本）
     let hidden = crate::anime_online::online_hidden(&state.data_dir, &sid.to_string(), name);
-    let hidden_set: std::collections::HashSet<u64> = hidden.iter().copied().collect();
+    let hidden_set: HashSet<u64> = hidden.iter().copied().collect();
     let missing: Vec<u64> = (1..=aired as u64)
         .filter(|n| !hidden_set.contains(n))
         .collect();
-    AiredFetch::Ok(json!({
+    Ok(json!({
         "ok": true,
         "id": sid,
+        "sid": sid,
         "aired": aired,
         "total": total,
         "url": format!("https://bgm.tv/subject/{sid}"),
         "missing": missing,
         "hidden": hidden,
+        "eps": eps,
     }))
 }
 
-/// `GET /api/anime/aired?q=<番名>&dir=<目录>`
+/// 有 sid 就抓；没解析出 sid 直接回 NoSid（sid 解析在 `get_aired` 里统一做）。
+async fn fetch_aired(state: &Arc<AppState>, sid: Option<u64>, name: &str) -> AiredFetch {
+    let Some(sid) = sid.filter(|&s| s > 0) else {
+        return AiredFetch::NoSid;
+    };
+    match fetch_eps_value(state, sid, name).await {
+        Ok(v) => AiredFetch::Ok(v),
+        Err(e) => e,
+    }
+}
+
+fn no_sid_json() -> Value {
+    json!({
+        "ok": false,
+        "error": "没找到 Bangumi 条目",
+        "id": 0, "sid": 0, "aired": 0, "total": 0,
+        "url": "", "missing": [], "hidden": [], "eps": [],
+    })
+}
+
+fn no_aired_json(sid: u64) -> Value {
+    json!({
+        "ok": false,
+        "error": "Bangumi 那边取不到放送进度",
+        "id": sid, "sid": sid, "aired": 0, "total": 0,
+        "url": format!("https://bgm.tv/subject/{sid}"),
+        "missing": [], "hidden": [], "eps": [],
+    })
+}
+
+/// `GET /api/anime/aired?q=<番名>&dir=<目录>&sid=<Bangumi id>`
 pub async fn get_aired(
     State(st): State<Arc<AppState>>,
     Query(q): Query<std::collections::HashMap<String, String>>,
 ) -> Response {
     let name = q1(&q, "q");
     let dir = q1(&q, "dir");
-    let key: AiredKey = (dir.trim().to_string(), name.trim().to_string());
+    let explicit = q1(&q, "sid").trim().parse::<u64>().ok().filter(|&s| s > 0);
+    ensure_aired_loaded(&st.data_dir);
+    // sid 优先级：显式 > 目录 [bgm-N] > 已缓存映射 > 按名兜底（仅这一步可能出网）。
+    let mut sid_opt = pick_sid(explicit, bgm_sid_of(&dir), lookup_resolve(&dir, &name), None);
+    if sid_opt.is_none() {
+        sid_opt = sid_by_name(&st, &name).await.filter(|&s| s > 0);
+    }
+    if let Some(sid) = sid_opt {
+        note_resolve(&dir, &name, sid);
+    }
+    let key = aired_cache_key(sid_opt, &dir, &name);
+    let st_fetch = Arc::clone(&st);
     let value = resolve_cached(aired_cache(), aired_inflight(), key, || async move {
-        match fetch_aired(&st, &name, &dir).await {
+        match fetch_aired(&st_fetch, sid_opt, &name).await {
             AiredFetch::Ok(v) => Ok(v),
-            AiredFetch::NoSid => Err(json!({
-                "ok": false,
-                "error": "没找到 Bangumi 条目",
-                "aired": 0,
-                "missing": [],
-            })),
-            AiredFetch::NoAired(sid) => Err(json!({
-                "ok": false,
-                "error": "Bangumi 那边取不到放送进度",
-                "id": sid,
-                "aired": 0,
-                "missing": [],
-            })),
+            AiredFetch::NoSid => Err(no_sid_json()),
+            AiredFetch::NoAired(sid) => Err(no_aired_json(sid)),
         }
     })
     .await;
+    if AIRED_DIRTY.swap(false, Ordering::SeqCst) {
+        aired_disk_save(&st.data_dir);
+    }
     axum::Json(value).into_response()
+}
+
+// ---------------------------------------------------------------- 后台批量预热 Bangumi 集数
+
+/// 同一时刻只跑一个预热 worker。
+static WARM_RUNNING: AtomicBool = AtomicBool::new(false);
+
+struct WarmGuard;
+impl Drop for WarmGuard {
+    fn drop(&mut self) {
+        WARM_RUNNING.store(false, Ordering::SeqCst);
+    }
+}
+
+/// 库内目录与已缓存 subject 行里的 sid + 预烤榜唯一 id 合并去重、保序、过滤 0，取前 `WARM_MAX_SIDS`。
+fn merge_warm_order(lib: Vec<u64>, cached: Vec<u64>, prebaked: Vec<u64>) -> Vec<u64> {
+    let mut out: Vec<u64> = Vec::new();
+    let mut seen: HashSet<u64> = HashSet::new();
+    for sid in lib.into_iter().chain(cached).chain(prebaked) {
+        if sid > 0 && seen.insert(sid) {
+            out.push(sid);
+            if out.len() >= WARM_MAX_SIDS {
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// `anime_index.json` 里各集文件路径中的 `[bgm-N]`（库内番优先）。
+fn library_sids(data_dir: &Path) -> Vec<u64> {
+    let (v, _issue) =
+        mh_core::atomic::read_json(&data_dir.join("anime_index.json"), json!({}), |x| x.is_object());
+    v.get("files")
+        .and_then(Value::as_array)
+        .map(|files| {
+            files
+                .iter()
+                .filter_map(|f| f.get("path").and_then(Value::as_str).and_then(bgm_sid_of))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// 已缓存 subject 行里的数字 sid（本地 `anime_scores.json`）。
+fn cached_subject_sids(data_dir: &Path) -> Vec<u64> {
+    let (v, _issue) =
+        mh_core::atomic::read_json(&data_dir.join("anime_scores.json"), json!({}), |x| x.is_object());
+    v.as_object()
+        .map(|m| {
+            m.values()
+                .filter_map(|row| row.get("sid").and_then(Value::as_u64))
+                .filter(|&s| s > 0)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// 从预烤当季/三榜文档提取所有唯一数字 id（去重保序，过滤 0/非数字）。
+pub(crate) fn prebaked_ids(doc: &Value) -> Vec<u64> {
+    let mut out: Vec<u64> = Vec::new();
+    let mut seen: HashSet<u64> = HashSet::new();
+    let push = |it: &Value, out: &mut Vec<u64>, seen: &mut HashSet<u64>| {
+        if let Some(id) = it.get("id").and_then(Value::as_u64).filter(|&v| v > 0) {
+            if seen.insert(id) {
+                out.push(id);
+            }
+        }
+    };
+    if let Some(days) = doc.get("days").and_then(Value::as_array) {
+        for d in days {
+            if let Some(items) = d.get("items").and_then(Value::as_array) {
+                for it in items {
+                    push(it, &mut out, &mut seen);
+                }
+            }
+        }
+    }
+    if let Some(groups) = doc.get("groups").and_then(Value::as_object) {
+        for k in ["recommend", "classic", "top"] {
+            if let Some(items) = groups
+                .get(k)
+                .and_then(|g| g.get("items"))
+                .and_then(Value::as_array)
+            {
+                for it in items {
+                    push(it, &mut out, &mut seen);
+                }
+            }
+        }
+    }
+    out
+}
+
+fn collect_warm_sids(state: &Arc<AppState>) -> Vec<u64> {
+    let mut prebaked: Vec<u64> = Vec::new();
+    for fname in ["bgm-season.json", "bgm-shelf.json"] {
+        if let Some(doc) = crate::anime_discover::prebaked_doc(state, fname) {
+            prebaked.extend(prebaked_ids(&doc));
+        }
+    }
+    merge_warm_order(
+        library_sids(&state.data_dir),
+        cached_subject_sids(&state.data_dir),
+        prebaked,
+    )
+}
+
+/// 后台逐条预热（跳过已有新鲜缓存；成功 350ms 间隔、失败退避 15s；每 20 条落盘一次）。
+async fn run_bgm_eps_warm(state: &Arc<AppState>) {
+    ensure_aired_loaded(&state.data_dir);
+    let sids = collect_warm_sids(state);
+    let mut n = 0usize;
+    for sid in sids {
+        if aired_fresh_sid(sid) {
+            continue;
+        }
+        match fetch_eps_value(state, sid, "").await {
+            Ok(v) => {
+                store_aired_sid(sid, v);
+                tokio::time::sleep(WARM_GAP).await;
+            }
+            Err(_) => tokio::time::sleep(WARM_FAIL_BACKOFF).await,
+        }
+        n += 1;
+        if n % 20 == 0 {
+            aired_disk_save(&state.data_dir);
+        }
+    }
+    aired_disk_save(&state.data_dir);
+}
+
+/// 触发一次后台批量预热（同刻只有一个 worker；立即返回，不阻塞请求）。
+pub async fn kick_bgm_eps_warm(state: &Arc<AppState>) {
+    if WARM_RUNNING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let st = Arc::clone(state);
+    tokio::spawn(async move {
+        let _guard = WarmGuard;
+        run_bgm_eps_warm(&st).await;
+    });
 }
 
 // ---------------------------------------------------------------- 站外详情页
@@ -463,7 +827,7 @@ mod perf_aired_tests {
         Mutex::new(HashMap::new())
     }
     fn key(name: &str) -> AiredKey {
-        ("D:/某番".to_string(), name.to_string())
+        aired_cache_key(None, "D:/某番", name)
     }
 
     /// 新鲜缓存命中不触发 fetch（同一 key 第二次调用直接回缓存）。
@@ -495,8 +859,8 @@ mod perf_aired_tests {
         let cache = cache();
         let inflight = inflight();
         let calls = Arc::new(AtomicUsize::new(0));
-        let ka: AiredKey = ("D:/某番 [bgm-1]".to_string(), "某番 第一季".to_string());
-        let kb: AiredKey = ("D:/某番 [bgm-2]".to_string(), "某番 第二季".to_string());
+        let ka = aired_cache_key(Some(1), "D:/某番 [bgm-1]", "某番 第一季");
+        let kb = aired_cache_key(Some(2), "D:/某番 [bgm-2]", "某番 第二季");
         let c = calls.clone();
         let va = resolve_cached(&cache, &inflight, ka, || async move {
             c.fetch_add(1, Ordering::SeqCst);
@@ -608,5 +972,111 @@ mod perf_aired_tests {
         }
         assert_eq!(calls.load(Ordering::SeqCst), 1, "并发同 key 只应 fetch 一次");
         assert!(inflight.lock().unwrap().is_empty(), "在途表应清空");
+    }
+}
+
+#[cfg(test)]
+mod meta_tests {
+    use super::*;
+
+    #[test]
+    fn cache_key_separates_sids_and_falls_back_to_dir_name() {
+        assert_eq!(aired_cache_key(Some(1), "", ""), "sid:1");
+        assert_ne!(aired_cache_key(Some(1), "", ""), aired_cache_key(Some(2), "", ""));
+        assert_eq!(
+            aired_cache_key(Some(1), "D:/a", "x"),
+            aired_cache_key(Some(1), "D:/b", "y"),
+            "同一 sid 不同查询方式必须共享同一 key"
+        );
+        assert_ne!(aired_cache_key(None, "D:/a", "x"), aired_cache_key(None, "D:/a", "y"));
+        assert_eq!(aired_cache_key(None, " D:/a ", " x "), "q:D:/a|x");
+    }
+
+    #[test]
+    fn pick_sid_priority() {
+        assert_eq!(pick_sid(Some(5), Some(6), Some(7), Some(8)), Some(5));
+        assert_eq!(pick_sid(None, Some(6), Some(7), Some(8)), Some(6));
+        assert_eq!(pick_sid(None, None, Some(7), Some(8)), Some(7));
+        assert_eq!(pick_sid(None, None, None, Some(8)), Some(8));
+        assert_eq!(pick_sid(Some(0), None, None, None), None);
+        assert_eq!(pick_sid(None, None, None, None), None);
+    }
+
+    #[test]
+    fn parse_eps_name_fallback_date_and_float_sort() {
+        let arr = vec![
+            json!({"ep": 2.0, "name": "第二话", "name_cn": "第二集", "airdate": "2024-01-02"}),
+            json!({"ep": 1.0, "name": "第一话", "name_cn": "", "airdate": null}),
+            json!({"sort": 3.4, "name": "第三话", "name_cn": "", "airdate": ""}),
+        ];
+        let eps = parse_eps(&arr);
+        assert_eq!(eps.len(), 3, "eps 长度与输入一致（eps.len()==total）");
+        assert_eq!(eps[0]["e"], json!(1));
+        assert_eq!(eps[0]["name"], json!("第一话"), "name_cn 空回落 name");
+        assert_eq!(eps[0]["date"], json!(""), "airdate null 给空串");
+        assert_eq!(eps[1]["e"], json!(2));
+        assert_eq!(eps[1]["name"], json!("第二集"), "优先 name_cn");
+        assert_eq!(eps[1]["nameCn"], json!("第二集"));
+        assert_eq!(eps[2]["e"], json!(3), "无 ep 用 sort 四舍五入");
+        assert_eq!(eps[2]["date"], json!(""));
+    }
+
+    #[test]
+    fn build_parse_aired_doc_roundtrip_and_bound() {
+        let now = 10_000u64;
+        let mut cache: HashMap<AiredKey, AiredEntry> = HashMap::new();
+        cache.insert(
+            "sid:1".to_string(),
+            AiredEntry {
+                at: Instant::now() - Duration::from_secs(5),
+                value: json!({"ok": true, "sid": 1, "eps": [{"e": 1}]}),
+                failed_at: None,
+            },
+        );
+        let mut resolve: HashMap<String, u64> = HashMap::new();
+        resolve.insert("D:/a|x".to_string(), 1);
+        let doc = build_aired_doc(&cache, &resolve, now);
+        let (c2, r2) = parse_aired_doc(&doc, now);
+        assert_eq!(c2.len(), 1);
+        assert_eq!(r2.get("D:/a|x"), Some(&1));
+        assert!(c2.contains_key("sid:1"));
+        assert!(c2["sid:1"].at.elapsed() >= Duration::from_secs(4));
+
+        // 损坏/空文档 → 空表、不 panic
+        let (c3, r3) = parse_aired_doc(&json!({}), now);
+        assert!(c3.is_empty() && r3.is_empty());
+
+        // 有界：超过 AIRED_MAX 只留最新 AIRED_MAX 条
+        let mut big: HashMap<AiredKey, AiredEntry> = HashMap::new();
+        for i in 0..(AIRED_MAX as u64 + 5) {
+            big.insert(
+                format!("sid:{i}"),
+                AiredEntry {
+                    at: Instant::now() - Duration::from_secs(1000 - i),
+                    value: json!({"ok": true, "sid": i}),
+                    failed_at: None,
+                },
+            );
+        }
+        let bd = build_aired_doc(&big, &HashMap::new(), now);
+        assert_eq!(bd["entries"].as_object().unwrap().len(), AIRED_MAX);
+    }
+
+    #[test]
+    fn prebaked_ids_dedup_filter_and_merge_priority() {
+        let doc = json!({
+            "days": [{"items": [{"id": 11}, {"id": 12}, {"id": 0}, {"id": "x"}]}],
+            "groups": {
+                "recommend": {"items": [{"id": 12}, {"id": 13}]},
+                "classic": {"items": [{"id": 13}, {"id": 14}]},
+                "top": {"items": [{"id": 15}]}
+            }
+        });
+        assert_eq!(prebaked_ids(&doc), vec![11, 12, 13, 14, 15], "去重保序、过滤 0/非数字");
+
+        let merged = merge_warm_order(vec![3, 1, 0, 3], vec![2, 3], vec![2, 4, 5]);
+        assert_eq!(merged, vec![3, 1, 2, 4, 5], "库内优先且去重保序");
+        let huge: Vec<u64> = (1..=(WARM_MAX_SIDS as u64 + 50)).collect();
+        assert_eq!(merge_warm_order(huge, vec![], vec![]).len(), WARM_MAX_SIDS);
     }
 }

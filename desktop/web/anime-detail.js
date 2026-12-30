@@ -8,44 +8,36 @@
    不往 window 上撒。
    共享状态只有一份：`ctx.state`（DSTATE）—— 「现在有没有详情开着、开的是哪一部」，
    anime.js 的 pollDl 也要读它，所以它留在那边，这里只读写同一个对象。 */
-window.MHANIME_DETAIL = function (ctx) {
+(function () {
   'use strict';
 
-  var esc = ctx.esc;
-  var api = ctx.api, post = ctx.post;
-  var toast = ctx.toast, appConfirm = ctx.appConfirm;
-  var MHMOTION = ctx.MHMOTION, escPush = ctx.escPush;
-  var epHtml = ctx.epHtml, pendLine = ctx.pendLine, scoreBadge = ctx.scoreBadge;
-  var dayStr = ctx.dayStr, fillMissing = ctx.fillMissing, openSite = ctx.openSite;
-  var openFinder = ctx.openFinder, reveal = ctx.reveal, play = ctx.play;
-  var load = ctx.load, wireBrush = ctx.wireBrush, SITES = ctx.SITES;
-  var onsrcByName = ctx.onsrcByName, onsrcTweenScroll = ctx.onsrcTweenScroll;
-  /* 源名只在在线源注册表里有一份；详情页不再自己写死「AGE 在线源」 */
-  var onsrcSrcLabel = ctx.onsrcSrcLabel || function () { return '在线'; };
-  var onsrcSkeleton = ctx.onsrcSkeleton, onsrcScrollToHost = ctx.onsrcScrollToHost;
-  var removeLocalAnime = ctx.removeLocalAnime;
-  var S = ctx.state;
+  /* ================= 模块级共享：Bangumi 元数据加载器 window.MHANIMEMETA =================
+     加载本脚本（IIFE 顶层）即初始化 window.MHANIMEMETA，不必先打开任何详情 create。
+     META_CACHE / INFLIGHT_META / metaFetch / loadAired / loadSubject 是模块级单例：
+     详情工厂（下方 window.MHANIME_DETAIL）与在线面板（onsrc/run.js 读 window.MHANIMEMETA）
+     共用同一份缓存，绝不各建一套互不共享的 Map。
+     出网依赖全局 api/post（base.js 顶层函数，经 window 暴露），运行时按需解析，与加载顺序无关。 */
+  function mhApi() {
+    if (typeof api === 'function') return api;
+    if (typeof window !== 'undefined' && typeof window.api === 'function') return window.api;
+    return function () { return Promise.resolve({ ok: false, error: 'api 不可用' }); };
+  }
+  function mhPost() {
+    if (typeof post === 'function') return post;
+    if (typeof window !== 'undefined' && typeof window.post === 'function') return window.post;
+    return function () { return Promise.resolve({ ok: false, error: 'post 不可用' }); };
+  }
 
-  /* ================= F-DETAIL：秒开 / 辅助数据缓存 / 预热 / 代数守卫 =================
-     · DET_SEQ：每次 openDetail 领一个单调序号，关闭时递增作废旧序号；所有异步回调
-       在写 DOM 前先验 seq，快速切换不会让前一部的慢响应盖到后一部上。
-     · META_CACHE：只缓存外网辅助数据（aired / onsrc prepare），绝不缓存本地 s.eps。
-       key 优先用 sid / dir 身份，无 id 的在线卡用 名|年|集数 —— 绝不用去掉季度的裸番名（防串季）。
-     · INFLIGHT_META：同 key 在途 Promise 合并，详情打开与预热不会重复出网。
-     · PREWARM_AT：同 key 5 分钟内不重复预热。 */
-  var DET_SEQ = 0;
   var META_CACHE = new Map();
   var INFLIGHT_META = new Map();
-  var PREWARM_AT = new Map();
   var META_TTL = 10 * 60 * 1000;
-  var PREWARM_TTL = 5 * 60 * 1000;
   var META_MAX = 80;
-  var PREWARM_QUEUE = { q: [], active: 0, lastAt: 0, timer: 0 };
-  var PREWARM_COVER_SEEN = {};
 
   function metaIdentity(s) {
     s = s || {};
-    var id = s.sid || s.dir || '';
+    /* 本地卡最强身份是目录；其次 Bangumi id；在线源 s.sid 只作最后兜底 ——
+       它是「在线源字符串 id」，不是 Bangumi 数字 id（Bangumi id 在 s.bgmSid）。 */
+    var id = s.dir || s.bgmSid || s.sid || '';
     if (id) return String(id);
     return String(s.name || '') + '|' + String(s.year || '')
       + '|' + String(s.bgmEps || s.bgmAired || '');
@@ -53,9 +45,48 @@ window.MHANIME_DETAIL = function (ctx) {
   function metaKey(kind, s, extra) {
     return kind + '|' + metaIdentity(s) + (extra ? ('|' + extra) : '');
   }
+  /* 只认正整数当 Bangumi 数字 id：s.bgmSid 优先，其次 s.subject（prepare 返回的数字），
+     **绝不**把 s.sid（在线源字符串 id）当 Bangumi id。 */
+  function normSid(v) {
+    var n = Number(v);
+    return (isFinite(n) && Math.floor(n) === n && n > 0) ? n : 0;
+  }
+  function bgmIdOf(s) {
+    s = s || {};
+    return normSid(s.bgmSid) || normSid(s.subject) || 0;
+  }
+  /* 区分「系列对象 s」（有 eps/online/count/bgmSid 等）与「调用参数 {q,dir,sid}」，
+     避免把系列对象上的在线源 s.sid 误当 Bangumi 数字 id。 */
+  function isSeriesObj(o) {
+    return !!(o && typeof o === 'object'
+      && (Array.isArray(o.eps) || 'online' in o || 'bgmSid' in o
+        || 'bgmAired' in o || 'bgmEps' in o || 'count' in o));
+  }
+  /* 统一规范化 loadAired 入参：兼容「系列对象 s」「字符串 name」「{name,q,dir,sid}」。 */
+  function normAired(opts) {
+    if (typeof opts === 'string') return { q: opts.trim(), dir: '', sid: 0 };
+    opts = opts || {};
+    var q = String((opts.q != null && opts.q !== '') ? opts.q : (opts.name || '')).trim();
+    var dir = String(opts.dir || '').trim();
+    var sid = isSeriesObj(opts) ? bgmIdOf(opts) : normSid(opts.sid);
+    return { q: q, dir: dir, sid: sid };
+  }
+  /* 共享 URL 纯函数：原 ?q=&dir= 基础上，sid 为正整数时追加 &sid=。fill.js 复用同一份。 */
+  function buildAiredUrl(q, dir, sid) {
+    var url = '/api/anime/aired?q=' + encodeURIComponent(q || '')
+      + '&dir=' + encodeURIComponent(dir || '');
+    var n = normSid(sid);
+    if (n > 0) url += '&sid=' + encodeURIComponent(n);
+    return url;
+  }
+  function airedKey(q, dir, sid) {
+    return 'aired|q:' + q + '|dir:' + String(dir || '').toLowerCase()
+      + '|sid:' + (normSid(sid) || 0);
+  }
+  /* 兼容旧 D.airedUrl(s)：输入系列对象，输出其 aired GET URL。 */
   function airedUrl(s) {
-    return '/api/anime/aired?q=' + encodeURIComponent((s && s.name) || '')
-      + '&dir=' + encodeURIComponent((s && s.dir) || '');
+    s = s || {};
+    return buildAiredUrl(s.name, s.dir, bgmIdOf(s));
   }
   function metaGet(key) {
     var hit = META_CACHE.get(key);
@@ -86,10 +117,126 @@ window.MHANIME_DETAIL = function (ctx) {
     INFLIGHT_META.set(key, p);
     return p;
   }
-  /* aired 统一入口：带缓存 + 单飞；fill.js 与预热共用同一 URL / key 拼法。 */
-  function loadAired(s) {
-    var key = metaKey('aired', s, (s && s.dir) || '');
-    return metaFetch(key, function () { return api(airedUrl(s)); });
+  /* aired 统一入口：带缓存 + 单飞；fill.js / 预热 / openDetail 共用同一 URL / key。
+     入参兼容系列对象（D.loadAired(s) 旧签名）与 {name,q,dir,sid}。 */
+  function loadAired(opts) {
+    var o = normAired(opts);
+    return metaFetch(airedKey(o.q, o.dir, o.sid), function () {
+      return mhApi()(buildAiredUrl(o.q, o.dir, o.sid));
+    });
+  }
+
+  /* Bangumi 条目简介 / 标签 / 评分：带缓存 + 单飞 + sid 别名互通。
+     · sid 正数时 key = subject|sid:<sid>，否则 subject|name:<trim(name)>（name 必须含
+       季别，防串季）；成功后若拿到数字 r.sid，额外写一份 subject|sid:<r.sid> 别名，
+       实现「先按名字查到 sid → 下次按 sid 直接命中」双向互通。
+     · 成功返回原始 r JSON；失败不吞成 reject —— 让调用方 .then 拿 {ok:false} 或自行 catch，
+       与 metaFetch 行为一致。 */
+  function loadSubject(name, sid) {
+    name = String(name == null ? '' : name);
+    var sidN = normSid(sid);
+    var key = sidN > 0 ? ('subject|sid:' + sidN) : ('subject|name:' + name.trim());
+    var body = sidN > 0 ? { name: name, sid: sidN } : { name: name };
+    return metaFetch(key, function () { return mhPost()('/api/anime/subject', body); })
+      .then(function (r) {
+        if (r && r.ok) {
+          var rsid = normSid(r.sid);
+          if (rsid > 0) {
+            var ak = 'subject|sid:' + rsid;
+            if (metaGet(ak) === null) metaSet(ak, r);
+          }
+        }
+        return r;
+      });
+  }
+
+  window.MHANIMEMETA = { loadSubject: loadSubject, loadAired: loadAired };
+
+  window.MHANIME_DETAIL = function (ctx) {
+  'use strict';
+
+  var esc = ctx.esc;
+  var api = ctx.api, post = ctx.post;
+  var toast = ctx.toast, appConfirm = ctx.appConfirm;
+  var MHMOTION = ctx.MHMOTION, escPush = ctx.escPush;
+  var epHtml = ctx.epHtml, pendLine = ctx.pendLine, scoreBadge = ctx.scoreBadge;
+  var dayStr = ctx.dayStr, fillMissing = ctx.fillMissing, openSite = ctx.openSite;
+  var openFinder = ctx.openFinder, reveal = ctx.reveal, play = ctx.play;
+  var load = ctx.load, wireBrush = ctx.wireBrush, SITES = ctx.SITES;
+  var onsrcByName = ctx.onsrcByName, onsrcTweenScroll = ctx.onsrcTweenScroll;
+  /* 源名只在在线源注册表里有一份；详情页不再自己写死「AGE 在线源」 */
+  var onsrcSrcLabel = ctx.onsrcSrcLabel || function () { return '在线'; };
+  var onsrcSkeleton = ctx.onsrcSkeleton, onsrcScrollToHost = ctx.onsrcScrollToHost;
+  var removeLocalAnime = ctx.removeLocalAnime;
+  var S = ctx.state;
+
+  /* ================= F-DETAIL：秒开 / 预热 / 代数守卫 =================
+     · DET_SEQ：每次 openDetail 领一个单调序号，关闭时递增作废旧序号；所有异步回调
+       在写 DOM 前先验 seq，快速切换不会让前一部的慢响应盖到后一部上。
+     · META_CACHE / INFLIGHT_META / metaFetch / loadAired / loadSubject：**模块级单例**
+       （见文件顶部 window.MHANIMEMETA 区块），详情工厂与在线面板共用同一份缓存，
+       此处不再声明，直接复用闭包里的那一份。
+     · PREWARM_AT：同 key 5 分钟内不重复预热。 */
+  var DET_SEQ = 0;
+  var PREWARM_AT = new Map();
+  var PREWARM_TTL = 5 * 60 * 1000;
+  var PREWARM_QUEUE = { q: [], active: 0, lastAt: 0, timer: 0 };
+  var PREWARM_COVER_SEEN = {};
+
+  /* 单集行（真实标题 + 放送日期）。沿用 .eprow/.tpep/.epname，带 data-ep 集号属性，
+     与在线源 .eprow[data-ep] 同构，便于数据回来后原位合并。 */
+  function renderAiredEps(epList, eps) {
+    if (!epList || !Array.isArray(eps) || !eps.length) return;
+    var list = eps.slice().sort(function (a, b) {
+      return (Number(a && a.e) || 0) - (Number(b && b.e) || 0);
+    });
+    epList.innerHTML = list.map(function (ep) {
+      var e = Number(ep && ep.e) || 0;
+      var title = String((ep && ep.name) || '') || ('第 ' + e + ' 集');
+      var date = String((ep && ep.date) || '');
+      var cn = String((ep && ep.nameCn) || '');
+      var tip = (cn && cn !== title) ? (title + ' · ' + cn) : title;
+      return '<div class="eprow" data-ep="' + e + '" title="' + esc(tip) + '">'
+        + '<span class="tpep">E' + (e < 10 ? '0' : '') + e + '</span>'
+        + '<span class="epname"><span class="ep-title">' + esc(title) + '</span>'
+        + (date ? '<span class="ep-date">' + esc(date) + '</span>' : '')
+        + '</span></div>';
+    }).join('');
+    epList.hidden = false;
+  }
+
+  /* 把 loadSubject 结果原位补进左栏（标签 / 简介 / 评分 / 年份），只补空缺不造重复块；
+     合并不了就不硬塞，至少把 s 字段补上，供切 tab / 再开命中。 */
+  function mergeSubjectIntoCard(wrap, s, r) {
+    if (!s || !r || !r.ok) return;
+    if ((s.score == null || s.score === '') && r.score != null && r.score !== '') s.score = r.score;
+    if (!s.year && r.year) s.year = r.year;
+    if (!s.kind && r.kind) s.kind = r.kind;
+    if (!s.desc && r.desc) s.desc = r.desc;
+    if ((!s.tags || !s.tags.length) && Array.isArray(r.tags) && r.tags.length) s.tags = r.tags;
+    if (!wrap || !wrap.querySelector) return;
+    /* 简介：只在占位容器为空时填，避免和 onsrc 搬进来的正文打架。 */
+    var descEl = wrap.querySelector('[data-slot-desc]');
+    if (descEl && !String(descEl.textContent || '').trim()
+        && !(descEl.children && descEl.children.length)) {
+      var d = r.desc || s.desc || '';
+      if (d) descEl.textContent = d;
+    }
+    /* 标签：仅当现有标签块还没绘制（hidden 且空）时补画，不新建第二块。 */
+    var tagsBox = wrap.querySelector('[data-card-tags]');
+    var tagList = wrap.querySelector('[data-card-taglist]');
+    if (tagsBox && tagList && tagsBox.hidden && !String(tagList.innerHTML || '').trim()) {
+      var tags = (r.tags || []).map(function (t) {
+        return typeof t === 'string' ? t : (t && t.name) || '';
+      }).filter(Boolean);
+      if (tags.length) {
+        tagList.innerHTML = tags.map(function (t) {
+          return '<button class="ostag" type="button" data-ostag="' + esc(t) + '">'
+            + esc(t) + '</button>';
+        }).join('');
+        tagsBox.hidden = false;
+      }
+    }
   }
 
   function coverUrlOf(s) {
@@ -164,8 +311,18 @@ window.MHANIME_DETAIL = function (ctx) {
       /* 三个场景都预热 aired —— loadAired 内部走 META_CACHE + 单飞，
          详情打开时 fill.js 的 fetchAired 直接命中这份缓存，不会二次出网。 */
       prewarmRun(function () {
-        if (metaGet(metaKey('aired', s, s.dir || '')) !== null) return Promise.resolve();
-        return loadAired(s).catch(function () { });
+        var o = normAired({ q: s.name, dir: s.dir || '', sid: bgmIdOf(s) });
+        if (metaGet(airedKey(o.q, o.dir, o.sid)) !== null) return Promise.resolve();
+        return loadAired(o).catch(function () { });
+      });
+      /* idle / hover / open 都预热 subject（简介 / 标签 / 评分）—— 走 META_CACHE 10min
+         去重，悬停 / 空闲即预进前端缓存与后端磁盘缓存；仍受预热队列 ≤2 并发 + 150ms
+         间隔保护。idle 绝不因此打 fill/warm 或 onsrc/prepare（防限流铁律保持）。 */
+      prewarmRun(function () {
+        var sid = bgmIdOf(s);
+        var skey = sid > 0 ? ('subject|sid:' + sid) : ('subject|name:' + String(s.name || '').trim());
+        if (metaGet(skey) !== null) return Promise.resolve();
+        return loadSubject(s.name, sid).catch(function () { });
       });
       /* idle：到此为止，绝不 fill/warm 或 onsrc/prepare。 */
       if (mode === 'idle') return;
@@ -197,8 +354,11 @@ window.MHANIME_DETAIL = function (ctx) {
     if (!epList) return;
     var n = Number(s && (s.bgmAired || s.bgmEps)) || 0;
     if (!(n > 0)) {
-      var ca = metaGet(metaKey('aired', s, (s && s.dir) || ''));
-      if (ca && ca.aired) n = Number(ca.aired) || 0;
+      var _o = normAired({ q: (s && s.name), dir: (s && s.dir) || '', sid: bgmIdOf(s) });
+      var ca = metaGet(airedKey(_o.q, _o.dir, _o.sid));
+      if (ca && (ca.aired || (Array.isArray(ca.eps) && ca.eps.length))) {
+        n = Number(ca.aired) || (ca.eps ? ca.eps.length : 0) || 0;
+      }
     }
     if (!(n > 0)) return;
     var html = '';
@@ -218,6 +378,7 @@ window.MHANIME_DETAIL = function (ctx) {
     prewarm: function (s, mode) { return prewarm(s, mode); },
     loadAired: function (s) { return loadAired(s); },
     airedUrl: airedUrl,
+    buildAiredUrl: buildAiredUrl,
     api: api, toast: toast, appConfirm: appConfirm, MHMOTION: MHMOTION,
     epHtml: epHtml, pendLine: pendLine, scoreBadge: scoreBadge,
     dayStr: dayStr, fillMissing: fillMissing, openSite: openSite,
@@ -271,14 +432,17 @@ window.MHANIME_DETAIL = function (ctx) {
     function openDetail(s, opts) {
       if (!s) return;
       opts = opts || {};
-      /* 代数令牌：本次打开的序号；关闭/下一次打开会推进 DET_SEQ，令旧回调变 stale。 */
-      var openSeq = ++DET_SEQ;
-      function isStale() { return openSeq !== DET_SEQ; }
       /* keepPrev：从标签页叠上来的详情 —— 不关下面那页，Esc 一层层退回去。
          普通打开照旧，先走正规 close（含 escPop），别在 Esc 栈里留孤儿。 */
       var stacked = !!opts.keepPrev;
       var prevClose = S.close, prevDir = S.dir;
+      /* 先关上一张（close() 内部会 DET_SEQ++ 作废旧回调），再领本次序号 —— 否则
+         「打开 A 紧接打开 B」时 B 会被自己这一次关闭动作多推进的序号误判为 stale，
+         它自己的异步升级（集行/subject）全被丢弃。 */
       if (!stacked && S.close) { S.close(); S.close = null; }
+      /* 代数令牌：本次打开的序号；关闭/下一次打开会推进 DET_SEQ，令旧回调变 stale。 */
+      var openSeq = ++DET_SEQ;
+      function isStale() { return openSeq !== DET_SEQ; }
       S.dir = s.dir || '';
       var inLib = !!((!s.online && s.dir) || (s.online && !s._unkept));
       var built = CARD.build({ s: s, stacked: stacked, inLib: inLib });
@@ -789,10 +953,25 @@ window.MHANIME_DETAIL = function (ctx) {
            在线看 tab 仍可点，点开时才安静加载（见 detOpen）。 */
         detRestore();
       } else {
-        /* 在库未下载：先把已知集数的基础编号立即铺出来（不停在空白骨架），
+        /* 在库未下载：先把已知集数的基础编号同步铺出来（不停在空白骨架），
            再后台打开在线看；真实线路回来由 onsrc 原位替换。 */
         paintBaseEps(epList, s);
         detOpen(true);
+        /* Bangumi 数据异步补齐：aired 拿到真实单集标题/放送日期后把基础行升级，
+           再并行拉 subject 补简介/标签/评分（都走 META_CACHE，seq 守卫防串番）。 */
+        var sid0 = bgmIdOf(s);
+        loadAired({ q: s.name, dir: s.dir || '', sid: sid0 }).then(function (r) {
+          if (isStale() || !r || !r.ok) return;
+          if (Array.isArray(r.eps) && r.eps.length) renderAiredEps(epList, r.eps);
+          var rsid = normSid(r.sid);
+          /* 后端解析出 Bangumi id 时记下，补齐本地 s.bgmSid，供下次直接按 sid 命中。 */
+          if (rsid && !bgmIdOf(s)) s.bgmSid = rsid;
+          var useSid = rsid || sid0;
+          loadSubject(s.name, useSid).then(function (sub) {
+            if (isStale()) return;
+            mergeSubjectIntoCard(wrap, s, sub);
+          }).catch(function () { });
+        }).catch(function () { });
       }
       if (window.SEG) { try { SEG.sync(andetSeg); } catch (e) { } }
       if (autoLocal) {
@@ -803,4 +982,5 @@ window.MHANIME_DETAIL = function (ctx) {
       }
     }
   return { openDetail: openDetail, refreshDetail: refreshDetail, prewarm: prewarm };
-};
+  };
+})();

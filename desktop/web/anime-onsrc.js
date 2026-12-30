@@ -111,6 +111,9 @@ window.MHANIME_ONSRC = function (ctx) {
         /* 作品身份跟着面板走：线路全死时要用同一个 subject / 原名去发 exclude，
            否则会退回「番名|年份」另一个缓存键，下一次打开还是旧源。 */
         subject: ex.subject || '', jp: ex.jp || '',
+        /* 数字 Bangumi id：run.js 拿它做「秒填元数据/集数」的本地缓存查询键。
+           来源是 prepare 返回的 r.subject（数字），缺省回落到调用方传的 subject。 */
+        bgmNum: Number(hit.bgmNum) || 0,
         cover: hit.cover || '', desc: hit.desc || '', year: hit.year || '',
         kind: hit.kind || '', status: hit.status || '',
         dir: ex.dir || '',
@@ -159,12 +162,19 @@ window.MHANIME_ONSRC = function (ctx) {
         /* 新面板已经成功：上一部残留的「在线源没找到」不能再挂在底部。 */
         if (toast.clear) toast.clear();
         /* 比赛赢下的详情已经带回来，load() 直接画，不再打第二次源站。 */
+        var bgmIdNum = 0;
+        var _rs = Number(r.subject);
+        if (isFinite(_rs) && _rs > 0) bgmIdNum = _rs;
+        else { var _es = Number(ex.subject); if (isFinite(_es) && _es > 0) bgmIdNum = _es; }
         var one = oneFromItem({
           sid: r.sid, title: ex.title || r.title || q,
           source: r.source || '', cover: ex.cover || r.cover || '',
           desc: r.desc || ex.desc || '', year: r.year || ex.year || '',
-          kind: r.kind || ex.kind || '', status: r.status || ex.status || ''
+          kind: r.kind || ex.kind || '', status: r.status || ex.status || '',
+          bgmNum: bgmIdNum
         }, ex);
+        /* 调用方没带 subject 时，用 prepare 解析出的 Bangumi id 补上（死源恢复/库匹配都要它）。 */
+        if (!one.subject && bgmIdNum > 0) one.subject = String(bgmIdNum);
         one.detail = r;
         if (host) {
           return !!onsrcEmbed(host, one, back);

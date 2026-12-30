@@ -97,7 +97,7 @@ pub(super) fn use_remote_prebaked_covers(doc: &mut Value) -> usize {
     n
 }
 
-pub(super) fn prebaked_doc(state: &AppState, name: &str) -> Option<Value> {
+pub(crate) fn prebaked_doc(state: &AppState, name: &str) -> Option<Value> {
     let raw = std::fs::read(state.web_root.join("prebaked").join(name)).ok()?;
     let mut doc: Value = serde_json::from_slice(&raw).ok()?;
     if doc.get("ok").and_then(Value::as_bool) != Some(true) {

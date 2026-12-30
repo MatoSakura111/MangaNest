@@ -10,10 +10,13 @@ window.MHANIME_DETAIL_FILL = function (D) {
     var s = K.s, wrap = K.wrap;
     var haveEps = K.haveEps;
     var missing = K.missing;
-    /* aired 统一走详情层的带缓存/单飞 helper（与预热共用同一 URL/key）；缺省兜底直连。 */
+    /* aired 统一走详情层的带缓存/单飞加载器（与预热共用同一 URL/key）；缺省回落到
+       全局共享加载器 window.MHANIMEMETA.loadAired，不再自拼第二套 URL。 */
     var loadAired = (D && D.loadAired) ? D.loadAired : function (ss) {
-      return api('/api/anime/aired?q=' + encodeURIComponent(ss.name)
-        + '&dir=' + encodeURIComponent(ss.dir));
+      if (typeof window !== 'undefined' && window.MHANIMEMETA && window.MHANIMEMETA.loadAired) {
+        return window.MHANIMEMETA.loadAired(ss);
+      }
+      return Promise.resolve({ ok: false });
     };
     function stale() { return !!(K.isStale && K.isStale()); }
     /** 列表刷新后同一张卡的最新数据（徽章 / 补集都吃最新那份，别停在开卡那一刻）。 */

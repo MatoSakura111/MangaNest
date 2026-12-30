@@ -450,7 +450,8 @@ pub async fn post_subject(State(state): State<Arc<AppState>>, body: Bytes) -> Re
         .unwrap_or("")
         .trim()
         .to_string();
-    axum::Json(state.scores.subject(&state, &name).await).into_response()
+    let sid = doc.get("sid").and_then(crate::anime_scores::parse_bind_sid);
+    axum::Json(state.scores.subject(&state, &name, sid).await).into_response()
 }
 
 

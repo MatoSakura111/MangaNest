@@ -20,6 +20,26 @@ window.MH_ONSRC_RUN = function (OS) {
            后面 detail / probe / play / warm 都带它，体检缓存按 source+sid 分开。
            recoverTried / recovering：线路全死时只自动跨源一次，且恢复期间不重复发。 */
         src: '', movie: false, recoverTried: false, recovering: false, onAllDead: null };
+  /* Bangumi 条目 id（数字，>0）：面板打开后用它做「秒填元数据/集数」的本地缓存查询键。
+     来源优先级：库卡 bgmSid / 面板补的 bgmNum → 面板身份 subject（prepare 里就是 Bangumi id）。
+     绝不把在线源的字符串 sid 当 Bangumi id。 */
+  function numBgm(x) {
+    var cand = [x && x.bgmSid, x && x.bgmNum, x && x.subject];
+    for (var i = 0; i < cand.length; i++) {
+      var n = Number(cand[i]);
+      if (isFinite(n) && n > 0) return n;
+    }
+    return 0;
+  }
+  var bgmSidNum = numBgm(o);
+  /* 统一的标签渲染出口：由 setupPanelTags 注入，subject helper 回来时补画用。 */
+  var tagsApi = null;
+  /* 面板有效性守卫：面板已关（done）/ 已停（halted）/ 换了一次 load（my 过期）/
+     DOM 已摘掉 —— 任一为真，晚到的异步响应一律丢弃，不许污染新面板。 */
+  function aliveMy(my) {
+    return !done && !st.halted && my === LOAD_SEQ
+      && (!ui.wrap || ui.wrap.isConnected !== false);
+  }
  /* ★ 搜索页那颗「存进动画库」。
          只写 data/anime_online.json，**一个字节都不落到动画库目录**；取消登记也只是
          把名单里那一条拿掉，不动任何本地文件。存了以后动画页就多一张卡（0 本地
@@ -39,7 +59,7 @@ window.MH_ONSRC_RUN = function (OS) {
         for (var i = 0; i < list.length; i++) {
           var s = list[i];
           if (!s) continue;
-          if (sub && (String(s.bgmId || '') === sub || String(s.subject || '') === sub)) {
+          if (sub && (String(s.bgmSid || s.bgmId || '') === sub || String(s.subject || '') === sub)) {
             return { kind: s.online ? 'online' : 'local', series: s };
           }
           if (nt && normTitle(s.name) === nt) {
@@ -174,11 +194,91 @@ window.MH_ONSRC_RUN = function (OS) {
       }
       var LOAD_SEQ = 0;
       var RECOVER_SEQ = 0;
+      /* ---------------- Bangumi 秒填（本地缓存，非阻塞） ----------------
+         面板一打开就并行拉「元数据(subject)」与「集数(aired)」：
+         · 在线 detail 还在途时，先用 Bangumi 的简介/标签/评分/集数把界面填满，
+           用户点开即见完整剧集列表，而不是盯着骨架；
+         · 任何异常都吞掉，绝不影响主加载（prepare/detail）；晚到响应靠 aliveMy 丢弃；
+         · 真实在线线路一旦就位（st.lines 非空），晚到的 Bangumi 集数绝不覆盖。 */
+      function applySubjectMeta(r) {
+        if (!r || r.ok === false) return;
+        if (r.tags && tagsApi && !o.tags) { o.tags = r.tags; tagsApi.set(r.tags); }
+        var sc = Number(r.score || 0);
+        if (sc > 0 && !(Number(o.score || 0) > 0)) { o.score = sc; paintCovScore(sc); }
+        var metaHit = false;
+        ['desc', 'year', 'kind'].forEach(function (k) {
+          if (!o[k] && r[k]) { o[k] = String(r[k]); metaHit = true; }
+        });
+        if (metaHit) {
+          if (typeof o.onMeta === 'function') {
+            try { o.onMeta({ desc: o.desc || '', year: o.year || '', kind: o.kind || '', status: o.status || '' }); } catch (e) { }
+          }
+          paintHead();
+        }
+        if (r.cover && ui.covEl
+          && (!o.cover || (ui.covEl.classList && !ui.covEl.classList.contains('ok')))) {
+          o.cover = r.cover;
+          ui.covEl.className = 'oscov';
+          ui.covEl.innerHTML = onsrcCover(o.cover);
+          paintCovScore(o.score || sc);
+        }
+      }
+      function fetchMeta(my) {
+        var body = { name: o.title };
+        if (bgmSidNum > 0) body.sid = bgmSidNum;
+        var p;
+        try {
+          if (window.MHANIMEMETA && typeof window.MHANIMEMETA.loadSubject === 'function') {
+            p = window.MHANIMEMETA.loadSubject(o.title, bgmSidNum);
+          } else {
+            p = post('/api/anime/subject', body);
+          }
+        } catch (e) { return; }
+        Promise.resolve(p).then(function (r) {
+          if (!aliveMy(my)) return;
+          applySubjectMeta(r);
+        }).catch(function () { /* Bangumi 慢/断：标签简介先不显示，不影响播放 */ });
+      }
+      function fetchAired(my) {
+        var body = { name: o.title, q: o.title, dir: o.dir || '', sid: bgmSidNum };
+        var p;
+        try {
+          if (window.MHANIMEMETA && typeof window.MHANIMEMETA.loadAired === 'function') {
+            p = window.MHANIMEMETA.loadAired(body);
+          } else {
+            p = api('/api/anime/aired?q=' + encodeURIComponent(o.title || '')
+              + '&dir=' + encodeURIComponent(o.dir || '')
+              + (bgmSidNum > 0 ? ('&sid=' + bgmSidNum) : ''));
+          }
+        } catch (e) { return; }
+        Promise.resolve(p).then(function (r) {
+          if (!aliveMy(my)) return;
+          if (!r || r.ok === false || !r.eps || !r.eps.length) return;
+          if (st.loadFailed) return;
+          /* 防晚到覆盖：真实在线线路已经就位，Bangumi 的集数绝不能盖回去。 */
+          if (st.lines && st.lines.length) return;
+          var bgmEps = r.eps.map(function (x) {
+            return { no: Number(x.e), label: x.name || ('第' + x.e + '集'), date: x.date || '', bgm: true };
+          }).filter(function (x) { return x.no > 0; });
+          if (!bgmEps.length) return;
+          st.movie = isMovie(o);
+          if (st.movie && bgmEps.length > 1) bgmEps = [bgmEps[0]];
+          st.eps = bgmEps;
+          st.allEps = bgmEps;
+          osEpN(ui, st.movie ? '1 部' : (st.eps.length + ' 集'));
+          ui.msgEl.className = 'osmsgtxt busy';
+          ui.msgEl.textContent = '正在匹配在线线路…';
+          onsrcEmptyHide(ui);
+          onsrcPaintLines(ui, st, false);
+        }).catch(function () { /* 取不到 Bangumi 集数：维持骨架/在线加载即可 */ });
+      }
       function load(sid, title, label) {
  /* ★ （「进去后换季度才刷新」「前三个仍然是蕾赛篇的内容」）：
            每次 load 领一个序号，**晚到的旧响应一律丢掉**。以前换季时两次请求并发，
            旧季度（蕾塞篇 / 6 集）的响应后到，就把新季度的线路和集数盖回去。 */
         var my = ++LOAD_SEQ;
+        st.loading = true;
+        st.loadFailed = false;
         o.sid = sid;
         if (title) o.title = title;
         if (label) o.label = label;
@@ -200,6 +300,10 @@ window.MH_ONSRC_RUN = function (OS) {
         var pre = (o.detail && String(o.detail.sid) === String(sid)
           && o.detail.lines && o.detail.lines.length) ? o.detail : null;
         o.detail = null;
+        /* 与主加载并行、不 await：元数据随时补齐；集数只有在「没有真实线路可用」时
+           才去问 Bangumi（有 prepare 带回的 lines 就不必多打一趟 aired）。 */
+        fetchMeta(my);
+        if (!(pre && pre.lines && pre.lines.length)) fetchAired(my);
         if (!pre) {
  /*：这里只是去源站取**集数**（线路已经静默），别再写「取线路」误导。
 ：选集区先摆三点（以前是一块虚线「正在取线路…」，像页面坏了）。 */
@@ -236,8 +340,9 @@ window.MH_ONSRC_RUN = function (OS) {
           }).catch(function () { /* 拿不到就只少一段简介，不影响播放 */ });
         }
         detailP.then(function (r) {
+          if (my === LOAD_SEQ) st.loading = false;
           if (my !== LOAD_SEQ || !r) return;
-          if (r.ok === false) { sayBad(r.error || '取线路失败'); return; }
+          if (r.ok === false) { st.loadFailed = true; sayBad(r.error || '取线路失败'); return; }
           var metaUpdated = applyMeta(r);
           st.lines = r.lines || [];
           if (!st.lines.length) { sayBad('这部一条线路都没有'); return; }
@@ -323,6 +428,8 @@ window.MH_ONSRC_RUN = function (OS) {
           }
         }).catch(function (e) {
           if (my !== LOAD_SEQ) return;
+          st.loading = false;
+          st.loadFailed = true;
           sayBad('取线路失败：' + ((e && e.message) || e));
         });
       }
@@ -410,13 +517,21 @@ window.MH_ONSRC_RUN = function (OS) {
         });
       }
       function osPlay(row) {
-        var epNo = Number(row.getAttribute('data-ep')) || 0;
+        var epNo = Number(row && row.getAttribute && row.getAttribute('data-ep')) || 0;
+        /* 线路还没就位（用户点了 Bangumi 占位行）：不跳空白播放页，
+           只提示「正在匹配线路」，且绝不打断正在跑的那次加载（不重入 detail）。 */
+        if (!st.lines || !st.lines.length) {
+          toast('正在匹配在线线路，请稍候…');
+          if (!st.loading) { try { load(o.sid); } catch (e) { } }
+          return;
+        }
         onsrcPlayEp(ui, o, st, epNo, row,
           Number(row.getAttribute('data-oline')) || 0, null);
       }
       ui.epEl.addEventListener('click', function (ev) {
         var row = ev.target.closest && ev.target.closest('.eprow');
         if (!row) return;
+        if (!st.lines || !st.lines.length) { osPlay(row); return; }
         osSyncQueue(row);
         osPlay(row);
       });
@@ -521,7 +636,7 @@ window.MH_ONSRC_RUN = function (OS) {
           renderAir(eps, aired, fin);
         }).catch(function () { /* 静默：取不到放送状态不阻塞在线看 */ });
       })();
-      (function paintPanelTags() {
+      (function setupPanelTags() {
         var box = ui.tagsEl;
         if (!box) return;
         var tags = null, open = false, MAX = 10;
@@ -550,33 +665,10 @@ window.MH_ONSRC_RUN = function (OS) {
           var b = ev.target.closest && ev.target.closest('[data-ostag]');
           if (b && window.MH_TAG_OPEN) window.MH_TAG_OPEN(b.getAttribute('data-ostag'), b);
         };
-        if (o.tags) { take(o.tags); draw(); return; }
-        post('/api/anime/subject', { name: o.title }).then(function (r) {
-          if (done || st.halted || !r || r.ok === false) return;
-          if (r.tags) { o.tags = r.tags; take(r.tags); draw(); }
-          if (Number(r.score || 0) > 0 && !(Number(o.score || 0) > 0)) {
-            o.score = Number(r.score);
-            paintCovScore(o.score);
-          }
-          var metaHit = false;
-          ['desc', 'year', 'kind'].forEach(function (k) {
-            if (!o[k] && r[k]) { o[k] = String(r[k]); metaHit = true; }
-          });
-          if (metaHit) {
-            if (typeof o.onMeta === 'function') {
-              try {
-                o.onMeta({ desc: o.desc || '', year: o.year || '', kind: o.kind || '', status: o.status || '' });
-              } catch (e) { }
-            }
-            paintHead();
-          }
-          if (r.cover && ui.covEl && (!o.cover || !ui.covEl.classList.contains('ok'))) {
-            o.cover = r.cover;
-            ui.covEl.className = 'oscov';
-            ui.covEl.innerHTML = onsrcCover(o.cover);
-            paintCovScore(o.score || r.score);
-          }
-        }).catch(function () { /* Bangumi 慢/断：标签先不显示，不影响播放 */ });
+        /* 唯一的标签上屏出口：不再自己发 /api/anime/subject（统一走 fetchMeta），
+           只把数据交给 draw；subject helper 回来时通过 tagsApi.set 补画。 */
+        tagsApi = { set: function (v) { take(v); draw(); } };
+        if (o.tags) { take(o.tags); draw(); }
       })();
       load(o.sid, '');
       return quit;

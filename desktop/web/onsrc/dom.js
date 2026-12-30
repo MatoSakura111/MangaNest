@@ -367,12 +367,57 @@ window.MH_ONSRC_DOM = function (OS) {
       st.eps = all;
     }
 
+    /** Bangumi 占位集行（真实在线线路还没回来时先铺）：按 st.eps 画完整可点集行，
+        标题用 Bangumi 真实集名；data-ep=集号、data-oline 留空。在线 detail 回来后由
+        onsrcPaintLines 正常分支原位替换，界面不闪白、不清空成骨架。
+        行结构与真实集行一致（.eprow > .eplab + .epname + .epplay），点击走同一委托。 */
+    function renderBgmPlaceholder(ui, st, autoScroll) {
+      function row(ep) {
+        var lab = String(ep.label || '').trim();
+        var tail = lab
+          .replace(/^第\s*\d+(?:\.\d+)?\s*[集话話回期]/, '')
+          .replace(/^EP?\s*\d+(?:\.\d+)?/i, '')
+          .replace(/^[\s·:：\-—_、.]+/, '')
+          .trim();
+        if (tail === lab) tail = '';
+        var nm = tail || lab || st.title || '在线播放';
+        return '<button class="eprow" type="button" data-ep="' + escAttr(ep.no) + '">'
+          + '<span class="eplab">' + epLabelText(st, ep) + '</span>'
+          + '<span class="epname">' + esc(nm) + '</span>'
+          + '<span class="epplay" data-ospage="' + escAttr(ep.no) + '" title="播放" aria-label="播放">'
+          + ICON.svg('play', 14) + '</span></button>';
+      }
+      if (window.MHEPLIST) {
+        st.epCtrl = window.MHEPLIST.mount({
+          listEl: ui.epEl,
+          slotEl: onsrcJumpSlot(ui),
+          getScrollBox: function () { return onsrcScrollBox(ui); },
+          items: st.eps,
+          epNoOf: function (ep, idx) { return Number(ep && ep.no) || (idx + 1); },
+          focusIdx: -1,
+          focusLabel: '',
+          autoScroll: !!autoScroll,
+          renderRow: row,
+          onHydrate: function () { }
+        });
+      } else {
+        ui.epEl.innerHTML = st.eps.map(row).join('');
+      }
+      onsrcEmptyHide(ui);
+    }
+
     /** 画当前线路的集数列表（与本地剧集共用 MHEPLIST 连续滚动与大集数速跳）。 */
     function onsrcPaintLines(ui, st, autoScroll) {
       var L = st.lines.filter(function (x) { return x.line === st.cur; })[0];
       if (!L) {
         if (st.epCtrl) { st.epCtrl.destroy(); st.epCtrl = null; }
-        ui.epEl.innerHTML = '';
+        /* 空线路回落：真实在线线路还没回来、但 Bangumi 集数已就位（st.eps 非空）时，
+           先按 st.eps 画出完整可点集行；st.eps 也为空则维持原来的清空行为。 */
+        if (st.eps && st.eps.length) {
+          renderBgmPlaceholder(ui, st, autoScroll);
+        } else {
+          ui.epEl.innerHTML = '';
+        }
         return;
       }
       var mine = {};

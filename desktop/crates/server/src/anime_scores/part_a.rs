@@ -233,6 +233,26 @@ pub(super) fn subject_json_ok(row: &Value) -> Value {
     })
 }
 
+/// 按 Bangumi id 跨 key 找「新鲜正缓存」行：`sid:{N}` 键优先，再扫全表 `row.sid == N`。
+/// 同一部番可能之前以 `q:名字` 缓存过（行里存了真实数字 sid），这样消除名字不同导致的 miss。
+pub(super) fn fresh_row_by_sid(map: &HashMap<String, Value>, sid: u64, t: f64) -> Option<Value> {
+    if let Some(row) = map.get(&format!("sid:{sid}")) {
+        if row_positive_fresh(row, t) {
+            return Some(subject_json_ok(row));
+        }
+    }
+    map.values()
+        .find(|row| row.get("sid").and_then(Value::as_u64) == Some(sid) && row_positive_fresh(row, t))
+        .map(subject_json_ok)
+}
+
+/// 按 Bangumi id 找任意正缓存行（不要求新鲜）用于抓取失败时回退。
+pub(super) fn stale_row_by_sid(map: &HashMap<String, Value>, sid: u64) -> Option<Value> {
+    map.values()
+        .find(|row| row.get("sid").and_then(Value::as_u64) == Some(sid) && row_has_positive(row))
+        .map(subject_json_ok)
+}
+
 #[derive(Clone, Default)]
 pub(super) struct Warm {
     pub(super) busy: bool,
@@ -602,9 +622,12 @@ impl ScoreService {
             }
         }
     }
-    /// 按番名查 Bangumi 条目：与 warm 共用 TTL；过期重取失败才回退旧值。
-    pub async fn subject(&self, state: &Arc<AppState>, name: &str) -> Value {
+    /// 按番名或 Bangumi id 查条目：与 warm 共用 TTL；过期重取失败才回退旧值。
+    pub async fn subject(&self, state: &Arc<AppState>, name: &str, sid: Option<u64>) -> Value {
         let name = name.trim();
+        if let Some(sid) = sid.filter(|&s| s > 0) {
+            return self.subject_by_sid(state, name, sid).await;
+        }
         if name.is_empty() { return json!({"ok": false, "error": "没给番名"}); }
         let t = now();
         let key = key_of(name, "");
@@ -653,6 +676,29 @@ impl ScoreService {
             }
             FetchOutcome::NetworkFail => match cached.as_ref().filter(|r| row_has_positive(r)) {
                 Some(row) => subject_json_ok(row),
+                None => json!({"ok": false, "error": "Bangumi 没找到这一部"}),
+            },
+        }
+    }
+
+    /// 按 Bangumi id 查详情：先跨 key 找已缓存的新鲜行（同番可能以 `q:名字` 存过），
+    /// 未命中才按 id 直接抓 `/v0/subjects/{sid}`；抓回的行以 `sid:{N}` 键落盘可被再次命中。
+    pub(super) async fn subject_by_sid(&self, state: &Arc<AppState>, name: &str, sid: u64) -> Value {
+        let t = now();
+        let map = self.snapshot(&state.data_dir);
+        if let Some(v) = fresh_row_by_sid(&map, sid, t) {
+            return v;
+        }
+        let skey = format!("sid:{sid}");
+        match self.fetch_by_sid(state, sid).await {
+            FetchOutcome::Found(m) => {
+                let row = merge_meta_keep_finished(map.get(&skey), meta_row(&m, name, t));
+                let out = subject_json_ok(&row);
+                self.remember(&state.data_dir, &skey, row);
+                out
+            }
+            FetchOutcome::NotFound | FetchOutcome::NetworkFail => match stale_row_by_sid(&map, sid) {
+                Some(v) => v,
                 None => json!({"ok": false, "error": "Bangumi 没找到这一部"}),
             },
         }

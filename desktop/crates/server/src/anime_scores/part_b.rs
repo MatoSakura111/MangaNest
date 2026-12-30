@@ -22,12 +22,26 @@ impl ScoreService {
                 };
             }
         };
+        self.fetch_subject_doc(state, sid).await
+    }
+
+    /// 按已知 Bangumi id 直接抓详情（不重新搜名字），供 `subject_by_sid` 复用同一套解析。
+    pub(super) async fn fetch_by_sid(&self, state: &Arc<AppState>, sid: u64) -> FetchOutcome {
+        if now() < *self.down_until.lock().unwrap_or_else(|e| e.into_inner()) {
+            return FetchOutcome::NetworkFail;
+        }
+        let _one = self.net.lock().await;
+        self.fetch_subject_doc(state, sid).await
+    }
+
+    /// 抓 `/v0/subjects/{sid}` 组装 BgmMeta（调用方已持 `net` 锁，保证出网串行）。
+    async fn fetch_subject_doc(&self, state: &Arc<AppState>, sid: u64) -> FetchOutcome {
         let url = format!("https://api.bgm.tv/v0/subjects/{sid}");
         let doc = match bgm_json_pub(state, &url, 12).await {
             Ok(v) => v,
             Err(e) => {
                 *self.down_until.lock().unwrap_or_else(|e| e.into_inner()) = now() + DOWN_SECS;
-                tracing::warn!(name, error = %e, "Bangumi 取评分失败：静默 120 秒");
+                tracing::warn!(sid, error = %e, "Bangumi 取评分失败：静默 120 秒");
                 return FetchOutcome::NetworkFail;
             }
         };
@@ -55,7 +69,7 @@ impl ScoreService {
         let (bgm_eps, bgm_aired, bgm_finished) = self
             .fetch_main_eps_status(state, sid, subj_eps, &premiere, &kind, &broadcast_end).await;
         if score > 0.0 {
-            tracing::info!(name, sid, score, tags = tags.len(), bgm_eps, bgm_aired, bgm_finished, "BGM 评分");
+            tracing::info!(sid, score, tags = tags.len(), bgm_eps, bgm_aired, bgm_finished, "BGM 评分");
         }
         FetchOutcome::Found(BgmMeta { sid, score, tags, cover, desc, year, kind, bgm_eps, bgm_aired, bgm_finished })
     }

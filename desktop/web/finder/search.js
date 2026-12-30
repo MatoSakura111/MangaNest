@@ -31,6 +31,33 @@ window.MHFINDER_SEARCH = function (C) {
   var searchCtrl = null;
   /* 同一关键词在途请求合并：{ q: promise }，settled 即删。并发同 q 只发一次 POST。 */
   var SEARCH_INFLIGHT = {};
+  /* 搜索/发现结果卡片悬停预热：鼠标在一张在线番卡上停 120ms 就静默 POST 一次
+     /api/anime/onsrc/prepare（与 onsrcByName 完全相同的 body，后端 prepare 本身有 6h 缓存），
+     点进去直接命中，不再等一场冷启动比赛。· 容器委托 pointerover（只挂一次）；
+     · relatedTarget 防卡内移动重复触发；· 同 key 5min 去重；· 只做 1 次不并发刷多个、timer .unref。 */
+  var PREWARM_AT = {};            /* key -> ts（同 key 5 分钟内不重复预热） */
+  var PREWARM_T = 0;              /* 120ms 停留去抖定时器 */
+  var PREWARM_KEY_MS = 5 * 60 * 1000;
+  function prewarmCardOnline(card) {
+    if (!card || !card.getAttribute) return;
+    var name = card.getAttribute('data-sname') || '';
+    if (!name) return;
+    var key = name + '~' + (card.getAttribute('data-subject') || '')
+      + '~' + (card.getAttribute('data-year') || '');
+    var now = Date.now();
+    if (now - (PREWARM_AT[key] || 0) < PREWARM_KEY_MS) return;
+    PREWARM_AT[key] = now;
+    try {
+      /* 用与 onsrcByName 相同的字段名透传（year/subject/jp/cover），不新造 body 字段；
+         后端 pick_key 以 Bangumi subject 为主键，点进去时同一 key 直接命中缓存。 */
+      post('/api/anime/onsrc/prepare', {
+        q: name, dir: '', year: card.getAttribute('data-year') || '',
+        subject: card.getAttribute('data-subject') || '',
+        jp: card.getAttribute('data-jp') || '', source: '', sid: '',
+        cover: card.getAttribute('data-cover') || '', exclude: ''
+      }).catch(function () { /* 预热失败完全静默，点进去时再正常跑一次 */ });
+    } catch (e) { /* 预热永不外抛 */ }
+  }
   function hideSuggest() {
     /* 收联想框（提交搜索/渲染结果时）。只 hide 不 suppress：用户下一次敲键 input 会重新触发。 */
     if (C && C.suggest && C.suggest.hide) C.suggest.hide();
@@ -521,6 +548,19 @@ window.MHFINDER_SEARCH = function (C) {
         S.rows = [];
         C.home.showHome();
       });
+
+      /* 悬停预热委托：整页只挂一次（见文件顶部 PREWARM_* 注释）。 */
+      if (wrap && typeof wrap.addEventListener === 'function') {
+        wrap.addEventListener('pointerover', function (ev) {
+          var card = ev.target && ev.target.closest && ev.target.closest('[data-sname]');
+          if (!card) return;
+          /* 卡内子元素之间移动不重触发（relatedTarget 仍在同一张卡内）。 */
+          if (ev.relatedTarget && card.contains && card.contains(ev.relatedTarget)) return;
+          if (PREWARM_T) { clearTimeout(PREWARM_T); PREWARM_T = 0; }
+          PREWARM_T = setTimeout(function () { PREWARM_T = 0; prewarmCardOnline(card); }, 120);
+          if (PREWARM_T && PREWARM_T.unref) PREWARM_T.unref();
+        });
+      }
   }
 
   return {

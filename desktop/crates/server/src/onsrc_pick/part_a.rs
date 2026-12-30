@@ -22,6 +22,10 @@ pub(super) const FRESH_SECS: f64 = 6.0 * 3600.0;
 /// 过期缓存：先顶后刷；超过这个时间整条丢掉。
 pub(super) const STALE_SECS: f64 = 24.0 * 3600.0;
 
+/// 磁盘 pick 缓存条数上限：按 `at` 最旧淘汰，避免 `onsrc_pick.json` 无限增长
+/// （更老的过期条目本就由 TTL 判不新鲜，不当作命中）。
+pub(super) const PICK_MAX: usize = 200;
+
 /// 自动换源回写（`record_switch_win` 的 auto 记录，或未通过身份校验的记录）的短 TTL：
 /// 自动换源曾选错 source/sid 会写缓存 24 小时，后续 `subj:{id}` / `name|year` 命中
 /// 直接返回错误条目。缩短到 30 分钟后自动重跑；手动换源/正常高分匹配仍 24h。
@@ -151,6 +155,40 @@ pub(super) fn row_at(row: &Value) -> f64 {
     row.get("at").and_then(Value::as_f64).unwrap_or(0.0)
 }
 
+/// 纯逻辑：丢掉超过 STALE_SECS 的旧结论；仍多于 `max` 条时按 `at` 最旧淘汰到 `max`。
+pub(super) fn prune_items(items: &mut Map<String, Value>, now: f64, max: usize) {
+    items.retain(|_, v| now - row_at(v) <= STALE_SECS);
+    if items.len() > max {
+        let mut by_age: Vec<(String, f64)> =
+            items.iter().map(|(k, v)| (k.clone(), row_at(v))).collect();
+        by_age.sort_by(|a, b| a.1.total_cmp(&b.1));
+        let drop_n = items.len() - max;
+        for (k, _) in by_age.into_iter().take(drop_n) {
+            items.remove(&k);
+        }
+    }
+}
+
+/// 首屏聚合用：只读本地 pick 缓存里「新鲜且可用」的 prepare 结果 JSON（零网络）。
+/// 未缓存 / 过期 / 不可用一律返回 None，由前端在线面板自己的 post_prepare 后台去拉。
+pub(crate) fn cached_prepare_json(
+    state: &AppState,
+    q: &str,
+    year: &str,
+    subject: &str,
+) -> Option<Value> {
+    let key = pick_key(q, year, subject);
+    let row = pick_row(state, &key)?;
+    let age = now_secs() - row_at(&row);
+    if age > FRESH_SECS {
+        return None;
+    }
+    if !row_usable(state, &row) {
+        return None;
+    }
+    Some(pick_response(state, &row, true, false, 0))
+}
+
 pub(super) fn pick_row(state: &AppState, key: &str) -> Option<Value> {
     let path = state.data_dir.join(PICK_FILE);
     let m = pick_cell();
@@ -175,9 +213,9 @@ pub(super) fn pick_write(state: &AppState, key: &str, row: &Value) {
     }
     let now = now_secs();
     if let Some(items) = g.doc.get_mut("items").and_then(Value::as_object_mut) {
-        /* 只在这个文件里做一次有界清理：超过 24 小时的旧结论不再有用。 */
-        items.retain(|_, v| now - row_at(v) <= STALE_SECS);
         items.insert(key.to_string(), row.clone());
+        /* 有界清理：先丢超过 24h 的旧结论，再多于 PICK_MAX 条时按 at 最旧淘汰。 */
+        prune_items(items, now, PICK_MAX);
     }
     if let Err(e) = mh_core::atomic::atomic_json(&path, &g.doc, None) {
         tracing::warn!(path = %path.display(), error = %e, "onsrc_pick 写盘失败");

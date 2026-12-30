@@ -117,13 +117,59 @@
     INFLIGHT_META.set(key, p);
     return p;
   }
+  /* ---- bundle 单飞联动：loadAired / loadSubject 在 bundle 在途时挂到同一个 bundle Promise，
+     避免「先调 bundle 再调 loadAired」并发双发。BUNDLE_WAIT 仅在 bundle 在途期间登记，
+     bundle 落定即删；命中它的 loadAired/loadSubject 成员直接取子对象，失败则回退各自直连。 ---- */
+  var BUNDLE_WAIT = new Map();
+  function subjectKeyOf(q, sid) {
+    var sidN = normSid(sid);
+    return sidN > 0 ? ('subject|sid:' + sidN) : ('subject|name:' + String(q || '').trim());
+  }
+  function bundleKeyOf(o) {
+    return 'bundle|q:' + o.q + '|dir:' + String(o.dir || '').toLowerCase()
+      + '|sid:' + (normSid(o.sid) || 0);
+  }
+  /* 与 buildAiredUrl 同一套 q/dir/sid 编码规则，换成 detail-bundle 端点。 */
+  function buildBundleUrl(q, dir, sid) {
+    var url = '/api/anime/detail-bundle?q=' + encodeURIComponent(q || '')
+      + '&dir=' + encodeURIComponent(dir || '');
+    var n = normSid(sid);
+    if (n > 0) url += '&sid=' + encodeURIComponent(n);
+    return url;
+  }
+  /* 把 bundle 的 subject 子对象写进与 loadSubject 完全相同的缓存 key（含 r.sid 别名）。 */
+  function cacheSubject(q, sid, subj) {
+    if (!subj || !subj.ok) return;
+    metaSet(subjectKeyOf(q, sid), subj);
+    var rsid = normSid(subj.sid);
+    if (rsid > 0) {
+      var ak = 'subject|sid:' + rsid;
+      if (metaGet(ak) === null) metaSet(ak, subj);
+    }
+  }
+  function inflightBundleForAired(key) { return BUNDLE_WAIT.get('A|' + key) || null; }
+  function inflightBundleForSubject(key) { return BUNDLE_WAIT.get('S|' + key) || null; }
   /* aired 统一入口：带缓存 + 单飞；fill.js / 预热 / openDetail 共用同一 URL / key。
-     入参兼容系列对象（D.loadAired(s) 旧签名）与 {name,q,dir,sid}。 */
+     入参兼容系列对象（D.loadAired(s) 旧签名）与 {name,q,dir,sid}。
+     若同 key 的 bundle 已在途，优先挂到该 bundle 上取 aired，不再单独出网。 */
   function loadAired(opts) {
     var o = normAired(opts);
-    return metaFetch(airedKey(o.q, o.dir, o.sid), function () {
-      return mhApi()(buildAiredUrl(o.q, o.dir, o.sid));
-    });
+    var key = airedKey(o.q, o.dir, o.sid);
+    var cached = metaGet(key);
+    if (cached !== null && cached !== undefined) return Promise.resolve(cached);
+    var fetchOwn = function () {
+      return metaFetch(key, function () { return mhApi()(buildAiredUrl(o.q, o.dir, o.sid)); });
+    };
+    var bp = inflightBundleForAired(key);
+    if (bp) {
+      return bp.then(function (b) {
+        if (b && b.aired && b.aired.ok) return b.aired;   /* bundle 已带回 aired */
+        return fetchOwn();                                 /* bundle 未带 aired：回退直连 */
+      }, function () {
+        return fetchOwn();                                 /* bundle 网络失败：回退直连 */
+      });
+    }
+    return fetchOwn();
   }
 
   /* Bangumi 条目简介 / 标签 / 评分：带缓存 + 单飞 + sid 别名互通。
@@ -131,26 +177,80 @@
        季别，防串季）；成功后若拿到数字 r.sid，额外写一份 subject|sid:<r.sid> 别名，
        实现「先按名字查到 sid → 下次按 sid 直接命中」双向互通。
      · 成功返回原始 r JSON；失败不吞成 reject —— 让调用方 .then 拿 {ok:false} 或自行 catch，
-       与 metaFetch 行为一致。 */
+       与 metaFetch 行为一致。同 key 的 bundle 在途时优先复用其 subject 子对象。 */
   function loadSubject(name, sid) {
     name = String(name == null ? '' : name);
     var sidN = normSid(sid);
-    var key = sidN > 0 ? ('subject|sid:' + sidN) : ('subject|name:' + name.trim());
-    var body = sidN > 0 ? { name: name, sid: sidN } : { name: name };
-    return metaFetch(key, function () { return mhPost()('/api/anime/subject', body); })
-      .then(function (r) {
-        if (r && r.ok) {
-          var rsid = normSid(r.sid);
-          if (rsid > 0) {
-            var ak = 'subject|sid:' + rsid;
-            if (metaGet(ak) === null) metaSet(ak, r);
-          }
+    var key = subjectKeyOf(name, sidN);
+    var finish = function (r) {
+      if (r && r.ok) {
+        var rsid = normSid(r.sid);
+        if (rsid > 0) {
+          var ak = 'subject|sid:' + rsid;
+          if (metaGet(ak) === null) metaSet(ak, r);
         }
-        return r;
+      }
+      return r;
+    };
+    var cached = metaGet(key);
+    if (cached !== null && cached !== undefined) return Promise.resolve(finish(cached));
+    var fetchOwn = function () {
+      var body = sidN > 0 ? { name: name, sid: sidN } : { name: name };
+      return metaFetch(key, function () { return mhPost()('/api/anime/subject', body); })
+        .then(finish);
+    };
+    var bp = inflightBundleForSubject(key);
+    if (bp) {
+      return bp.then(function (b) {
+        if (b && b.subject && b.subject.ok) return finish(b.subject);
+        return fetchOwn();
+      }, function () {
+        return fetchOwn();
       });
+    }
+    return fetchOwn();
   }
 
-  window.MHANIMEMETA = { loadSubject: loadSubject, loadAired: loadAired };
+  /* 单包加载：一次 HTTP 同时拿 subject + aired，写进与 loadAired/loadSubject 相同的缓存，
+     之后任何调用（含 fill.js fetchAired、onsrc/run.js、prewarm）在 TTL 内直接命中。
+     规则：① 两半都新鲜 → 不发请求直接回缓存；② 并发同 series 只发一次（INFLIGHT_META）；
+     ③ 失败（网络/非 200/老后端）吞成 {ok:false}，绝不以 reject 抛未处理异常——挂在其上的
+     loadAired/loadSubject 会各自回退到原端点，保证向后兼容。onsrc 目前多为 null，不覆盖在线线路。 */
+  function loadBundle(opts) {
+    var o = normAired(opts);
+    var airedK = airedKey(o.q, o.dir, o.sid);
+    var subjK = subjectKeyOf(o.q, o.sid);
+    var ca = metaGet(airedK);
+    var cs = metaGet(subjK);
+    if (ca !== null && ca !== undefined && cs !== null && cs !== undefined) {
+      return Promise.resolve({ ok: true, subject: cs, aired: ca, cached: true });
+    }
+    var bkey = bundleKeyOf(o);
+    if (INFLIGHT_META.has(bkey)) return INFLIGHT_META.get(bkey);
+    var p = Promise.resolve().then(function () {
+      return mhApi()(buildBundleUrl(o.q, o.dir, o.sid));
+    }).then(function (r) {
+      var out = { ok: true, subject: null, aired: null, onsrc: null };
+      if (r && r.subject && r.subject.ok) { cacheSubject(o.q, o.sid, r.subject); out.subject = r.subject; }
+      if (r && r.aired && r.aired.ok) { metaSet(airedK, r.aired); out.aired = r.aired; }
+      if (r && r.onsrc) out.onsrc = r.onsrc;
+      if (!out.subject && !out.aired) out.ok = false;   /* 非预期结构（老后端/空对象）→ 让调用方各自回退 */
+      return out;
+    }, function (e) {
+      return { ok: false, error: (e && e.message) || String(e || 'bundle failed'), subject: null, aired: null, onsrc: null };
+    }).then(function (out) {
+      INFLIGHT_META.delete(bkey);
+      BUNDLE_WAIT.delete('A|' + airedK);
+      BUNDLE_WAIT.delete('S|' + subjK);
+      return out;
+    });
+    INFLIGHT_META.set(bkey, p);
+    BUNDLE_WAIT.set('A|' + airedK, p);
+    BUNDLE_WAIT.set('S|' + subjK, p);
+    return p;
+  }
+
+  window.MHANIMEMETA = { loadSubject: loadSubject, loadAired: loadAired, loadBundle: loadBundle };
 
   window.MHANIME_DETAIL = function (ctx) {
   'use strict';
@@ -455,6 +555,7 @@
       var closed = false;
       var leftClosed = false;
       var liveT = 0;
+      var osScrollT = 0;   /* detOpen 里 16ms 滚动校正的 setTimeout 句柄，关闭时清掉 */
       var cardBox = wrap.querySelector('.modalbox');
       var escPop = escPush(function () { close(); }, { page: true, el: wrap });
       /* 播放器自己关掉之后（它派 mh-player-gone）：左页已关闭时把宿主壳整层收掉。 */
@@ -526,6 +627,10 @@
         }
         if (stacked && opts.below && opts.below.isConnected) pageIn(opts.below);
         if (liveT) { clearInterval(liveT); liveT = 0; }
+        if (osScrollT) { clearTimeout(osScrollT); osScrollT = 0; }
+        /* fill.js 收口：置 closed 后清掉它持有的 s / wrap / haveEps / missing 等闭包引用与
+           下载中行/补集文案状态（liveTick 等回调已有 K.isClosed()/stale() 守卫，置 null 安全）。 */
+        if (fill && fill.dispose) { try { fill.dispose(); } catch (e) { /* 收口失败不阻断关闭 */ } }
         if (S.close === close) {
           if (stacked && prevClose) { S.close = prevClose; S.dir = prevDir; }
           else S.close = null;
@@ -639,6 +744,10 @@
       fill.bindFill();
 
       fill.paintAirBadge();
+      /* 单包加载：一次 HTTP 同时预热 subject + aired 并写进 META_CACHE。必须在 fetchAired /
+         prewarm 之前发起，这样 fill.fetchAired 的 loadAired 会挂到同一个 bundle（在途合并），
+         预热的 aired/subject 也会命中刚填好的缓存，整条打开链路只发 1 次 bundle、0 次独立 aired/subject。 */
+      var bundleP = loadBundle({ q: s.name, dir: s.dir || '', sid: bgmIdOf(s) });
       /* 详情一打开就即时预热（fill-warm + aired + 封面），不等 fetchAired 返回。
          onsrc/prepare 交给下面 detOpen(true) 对无本地集的番本来就会发的那一次，别重复。 */
       prewarm(s, 'open');
@@ -754,7 +863,8 @@
              把源信息条滚到顶部等于又把它藏起来。 */
           /* 切换时也瞬时钉到信息卡：和切回剧集同一口径，避免平滑滚动 + 重排
              同时发生把文字拖出残影。首次 true 的语义保留，后续也走同一条。 */
-          setTimeout(function () {
+          osScrollT = setTimeout(function () {
+            osScrollT = 0;
             if (!OSON || !host.parentNode || isStale()) return;
             if (wrap.classList.contains('pd-split')) return;
             onsrcScrollToHost(host, null, true);
@@ -957,19 +1067,39 @@
            再后台打开在线看；真实线路回来由 onsrc 原位替换。 */
         paintBaseEps(epList, s);
         detOpen(true);
-        /* Bangumi 数据异步补齐：aired 拿到真实单集标题/放送日期后把基础行升级，
-           再并行拉 subject 补简介/标签/评分（都走 META_CACHE，seq 守卫防串番）。 */
+        /* bundle 回调：Bangumi 集标题行 + subject 元数据一次性应用（同一回调里先算好再一次写 DOM，
+           避免两个独立 .then 分开闪两次）。bundleP 已在上面与 fetchAired 共享同一份缓存/在途。
+           bundle 非预期（老后端/空结构）时回退各自直连，行为与旧路径完全一致。 */
         var sid0 = bgmIdOf(s);
-        loadAired({ q: s.name, dir: s.dir || '', sid: sid0 }).then(function (r) {
-          if (isStale() || !r || !r.ok) return;
+        var applyAired = function (r) {
+          if (!r || !r.ok) return 0;
           if (Array.isArray(r.eps) && r.eps.length) renderAiredEps(epList, r.eps);
           var rsid = normSid(r.sid);
-          /* 后端解析出 Bangumi id 时记下，补齐本地 s.bgmSid，供下次直接按 sid 命中。 */
           if (rsid && !bgmIdOf(s)) s.bgmSid = rsid;
-          var useSid = rsid || sid0;
-          loadSubject(s.name, useSid).then(function (sub) {
+          return rsid || sid0;
+        };
+        bundleP.then(function (b) {
+          if (isStale()) return;
+          var aired = b && b.aired;
+          var subj = b && b.subject;
+          if (aired && aired.ok) {
+            var useSid = applyAired(aired);
+            if (subj && subj.ok) { mergeSubjectIntoCard(wrap, s, subj); return; }
+            /* aired 有、subject 缺：单补 subject（bundle 已写缓存则直接命中，0 出网） */
+            loadSubject(s.name, useSid || sid0).then(function (sub) {
+              if (isStale()) return;
+              mergeSubjectIntoCard(wrap, s, sub);
+            }).catch(function () { });
+            return;
+          }
+          /* bundle 未带 aired → 回退各自直连（旧路径），保证老接口兜底可用 */
+          loadAired({ q: s.name, dir: s.dir || '', sid: sid0 }).then(function (r) {
             if (isStale()) return;
-            mergeSubjectIntoCard(wrap, s, sub);
+            var s2 = applyAired(r);
+            loadSubject(s.name, s2 || sid0).then(function (sub) {
+              if (isStale()) return;
+              mergeSubjectIntoCard(wrap, s, sub);
+            }).catch(function () { });
           }).catch(function () { });
         }).catch(function () { });
       }

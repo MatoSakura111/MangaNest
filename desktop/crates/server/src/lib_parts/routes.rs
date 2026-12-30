@@ -48,6 +48,9 @@ pub(super) fn anime_routes(r: Router<Arc<AppState>>) -> Router<Arc<AppState>> {
         )
         // ---- Bangumi 缺集判定 / 站外详情页----
         .route("/api/anime/aired", get(anime_aired::get_aired))
+        // 首屏聚合：一次返回 subject + aired（并发拉取，短预算超时）+ 已缓存 onsrc。
+        // 首屏聚合：subject + aired（并发/短预算）+ 已缓存 onsrc。
+        .route("/api/anime/detail-bundle", get(anime_api::get_detail_bundle))
         .route("/api/anime/site", post(anime_aired::post_site))
         // ---- telegra.ph 导入：拆引用写账本，一张图都不下载 ----
         .route("/api/telegraph/import", post(telegraph_import::post_import))

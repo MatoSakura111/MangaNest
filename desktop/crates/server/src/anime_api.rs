@@ -424,6 +424,67 @@ pub async fn post_open(
     }
 }
 
+/// detail-bundle 短预算：实测依据——本地磁盘缓存命中一次 aired 请求约 0.8–6.7ms；
+/// 外网冷抓一次（10s 内部超时预算内）本次实测约 1804ms。首屏不该等十几秒，
+/// 故给约 1.8s（略高于冷网络实测上界），超时该分支回 `ok:false,timeout`。
+const DETAIL_BUNDLE_BUDGET: std::time::Duration = std::time::Duration::from_millis(1800);
+
+/// 解析 `sid` 查询参数：数字字符串 → u64，0 / 非法 / 空 → None。
+fn parse_detail_sid(raw: &str) -> Option<u64> {
+    raw.trim().parse::<u64>().ok().filter(|&s| s > 0)
+}
+
+/// 把 `timeout(JoinHandle)` 的二层结果收敛成统一 JSON 分支：成功取任务值，超时回 timeout。
+fn settle_branch(r: Result<Result<Value, tokio::task::JoinError>, tokio::time::error::Elapsed>) -> Value {
+    match r {
+        Ok(Ok(v)) => v,
+        Ok(Err(e)) => json!({"ok": false, "error": format!("detail-bundle 任务失败: {e}")}),
+        Err(_) => json!({"ok": false, "error": "timeout"}),
+    }
+}
+
+/// `GET /api/anime/detail-bundle?q=&dir=&sid=` —— 动画详情首屏聚合。
+///
+/// `subject`（BGM 评分/简介/封面）与 `aired`（缺集）各自 spawn 成独立任务，用 `tokio::join!`
+/// **并发**拉取；前端只等 `DETAIL_BUNDLE_BUDGET`，超时该分支回 `{"ok":false,"error":"timeout"}`，
+/// 但 spawn 的后台任务**不会被 drop 取消**，会继续跑完把结果烘进磁盘缓存，前端下次重试即命中。
+/// `onsrc` 只读本地已缓存的新鲜 prepare 结果（冷缓存给 null，绝不触网）。
+pub async fn get_detail_bundle(
+    State(state): State<Arc<AppState>>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
+    let name = q.get("q").cloned().unwrap_or_default();
+    let dir = q.get("dir").cloned().unwrap_or_default();
+    let sid = q.get("sid").and_then(|s| parse_detail_sid(s));
+
+    let subject_h = tokio::spawn({
+        let st = state.clone();
+        let name = name.clone();
+        async move { st.scores.subject(&st, &name, sid).await }
+    });
+    let aired_h = tokio::spawn({
+        let st = state.clone();
+        let name = name.clone();
+        let dir = dir.clone();
+        async move { crate::anime_aired::load_aired_json(&st, &name, &dir, sid).await }
+    });
+    let (sres, ares) = tokio::join!(
+        tokio::time::timeout(DETAIL_BUNDLE_BUDGET, subject_h),
+        tokio::time::timeout(DETAIL_BUNDLE_BUDGET, aired_h),
+    );
+    let subject = settle_branch(sres);
+    let aired = settle_branch(ares);
+    let sid_str = sid.map(|s| s.to_string()).unwrap_or_default();
+    let onsrc = crate::onsrc_pick::cached_prepare_json(&state, &name, "", &sid_str);
+    axum::Json(json!({
+        "ok": true,
+        "subject": subject,
+        "aired": aired,
+        "onsrc": onsrc,
+    }))
+    .into_response()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -832,5 +893,39 @@ mod tests {
         assert!(open_marks_seen(&embedded), "内嵌播放器保持原已看路径");
         let missing_flag = json!({"ok": true});
         assert!(!open_marks_seen(&missing_flag), "未声明内嵌不得标已看");
+    }
+
+    #[test]
+    fn parse_detail_sid_accepts_digits_and_rejects_zero_or_junk() {
+        assert_eq!(parse_detail_sid("42"), Some(42));
+        assert_eq!(parse_detail_sid(" 42 "), Some(42));
+        assert_eq!(parse_detail_sid("0"), None);
+        assert_eq!(parse_detail_sid("abc"), None);
+        assert_eq!(parse_detail_sid(""), None);
+        assert_eq!(parse_detail_sid("-3"), None);
+    }
+
+    /// 结构测试：等待方在预算内超时回退 timeout，但 spawn 的后台任务不被取消、随后照常完成。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn timeout_branch_keeps_spawned_task_alive() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+        let done = Arc::new(AtomicBool::new(false));
+        let d2 = done.clone();
+        let mut handle = tokio::spawn(async move {
+            let _ = rx.await; // 未收到信号前不完成（模拟慢任务）
+            d2.store(true, Ordering::SeqCst);
+            json!({"ok": true})
+        });
+        // 任务仍在等信号，短预算必然超时
+        let waited =
+            tokio::time::timeout(std::time::Duration::from_millis(1), &mut handle).await;
+        let branch = settle_branch(waited);
+        assert_eq!(branch["error"], json!("timeout"), "等待方应在预算内超时回退");
+        // 之后让后台任务完成，证明它没被 drop 取消
+        let _ = tx.send(());
+        let v = handle.await.unwrap();
+        assert_eq!(v["ok"], json!(true));
+        assert!(done.load(Ordering::SeqCst), "spawn 的后台任务应继续跑完，不被取消");
     }
 }

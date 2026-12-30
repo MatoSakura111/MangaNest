@@ -471,3 +471,71 @@ fn switch_win_auto_row_gets_short_ttl() {
     assert!(mrow.get("shortTtl").is_none(), "手动换源保持 24h");
     assert_eq!(row_ttl(&mrow), STALE_SECS);
 }
+
+/// 有界清理：过期条目丢掉，多于上限按最旧淘汰到上限。
+#[test]
+fn prune_items_caps_to_max_and_drops_expired() {
+    let now = 1_000_000.0;
+    let mut items = Map::new();
+    for i in 0..10u64 {
+        // k0 最新，k9 最旧
+        items.insert(format!("k{i}"), json!({"at": now - i as f64}));
+    }
+    items.insert("old".to_string(), json!({"at": now - STALE_SECS - 1.0}));
+    prune_items(&mut items, now, 5);
+    assert_eq!(items.len(), 5, "应裁到上限 5 条");
+    assert!(!items.contains_key("old"), "过期条目被丢");
+    assert!(items.contains_key("k0") && items.contains_key("k4"), "保留最新的 5 条");
+    assert!(!items.contains_key("k5"), "更旧的被淘汰");
+}
+
+/// 磁盘缓存往返：写盘后模拟新进程重新加载能读回；坏 JSON 按空缓存处理不 panic。
+#[test]
+fn pick_disk_cache_reloads_and_rejects_bad_json() {
+    let dir = std::env::temp_dir().join(format!(
+        "mh-pickdisk-{}-{}",
+        std::process::id(),
+        now_secs()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(PICK_FILE);
+    let doc = json!({"items": {"subj:42": {"ver": PICK_VER, "at": now_secs(), "source": "age", "sid": "9", "title": "某番", "candidateOnly": true, "lines": [], "coverTried": true}}});
+    mh_core::atomic::atomic_json(&path, &doc, Some(1)).unwrap();
+    let loaded = read_doc(&path);
+    assert!(
+        loaded.get("items").and_then(Value::as_object).unwrap().contains_key("subj:42"),
+        "写盘后新进程应能读回新鲜缓存"
+    );
+    // 坏 JSON → 空缓存（不 panic）
+    std::fs::write(&path, b"{bad json").unwrap();
+    let bad = read_doc(&path);
+    assert!(
+        bad.get("items").and_then(Value::as_object).unwrap().is_empty(),
+        "坏文件按空缓存处理"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// detail-bundle 用的缓存只读路径：只取新鲜可用行，过期/未缓存返回 None（零网络）。
+#[test]
+fn cached_prepare_json_is_cache_only_and_respects_freshness() {
+    let state = temp_state("cachedprep");
+    let now = now_secs();
+    let key = pick_key("某番", "", "42");
+    let fresh = json!({"ver": PICK_VER, "at": now, "source": "age", "sid": "9", "subject": "42", "title": "某番", "kind": "TV", "year": "2024", "status": "", "desc": "", "cover": "", "candidateOnly": true, "lines": [], "eps": 0, "score": 100, "coverTried": true});
+    pick_write(&state, &key, &fresh);
+    let hit = cached_prepare_json(&state, "某番", "", "42").expect("新鲜缓存应命中");
+    assert_eq!(hit["ok"], json!(true));
+    assert_eq!(hit["sid"], json!("9"));
+    // 过期不当作新鲜命中
+    let mut old = fresh.clone();
+    old["at"] = json!(now - FRESH_SECS - 60.0);
+    pick_write(&state, &key, &old);
+    assert!(
+        cached_prepare_json(&state, "某番", "", "42").is_none(),
+        "过期条目不应命中"
+    );
+    // 未缓存（不同 sid）→ None
+    assert!(cached_prepare_json(&state, "别的", "", "999").is_none());
+}

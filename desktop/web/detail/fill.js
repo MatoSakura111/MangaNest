@@ -10,6 +10,9 @@ window.MHANIME_DETAIL_FILL = function (D) {
     var s = K.s, wrap = K.wrap;
     var haveEps = K.haveEps;
     var missing = K.missing;
+    /* 详情关闭后置 true：让所有异步回调（liveTick / 轮询 / fetchAired.then）直接短路，
+       避免闭包里 s / wrap 已置 null 后仍被访问抛错。 */
+    var disposed = false;
     /* aired 统一走详情层的带缓存/单飞加载器（与预热共用同一 URL/key）；缺省回落到
        全局共享加载器 window.MHANIMEMETA.loadAired，不再自拼第二套 URL。 */
     var loadAired = (D && D.loadAired) ? D.loadAired : function (ss) {
@@ -18,7 +21,7 @@ window.MHANIME_DETAIL_FILL = function (D) {
       }
       return Promise.resolve({ ok: false });
     };
-    function stale() { return !!(K.isStale && K.isStale()); }
+    function stale() { return !!(disposed || (K.isStale && K.isStale())); }
     /** 列表刷新后同一张卡的最新数据（徽章 / 补集都吃最新那份，别停在开卡那一刻）。 */
     function freshSeries() {
       var dataNow = (typeof ctx.data === 'function' ? ctx.data() : null) || {};
@@ -88,7 +91,7 @@ window.MHANIME_DETAIL_FILL = function (D) {
      *    无数据 → 不显示
      *  本地那一行：本地 L 集；L < bgmAired 时追加「缺 X 集」，点它等于「补齐缺集」。 */
     function paintAirBadge() {
-      if (stale()) return;
+      if (!s || !wrap || stale()) return;
       var el = wrap.querySelector('[data-air]');
       if (!el) return;
       var cur = freshSeries();
@@ -126,6 +129,7 @@ window.MHANIME_DETAIL_FILL = function (D) {
       }
     }
     function fetchAired() {
+      if (!s || disposed) return Promise.resolve();
  /* ★ 详情弹层不能只按本地最大集号算缺集 ——
          图4 里本地 1~3 集看着「齐了」，结果「补齐缺集」按钮根本没渲染出来，
          用户想下缺的集连入口都找不到；而追更按 Bangumi 已放送 7 集算出缺 4 集。
@@ -253,7 +257,7 @@ window.MHANIME_DETAIL_FILL = function (D) {
       return (!missing || missing.length === 0) && count > 0 && localN >= count;
     }
     function paintPending(p, full) {
-      if (K.isClosed()) return;
+      if (!s || !wrap || K.isClosed()) return;
       var row = pendRow();
       /* 本地已齐：冗余旧任务还在跑也不能显示成「正在下载」。有旧行就撤掉，
          只做 UI 隐藏（真正的带宽停止由后端清理冗余任务负责）。 */
@@ -364,12 +368,12 @@ window.MHANIME_DETAIL_FILL = function (D) {
       }
     }
     function liveTick() {
-      if (K.isClosed() || stale() || document.hidden || !K.isInLib()) return;
+      if (!s || !wrap || K.isClosed() || stale() || document.hidden || !K.isInLib()) return;
       /* 纯在线卡没有本地目录，也就不可能有下载任务 —— 那半截轮询直接跳过
          （集数 / 体积那一截照跑，在线卡的点亮数字也会变）。 */
       if (!s.online) {
         api('/api/anime/dl/list').then(function (r) {
-          if (K.isClosed()) return;
+          if (K.isClosed() || disposed || !s) return;
           var its = (r && r.items) || [];
           paintPending(pendOfDir(its), true);
           watchFill(its, true);
@@ -381,7 +385,7 @@ window.MHANIME_DETAIL_FILL = function (D) {
       if (now - listAt < 6000) return;
       listAt = now;
       api('/api/anime/list?fresh=1').then(function (d) {
-        if (K.isClosed()) return;
+        if (K.isClosed() || disposed || !s) return;
         var ns = (d.series || []).filter(function (x) { return x.dir === s.dir; })[0];
         if (!ns) return;
         var bytesEl = wrap.querySelector('[data-bytes-fact]');
@@ -396,11 +400,27 @@ window.MHANIME_DETAIL_FILL = function (D) {
       }).catch(function () { /* 轮询失败不打扰 */ });
     }
 
+    /* 详情关闭时由 anime-detail.js 统一调用：清掉本卡持有的 s / wrap / haveEps / missing 等
+       闭包引用与下载中行、补集文案状态，让被摘除的 DOM 与系列对象可被 GC。回调已由
+       K.isClosed()/stale()/disposed 守卫短路，置 null 安全不会抛。 */
+    function dispose() {
+      disposed = true;
+      dlState = '';
+      dlTick = null;
+      pendLast = '';
+      refreshInFlight = false;
+      s = null;
+      wrap = null;
+      haveEps = null;
+      missing = null;
+    }
+
     return {
       bindFill: bindFill,
       fetchAired: fetchAired,
       paintAirBadge: paintAirBadge,
-      liveTick: liveTick
+      liveTick: liveTick,
+      dispose: dispose
     };
   }
   return { create: create };

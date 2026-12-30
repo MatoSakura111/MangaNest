@@ -184,7 +184,7 @@ impl ScoreService {
     /// 供后台预热判断：该 sid 的 subject 元数据是否已在缓存里新鲜。
     /// 新鲜时 [`ScoreService::subject`] 会 1ms 内存返回、不出网；据此决定是否需要额外节流。
     pub(crate) fn subject_sid_fresh(&self, data_dir: &Path, sid: u64) -> bool {
-        fresh_row_by_sid(&self.snapshot(data_dir), sid, now()).is_some()
+        self.fresh_row_by_sid(data_dir, sid, now()).is_some()
     }
 
     /// META-03：bind/unbind 后清掉该番名的派生评分缓存（内存 + `anime_scores.json`）。
@@ -194,7 +194,7 @@ impl ScoreService {
             return false;
         }
         // snapshot 先把磁盘读进内存缓存；读失败/损坏时不缓存空表（沿用 part_a 语义）。
-        let _ = self.snapshot(data_dir);
+        let _ = self.ensure_loaded(data_dir);
         let mut g = self.cache.lock().unwrap_or_else(|e| e.into_inner());
         let Some(map) = g.as_mut() else {
             return false;
@@ -207,6 +207,7 @@ impl ScoreService {
             }
             row.get("name_key").and_then(Value::as_str) != Some(nk.as_str())
         });
+        *self.sid_index.lock().unwrap_or_else(|e| e.into_inner()) = rebuild_sid_index(map);
         let obj: Map<String, Value> = map.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
         let path = data_dir.join(SCORE_FILE);
         match mh_core::atomic::atomic_json(&path, &Value::Object(obj), Some(1)) {

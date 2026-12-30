@@ -390,6 +390,14 @@ const AIRED_STALE_RETRY: Duration = Duration::from_secs(60);
 /// 缓存与落盘最多留几条（超出按最旧时间淘汰）。
 const AIRED_MAX: usize = 600;
 
+/// 内存热层高水位：到这条就收缩回 `AIRED_MAX/4` 条（数据已在磁盘），避免几百条 eps 常驻。
+/// 取 3/4 上限（450），收缩后回到该上限 1/4（150），是现有「按最旧淘汰」的自然扩展。
+const AIRED_HOT_HIGH: usize = AIRED_MAX - AIRED_MAX / 4;
+
+/// 是否发生过内存热层收缩：仅在收缩后才走「内存 miss → 读磁盘回填」，避免未收缩前
+/// 每次冷抓都白读一遍磁盘（未收缩时内存与磁盘等量，miss 就等于磁盘也没有）。
+static AIRED_HOT_TRIMMED: AtomicBool = AtomicBool::new(false);
+
 /// 磁盘缓存文件（剧集列表 + 计数 + 查到 sid 的映射一起落盘）。
 const AIRED_FILE: &str = "anime_aired_cache.json";
 
@@ -520,14 +528,75 @@ fn aired_backoff_stale(cache: &Mutex<HashMap<AiredKey, AiredEntry>>, key: &Aired
 }
 
 fn aired_store(cache: &Mutex<HashMap<AiredKey, AiredEntry>>, key: &AiredKey, value: Value) {
-    let Ok(mut g) = cache.lock() else { return };
-    if !g.contains_key(key) && g.len() >= AIRED_MAX {
-        if let Some(old) = g.iter().min_by_key(|(_, e)| e.at).map(|(k, _)| k.clone()) {
-            g.remove(&old);
+    let over_hot;
+    {
+        let Ok(mut g) = cache.lock() else { return };
+        if !g.contains_key(key) && g.len() >= AIRED_MAX {
+            if let Some(old) = g.iter().min_by_key(|(_, e)| e.at).map(|(k, _)| k.clone()) {
+                g.remove(&old);
+            }
         }
+        g.insert(key.clone(), AiredEntry { at: Instant::now(), value, failed_at: None });
+        over_hot = g.len() >= AIRED_HOT_HIGH;
     }
-    g.insert(key.clone(), AiredEntry { at: Instant::now(), value, failed_at: None });
     AIRED_DIRTY.store(true, Ordering::SeqCst);
+    // 到高水位就把内存热层收缩回 1/4（数据在磁盘，miss 时回填）。锁必须已释放再调。
+    if over_hot {
+        trim_memory_hot();
+    }
+}
+
+/// 纯逻辑：把一张内存缓存表按 `at` 最新保留 `keep` 条，其余丢弃。
+fn trim_hot(g: &mut HashMap<AiredKey, AiredEntry>, keep: usize) {
+    let keep = keep.max(1);
+    if g.len() <= keep {
+        return;
+    }
+    let mut order: Vec<(AiredKey, Instant)> = g.iter().map(|(k, e)| (k.clone(), e.at)).collect();
+    order.sort_by(|a, b| b.1.cmp(&a.1));
+    for (k, _) in order.into_iter().skip(keep) {
+        g.remove(&k);
+    }
+}
+
+/// 内存热层收缩：保留最近写入的 `AIRED_MAX/4` 条，其余出内存（磁盘 `anime_aired_cache.json` 仍有）。
+/// 幂等、与缓存同一把锁安全收缩。被 `aired_store` 到高水位时自动调用。
+pub(crate) fn trim_memory_hot() {
+    let cache = aired_cache();
+    let mut g = cache.lock().unwrap_or_else(|e| e.into_inner());
+    trim_hot(&mut g, (AIRED_MAX / 4).max(1));
+    AIRED_HOT_TRIMMED.store(true, Ordering::SeqCst);
+}
+
+/// 纯函数：从 aired 磁盘文档里按 key 取 `(值, 年龄秒)`；不存在返回 None。不触网。
+fn disk_fresh_entry(doc: &Value, key: &str, now_s: u64) -> Option<(Value, u64)> {
+    let e = doc.get("entries")?.get(key)?;
+    let value = e.get("value")?.clone();
+    let at_s = e.get("at").and_then(Value::as_u64).unwrap_or(0);
+    Some((value, now_s.saturating_sub(at_s)))
+}
+
+/// 内存热层 miss 时，从磁盘缓存读回该 key 的新鲜条目并回填内存（SSD 读，不触网）。
+/// `ttl` 内视为新鲜；过期或不存在返回 None，交回正常抓取/退避。
+fn backfill_fresh_from_disk(
+    data_dir: &Path,
+    cache: &Mutex<HashMap<AiredKey, AiredEntry>>,
+    key: &AiredKey,
+    ttl: Duration,
+) -> Option<Value> {
+    let (doc, _issue) =
+        mh_core::atomic::read_json(&data_dir.join(AIRED_FILE), json!({}), |x| x.is_object());
+    let (value, age_s) = disk_fresh_entry(&doc, key, now_secs())?;
+    if age_s as f64 > ttl.as_secs_f64() {
+        return None;
+    }
+    let at = Instant::now()
+        .checked_sub(Duration::from_secs(age_s))
+        .unwrap_or_else(Instant::now);
+    if let Ok(mut g) = cache.lock() {
+        g.insert(key.clone(), AiredEntry { at, value: value.clone(), failed_at: None });
+    }
+    Some(value)
 }
 
 fn aired_note_fail(cache: &Mutex<HashMap<AiredKey, AiredEntry>>, key: &AiredKey) {
@@ -769,19 +838,36 @@ pub async fn get_aired(
     let name = q1(&q, "q");
     let dir = q1(&q, "dir");
     let explicit = q1(&q, "sid").trim().parse::<u64>().ok().filter(|&s| s > 0);
+    axum::Json(load_aired_json(&st, &name, &dir, explicit).await).into_response()
+}
+
+/// aired 响应核心：解析 sid → 内存新鲜命中 / 磁盘热层回填 / TTL 单飞抓取 三段。
+/// HTTP 处理 [`get_aired`] 与首屏聚合 `detail-bundle` 共用这一份实现（不复制逻辑）。
+pub(crate) async fn load_aired_json(
+    st: &Arc<AppState>,
+    name: &str,
+    dir: &str,
+    explicit: Option<u64>,
+) -> Value {
     ensure_aired_loaded(&st.data_dir);
     // sid 优先级：显式 > 目录 [bgm-N] > 已缓存映射 > 按名兜底（仅这一步可能出网）。
-    let mut sid_opt = pick_sid(explicit, bgm_sid_of(&dir), lookup_resolve(&dir, &name), None);
+    let mut sid_opt = pick_sid(explicit, bgm_sid_of(dir), lookup_resolve(dir, name), None);
     if sid_opt.is_none() {
-        sid_opt = sid_by_name(&st, &name).await.filter(|&s| s > 0);
+        sid_opt = sid_by_name(st, name).await.filter(|&s| s > 0);
     }
     if let Some(sid) = sid_opt {
-        note_resolve(&dir, &name, sid);
+        note_resolve(dir, name, sid);
     }
-    let key = aired_cache_key(sid_opt, &dir, &name);
-    let st_fetch = Arc::clone(&st);
+    let key = aired_cache_key(sid_opt, dir, name);
+    // 内存热层收缩过：miss 时先回填磁盘里仍新鲜的条目（一次文件读，避免为一条老番又打外网）。
+    if AIRED_HOT_TRIMMED.load(Ordering::SeqCst) && aired_fresh(aired_cache(), &key).is_none() {
+        if let Some(v) = backfill_fresh_from_disk(&st.data_dir, aired_cache(), &key, AIRED_TTL) {
+            return v;
+        }
+    }
+    let st_fetch = Arc::clone(st);
     let value = resolve_cached(aired_cache(), aired_inflight(), key, || async move {
-        match fetch_aired(&st_fetch, sid_opt, &name).await {
+        match fetch_aired(&st_fetch, sid_opt, name).await {
             AiredFetch::Ok(v) => Ok(v),
             AiredFetch::NoSid => Err(no_sid_json()),
             AiredFetch::NoAired(sid) => Err(no_aired_json(sid)),
@@ -791,7 +877,7 @@ pub async fn get_aired(
     if AIRED_DIRTY.swap(false, Ordering::SeqCst) {
         aired_disk_save(&st.data_dir);
     }
-    axum::Json(value).into_response()
+    value
 }
 
 // ---------------------------------------------------------------- 后台批量预热 Bangumi 集数
@@ -1269,6 +1355,71 @@ mod perf_aired_tests {
         }
         assert_eq!(calls.load(Ordering::SeqCst), 1, "并发同 key 只应 fetch 一次");
         assert!(inflight.lock().unwrap().is_empty(), "在途表应清空");
+    }
+
+    /// 内存热层收缩：只保留最近写入的 keep 条，其余出内存（数据在磁盘）。
+    #[test]
+    fn trim_hot_keeps_newest_entries() {
+        let mut g: HashMap<AiredKey, AiredEntry> = HashMap::new();
+        let base = Instant::now();
+        for i in 0..10u64 {
+            let at = base
+                .checked_sub(Duration::from_secs(100 - i * 10))
+                .unwrap();
+            g.insert(
+                format!("sid:{i}"),
+                AiredEntry { at, value: json!({"ok": true, "i": i}), failed_at: None },
+            );
+        }
+        trim_hot(&mut g, 3);
+        assert_eq!(g.len(), 3, "收缩到 3 条");
+        assert!(g.contains_key("sid:9") && g.contains_key("sid:8") && g.contains_key("sid:7"));
+        assert!(!g.contains_key("sid:0"), "最旧的应被清出内存");
+    }
+
+    /// 内存清空后能从磁盘缓存读回（不触网）：write doc → 空内存 → backfill 命中并回填。
+    #[test]
+    fn backfill_reads_fresh_entry_from_disk_after_memory_cleared() {
+        let dir = std::env::temp_dir().join(format!(
+            "mh-aired-bf-{}-{}",
+            std::process::id(),
+            now_secs()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let now_s = now_secs();
+        let mut entries = Map::new();
+        entries.insert(
+            "sid:100".to_string(),
+            json!({"at": now_s, "value": {"ok": true, "sid": 100, "aired": 3}}),
+        );
+        entries.insert(
+            "sid:200".to_string(),
+            json!({"at": now_s.saturating_sub(AIRED_TTL.as_secs() + 60), "value": {"ok": true, "sid": 200}}),
+        );
+        let doc = json!({"version": 1, "entries": entries, "resolve": {}});
+        mh_core::atomic::atomic_json(&dir.join(AIRED_FILE), &doc, Some(1)).unwrap();
+
+        let cache: Mutex<HashMap<AiredKey, AiredEntry>> = Mutex::new(HashMap::new());
+        let got = backfill_fresh_from_disk(&dir, &cache, &"sid:100".to_string(), AIRED_TTL);
+        assert_eq!(
+            got.as_ref().and_then(|v| v.get("sid")).and_then(Value::as_u64),
+            Some(100),
+            "内存清空后应从磁盘读回新鲜条目"
+        );
+        assert!(
+            cache.lock().unwrap().contains_key("sid:100"),
+            "读回后应回填内存热层"
+        );
+        assert!(
+            backfill_fresh_from_disk(&dir, &cache, &"sid:200".to_string(), AIRED_TTL).is_none(),
+            "过期条目不算新鲜命中"
+        );
+        assert!(
+            backfill_fresh_from_disk(&dir, &cache, &"sid:999".to_string(), AIRED_TTL).is_none(),
+            "不存在返回 None"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

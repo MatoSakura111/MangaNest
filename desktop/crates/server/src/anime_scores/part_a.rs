@@ -233,24 +233,16 @@ pub(super) fn subject_json_ok(row: &Value) -> Value {
     })
 }
 
-/// 按 Bangumi id 跨 key 找「新鲜正缓存」行：`sid:{N}` 键优先，再扫全表 `row.sid == N`。
-/// 同一部番可能之前以 `q:名字` 缓存过（行里存了真实数字 sid），这样消除名字不同导致的 miss。
-pub(super) fn fresh_row_by_sid(map: &HashMap<String, Value>, sid: u64, t: f64) -> Option<Value> {
-    if let Some(row) = map.get(&format!("sid:{sid}")) {
-        if row_positive_fresh(row, t) {
-            return Some(subject_json_ok(row));
+/// 从缓存表重建 `sid → key` 索引（同 sid 多行时后者覆盖；查一份 O(1) 即可，
+/// 索引指向的行若过期/被替换，`fresh_row_by_sid` 会回退扫描兜底）。
+pub(super) fn rebuild_sid_index(map: &HashMap<String, Value>) -> HashMap<u64, String> {
+    let mut idx = HashMap::new();
+    for (k, row) in map {
+        if let Some(sid) = row.get("sid").and_then(Value::as_u64).filter(|&s| s > 0) {
+            idx.insert(sid, k.clone());
         }
     }
-    map.values()
-        .find(|row| row.get("sid").and_then(Value::as_u64) == Some(sid) && row_positive_fresh(row, t))
-        .map(subject_json_ok)
-}
-
-/// 按 Bangumi id 找任意正缓存行（不要求新鲜）用于抓取失败时回退。
-pub(super) fn stale_row_by_sid(map: &HashMap<String, Value>, sid: u64) -> Option<Value> {
-    map.values()
-        .find(|row| row.get("sid").and_then(Value::as_u64) == Some(sid) && row_has_positive(row))
-        .map(subject_json_ok)
+    idx
 }
 
 #[derive(Clone, Default)]
@@ -476,6 +468,9 @@ pub struct ScoreService {
     pub(super) down_until: Mutex<f64>,
     /// 出网串行化：一屏十几部同时进来也只该一条一条走
     pub(super) net: tokio::sync::Mutex<()>,
+    /// O(1) `sid → row key` 索引：`fresh_row_by_sid`/`stale_row_by_sid` 先查它直达，
+    /// 不再每次扫全表找 `row.sid==sid`。与 cache 同源，加载/写入时同步维护。
+    pub(super) sid_index: Mutex<HashMap<u64, String>>,
 }
 
 impl Default for ScoreService {
@@ -491,6 +486,7 @@ impl ScoreService {
             warm: Mutex::new(Warm::default()),
             down_until: Mutex::new(0.0),
             net: tokio::sync::Mutex::new(()),
+            sid_index: Mutex::new(HashMap::new()),
         }
     }
     /// 前端要的那几个数（`/api/anime/list` 的 `scores` 字段）。
@@ -531,6 +527,101 @@ impl ScoreService {
             Err(()) => HashMap::new(),
         }
     }
+
+    /// 确保 cache 已从磁盘加载；加载成功时同步重建 sid 索引。返回是否可用。
+    pub(super) fn ensure_loaded(&self, data_dir: &Path) -> bool {
+        {
+            let g = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+            if g.is_some() {
+                return true;
+            }
+        }
+        let map = match Self::load_disk(data_dir) {
+            Ok(m) => m,
+            Err(()) => return false,
+        };
+        let mut g = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        if g.is_none() {
+            let idx = rebuild_sid_index(&map);
+            *g = Some(map);
+            *self.sid_index.lock().unwrap_or_else(|e| e.into_inner()) = idx;
+        }
+        true
+    }
+
+    /// 热路径按单个 key 读一行（只 clone 单条，不整表 clone）。
+    fn get_row(&self, data_dir: &Path, key: &str) -> Option<Value> {
+        if !self.ensure_loaded(data_dir) {
+            return None;
+        }
+        let g = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        g.as_ref().and_then(|m| m.get(key).cloned())
+    }
+
+    /// 按 `(name,dir[,legacy])` 定位缓存行：只 clone 命中的那一行。
+    fn lookup_cached_row(
+        &self,
+        data_dir: &Path,
+        name: &str,
+        dir: &str,
+        allow_legacy: bool,
+    ) -> Option<(String, Value)> {
+        if !self.ensure_loaded(data_dir) {
+            return None;
+        }
+        let g = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        let m = g.as_ref()?;
+        cached_row(m, name, dir, allow_legacy).map(|(k, row)| (k, row.clone()))
+    }
+
+    fn sid_key(&self, sid: u64) -> Option<String> {
+        self.sid_index
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&sid)
+            .cloned()
+    }
+
+    /// 按 Bangumi id 跨 key 找「新鲜正缓存」行：先查 O(1) sid 索引直达 row；
+    /// 索引 miss 或该行已不新鲜时回退扫描全表兜底（只 clone 命中行，不整表 clone）。
+    pub(super) fn fresh_row_by_sid(&self, data_dir: &Path, sid: u64, t: f64) -> Option<Value> {
+        if !self.ensure_loaded(data_dir) {
+            return None;
+        }
+        if let Some(key) = self.sid_key(sid) {
+            if let Some(row) = self.get_row(data_dir, &key) {
+                if row.get("sid").and_then(Value::as_u64) == Some(sid) && row_positive_fresh(&row, t)
+                {
+                    return Some(subject_json_ok(&row));
+                }
+            }
+        }
+        let g = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        let m = g.as_ref()?;
+        m.values()
+            .find(|row| row.get("sid").and_then(Value::as_u64) == Some(sid) && row_positive_fresh(row, t))
+            .map(subject_json_ok)
+    }
+
+    /// 按 Bangumi id 找任意正缓存行（不要求新鲜）用于抓取失败时回退。
+    fn stale_row_by_sid(&self, data_dir: &Path, sid: u64) -> Option<Value> {
+        if !self.ensure_loaded(data_dir) {
+            return None;
+        }
+        if let Some(key) = self.sid_key(sid) {
+            if let Some(row) = self.get_row(data_dir, &key) {
+                if row.get("sid").and_then(Value::as_u64) == Some(sid) && row_has_positive(&row) {
+                    return Some(subject_json_ok(&row));
+                }
+            }
+        }
+        let g = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        let m = g.as_ref()?;
+        m.values()
+            .find(|row| row.get("sid").and_then(Value::as_u64) == Some(sid) && row_has_positive(row))
+            .map(subject_json_ok)
+    }
+
     pub(super) fn remember(&self, data_dir: &Path, key: &str, row: Value) {
         // 写盘失败不静默吞掉（remember_with 内 eprintln 留痕），返回值仅供测试/诊断。
         let _ = self.remember_with(data_dir, key, row, |path, doc| {
@@ -540,7 +631,7 @@ impl ScoreService {
 
     /// `remember` 的可测内核：写盘函数注入，写失败留痕、返回 false（未落盘）而不 panic。
     ///
-    /// 同一把 cache 锁内完成：插入内存 + 序列化 + 原子写盘，避免并发写交错丢 key。
+    /// 同一把 cache 锁内完成：插入内存 + 维护 sid 索引 + 序列化 + 原子写盘，避免并发写交错丢 key。
     /// 缓存已含新 key（下次 remember 会连同它再尝试落盘），但返回值/错误痕迹明确标出
     /// 「本次未成功落盘」，绝不当成已落盘。
     pub(super) fn remember_with<W>(
@@ -556,13 +647,33 @@ impl ScoreService {
         let mut g = self.cache.lock().unwrap_or_else(|e| e.into_inner());
         if g.is_none() {
             match Self::load_disk(data_dir) {
-                Ok(map) => *g = Some(map),
+                Ok(map) => {
+                    *self.sid_index.lock().unwrap_or_else(|e| e.into_inner()) = rebuild_sid_index(&map);
+                    *g = Some(map);
+                }
                 // 读失败：不在锁内写盘（避免用空表覆盖旧值）；本次不落盘，等文件恢复后重读。
                 Err(()) => return false,
             }
         }
         let Some(map) = g.as_mut() else { return false };
+        let old_sid = map
+            .get(key)
+            .and_then(|r| r.get("sid").and_then(Value::as_u64))
+            .filter(|&s| s > 0);
+        let new_sid = row.get("sid").and_then(Value::as_u64).filter(|&s| s > 0);
         map.insert(key.to_string(), row);
+        // 维护 sid 索引：写入的这行若换了 sid，删掉旧的指向；新行有 sid 就指向本 key（后写覆盖）。
+        {
+            let mut idx = self.sid_index.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(os) = old_sid {
+                if Some(os) != new_sid && idx.get(&os) == Some(&key.to_string()) {
+                    idx.remove(&os);
+                }
+            }
+            if let Some(ns) = new_sid {
+                idx.insert(ns, key.to_string());
+            }
+        }
         let obj: Map<String, Value> = map.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
         let path = self.file(data_dir);
         let doc = Value::Object(obj);
@@ -579,16 +690,22 @@ impl ScoreService {
     pub fn cached_meta(&self, data_dir: &Path, name: &str) -> (String, String, String) {
         let name = name.trim();
         if name.is_empty() { return (String::new(), String::new(), String::new()); }
-        let map = self.snapshot(data_dir);
         let key = key_of(name, "");
-        let row = map.get(&key).or_else(|| map.get(&legacy_key_of(name)));
+        let row = self
+            .get_row(data_dir, &key)
+            .or_else(|| self.get_row(data_dir, &legacy_key_of(name)));
         let Some(row) = row else { return (String::new(), String::new(), String::new()); };
         let get = |k: &str| row.get(k).and_then(Value::as_str).unwrap_or("").trim().to_string();
         (get("desc"), get("year"), get("kind"))
     }
     /// 把缓存里的分数写进 `series`。sid 与目录 `[bgm-N]` 不一致的 q: 行丢弃。
     pub fn attach(&self, data_dir: &Path, series: &mut [Value]) {
-        let map = self.snapshot(data_dir);
+        // 锁一次缓存、循环内共享同一引用：每部番只做单 key 命中，不整表 clone。
+        if !self.ensure_loaded(data_dir) {
+            return;
+        }
+        let g = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(map) = g.as_ref() else { return };
         if map.is_empty() { return; }
         for s in series.iter_mut() {
             let name = s.get("name").and_then(Value::as_str).unwrap_or("");
@@ -596,7 +713,7 @@ impl ScoreService {
             let dir = s.get("dir").and_then(Value::as_str).unwrap_or("");
             let expected_sid = bgm_sid_of(dir).filter(|&v| v > 0);
             let allow_legacy = expected_sid.is_none() && season_no_for(name) == 0;
-            let Some((_, row)) = cached_row(&map, name, dir, allow_legacy) else { continue };
+            let Some((_, row)) = cached_row(map, name, dir, allow_legacy) else { continue };
             if let Some(exp) = expected_sid {
                 if row.get("sid").and_then(Value::as_u64).unwrap_or(0) != exp { continue; }
             }
@@ -632,17 +749,16 @@ impl ScoreService {
         let t = now();
         let key = key_of(name, "");
         let locked = is_manual_locked(&state.data_dir, name, "");
-        let map = self.snapshot(&state.data_dir);
         let allow_legacy = !locked && season_no_for(name) == 0;
-        let hit = cached_row(&map, name, "", allow_legacy);
+        let hit = self.lookup_cached_row(&state.data_dir, name, "", allow_legacy);
         // 命中「无版本旧键」（如 `q:你的名字。`）且是正缓存：直接复用其正确 sid/分数，
         // 既不盲目重新搜索（那会把错误条目写回新键），也不再往下走网络。
         if let Some((hit_key, row)) = hit.as_ref() {
-            if hit_key != &key && row_has_positive(*row) {
-                return subject_json_ok(*row);
+            if hit_key != &key && row_has_positive(row) {
+                return subject_json_ok(row);
             }
         }
-        let cached = hit.as_ref().map(|(_, row)| (*row).clone());
+        let cached = hit.as_ref().map(|(_, row)| row.clone());
         if let Some(row) = cached.as_ref() {
             if row_positive_fresh(row, t) && row.get("tags").is_some_and(Value::is_array)
                 && row.get("bgmMetaV").and_then(Value::as_u64).unwrap_or(0) >= BGM_META_V
@@ -685,27 +801,28 @@ impl ScoreService {
     /// 未命中才按 id 直接抓 `/v0/subjects/{sid}`；抓回的行以 `sid:{N}` 键落盘可被再次命中。
     pub(super) async fn subject_by_sid(&self, state: &Arc<AppState>, name: &str, sid: u64) -> Value {
         let t = now();
-        let map = self.snapshot(&state.data_dir);
-        if let Some(v) = fresh_row_by_sid(&map, sid, t) {
+        if let Some(v) = self.fresh_row_by_sid(&state.data_dir, sid, t) {
             return v;
         }
         let skey = format!("sid:{sid}");
         match self.fetch_by_sid(state, sid).await {
             FetchOutcome::Found(m) => {
-                let row = merge_meta_keep_finished(map.get(&skey), meta_row(&m, name, t));
+                let old = self.get_row(&state.data_dir, &skey);
+                let row = merge_meta_keep_finished(old.as_ref(), meta_row(&m, name, t));
                 let out = subject_json_ok(&row);
                 self.remember(&state.data_dir, &skey, row);
                 out
             }
-            FetchOutcome::NotFound | FetchOutcome::NetworkFail => match stale_row_by_sid(&map, sid) {
-                Some(v) => v,
-                None => json!({"ok": false, "error": "Bangumi 没找到这一部"}),
-            },
+            FetchOutcome::NotFound | FetchOutcome::NetworkFail => {
+                match self.stale_row_by_sid(&state.data_dir, sid) {
+                    Some(v) => v,
+                    None => json!({"ok": false, "error": "Bangumi 没找到这一部"}),
+                }
+            }
         }
     }
     /// 后台补：手填保护区跳过；notfound 3 天负缓存 vs network_fail 短冷却。
     pub fn warm(self: &Arc<Self>, state: &Arc<AppState>, series: &[Value]) {
-        let map = self.snapshot(&state.data_dir);
         let t = now();
         let mut todo: Vec<(String, String, String)> = Vec::new();
         for s in series {
@@ -714,7 +831,10 @@ impl ScoreService {
             let dir = s.get("dir").and_then(Value::as_str).unwrap_or("").to_string();
             if is_manual_locked(&state.data_dir, name, &dir) { continue; }
             let key = key_of(name, &dir);
-            let fresh = map.get(&key).map(|row| row_fresh(row, t)).unwrap_or(false);
+            let fresh = self
+                .get_row(&state.data_dir, &key)
+                .map(|row| row_fresh(&row, t))
+                .unwrap_or(false);
             if fresh { continue; }
             todo.push((key, name.to_string(), dir));
         }
@@ -735,7 +855,7 @@ impl ScoreService {
                     if matches!(&got, FetchOutcome::Found(_)) { w.done += 1; } else { w.miss += 1; }
                 }
                 if !is_manual_locked(&st.data_dir, &name, &dir) {
-                    let old = me.snapshot(&st.data_dir).get(&key).cloned().or_else(|| map.get(&key).cloned());
+                    let old = me.get_row(&st.data_dir, &key);
                     match got {
                         FetchOutcome::Found(m) => {
                             let row = merge_meta_keep_finished(old.as_ref(), meta_row(&m, &name, now()));
@@ -911,5 +1031,30 @@ mod tests {
         assert_eq!(legacy_key_of("你的名字。"), "q:你的名字。");
     }
 
+    /// sid→key 索引：写入 q: 行带 sid 后可按 sid O(1) 查到；写 sid: 键更新后索引指向最新；不同 sid 互不串。
+    #[test]
+    fn sid_index_locates_rows_and_stays_consistent() {
+        let d = tmp("sididx");
+        let svc = ScoreService::new();
+        let row_of = |sid: u64, score: f64| {
+            json!({"sid": sid, "score": score, "tags": [], "bgmMetaV": BGM_META_V, "at": now()})
+        };
+        svc.remember(&d, "q:某番", row_of(100, 8.0));
+        assert!(svc.fresh_row_by_sid(&d, 100, now()).is_some(), "写入 q: 行后按 sid 应能查到");
+        // 写入 sid:100 更新后，索引应指向最新的这个键，按 sid 取到更新后的分
+        svc.remember(&d, "sid:100", row_of(100, 9.5));
+        assert_eq!(svc.sid_key(100).as_deref(), Some("sid:100"), "索引应指向最新写入的键");
+        assert_eq!(
+            svc.fresh_row_by_sid(&d, 100, now()).unwrap()["score"],
+            json!(9.5),
+            "按 sid 应取到更新后的行"
+        );
+        // 不同 sid 互不串
+        svc.remember(&d, "q:别的", row_of(200, 7.0));
+        assert_eq!(svc.fresh_row_by_sid(&d, 200, now()).unwrap()["sid"], json!(200));
+        assert_eq!(svc.fresh_row_by_sid(&d, 100, now()).unwrap()["sid"], json!(100));
+        assert!(svc.fresh_row_by_sid(&d, 999, now()).is_none());
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }
 

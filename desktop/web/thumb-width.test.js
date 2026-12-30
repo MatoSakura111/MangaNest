@@ -167,17 +167,22 @@ test('动画封面离屏释放接入 LIBTHUMB.wireRelease，且覆盖 .anicell/.
   assert.match(cardsSrc, /LIBTHUMB\.wireRelease|wireRelease\(body\)/);
   assert.match(thumbsSrc, /wireRelease\s*:\s*wireRelease/);
   assert.match(thumbsSrc, /querySelectorAll\('img\[data-act="img"\], \.anicell img, \.librow \.librthumb img'\)/);
-  /* data-src 保持不被误删 / releaseOne 写入 data-src */
-  assert.match(thumbsSrc, /setAttribute\('data-src', cur\)/);
+  /* 离屏释放写独立 data-rel-src，绝不覆盖渲染器设置的 data-src */
+  assert.match(thumbsSrc, /setAttribute\('data-rel-src', cur\)/);
+  assert.ok(!/setAttribute\('data-src', cur\)/.test(thumbsSrc));
+  assert.match(thumbsSrc, /getAttribute\('data-rel-src'\) \|\| img\.getAttribute\('data-src'\)/);
 });
 
-test('content-visibility 契约：.anicell/.librow 启用，.thumbcell 已有，无强制覆盖', () => {
+test('content-visibility 契约：.anicell/.librow/.thumbcell 均不启用冲突规则，无强制覆盖', () => {
   const CASCADE_FORCE = '!' + 'important';
   const anime = read(path.join('css', '07b-anime-grid.css'));
   const chrome = read(path.join('css', '05d-chrome.css'));
   const controls = read(path.join('css', '05c-controls.css'));
-  assert.match(anime, /\.anicell\{[\s\S]*?content-visibility:auto;contain-intrinsic-size:auto 330px/);
-  assert.match(chrome, /\.librow \{[\s\S]*?content-visibility:auto;contain-intrinsic-size:auto 78px/);
-  assert.match(controls, /\.thumbcell \{[\s\S]*?content-visibility:auto;contain-intrinsic-block-size:auto 330px/);
+  assert.ok(!/content-visibility/.test(anime), '.anicell 不得有 content-visibility');
+  assert.ok(!/contain-intrinsic-size/.test(anime), '.anicell 不得有 contain-intrinsic-size');
+  assert.ok(!/content-visibility/.test(chrome), '.librow 不得有 content-visibility');
+  assert.ok(!/contain-intrinsic-size/.test(chrome), '.librow 不得有 contain-intrinsic-size');
+  assert.ok(!/content-visibility/.test(controls), '.thumbcell 不得有 content-visibility');
+  assert.ok(!/contain-intrinsic-block-size/.test(controls), '.thumbcell 不得有 contain-intrinsic-block-size');
   for (const css of [anime, chrome, controls]) assert.ok(css.indexOf(CASCADE_FORCE) < 0);
 });

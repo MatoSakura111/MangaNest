@@ -532,7 +532,6 @@ input.dirty{border-color:var(--warn);box-shadow:0 0 0 3px var(--warn-soft)}
   display:flex;flex-direction:column;position:relative;
   border:0;border-radius:22px;corner-shape:squircle;overflow:hidden;
   background:transparent;box-shadow:none;
-  content-visibility:auto;contain-intrinsic-block-size:auto 330px;
   transition:border-color var(--t-fast) var(--ease-out), box-shadow var(--t-mid) var(--ease-out), background var(--t-fast) var(--ease-out);
 }
 .thumbcell img {

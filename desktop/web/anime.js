@@ -254,6 +254,10 @@
        否则每轮重试都把上一轮的 `_r` 叠进去，URL 越来越长。 */
     if (!img.getAttribute('data-src')) img.setAttribute('data-src', src);
     setTimeout(function () {
+      /* 节点已被重绘移除，或图片已被离屏释放（存在 data-rel-src / src 为空）：
+         不再回写 src，避免与离屏释放打架成刷新循环。 */
+      if (!img.isConnected) return;
+      if (img.getAttribute('data-rel-src') || !img.getAttribute('src')) return;
       img.src = src
         + (src.indexOf('?') >= 0 ? '&' : '?')
         + 'retry=1&_r=' + Date.now();

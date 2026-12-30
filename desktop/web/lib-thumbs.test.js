@@ -190,7 +190,7 @@ test('MEM-04 离屏封面释放：滚到底后仅近屏保留 src，远屏清空
     fire() {
       const lo = scrollY - margin, hi = scrollY + viewport + margin;
       const entries = this.targets.map((img) => {
-        const m = /\/api\/thumb\/(\d+)/.exec(img.getAttribute('data-src') || img.getAttribute('src') || '');
+        const m = /\/api\/thumb\/(\d+)/.exec(img.getAttribute('data-rel-src') || img.getAttribute('data-src') || img.getAttribute('src') || '');
         const i = m ? Number(m[1]) : 0;
         const top = i * cardH;
         return { target: img, isIntersecting: top < hi && top + cardH > lo };
@@ -216,12 +216,50 @@ test('MEM-04 离屏封面释放：滚到底后仅近屏保留 src，远屏清空
   const withSrc = imgs.filter((im) => String(im.getAttribute('src') || '') !== '');
   assert.ok(withSrc.length <= cap2, '近屏保留数 ' + withSrc.length + ' 应 <= ' + cap2);
   assert.equal(imgs[0].src, '', '远屏封面 src 清空释放解码位图');
-  assert.equal(imgs[0].getAttribute('data-src'), '/api/thumb/0?w=300', '原地址存进 data-src');
+  assert.equal(imgs[0].getAttribute('data-rel-src'), '/api/thumb/0?w=300', '原地址存进独立 data-rel-src');
+  assert.equal(imgs[0].getAttribute('data-src'), null, '不写入/不覆盖渲染器 data-src');
   assert.equal(imgs[499].src, '/api/thumb/499?w=300', '视口内封面保留');
   assert.equal(imgs[0].getAttribute('width'), '300', '占位尺寸保留不跳动');
   scrollY = 0;
   state.io.fire();
-  assert.equal(imgs[0].src, '/api/thumb/0?w=300', '滚回视口按 data-src 恢复');
+  assert.equal(imgs[0].src, '/api/thumb/0?w=300', '滚回视口按 data-rel-src 恢复');
+  assert.equal(imgs[0].getAttribute('data-rel-src'), null, '恢复后清掉 data-rel-src');
   s.LIBTHUMB.stop();
   assert.equal(state.io.dead, true, 'stop 时断开观察器');
+});
+
+test('离屏释放不覆盖 data-src；回填优先 data-rel-src，可回退 data-src；sweep 救回可见空 src', () => {
+  const state = { io: null, created: 0 };
+  class FakeIO {
+    constructor(cb) { this.cb = cb; this.targets = []; this.dead = false; state.io = this; state.created++; }
+    observe(el) { this.targets.push(el); }
+    disconnect() { this.targets = []; this.dead = true; }
+  }
+  const s = load({ IntersectionObserver: FakeIO });
+  const im = makeImg('/api/thumb/7?w=300&_r=1', { dataSrc: '/api/thumb/7?w=300' });
+  const box = makeBox([im]);
+  s.LIBTHUMB.wireRelease(box);
+  state.io.cb([{ target: im, isIntersecting: false }]);
+  assert.equal(im.src, '');
+  assert.equal(im.getAttribute('data-src'), '/api/thumb/7?w=300', '渲染器 data-src 原样保留');
+  assert.equal(im.getAttribute('data-rel-src'), '/api/thumb/7?w=300&_r=1');
+  s.LIBTHUMB.sweep(box, 0);
+  assert.equal(im.src, '/api/thumb/7?w=300&_r=1', '可见空 src 由 sweep 从 data-rel-src 回填');
+  assert.equal(im.getAttribute('data-src'), '/api/thumb/7?w=300');
+  /* 兼容旧数据：没有 data-rel-src 时回退 data-src */
+  const old = makeImg('', { dataSrc: '/api/thumb/8?w=300' });
+  const oldBox = makeBox([old]);
+  s.LIBTHUMB.wireRelease(oldBox);
+  state.io.cb([{ target: old, isIntersecting: true }]);
+  assert.equal(old.src, '/api/thumb/8?w=300', '无 data-rel-src 时回退 data-src 恢复');
+  /* 同一容器重复 wireRelease 复用观察器，只 observe 新增 img */
+  const im2 = makeImg('/api/thumb/9?w=300');
+  const box2 = makeBox([im, im2]);
+  s.LIBTHUMB.wireRelease(box2);
+  const createdAfterFirst = state.created;
+  s.LIBTHUMB.wireRelease(box2);
+  assert.equal(state.created, createdAfterFirst, '同容器重复接入不重建观察器');
+  assert.ok(!state.io.dead, '不反复 disconnect');
+  assert.equal(state.io.targets.filter((x) => x === im2).length, 1, '新增 img 只 observe 一次');
+  s.LIBTHUMB.stop();
 });

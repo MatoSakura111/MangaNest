@@ -58,7 +58,7 @@ var LIBTHUMB = (function () {
   var timer = null, bound = false, sweepGen = 0;
   /* MEM-04：离屏封面释放（IntersectionObserver，上下各留半屏缓冲；离屏只清 src，回视口按 data-src 回填）。 */
   var RELEASE_MARGIN = '50% 0px';
-  var releaseIO = null;
+  var releaseIO = null, releaseBox = null;
   var timers = [];        // 所有挂起的分批 timer
   var pending = [];       // 已入选、还没重设 src 的图（等下一批）
   var burstGen = 0;       // 每次 stop()/watch() 递增，旧分批链看到就自杀
@@ -87,12 +87,13 @@ var LIBTHUMB = (function () {
     return img.offsetParent !== null;
   }
 
-  /** 离屏释放：保存当前 src 到 data-src（状态存 data-*），清空 src 释放解码位图。 */
+  /** 离屏释放：保存当前 src 到独立的 data-rel-src，清空 src 释放解码位图。
+      绝不覆盖渲染器设置的 data-src（它记录原始封面地址，重试/回退还要用）。 */
   function releaseOne(img) {
     if (!img || img.tagName !== 'IMG' || !img.getAttribute) return false;
     var cur = img.getAttribute('src');
     if (!cur) return false;
-    if (img.setAttribute) img.setAttribute('data-src', cur);
+    if (img.setAttribute) img.setAttribute('data-rel-src', cur);
     if (img.getAttribute('width') && img.getAttribute('data-w') == null && img.setAttribute) {
       img.setAttribute('data-w', img.getAttribute('width'));
     }
@@ -105,38 +106,48 @@ var LIBTHUMB = (function () {
     return true;
   }
 
-  /** 回填：从 data-src 恢复 src，滚回视口即可重新加载。 */
+  /** 回填：优先从 data-rel-src 恢复 src（兼容旧的 data-src 回退），滚回视口即可重新加载。 */
   function restoreOne(img) {
     if (!img || img.tagName !== 'IMG' || !img.getAttribute) return false;
     if (img.getAttribute('src')) return false;
-    var saved = img.getAttribute('data-src');
+    var saved = img.getAttribute('data-rel-src') || img.getAttribute('data-src');
     if (!saved) return false;
     img.loading = 'eager';
     if (img.setAttribute) img.setAttribute('src', saved);
     img.src = saved;
+    if (img.removeAttribute) img.removeAttribute('data-rel-src');
     return true;
   }
 
-  /** 每次 watch 重建观察器：旧观察器 disconnect 后不再持有被重绘移除的旧节点。 */
+  /** 每次 stop / 换容器重建观察器：旧观察器 disconnect 后不再持有被重绘移除的旧节点。 */
   function stopRelease() {
     if (releaseIO && releaseIO.disconnect) releaseIO.disconnect();
     releaseIO = null;
+    releaseBox = null;
   }
 
+  /** 同一容器可重入复用已有观察器，只 observe 新增 img；轮询重绘不反复 disconnect。 */
   function wireRelease(box) {
-    stopRelease();
     if (typeof IntersectionObserver !== 'function' || !box || !box.querySelectorAll) return;
     var imgs = box.querySelectorAll('img[data-act="img"], .anicell img, .librow .librthumb img');
-    releaseIO = new IntersectionObserver(function (entries) {
-      for (var i = 0; i < entries.length; i++) {
-        var e = entries[i], img = e && e.target;
-        if (!img) continue;
-        if (e.isIntersecting) restoreOne(img);
-        else releaseOne(img);
-      }
-    }, { root: null, rootMargin: RELEASE_MARGIN });
+    if (!releaseIO || releaseBox !== box) {
+      stopRelease();
+      releaseBox = box;
+      releaseIO = new IntersectionObserver(function (entries) {
+        for (var i = 0; i < entries.length; i++) {
+          var e = entries[i], img = e && e.target;
+          if (!img) continue;
+          if (e.isIntersecting) restoreOne(img);
+          else releaseOne(img);
+        }
+      }, { root: null, rootMargin: RELEASE_MARGIN });
+    }
     for (var j = 0; j < imgs.length; j++) {
-      if (imgs[j] && releaseIO.observe) releaseIO.observe(imgs[j]);
+      var im = imgs[j];
+      if (!im || !releaseIO.observe) continue;
+      if (im.__mhRelObs === releaseIO) continue;
+      im.__mhRelObs = releaseIO;
+      releaseIO.observe(im);
     }
   }
 
@@ -205,6 +216,12 @@ var LIBTHUMB = (function () {
     var batch = [], hit = 0;
     for (var i = 0; i < imgs.length; i++) {
       var img = imgs[i];
+      /* 被离屏释放而清空 src 的可见图：直接从保存地址回填，别留在空 src。 */
+      if (!img.getAttribute('src') && near(img)
+          && (img.getAttribute('data-rel-src') || img.getAttribute('data-src'))) {
+        if (restoreOne(img)) { img.__mhSeen = gen; hit++; }
+        continue;
+      }
       /* 有像素就是健康的：任何 sweep（含 full 全量扫）都不许碰它的 src */
       if (img.naturalWidth > 0) { img.__mhSeen = gen; continue; }
       if (!img.complete) continue;

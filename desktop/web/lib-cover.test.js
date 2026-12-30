@@ -312,11 +312,12 @@ test('rail-resume cardOf/aniCardOf 走 coverImgHtml：卡片结构不变、漫�
   assert.equal(typeof sandbox.rrCoverError, 'function');
 });
 
-test('card grid CSS keeps offscreen cards skipped with an intrinsic height estimate', () => {
+test('card grid CSS does not skip offscreen cards with content-visibility', () => {
   const css = read('css/05c-controls.css').replace(/\r\n/g, '\n');
   const i = css.indexOf('.thumbcell {\n  display:flex;flex-direction:column;position:relative;');
   assert.ok(i >= 0, '.thumbcell main rule not found');
   const block = css.slice(i, css.indexOf('}', i));
-  assert.match(block, /content-visibility\s*:\s*auto/);
-  assert.match(block, /contain-intrinsic-block-size\s*:\s*auto\s+330px/);
+  assert.ok(!/content-visibility\s*:/.test(block), '.thumbcell 不得启 content-visibility 导致离屏判定误伤');
+  assert.ok(!/contain-intrinsic-block-size\s*:/.test(block));
+  assert.match(block, /display:flex;flex-direction:column;position:relative;/);
 });

@@ -276,7 +276,6 @@
   cursor:pointer;position:relative;
   aspect-ratio:3/4;border-radius:22px;corner-shape:squircle;
   background:transparent;border:0;box-shadow:none;overflow:hidden;
-  content-visibility:auto;contain-intrinsic-size:auto 330px;
 }
 
 @keyframes cvshine{from{background-position:200% 0}to{background-position:-200% 0}}

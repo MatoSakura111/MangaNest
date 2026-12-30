@@ -4,11 +4,11 @@ window.MHANIME_DETAIL_TAGPICK = function (D) {
   var ctx = D.ctx, esc = D.esc, post = D.post, escPush = D.escPush,
       pageIn = D.pageIn, openDetail = D.openDetail;
 
-  /* 左页头部「收起/展开」键图标：带竖分隔线的面板 + 朝左小箭头（16px、1.75 描边）。 */
+  /* 左页头部「默认进入时左页是否展开」开关图标：拨动开关（16px、1.75 描边）。 */
   var PEEK_ICON = '<svg class="ico" viewBox="0 0 24 24" width="16" height="16" fill="none"'
     + ' stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"'
-    + ' aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/>'
-    + '<path d="M9.5 4v16"/><path d="M16 9.5 13 12l3 2.5"/></svg>';
+    + ' aria-hidden="true"><rect x="2.5" y="7" width="19" height="10" rx="5"/>'
+    + '<circle class="pd-tog-knob" cx="7.5" cy="12" r="2.6" fill="currentColor" stroke="none"/></svg>';
 
   function openTagPick(tag) {
     buildTagPick(tag);
@@ -21,7 +21,7 @@ window.MHANIME_DETAIL_TAGPICK = function (D) {
       + '<div class="mhead">'
       + '<b>标签 · ' + esc(tag) + '</b>'
       + '<span class="macts">'
-      + '<button class="ghost small iconbtn pd-peek-tog" type="button" data-a="peektog" title="收起左页" aria-label="收起左页">'
+      + '<button class="ghost small iconbtn pd-peek-tog" type="button" data-a="peektog" title="默认进入左页开关" aria-label="默认进入左页开关" aria-pressed="false">'
       + PEEK_ICON + '</button>'
       + '</span>'
       + '</div><div class="mbody">'
@@ -113,17 +113,8 @@ window.MHANIME_DETAIL_TAGPICK = function (D) {
       /* 换页直接摘，不做整页淡出（整页 .modal 淡出会留残影）。 */
       if (m.parentNode) m.parentNode.removeChild(m);
     }
-    var peekTog = m.querySelector('[data-a="peektog"]');
-    if (peekTog) {
-      peekTog.onclick = function (ev) {
-        if (ev) ev.stopPropagation();
-        if (window.MHPEEK && window.MHPEEK.toggle) window.MHPEEK.toggle(m);
-      };
-      peekTog.addEventListener('pointerenter', function () {
-        if (window.MHPEEK && window.MHPEEK.syncTog) window.MHPEEK.syncTog(m);
-      });
-      if (window.MHPEEK && window.MHPEEK.syncTog) window.MHPEEK.syncTog(m);
-    }
+    if (window.MHPEEK && window.MHPEEK.wireDefaultBtn) window.MHPEEK.wireDefaultBtn(m);
+    if (window.MHPEEK && window.MHPEEK.syncTog) window.MHPEEK.syncTog(m);
     m.onclick = function (ev) { if (ev.target === m && !m.classList.contains('pd-split')) shut(); };
 
     /* 已上屏的条目：`data-tagi` 就是它在这一摞里的下标（跨页累积）。 */

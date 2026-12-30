@@ -58,7 +58,7 @@ window.MHPEEK = (function () {
     }).catch(function () { });
   }
 
-  /** 同步头部「默认展开/默认收起」切换键的视觉按下态与 title/aria；不改变当前左页展开状态。 */
+  /** 同步头部「默认展开/默认收起」开关的按下态与 title/aria；不改变当前左页展开状态。 */
   function syncBtn(btn) {
     if (!btn) return;
     var collapsed = !!defaultOn;
@@ -71,12 +71,32 @@ window.MHPEEK = (function () {
   function syncTog(wrap) {
     syncBtn(wrap && wrap.querySelector && wrap.querySelector('[data-a="peektog"]'));
   }
+  function announceDefault() {
+    try {
+      var msg = defaultOn ? '之后进入将默认收起左页' : '之后进入将默认展开左页';
+      if (typeof toast === 'function') toast(msg);
+      else if (typeof window.toast === 'function') window.toast(msg);
+    } catch (e) { /* 提示失败不影响开关 */ }
+  }
 
-  /** 头部默认态切换键：只切换「之后每次进入是否默认收起左页」并持久化，不动当前左页展开状态。 */
+  /** 头部默认态开关：只切换「之后每次进入是否默认收起左页」并持久化，不动当前左页展开状态。 */
   function toggle(wrap) {
     if (!wrap || !wrap.classList.contains('pd-split') || wrap.classList.contains('pd-full')) return;
     persistDefault(!defaultOn);
     syncTog(wrap);
+    announceDefault();
+  }
+
+  /** 绑定头部默认态开关：捕获阶段直连，避免被卡片拖动/点击委托吞掉。 */
+  function wireDefaultBtn(wrap) {
+    var btn = wrap && wrap.querySelector && wrap.querySelector('[data-a="peektog"]');
+    if (!btn || btn._pdDefWired) return;
+    btn._pdDefWired = true;
+    btn.addEventListener('pointerdown', function (ev) { ev.stopPropagation(); }, true);
+    btn.addEventListener('click', function (ev) {
+      if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+      toggle(wrap);
+    }, true);
   }
 
   function attach(wrap) {
@@ -87,6 +107,7 @@ window.MHPEEK = (function () {
     handle.setAttribute('aria-hidden', 'true');
     handle.title = '点击或向右拉展开';
     cardBox.appendChild(handle);
+    wireDefaultBtn(wrap);
     syncTog(wrap);
 
     function setInnerOpacity(v) {
@@ -245,5 +266,5 @@ window.MHPEEK = (function () {
     };
   }
 
-  return { attach: attach, toggle: toggle, syncTog: syncTog, defaultPeek: function () { return defaultOn; } };
+  return { attach: attach, toggle: toggle, syncTog: syncTog, wireDefaultBtn: wireDefaultBtn, defaultPeek: function () { return defaultOn; } };
 })();

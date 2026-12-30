@@ -588,7 +588,9 @@
 .modal.tagpick.pd-split .mhead .iconbtn.pd-peek-tog{display:inline-grid}
 .modal.anidetail.dl-c .mhead .iconbtn.pd-peek-tog.on,
 .modal.anifinder .mhead .iconbtn.pd-peek-tog.on,
-.modal.tagpick .mhead .iconbtn.pd-peek-tog.on{background:var(--nav-active-bg);color:var(--ink);border-color:transparent}
+.modal.tagpick .mhead .iconbtn.pd-peek-tog.on{background:var(--accent-soft);color:var(--accent);border-color:transparent}
+.modal .mhead .iconbtn.pd-peek-tog .pd-tog-knob{transform-box:fill-box;transform-origin:center;transition:transform .12s var(--ease-out)}
+.modal .mhead .iconbtn.pd-peek-tog.on .pd-tog-knob{transform:translateX(9px)}
 .anifinder .afsites{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
 .anifinder .afsites[hidden]{display:none}
 

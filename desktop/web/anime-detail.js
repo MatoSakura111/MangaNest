@@ -920,16 +920,8 @@
         if (b.getAttribute('data-osw') === 'online') detOpen();
         else detLeave();
       });
-      var peekTog = wrap.querySelector('[data-a="peektog"]');
-      if (peekTog) {
-        peekTog.onclick = function (ev) {
-          if (ev) ev.stopPropagation();
-          if (window.MHPEEK && MHPEEK.toggle) MHPEEK.toggle(wrap);
-        };
-        peekTog.addEventListener('pointerenter', function () {
-          if (window.MHPEEK && MHPEEK.syncTog) MHPEEK.syncTog(wrap);
-        });
-      }
+      if (window.MHPEEK && MHPEEK.wireDefaultBtn) MHPEEK.wireDefaultBtn(wrap);
+      if (window.MHPEEK && MHPEEK.syncTog) MHPEEK.syncTog(wrap);
       CARD.wireLinks({
         s: s, wrap: wrap,
         getBgmUrl: function () { return bgmUrl; },

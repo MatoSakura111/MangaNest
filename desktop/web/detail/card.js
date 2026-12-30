@@ -7,11 +7,11 @@ window.MHANIME_DETAIL_CARD = function (D) {
       removeLocalAnime = D.removeLocalAnime;
   var onsrcSrcLabel = D.onsrcSrcLabel || function () { return '在线'; };
 
-  /* 左页头部「收起/展开」键图标：带竖分隔线的面板 + 朝左小箭头（16px、1.75 描边）。 */
+  /* 左页头部「默认进入时左页是否展开」开关图标：拨动开关（16px、1.75 描边）。 */
   var PEEK_ICON = '<svg class="ico" viewBox="0 0 24 24" width="16" height="16" fill="none"'
     + ' stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"'
-    + ' aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/>'
-    + '<path d="M9.5 4v16"/><path d="M16 9.5 13 12l3 2.5"/></svg>';
+    + ' aria-hidden="true"><rect x="2.5" y="7" width="19" height="10" rx="5"/>'
+    + '<circle class="pd-tog-knob" cx="7.5" cy="12" r="2.6" fill="currentColor" stroke="none"/></svg>';
 
   function onlineSrcName(s) {
     var n = onsrcSrcLabel((s && s.source) || '');
@@ -111,7 +111,7 @@ window.MHANIME_DETAIL_CARD = function (D) {
     wrap.innerHTML = '<div class="modalbox">'
       + '<div class="mhead">'
       + '<span class="macts">'
-      + '<button class="ghost small iconbtn pd-peek-tog" type="button" data-a="peektog" title="收起左页" aria-label="收起左页">'
+      + '<button class="ghost small iconbtn pd-peek-tog" type="button" data-a="peektog" title="默认进入左页开关" aria-label="默认进入左页开关" aria-pressed="false">'
       + PEEK_ICON + '</button>'
       + '</span>'
       + '</div>'

@@ -621,6 +621,14 @@ test('MHPEEK.toggle 持久化 pdPeekDefault 并同步开关，握把只切当前
   assert.equal(h.posts.length, 2, '握把只切当前态，不写 pdPeekDefault 配置');
   assert.equal(h.MHPEEK.defaultPeek(), false, '握把不得改变默认态');
   assert.equal(h.sw.checked, false, '握把不得改动设置开关');
+
+  assert.ok(h.btn.handlers.click && h.btn.handlers.click.length, '默认开关按钮应已绑定点击处理');
+  h.btn.handlers.click[0]({ preventDefault() {}, stopPropagation() {} });
+  assert.equal(h.wrap.classList.contains('pd-peek'), true, '点默认开关不得改变当前左页展开状态');
+  assert.equal(h.MHPEEK.defaultPeek(), true, '点默认开关应切换默认态');
+  assert.equal(JSON.stringify(h.posts[h.posts.length - 1]), JSON.stringify(['/api/config', { pdPeekDefault: true }]), '点默认开关应持久化 pdPeekDefault');
+  assert.equal(h.sw.checked, true, '点默认开关应同步设置开关');
+  assert.equal(h.btn.attrs['aria-pressed'], 'true', '点默认开关应显示按下态');
   if (unbind) unbind();
 
   const detail = read('anime-detail.js');

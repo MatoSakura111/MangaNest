@@ -99,3 +99,26 @@ test('isResolutionNo 不把第 4/8 集当分辨率', () => {
   assert.equal(dom.isResolutionNo(720), true);
   assert.equal(dom.isResolutionNo(2160), true);
 });
+
+test('epNameFromLabel 循环剥离各集号前缀，不误伤真实标题', () => {
+  const dom = loadDom();
+  const cases = [
+    ['第1集 E01 始与终的序章', '始与终的序章'],
+    ['E01 始与终的序章', '始与终的序章'],
+    ['e01 始与终的序章', '始与终的序章'],
+    ['【E01】时间跳跃', '时间跳跃'],
+    ['EP01 标题', '标题'],
+    ['第01话 标题', '标题'],
+    ['01 E01 标题', '标题'],
+    ['E01', ''],
+    ['第1集', ''],
+    ['EP01', ''],
+    ['第1集 E01', ''],
+    ['正片', ''],
+    ['86-不存在的战区', '86-不存在的战区'],
+    ['', ''],
+  ];
+  for (const [input, expected] of cases) {
+    assert.equal(dom.epNameFromLabel(input), expected, 'input=' + JSON.stringify(input));
+  }
+});

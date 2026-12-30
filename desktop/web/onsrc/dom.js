@@ -378,16 +378,24 @@ window.MH_ONSRC_DOM = function (OS) {
     /** 从集标签提取真实集名：去掉「第 N 集 / EP N」前缀，纯集号/空标签返回 ''；
         绝不回退番名（避免每行重复番名占位）。 */
     function epNameFromLabel(lab) {
-      lab = String(lab || '').trim();
-      if (!lab) return '';
-      var tail = lab
-        .replace(/^第\s*\d+(?:\.\d+)?\s*[集话話回期]/, '')
-        .replace(/^EP?\s*\d+(?:\.\d+)?/i, '')
-        .replace(/^[\s·:：\-—_、.]+/, '')
-        .trim();
-      if (tail !== lab) return tail;
-      if (/^(?:第?\s*0*\d+(?:\.\d+)?\s*[集话話回期]?|EP?\s*\d+(?:\.\d+)?|正片)$/i.test(lab)) return '';
-      return lab;
+      var s = String(lab || '').trim();
+      if (!s) return '';
+      var guard = 0;
+      while (s && guard++ < 16) {
+        var t = s.trim();
+        var m = t.match(/^[【\[\(（]\s*(?:第\s*\d+(?:\.\d+)?\s*[集话話回期]|EP?\s*\d+(?:\.\d+)?)\s*[】\]\)）]/i)
+          || t.match(/^第\s*\d+(?:\.\d+)?\s*[集话話回期]/)
+          || t.match(/^EP?\s*\d+(?:\.\d+)?/i)
+          || t.match(/^\d+(?:\.\d+)?[\s·:：\-—_、.]+(?=(?:第\s*\d+(?:\.\d+)?\s*[集话話回期]|EP?\s*\d+))/i);
+        if (m) { s = t.slice(m[0].length); continue; }
+        var u = t.replace(/^[\s·:：\-—_、.]+/, '');
+        if (u !== t) { s = u; continue; }
+        s = t;
+        break;
+      }
+      if (!s) return '';
+      if (/^(?:第?\s*0*\d+(?:\.\d+)?\s*[集话話回期]?|EP?\s*\d+(?:\.\d+)?|正片)$/i.test(s)) return '';
+      return s;
     }
 
     function renderBgmPlaceholder(ui, st, autoScroll) {

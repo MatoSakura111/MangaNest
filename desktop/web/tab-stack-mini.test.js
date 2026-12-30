@@ -229,11 +229,12 @@ test('3) 卡片头契约：无页内返回/关闭键、保留收起展开键、�
   assert.ok(!peek.includes('pd-cardoff'), 'anime-peek.js 不应依赖 pd-cardoff');
   assert.ok(peek.includes('watchLayout'), 'anime-peek.js 切换收起应同步 watchLayout');
   assert.ok(peek.includes('defaultPeek'), 'anime-peek.js 应导出 defaultPeek 供新进入详情读取');
-  assert.ok(peek.includes('/api/config'), 'anime-peek.js 用户切换应收写 pdPeekDefault 配置');
+  assert.ok(!peek.includes('/api/config'), 'anime-peek.js 切换键只切当前状态，不写 pdPeekDefault 配置');
+  assert.ok(peek.includes('pd-peek-handle') && peek.includes('展开左页') && peek.includes('收起左页'), 'handle 为动态文案的展开/收起左页切换键');
   assert.ok(!detail.includes('peek: false'), 'anime-detail.js 不得固定 peek:false 强制展开左页');
   assert.ok(detail.includes('MHPEEK.defaultPeek'), 'anime-detail.js 从标签进入停靠应读配置默认态');
   const miniSrc = read('player/mini.js');
-  assert.ok(miniSrc.includes('mh-pd-peek'), 'player/mini.js 应同步 peektog 改变的默认态到 S.pdPeekDefault');
+  assert.ok(miniSrc.includes('mh-pd-peek'), 'player/mini.js 应同步设置 #pdPeekSw 发出的默认态到 S.pdPeekDefault');
 });
 
 /* ---------------- 4) 小窗契约静态/真函数 ---------------- */

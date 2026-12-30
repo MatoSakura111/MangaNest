@@ -73,37 +73,115 @@ pub fn bgm_sid_of(dir: &str) -> Option<u64> {
     digits.parse::<u64>().ok()
 }
 
+/// Bangumi episodes 每页条数（接口上限 100）。
+const EP_PAGE_LIMIT: usize = 100;
+
+/// 分页安全阀：最多拉 20 页（2000 集），防接口 total/offset 异常导致死循环。
+const EP_MAX_PAGES: usize = 20;
+
+fn ep_page_url(sid: u64, offset: usize) -> String {
+    format!(
+        "https://api.bgm.tv/v0/episodes?subject_id={sid}&type=0&limit={EP_PAGE_LIMIT}&offset={offset}"
+    )
+}
+
+/// 给定本页原始条数、当前 offset、接口返回的 total，算下一页 offset；
+/// `None` 表示已到末页应停止（空页 / 不满一页 / 已覆盖 total）。
+fn next_page_offset(page_len: usize, offset: usize, api_total: u64) -> Option<usize> {
+    if page_len == 0 || page_len < EP_PAGE_LIMIT {
+        return None;
+    }
+    let next = offset.saturating_add(page_len);
+    if api_total > 0 && next as u64 >= api_total {
+        return None;
+    }
+    Some(next)
+}
+
+/// 把一页 `parse_eps` 结果按 `e` 去重并入 `acc`（重复集号保留先到的），
+/// 合并后按 e 升序，返回是否有新增条目。
+fn merge_page_eps(acc: &mut Vec<Value>, seen: &mut HashSet<u64>, page: &[Value]) -> bool {
+    let mut added = false;
+    for ep in page {
+        let Some(e) = ep.get("e").and_then(Value::as_u64) else {
+            continue;
+        };
+        if seen.insert(e) {
+            acc.push(ep.clone());
+            added = true;
+        }
+    }
+    acc.sort_by_key(|ep| ep.get("e").and_then(Value::as_u64).unwrap_or(0));
+    added
+}
+
+/// 已放送集号：`date <= today`（空日期视为未播，不算已放送）。
+fn aired_from_eps(eps: &[Value], today: &str) -> u32 {
+    eps.iter()
+        .filter(|e| {
+            let d = e.get("date").and_then(Value::as_str).unwrap_or("");
+            let day: String = d.chars().take(10).collect();
+            !day.is_empty() && day.as_str() <= today
+        })
+        .filter_map(|e| e.get("e").and_then(Value::as_u64))
+        .max()
+        .unwrap_or(0) as u32
+}
+
 /// 已放送几集 / 共几集 / 每集元数据。
 ///
-/// 只数 `airdate <= 今天` 的（还没播的不算"缺"）；`eps` 与 `total` 同一口径（同一数组）。
+/// 分页拉全 Bangumi `type=0` 正片表（每页 100，offset 递增直到末页/覆盖 total/无新条目/达页数上限）；
+/// 各页 `parse_eps` 后按 `e` 去重合并排序，不再被单页 100 条截断。
+/// 只数 `date <= 今天` 的（还没播的不算"缺"）；`eps` 与 `total` 同一口径（合并后全集）。
 async fn aired_episodes(state: &Arc<AppState>, sid: u64) -> (u32, u32, Vec<Value>) {
-    let url = format!("https://api.bgm.tv/v0/episodes?subject_id={sid}&type=0&limit=100&offset=0");
-    let Ok(doc) = bgm_json_pub(state, &url, 10).await else {
+    let mut eps: Vec<Value> = Vec::new();
+    let mut seen: HashSet<u64> = HashSet::new();
+    let mut api_total: u64 = 0;
+    let mut offset: usize = 0;
+    for page_no in 0..EP_MAX_PAGES {
+        let url = ep_page_url(sid, offset);
+        let Ok(doc) = bgm_json_pub(state, &url, 10).await else {
+            // 任一页失败都按整次失败处理（不缓存残页，下次可重试）。
+            return (0, 0, Vec::new());
+        };
+        if page_no == 0 {
+            api_total = doc.get("total").and_then(Value::as_u64).unwrap_or(0);
+        }
+        let arr = doc
+            .get("data")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let page_eps = parse_eps(&arr);
+        let added = merge_page_eps(&mut eps, &mut seen, &page_eps);
+        let Some(next) = next_page_offset(arr.len(), offset, api_total) else {
+            break;
+        };
+        if !added {
+            // 服务端忽略 offset 反复返回同一页时止损。
+            break;
+        }
+        offset = next;
+    }
+    if eps.is_empty() {
         return (0, 0, Vec::new());
-    };
-    let arr = doc
-        .get("data")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+    }
     let t = today();
-    let aired = arr
-        .iter()
-        .filter(|e| {
-            let air = e
-                .get("airdate")
-                .and_then(Value::as_str)
-                .unwrap_or("9999")
-                .chars()
-                .take(10)
-                .collect::<String>();
-            air <= t
-        })
-        .filter_map(|e| e.get("sort").and_then(Value::as_u64))
-        .max()
-        .unwrap_or(0) as u32;
-    let eps = parse_eps(&arr);
-    (aired, arr.len() as u32, eps)
+    let aired = aired_from_eps(&eps, &t);
+    let total = if api_total > 0 {
+        api_total.max(eps.len() as u64) as u32
+    } else {
+        eps.len() as u32
+    };
+    (aired, total, eps)
+}
+
+fn ep_no_of(e: &Value, fallback: u64) -> u64 {
+    e.get("ep")
+        .and_then(Value::as_f64)
+        .map(|f| f.round() as u64)
+        .or_else(|| e.get("sort").and_then(Value::as_f64).map(|f| f.round() as u64))
+        .unwrap_or(fallback)
 }
 
 /// 单集元数据纯函数：`e` 取 `ep`（无则 `sort` 四舍五入、兜底 1..n），
@@ -113,12 +191,7 @@ fn parse_eps(arr: &[Value]) -> Vec<Value> {
         .iter()
         .enumerate()
         .map(|(i, e)| {
-            let ep = e
-                .get("ep")
-                .and_then(Value::as_f64)
-                .map(|f| f.round() as u64)
-                .or_else(|| e.get("sort").and_then(Value::as_f64).map(|f| f.round() as u64))
-                .unwrap_or(i as u64 + 1);
+            let ep = ep_no_of(e, i as u64 + 1);
             let name_cn = e.get("name_cn").and_then(Value::as_str).unwrap_or("").trim().to_string();
             let name = e.get("name").and_then(Value::as_str).unwrap_or("").trim().to_string();
             let display = if name_cn.is_empty() { name } else { name_cn.clone() };
@@ -401,6 +474,9 @@ static AIRED_HOT_TRIMMED: AtomicBool = AtomicBool::new(false);
 /// 磁盘缓存文件（剧集列表 + 计数 + 查到 sid 的映射一起落盘）。
 const AIRED_FILE: &str = "anime_aired_cache.json";
 
+/// 磁盘缓存结构版本：v2 起 eps 为分页拉全结果；v1（单页 ≤100 截断）与无版本文件自动作废 entries 重拉。
+const AIRED_CACHE_VERSION: u64 = 2;
+
 /// 后台批量预热候选上限（超出下一轮再补）。
 const WARM_MAX_SIDS: usize = 500;
 
@@ -570,6 +646,9 @@ pub(crate) fn trim_memory_hot() {
 
 /// 纯函数：从 aired 磁盘文档里按 key 取 `(值, 年龄秒)`；不存在返回 None。不触网。
 fn disk_fresh_entry(doc: &Value, key: &str, now_s: u64) -> Option<(Value, u64)> {
+    if doc.get("version").and_then(Value::as_u64).unwrap_or(0) < AIRED_CACHE_VERSION {
+        return None;
+    }
     let e = doc.get("entries")?.get(key)?;
     let value = e.get("value")?.clone();
     let at_s = e.get("at").and_then(Value::as_u64).unwrap_or(0);
@@ -637,12 +716,19 @@ fn build_aired_doc(
     for (k, sid) in resolve {
         res.insert(k.clone(), json!(sid));
     }
-    json!({"version": 1, "entries": entries, "resolve": res})
+    json!({"version": AIRED_CACHE_VERSION, "entries": entries, "resolve": res})
 }
 
 fn parse_aired_doc(v: &Value, now_s: u64) -> (HashMap<AiredKey, AiredEntry>, HashMap<String, u64>) {
     let mut cache: HashMap<AiredKey, AiredEntry> = HashMap::new();
-    if let Some(entries) = v.get("entries").and_then(Value::as_object) {
+    let ver = v.get("version").and_then(Value::as_u64).unwrap_or(0);
+    // 旧版本（v1/无版本）entries 可能是 100 条截断结果，直接丢弃让前台重新拉；resolve 映射仍保留。
+    let entries_opt = if ver >= AIRED_CACHE_VERSION {
+        v.get("entries").and_then(Value::as_object)
+    } else {
+        None
+    };
+    if let Some(entries) = entries_opt {
         for (k, e) in entries {
             let Some(val) = e.get("value") else { continue };
             let at_s = e.get("at").and_then(Value::as_u64).unwrap_or(0);
@@ -1397,7 +1483,7 @@ mod perf_aired_tests {
             "sid:200".to_string(),
             json!({"at": now_s.saturating_sub(AIRED_TTL.as_secs() + 60), "value": {"ok": true, "sid": 200}}),
         );
-        let doc = json!({"version": 1, "entries": entries, "resolve": {}});
+        let doc = json!({"version": AIRED_CACHE_VERSION, "entries": entries, "resolve": {}});
         mh_core::atomic::atomic_json(&dir.join(AIRED_FILE), &doc, Some(1)).unwrap();
 
         let cache: Mutex<HashMap<AiredKey, AiredEntry>> = Mutex::new(HashMap::new());
@@ -1568,5 +1654,97 @@ mod meta_tests {
         assert_eq!(merged, vec![3, 1, 2, 4, 5], "库内优先且去重保序");
         let huge: Vec<u64> = (1..=(WARM_MAX_SIDS as u64 + 50)).collect();
         assert_eq!(merge_warm_order(huge, vec![], vec![]).len(), WARM_MAX_SIDS);
+    }
+
+    /// 分页合并：跨页按 e 去重、排序；重复页不产生新条目。
+    #[test]
+    fn ep_pages_merge_dedup_sort_and_no_new() {
+        let p1 = parse_eps(&[
+            json!({"ep": 2.0, "name": "b", "airdate": "2024-01-02"}),
+            json!({"ep": 1.0, "name": "a", "airdate": "2024-01-01"}),
+        ]);
+        let p2 = parse_eps(&[
+            json!({"ep": 2.0, "name": "dup", "airdate": "2024-01-02"}),
+            json!({"ep": 3.0, "name": "c", "airdate": "2099-01-01"}),
+        ]);
+        let mut acc = Vec::new();
+        let mut seen = HashSet::new();
+        assert!(merge_page_eps(&mut acc, &mut seen, &p1));
+        assert!(merge_page_eps(&mut acc, &mut seen, &p2));
+        let es: Vec<u64> = acc.iter().filter_map(|v| v["e"].as_u64()).collect();
+        assert_eq!(es, vec![1, 2, 3], "合并后去重且升序");
+        assert_eq!(acc[1]["name"], json!("b"), "重复集号保留先到的");
+        assert!(!merge_page_eps(&mut acc, &mut seen, &p2), "全重复页返回无新增");
+        assert_eq!(acc.len(), 3);
+    }
+
+    /// 分页终止条件表驱动：不满一页/空页/覆盖 total 停止；满页且未覆盖才翻页。
+    #[test]
+    fn ep_page_next_offset_termination_table() {
+        let cases: &[(usize, usize, u64, Option<usize>)] = &[
+            (100, 0, 170, Some(100)),
+            (100, 100, 170, None), // 100+100>=170
+            (70, 100, 170, None),  // 不满一页
+            (100, 0, 100, None),   // 一页即覆盖 total
+            (100, 0, 0, Some(100)), // total 缺失：满页继续
+            (0, 0, 170, None),      // 空页
+            (99, 0, 0, None),
+            (100, 100, 0, Some(200)),
+        ];
+        for &(len, off, total, want) in cases {
+            assert_eq!(
+                next_page_offset(len, off, total),
+                want,
+                "len={len} off={off} total={total}"
+            );
+        }
+        // 页数安全阀：最多 20 页
+        assert_eq!(EP_MAX_PAGES, 20);
+    }
+
+    /// aired 只数 date 非空且 <= today 的最大集号。
+    #[test]
+    fn aired_from_eps_respects_today_and_empty_date() {
+        let eps = parse_eps(&[
+            json!({"ep": 1.0, "name": "a", "airdate": "2024-01-01"}),
+            json!({"ep": 2.0, "name": "b", "airdate": "2024-06-01"}),
+            json!({"ep": 3.0, "name": "c", "airdate": "2099-01-01"}),
+            json!({"ep": 4.0, "name": "d", "airdate": null}),
+        ]);
+        assert_eq!(aired_from_eps(&eps, "2024-12-31"), 2);
+        assert_eq!(aired_from_eps(&eps, "2024-01-01"), 1);
+        assert_eq!(aired_from_eps(&[], "2024-12-31"), 0);
+    }
+
+    /// 缓存版本：v1/无版本 entries 作废（保留 resolve），v2 正常读取；backfill 拒收 v1。
+    #[test]
+    fn old_cache_version_invalidates_entries_keeps_resolve() {
+        let v1 = json!({
+            "version": 1,
+            "entries": {"sid:202880": {"at": 100, "value": {"ok": true, "sid": 202880, "aired": 100, "total": 100, "eps": []}}},
+            "resolve": {"D:/a|b": 202880}
+        });
+        let (c1, r1) = parse_aired_doc(&v1, 100);
+        assert!(c1.is_empty(), "v1 截断缓存必须作废重新拉取");
+        assert_eq!(r1.get("D:/a|b"), Some(&202_880), "resolve 映射保留");
+        assert!(disk_fresh_entry(&v1, "sid:202880", 100).is_none(), "磁盘回填拒收 v1");
+
+        let nover = json!({"entries": {"sid:1": {"at": 100, "value": {"ok": true}}}, "resolve": {}});
+        assert!(parse_aired_doc(&nover, 100).0.is_empty(), "无版本字段按旧缓存作废");
+
+        let mut cache: HashMap<AiredKey, AiredEntry> = HashMap::new();
+        cache.insert(
+            "sid:202880".to_string(),
+            AiredEntry {
+                at: Instant::now(),
+                value: json!({"ok": true, "sid": 202880, "aired": 170, "total": 170}),
+                failed_at: None,
+            },
+        );
+        let doc = build_aired_doc(&cache, &HashMap::new(), 100);
+        assert_eq!(doc["version"], json!(AIRED_CACHE_VERSION));
+        let (c2, _) = parse_aired_doc(&doc, 100);
+        assert_eq!(c2.get("sid:202880").map(|e| e.value["total"].clone()), Some(json!(170)));
+        assert!(disk_fresh_entry(&doc, "sid:202880", 100).is_some());
     }
 }

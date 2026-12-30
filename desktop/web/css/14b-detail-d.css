@@ -26,11 +26,11 @@
 .modal.anidetail.dl-c.pd-split .andfootlinks{display:none}
 .modal.anidetail.dl-c.pd-split .andfootacts [data-a="play"]{display:none}
 
-/* 播放停靠态：左卡固定在左侧边缘，纯 GPU translate3d 抽拉（零 fixed/relative 跳变）；
+/* 播放停靠态：左卡固定在左侧边缘，纯 GPU translate3d 平移（零 fixed/relative 跳变）；
    外层通过 padding-left 给播放器让出完整空间，展开不遮挡播放器、收回播放器自动放大居中。
-   右侧外探门把手耳（.pd-peek-handle）：紧贴左页右缘外侧（左边缘压 1px 边框线、零重叠）的正梯形凸起片
-   （上底宽、下底窄），内嵌一条竖拖动杠（::after）；底片为 ::before 梯形，热区保持完整矩形。
-   收起与展开都支持点击切换，也支持半拉/半推实时跟手。 */
+   右侧外探切换键（.pd-peek-handle，button）：紧贴左页右缘外侧的小圆角耳片，
+   内嵌 chevron 箭头（::after，收起态朝右=展开，展开态朝左=收起）；悬停/聚焦高亮。
+   它是切换键而非拖拽握把，点击（含键盘 Enter/Space）即切换当前展开/收起，不改默认配置。 */
 .pd-peek-handle{display:none}
 .modal:is(.anidetail.dl-c,.tagpick,.anifinder).pd-split{
   --pd-drawer-w:clamp(312px,27vw,384px);
@@ -79,35 +79,54 @@ body:not(.has-bg) .modal:is(.anidetail.dl-c,.tagpick,.anifinder).pd-split:not(.p
 .modal:is(.anidetail.dl-c,.tagpick,.anifinder).pd-split:not(.pd-full) .pd-peek-handle{
   display:block;
   position:absolute;top:50%;left:calc(100% - 1px);right:auto;bottom:auto;transform:translateY(-50%);
-  width:22px;height:120px;z-index:8;
-  cursor:col-resize;touch-action:none;
-  background:transparent;
-  border:0;
-  box-shadow:none;
+  width:24px;height:72px;z-index:8;
+  padding:0;margin:0;box-shadow:none;
+  cursor:pointer;touch-action:manipulation;
+  -webkit-appearance:none;appearance:none;
+  background:transparent;border:0;
+  color:rgba(15,23,42,.52);
+  font:inherit;line-height:1;
+  transition:color var(--t-fast) var(--ease-out);
 }
 .modal:is(.anidetail.dl-c,.tagpick,.anifinder).pd-split:not(.pd-full) .pd-peek-handle::before{
   content:'';position:absolute;inset:0;
-  clip-path:polygon(0 0, 100% 24%, 100% 76%, 0 100%);
+  border-radius:0 12px 12px 0;
+  border:1px solid var(--glass-sheet-edge);border-left:0;
   pointer-events:none;
   background:rgba(var(--glass-tint),calc(var(--glass-alpha,.34) * .85 + .12));
+  transition:background var(--t-fast) var(--ease-out);
 }
 .modal:is(.anidetail.dl-c,.tagpick,.anifinder).pd-split:not(.pd-full) .pd-peek-handle::after{
-  content:'';position:absolute;left:6px;top:50%;transform:translateY(-50%);
-  width:3px;height:38px;border-radius:99px;pointer-events:none;
-  background:rgba(15,23,42,.36);
-  transition:background var(--t-mid) var(--ease-out);
+  content:'';position:absolute;left:50%;top:50%;
+  width:8px;height:8px;pointer-events:none;
+  border-top:2px solid currentColor;border-right:2px solid currentColor;
+  transform:translate(-50%,-50%) rotate(-135deg);
+  transition:transform var(--t-mid) var(--ease-out);
+}
+.modal:is(.anidetail.dl-c,.tagpick,.anifinder).pd-split.pd-peek:not(.pd-full) .pd-peek-handle::after{
+  transform:translate(-50%,-50%) rotate(45deg);
 }
 body:not(.has-bg) .modal:is(.anidetail.dl-c,.tagpick,.anifinder).pd-split:not(.pd-full) .pd-peek-handle::before{
   background:var(--surface-3);
 }
-.modal:is(.anidetail.dl-c,.tagpick,.anifinder).pd-split:not(.pd-full) .pd-peek-handle:hover::after{
-  background:rgba(15,23,42,.72);
+.modal:is(.anidetail.dl-c,.tagpick,.anifinder).pd-split:not(.pd-full) .pd-peek-handle:hover,
+.modal:is(.anidetail.dl-c,.tagpick,.anifinder).pd-split:not(.pd-full) .pd-peek-handle:focus-visible{
+  color:rgba(15,23,42,.86);
 }
-body.dark .modal:is(.anidetail.dl-c,.tagpick,.anifinder).pd-split:not(.pd-full) .pd-peek-handle::after{
-  background:rgba(255,255,255,.42);
+.modal:is(.anidetail.dl-c,.tagpick,.anifinder).pd-split:not(.pd-full) .pd-peek-handle:hover::before,
+.modal:is(.anidetail.dl-c,.tagpick,.anifinder).pd-split:not(.pd-full) .pd-peek-handle:focus-visible::before{
+  background:var(--pill-hover);
 }
-body.dark .modal:is(.anidetail.dl-c,.tagpick,.anifinder).pd-split:not(.pd-full) .pd-peek-handle:hover::after{
-  background:rgba(255,255,255,.85);
+.modal:is(.anidetail.dl-c,.tagpick,.anifinder).pd-split:not(.pd-full) .pd-peek-handle:focus{outline:none}
+.modal:is(.anidetail.dl-c,.tagpick,.anifinder).pd-split:not(.pd-full) .pd-peek-handle:focus-visible{
+  box-shadow:inset 0 0 0 1px var(--line-strong);
+}
+body.dark .modal:is(.anidetail.dl-c,.tagpick,.anifinder).pd-split:not(.pd-full) .pd-peek-handle{
+  color:rgba(255,255,255,.6);
+}
+body.dark .modal:is(.anidetail.dl-c,.tagpick,.anifinder).pd-split:not(.pd-full) .pd-peek-handle:hover,
+body.dark .modal:is(.anidetail.dl-c,.tagpick,.anifinder).pd-split:not(.pd-full) .pd-peek-handle:focus-visible{
+  color:rgba(255,255,255,.92);
 }
 .modal:is(.anidetail.dl-c,.tagpick,.anifinder).pd-split:not(.pd-full) .modalbox.pd-dragging{
   transition:none;user-select:none;-webkit-user-select:none;will-change:transform;
@@ -142,7 +161,7 @@ body.dark .modal:is(.anidetail.dl-c,.tagpick,.anifinder).pd-split:not(.pd-full) 
 }
 
 /* 窄窗（≤1024px）没有并排空间：左页改为贴左浮层抽屉（可滚动、盖在播放器/视频层之上），
-   收起态保留左侧 12px 露出条 + 贴边握把可点击/拖拽恢复；播放器仍独占整窗居中。
+   收起态保留左侧露出条 + 贴边切换键（chevron，展开左页）可点击恢复；播放器仍独占整窗居中。
    ⚠ 必须**同时**把 .pd-split 的 padding-left 归零 —— 抽屉是 position:fixed 浮层，
    若保留并排态那段 padding-left，播放器会被挤到右侧、宽度只剩一半。 */
 @media (max-width:1024px){

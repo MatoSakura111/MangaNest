@@ -1,5 +1,44 @@
 use super::*;
 
+/// 判定任务是否完成，并给出前端 `progress`。
+///
+/// 纯函数（不碰 librqbit 句柄），`map_task` 用它，表驱动单测覆盖。
+/// - `finished`：引擎 `TorrentStats::finished`（已选文件全下完，做种/暂停态下仍为 true）。
+/// - `state`：librqbit 序列化出的 `state` 字符串（initializing/live/paused/error）。
+/// - `progress_bytes`/`total_bytes`：引擎给的字节数（Live/Paused 下均为所选文件口径，
+///   见下方「口径」）。
+///
+/// 口径（以 librqbit 9.1.0 源码为准）：`TorrentStats` 在 Live/Paused 态取
+/// `HaveNeededSelected`：`total_bytes = selected_bytes`、
+/// `progress_bytes = selected_bytes - needed_bytes`、`finished = (needed_bytes == 0)`。
+/// 三者都在**所选文件**口径内，故选中集下完时 `progress` 自然到 1.0 且 `finished` 翻真；
+/// 只有 Initializing 态的 `total_bytes` 取整种元数据长度、`progress_bytes` 取已校验字节，
+/// 比例偏低属瞬态。所以 **done 只认 `finished`，绝不借 `progress >= 1` 或 error 去判**。
+///
+/// 规则：`finished == true`（且非 error）→ `done = true` 且 `progress = 1.0`；
+/// 其余（含 state == "error" 这个**失败终态**）→ `done = false`，
+/// `progress = progress_bytes / total_bytes`（total 为 0 时 0.0）。
+/// ⚠ error 绝不能算完成：下载出错必须让前端走失败清理，而不是当成 100% 入库。
+pub(super) fn task_state(
+    finished: bool,
+    state: &str,
+    progress_bytes: u64,
+    total_bytes: u64,
+) -> (bool, f64) {
+    let is_error = state.trim().eq_ignore_ascii_case("error");
+    // error 优先判「未完成」：即便 finished 意外为 true 也绝不放行完成分支。
+    let done = finished && !is_error;
+    if done {
+        return (true, 1.0);
+    }
+    let prog = if total_bytes > 0 {
+        (progress_bytes as f64 / total_bytes as f64).min(1.0)
+    } else {
+        0.0
+    };
+    (false, prog)
+}
+
 /// 这个文件名是不是视频（选集弹层只列视频）。
 pub(super) fn is_video(name: &str) -> bool {
     let low = name.to_ascii_lowercase();
@@ -80,6 +119,35 @@ mod tests {
         );
     }
 
+    /// 表驱动：`done` 只认 finished（error 是失败终态，绝不算 done），done 时强制 progress=1.0。
+    #[test]
+    fn task_state_table() {
+        // (finished, state, progress_bytes, total_bytes, expect_done, expect_progress)
+        let cases: &[(bool, &str, u64, u64, bool, f64)] = &[
+            (true, "live", 100, 100, true, 1.0),
+            (true, "paused", 99, 100, true, 1.0),
+            (true, "live", 0, 0, true, 1.0),
+            (false, "live", 50, 100, false, 0.5),
+            (false, "paused", 50, 100, false, 0.5),
+            (false, "initializing", 0, 100, false, 0.0),
+            (false, "live", 0, 0, false, 0.0),
+            // only_files 口径：Live/Paused 下 total 与 progress 都是所选文件口径，下完即 finished
+            (true, "live", 99, 100, true, 1.0),
+            // state=error 是失败终态：done 必须为 false，progress 保持真实比例（绝不 100%）
+            (false, "error", 10, 100, false, 0.1),
+            (false, "ERROR", 10, 100, false, 0.1),
+            (false, "error", 99, 100, false, 0.99),
+            // 兜底：即便 finished 与 error 同时出现，也以 error 优先判「未完成」
+            (true, "error", 100, 100, false, 1.0),
+            (false, "seeding", 99, 100, false, 0.99),
+        ];
+        for &(finished, state, got, total, done, prog) in cases {
+            let (d, p) = task_state(finished, state, got, total);
+            assert_eq!(d, done, "finished={finished} state={state}");
+            assert!((p - prog).abs() < 1e-9, "finished={finished} state={state} got {p} expect {prog}");
+        }
+    }
+
     #[test]
     fn map_task_reads_librqbit_shape() {
         let t = json!({
@@ -102,6 +170,23 @@ mod tests {
         assert_eq!(m["speed"], 1_048_576, "1 MiB/s → 1048576 B/s");
         assert_eq!(m["done"], false);
         assert_eq!(m["state"], "live");
+        assert_eq!(m["path"], "D:/tmp/fill");
+        assert_eq!(m["content_path"], "D:/tmp/fill", "content_path 回退番目录");
+    }
+
+    /// done=true 时即使 progress_bytes 停在 0.99（only_files 口径），
+    /// 也必须 progress=1.0、left=0，前端据此收尾扫盘。
+    #[test]
+    fn map_task_done_forces_progress_one_and_left_zero() {
+        let t = json!({
+            "info_hash": "x", "name": "x", "output_folder": "D:/Anime/某番",
+            "stats": {"state": "paused", "progress_bytes": 99u64, "total_bytes": 100u64, "finished": true}
+        });
+        let m = map_task(&t);
+        assert_eq!(m["done"], true);
+        assert_eq!(m["progress"], 1.0);
+        assert_eq!(m["left"], 0);
+        assert_eq!(m["content_path"], "D:/Anime/某番");
     }
 
     #[test]
@@ -114,6 +199,14 @@ mod tests {
         let empty = json!({"info_hash": "x"});
         assert_eq!(map_task(&empty)["progress"], 0.0);
         assert_eq!(map_task(&empty)["done"], false);
+    }
+
+    /// 已存在错误文案（大小写无关）识别，其余错误不是幂等。
+    #[test]
+    fn already_managed_error_matches_case_insensitively() {
+        assert!(is_already_managed_error("Error: torrent already managed for abc"));
+        assert!(is_already_managed_error("ALREADY EXISTS"));
+        assert!(!is_already_managed_error("invalid bencode"));
     }
 
     /// 选集契约：`index` 必须是**引擎的原始下标**（回传给 only_files 用的），

@@ -422,22 +422,36 @@ pub(super) async fn add_single_episode(
     Err(last_err)
 }
 
-/// 把计划交给内置 BT 引擎。返回 (新增集数, 模式, hashes)。
+/// 把计划交给内置 BT 引擎。返回 (新增集数, 模式, hashes, 是否命中已在跑的同 hash)。
+///
+/// `added` 只数「这次真的新交给引擎的集」：同批重复 hash 或任务列表里已在跑的 hash
+/// 不再重复计数（引擎本身也可能把重复 hash 当已有任务返回 ok）。
 pub(super) async fn run_plan(
     state: &AppState,
     plan: &Plan,
     save: &str,
-) -> Result<(u32, String, Vec<String>), String> {
+) -> Result<(u32, String, Vec<String>, bool), String> {
     let cfg = state.config();
     let route = crate::cloud::proxy::resolve(&mh_core::store::s(cfg.get("httpProxy"))).await;
     let mut added = 0u32;
     let mut hashes: Vec<String> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let inflight = inflight_hashes(state).await;
+    let mut dup = false;
     let mut last_err = String::new();
     for (n, cands) in &plan.singles {
         match add_single_episode(state, *n, cands, &route.proxy, save).await {
             Ok(h) => {
-                added += 1;
-                if !h.is_empty() {
+                let h = h.trim().to_string();
+                if !h.is_empty() && !seen.insert(h.clone()) {
+                    dup = true;
+                } else if !h.is_empty() && inflight.contains(&h) {
+                    dup = true;
+                    seen.remove(&h);
+                } else {
+                    added += 1;
+                }
+                if !h.is_empty() && hashes.iter().all(|x| x != &h) {
                     hashes.push(h);
                 }
             }
@@ -468,17 +482,24 @@ pub(super) async fn run_plan(
                     .to_string());
             }
         } else {
-            added += p.want.len() as u32;
-            if let Some(h) = r
+            let h = r
                 .get("hash")
                 .and_then(Value::as_str)
-                .filter(|h| !h.is_empty())
-            {
-                hashes.push(h.to_string());
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let dup_now = !h.is_empty() && (seen.contains(&h) || inflight.contains(&h));
+            if !dup_now {
+                added += p.want.len() as u32;
+            } else {
+                dup = true;
+            }
+            if !h.is_empty() && hashes.iter().all(|x| x != &h) {
+                hashes.push(h);
             }
         }
     }
-    if added == 0 {
+    if added == 0 && !dup {
         return Err(if last_err.is_empty() {
             "没找到能下的资源".into()
         } else {
@@ -492,6 +513,21 @@ pub(super) async fn run_plan(
     } else {
         "mixed"
     };
-    Ok((added, mode.to_string(), hashes))
+    Ok((added, mode.to_string(), hashes, dup))
+}
+
+/// 当前引擎任务列表里已有的 hash 集合（引擎未启动/查询失败 → 空集，不阻塞加种）。
+pub(super) async fn inflight_hashes(state: &AppState) -> std::collections::HashSet<String> {
+    let list = btdl::tasks(state, 2000).await;
+    list.get("items")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|t| t.get("hash").and_then(Value::as_str))
+                .map(|h| h.trim().to_lowercase())
+                .filter(|h| !h.is_empty())
+                .collect()
+        })
+        .unwrap_or_default()
 }
 

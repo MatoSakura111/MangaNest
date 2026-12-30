@@ -482,6 +482,26 @@ impl AnimeService {
     }
 }
 
+/// 扫描进行中收到的后续扫描请求（定向 roots 集，去重有序）。
+/// 当前 worker 每跑完一轮就把它取走继续扫，绝不丢请求、也不起第二个并行扫描线程。
+static PENDING_SCAN_ROOTS: Mutex<std::collections::BTreeSet<String>> =
+    Mutex::new(std::collections::BTreeSet::new());
+
+/// 把新请求的 roots 并入待扫集合（并集去重：排队里的不重复加，已有的不丢）。
+pub(crate) fn pending_merge(roots: &[String]) -> Vec<String> {
+    let mut pend = PENDING_SCAN_ROOTS.lock().unwrap_or_else(|e| e.into_inner());
+    for r in roots {
+        pend.insert(r.clone());
+    }
+    pend.iter().cloned().collect()
+}
+
+/// 取出并清空待扫集合（给 worker 线程用）。
+pub(crate) fn pending_take() -> Vec<String> {
+    let mut pend = PENDING_SCAN_ROOTS.lock().unwrap_or_else(|e| e.into_inner());
+    std::mem::take(&mut *pend).into_iter().collect()
+}
+
 /// 起一次后台扫描的共用入口（手动重扫与旧版索引自动重扫都走这里）。
 ///
 /// 通过独立的 `Arc<Mutex<..>>` 共享状态（而不是 `Arc<Self>`），这样 `list_payload(&self)`
@@ -495,50 +515,83 @@ pub(super) fn begin_scan(
     roots: Option<Vec<String>>,
     why: &str,
 ) -> Value {
-    {
-        let st = scan.lock().unwrap_or_else(|e| e.into_inner());
+    // 先把定向 roots 规范化（去空白、只留真实目录），running 分支入队与 start 分支复用它。
+    let carried: Vec<String> = roots
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .map(|r| r.trim().to_string())
+        .filter(|r| !r.is_empty() && Path::new(r).is_dir())
+        .collect();
+
+    // 关键：**同一把 scan 锁内**完成「判 running + 入队 / 置 running=true」的原子决策。
+    // 绝不允许先读 st.running、放锁、再入队或再置 running——那会把「worker 检查完 pending
+    // 为空但还没置 running=false」窗口里进来的新请求丢掉，或让两个 begin_scan 并发起双 worker。
+    let (mut roots, mut targeted) = {
+        let mut st = scan.lock().unwrap_or_else(|e| e.into_inner());
         if st.running {
+            // 已在扫：定向 roots 并入待扫集合；worker 跑完本轮会在同一把锁里 pending_take 继续。
+            // 全量 roots（None）沿用「已在扫就回当前进度」的老语义。
+            if !carried.is_empty() {
+                pending_merge(&carried);
+            }
             return st.to_json();
         }
-    }
-    // 范围只由配置决定：主目录 + 附加目录，**不再回落到全盘扫**。
-    // 显式给了 roots = 定向扫描（刚下完一部）：只替换这几棵目录的条目。
-    let targeted = roots.as_ref().map(|r| !r.is_empty()).unwrap_or(false);
-    let mut roots: Vec<String> = roots
-        .filter(|r| !r.is_empty())
-        .unwrap_or_else(|| anime::anime_scan_roots(&cfg, &data_dir));
-    roots.retain(|r| Path::new(r).is_dir());
-    if roots.is_empty() {
-        let mut st = scan.lock().unwrap_or_else(|e| e.into_inner());
-        st.error = "没有可扫描的目录：设置页「动画主目录」不存在，也没加附加目录".into();
-        return st.to_json();
-    }
-    {
-        let mut st = scan.lock().unwrap_or_else(|e| e.into_inner());
+        // 范围只由配置决定：主目录 + 附加目录，**不再回落到全盘扫**。
+        // 显式给了 roots = 定向扫描（刚下完一部）：只替换这几棵目录的条目。
+        let targeted = roots.as_ref().map(|r| !r.is_empty()).unwrap_or(false);
+        let mut rv: Vec<String> = roots
+            .filter(|r| !r.is_empty())
+            .unwrap_or_else(|| anime::anime_scan_roots(&cfg, &data_dir));
+        rv.retain(|r| Path::new(r).is_dir());
+        if rv.is_empty() {
+            st.error = "没有可扫描的目录：设置页「动画主目录」不存在，也没加附加目录".into();
+            return st.to_json();
+        }
+        // 置 running=true 与上面的 running 判定在同一把锁内原子完成，杜绝双 worker。
         st.running = true;
         st.t0 = now_secs();
         st.dirs = 0;
         st.found = 0;
         st.drive.clear();
         st.drive_i = 0;
-        st.drive_n = roots.len();
+        st.drive_n = rv.len();
         st.error.clear();
-    }
+        (rv, targeted)
+    };
     tracing::info!(why, drives = roots.len(), "动画库开始扫描");
 
     let index_path = AnimeService::index_path(&data_dir);
     let scan_w = Arc::clone(&scan);
     let index_w = Arc::clone(&index);
     std::thread::spawn(move || {
-        // walk_dir 的 blocked 传空切片：index 收录磁盘全部文件（否则回收站目录的文件不进索引，放出后无剧集无封面）。
-        // 显示层仍由 list_payload 的统一回收站集合过滤，回收站里的番照样不显示；loose 原逻辑不动。
-        let loose = loose_dirs(&cfg, &data_dir);
-        let found = Arc::new(AtomicUsize::new(0));
-        let dirs = Arc::new(AtomicUsize::new(0));
-        let mut all: Vec<AnimeFile> = Vec::new();
-        let mut err = String::new();
+        scan_worker(scan_w, index_w, cfg, data_dir, roots, targeted, index_path);
+    });
+    scan.lock().unwrap_or_else(|e| e.into_inner()).to_json()
+}
 
-        // 一块盘一个线程（最多 4）；分波跑，一波结束就落一次索引（中途关软件不至于全丢）。
+/// 后台扫描 worker 主体：分波多线程 walk、逐波落索引、消化排队进来的定向 roots。
+fn scan_worker(
+    scan_w: Arc<Mutex<ScanState>>,
+    index_w: Arc<Mutex<Option<AnimeIndex>>>,
+    cfg: Map<String, Value>,
+    data_dir: PathBuf,
+    mut roots: Vec<String>,
+    mut targeted: bool,
+    index_path: PathBuf,
+) {
+    // walk_dir 的 blocked 传空切片：index 收录磁盘全部文件（否则回收站目录的文件不进索引，放出后无剧集无封面）。
+    // 显示层仍由 list_payload 的统一回收站集合过滤，回收站里的番照样不显示；loose 原逻辑不动。
+    let loose = loose_dirs(&cfg, &data_dir);
+    let found = Arc::new(AtomicUsize::new(0));
+    let dirs = Arc::new(AtomicUsize::new(0));
+    let mut all: Vec<AnimeFile> = Vec::new();
+    let mut err = String::new();
+
+    // 一块盘一个线程（最多 4）；分波跑，一波结束就落一次索引（中途关软件不至于全丢）。
+    // 外层 loop：扫完一轮先取排队进来的定向 roots，有就接着扫（在途 worker 自己消化，
+    // 不再起新线程）；排队集合空着才把 running 落下并退出。
+    loop {
         for (wave_no, wave) in roots.chunks(4).enumerate() {
             {
                 let mut st = scan_w.lock().unwrap_or_else(|e| e.into_inner());
@@ -594,18 +647,43 @@ pub(super) fn begin_scan(
                 }
             }
         }
-
-        {
-            let mut st = scan_w.lock().unwrap_or_else(|e| e.into_inner());
-            st.running = false;
-            st.found = found.load(Ordering::Relaxed);
-            st.dirs = dirs.load(Ordering::Relaxed);
-            st.error = err;
+        // 本轮扫完：有排队进来的定向 roots 就续扫（带锁取走，避免与 begin_scan 竞态）。
+        let mut st = scan_w.lock().unwrap_or_else(|e| e.into_inner());
+        let next = pending_take();
+        if !next.is_empty() {
+            let roots_dir: Vec<String> =
+                next.into_iter().filter(|r| Path::new(&r).is_dir()).collect();
+            if !roots_dir.is_empty() {
+                roots = roots_dir;
+                targeted = true;
+                st.running = true;
+                st.t0 = now_secs();
+                st.dirs = 0;
+                st.found = 0;
+                st.drive.clear();
+                st.drive_i = 0;
+                st.drive_n = roots.len();
+                st.error.clear();
+                all.clear();
+                err.clear();
+                found.store(0, Ordering::Relaxed);
+                dirs.store(0, Ordering::Relaxed);
+                drop(st);
+                tracing::info!(drives = roots.len(), "动画库继续扫描排队的目录");
+                continue;
+            }
         }
-        tracing::info!(files = found.load(Ordering::Relaxed), dirs = dirs.load(Ordering::Relaxed), "动画库扫描结束");
-    });
-    scan.lock().unwrap_or_else(|e| e.into_inner()).to_json()
+        // 排队集合已空且 running 在同把锁下落下：新请求要么看到 running 来不及插队，
+        // 要么被 pending_merge 写进集合后 worker 已退出——下次 begin_scan 会重新拉起。
+        st.running = false;
+        st.found = found.load(Ordering::Relaxed);
+        st.dirs = dirs.load(Ordering::Relaxed);
+        st.error = err;
+        break;
+    }
+    tracing::info!(files = found.load(Ordering::Relaxed), dirs = dirs.load(Ordering::Relaxed), "动画库扫描结束");
 }
+
 
 /// 扫描结果落盘。定向扫描（刚下完一部）只替换**这次范围**里的条目，
 /// 其余原样保留 —— 索引是整份重写的，不合并就把别的番冲没了。

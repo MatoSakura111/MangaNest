@@ -3,6 +3,13 @@ use super::*;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::super::part_a::{pending_merge, pending_take};
+
+    /// 串行化所有操作全局 `PENDING_SCAN_ROOTS` 的测试，避免并行测试互相清空/污染集合。
+    fn pending_guard() -> std::sync::MutexGuard<'static, ()> {
+        static L: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        L.lock().unwrap_or_else(|e| e.into_inner())
+    }
 
     fn tmp(tag: &str) -> PathBuf {
         use std::sync::atomic::{AtomicUsize, Ordering};
@@ -1618,6 +1625,81 @@ mod tests {
         assert!(!backups.is_empty(), "reset 前应生成 backups/anime-pre-reset-*.json");
         assert_eq!(std::fs::read(&backups[0]).unwrap(), before, "备份必须等于操作前内容");
         let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn pending_roots_merge_keeps_union_without_dups() {
+        let _g = pending_guard();
+        let _ = pending_take();
+        let a = vec!["D:/lib/a".to_string(), "D:/lib/b".to_string()];
+        let b = vec!["D:/lib/b".to_string(), "D:/lib/c".to_string()];
+        let first = pending_merge(&a);
+        let second = pending_merge(&b);
+        assert_eq!(
+            second,
+            vec![
+                "D:/lib/a".to_string(),
+                "D:/lib/b".to_string(),
+                "D:/lib/c".to_string()
+            ],
+            "并集去重、不丢已有的：{first:?} / {second:?}"
+        );
+        let took = pending_take();
+        assert_eq!(took, second, "取出后应清空");
+        assert!(pending_take().is_empty(), "取过就该空了");
+    }
+
+    #[test]
+    fn scan_request_during_running_is_queued_not_dropped() {
+        let _g = pending_guard();
+        let data = tmp("pending-scan-data");
+        let lib = tmp("pending-scan-lib");
+        fake_eps(&lib.join("某番"), 2);
+        let mut cfg = Map::new();
+        cfg.insert("animeRoot".into(), json!(lib.to_string_lossy()));
+        let svc = Arc::new(AnimeService::new());
+        let _ = pending_take();
+        // 模拟「当前已有扫描在跑」：直接置 running，随后调用 begin_scan 不会起新线程。
+        {
+            let mut st = svc.scan.lock().unwrap_or_else(|e| e.into_inner());
+            st.running = true;
+        }
+        let root = vec![lib.to_string_lossy().to_string()];
+        let out = svc.start_scan(cfg.clone(), data.clone(), Some(root.clone()), "排队");
+        assert_eq!(out["running"], true, "{out}");
+        let got = pending_take();
+        assert_eq!(got, root, "在跑时收到的定向 roots 必须入队而不是被丢");
+        {
+            let mut st = svc.scan.lock().unwrap_or_else(|e| e.into_inner());
+            st.running = false;
+        }
+        let _ = std::fs::remove_dir_all(&data);
+        let _ = std::fs::remove_dir_all(&lib);
+    }
+
+    /// 纯状态机层面：多线程并发把不同 roots 并入同一待扫集合，取走时必须一个不丢。
+    /// （不依赖真实慢扫描；`pending_guard` 保证与其它 pending 测试串行，`pending_merge`
+    ///  内部同一把锁保证并集不丢。）
+    #[test]
+    fn concurrent_pending_merge_loses_no_requests() {
+        let _g = pending_guard();
+        let _ = pending_take();
+        let mut handles = Vec::new();
+        for i in 0..16 {
+            handles.push(std::thread::spawn(move || {
+                let r = vec![format!("D:/lib/q{i}")];
+                let _ = pending_merge(&r);
+            }));
+        }
+        for h in handles {
+            h.join().expect("并发入队线程不应 panic");
+        }
+        let got = pending_take();
+        assert_eq!(got.len(), 16, "并发入队不能丢任一 roots：{got:?}");
+        for i in 0..16 {
+            assert!(got.iter().any(|r| r == &format!("D:/lib/q{i}")), "缺少 q{i}");
+        }
+        assert!(pending_take().is_empty(), "取过就该空了");
     }
 }
 

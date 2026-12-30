@@ -617,3 +617,153 @@ test('FE-19: card/context actions resolve by data-key snapshot, not array index 
   assert.equal(env.postCalls.length, before);
   assert.equal(env.sandbox.document.getElementById('rrCtx').querySelectorAll('button[data-rract]').length > 0, true);
 });
+
+/* ---------------- 横滑/底部提示条交互行为 ---------------- */
+async function paintAnime(env, item) {
+  env.state.apiImpl = (url) => Promise.resolve(url === '/api/anime/resume' ? { ok: true, items: [item] } : { ok: true, items: [] });
+  env.sandbox.MHRESUME.reload();
+  await flush();
+}
+
+function installRaf(env) {
+  const q = new Map();
+  let seq = 0;
+  env.sandbox.requestAnimationFrame = (cb) => { const id = ++seq; q.set(id, cb); return id; };
+  env.sandbox.cancelAnimationFrame = (id) => { q.delete(id); };
+  env.stepFrame = (now) => { const cbs = Array.from(q.values()); q.clear(); cbs.forEach((cb) => cb(now)); };
+  env.rafSize = () => q.size;
+}
+
+function railSc(env) {
+  const sc = env.aniBox.querySelector('.rrscroll');
+  assert.ok(sc, '.rrscroll should exist');
+  sc.getBoundingClientRect = () => ({ left: 0, top: 0, right: 300, bottom: 40, width: 300, height: 40 });
+  sc.captureCalls = [];
+  sc.setPointerCapture = function (id) { sc.captureCalls.push(id); };
+  sc.releasePointerCapture = function () {};
+  return sc;
+}
+
+function pdown(sc, o) {
+  const ev = Object.assign({ button: 0, pointerId: 1, clientX: 0, clientY: 0, preventDefault() { ev._pd = true; }, target: sc }, o || {});
+  sc.dispatch('pointerdown', ev);
+  return ev;
+}
+function pmove(sc, o) {
+  const ev = Object.assign({ pointerId: 1, clientX: 0, clientY: 0, preventDefault() {} }, o || {});
+  sc.dispatch('pointermove', ev);
+  return ev;
+}
+function pup(sc, o) {
+  const ev = Object.assign({ pointerId: 1 }, o || {});
+  sc.dispatch('pointerup', ev);
+  return ev;
+}
+
+test('底部提示条 thumb 命中即 capture 并按比例映射 scrollLeft', async () => {
+  const env = createEnv();
+  installRaf(env);
+  await paintAnime(env, simpleCard('bgm:T1', 'thumb'));
+  const sc = railSc(env);
+  // clientWidth=300, scrollWidth=1000 => max=700, frac=0.3, thumbW=90, range=210, ratio=0, thumbLeft=0
+  assert.equal(sc.scrollLeft, 0);
+  pdown(sc, { clientX: 10, clientY: 38 }); // 命中 thumb（0..90）
+  assert.equal(sc.captureCalls.length, 1, 'thumb 按下立即 setPointerCapture');
+  assert.equal(sc.captureCalls[0], 1);
+  pmove(sc, { clientX: 31, clientY: 38 }); // dx=21 => 21/210*700 = 70
+  assert.ok(Math.abs(sc.scrollLeft - 70) < 0.001, 'thumb 拖动按比例映射 scrollLeft，实际=' + sc.scrollLeft);
+  pup(sc, {});
+});
+
+test('底部提示条 track 空白点击平滑滚到对应比例', async () => {
+  const env = createEnv();
+  installRaf(env);
+  await paintAnime(env, simpleCard('bgm:T2', 'track'));
+  const sc = railSc(env);
+  pdown(sc, { clientX: 200, clientY: 39 }); // localX=200 不在 thumb(0..90) => track
+  assert.equal(sc.captureCalls.length, 1);
+  for (let i = 0; i < 90; i += 1) env.stepFrame(16 * (i + 1));
+  assert.ok(Math.abs(sc.scrollLeft - (200 / 300) * 700) < 2, 'track 点击平滑收敛到目标，实际=' + sc.scrollLeft);
+  pup(sc, {});
+});
+
+test('滚轮边界不 preventDefault，非边界 preventDefault', async () => {
+  const env = createEnv();
+  installRaf(env);
+  await paintAnime(env, simpleCard('bgm:T3', 'wheel'));
+  const sc = railSc(env);
+  sc.scrollLeft = 0;
+  let prevented = false;
+  sc.dispatch('wheel', { deltaY: -120, deltaX: 0, preventDefault() { prevented = true; } });
+  assert.equal(prevented, false, '左边界继续左滚不拦截竖滚');
+
+  prevented = false;
+  sc.dispatch('wheel', { deltaY: 100, deltaX: 0, preventDefault() { prevented = true; } });
+  assert.equal(prevented, true, '非边界滚轮 preventDefault');
+  for (let i = 0; i < 60; i += 1) env.stepFrame(16 * (i + 1));
+  assert.ok(sc.scrollLeft > 0, '向右滚动生效');
+
+  sc.scrollLeft = 700;
+  prevented = false;
+  sc.dispatch('wheel', { deltaY: 120, deltaX: 0, preventDefault() { prevented = true; } });
+  assert.equal(prevented, false, '右边界继续右滚不拦截');
+});
+
+test('拖拽甩动松手产生惯性滑行并最终落在 [0,maxScroll] 内且不过冲', async () => {
+  const env = createEnv();
+  installRaf(env);
+  await paintAnime(env, simpleCard('bgm:T4', 'momentum'));
+  const sc = railSc(env);
+  pdown(sc, { clientX: 10, clientY: 38 }); // thumb
+  pmove(sc, { clientX: 40, clientY: 38 }); // dx=30 => 100
+  assert.ok(Math.abs(sc.scrollLeft - 100) < 0.001);
+  pup(sc, {});
+  assert.ok(env.rafSize() >= 1, '松手后启动惯性 rAF');
+  let maxSeen = sc.scrollLeft;
+  for (let i = 0; i < 240; i += 1) {
+    env.stepFrame(16 * (i + 1));
+    assert.ok(sc.scrollLeft >= 0 && sc.scrollLeft <= 700 + 1e-6, '每帧不越界/不过冲，实际=' + sc.scrollLeft);
+    if (sc.scrollLeft > maxSeen) maxSeen = sc.scrollLeft;
+  }
+  assert.ok(maxSeen <= 700 + 1e-6, '惯性全程不过冲右边界');
+  assert.ok(sc.scrollLeft >= 100 && sc.scrollLeft <= 700 + 1e-6, '最终停在区间内，实际=' + sc.scrollLeft);
+});
+
+test('内容拖拽后 120ms 内不触发卡片 click', async () => {
+  const env = createEnv();
+  installRaf(env);
+  await paintAnime(env, mergedCard());
+  const sc = railSc(env);
+  const dragTarget = { closest(sel) { return sel === '.rrcard' ? { classList: { contains() { return true; } } } : null; } };
+  // 内容区拖拽（clientY=5 在底部热区之外）
+  pdown(sc, { clientX: 100, clientY: 5, target: dragTarget });
+  pmove(sc, { clientX: 60, clientY: 5 }); // dx=-40 => moved>6 进入拖拽
+  pup(sc, {});
+  assert.equal(env.resumeOnlineCalls.length, 0);
+
+  // 覆盖 aniBox.dispatch 尊重 stopImmediatePropagation，模拟真实捕获阶段拦截
+  env.aniBox.dispatch = function (type, ev) {
+    const arr = (this._listeners[type] || []).slice();
+    for (const fn of arr) { if (ev && ev.__stopImmediate) break; fn(ev || {}); }
+  };
+  const card = cardFromHtml(env, 'bgm:501963');
+  env.aniBox.dispatch('click', {
+    target: card,
+    preventDefault() {},
+    stopPropagation() {},
+    stopImmediatePropagation() { this.__stopImmediate = true; },
+  });
+  assert.equal(env.resumeOnlineCalls.length, 0, '拖动后 click 被守卫拦截，未打开卡片');
+});
+
+test('重绘时取消遗留 rAF（组件销毁清理）', async () => {
+  const env = createEnv();
+  installRaf(env);
+  await paintAnime(env, simpleCard('bgm:T5', 'cleanup'));
+  const sc = railSc(env);
+  sc.scrollLeft = 0;
+  sc.dispatch('wheel', { deltaY: 100, deltaX: 0, preventDefault() {} });
+  assert.ok(env.rafSize() >= 1, '滚轮动画已排队');
+  await paintAnime(env, simpleCard('bgm:T6', 'cleanup2'));
+  assert.equal(env.rafSize(), 0, '重绘后旧 rail 的 rAF 已被取消');
+});

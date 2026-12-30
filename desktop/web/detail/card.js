@@ -40,7 +40,10 @@ window.MHANIME_DETAIL_CARD = function (D) {
     var seenSummary = watchInfo
       ? watchInfo.summary
       : (s.online ? (s.seenLabel ? ('看到 ' + s.seenLabel) : '还没播过') : '还没播过');
-    var haveEps = (s.eps || []).map(function (x) { return x.e || 0; }).filter(Boolean);
+    var haveEps = (s.eps || []).map(function (x) { return x && x.e; })
+      .filter(function (n) { return Number.isInteger(n) && n > 0; })
+      .filter(function (n, i, a) { return a.indexOf(n) === i; })
+      .sort(function (a, b) { return a - b; });
     var maxEp = Math.max.apply(null, haveEps.concat([0]));
     var missing = [];
     for (var _e = 1; _e <= maxEp; _e++) if (haveEps.indexOf(_e) < 0) missing.push(_e);

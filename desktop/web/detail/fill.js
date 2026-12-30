@@ -26,6 +26,8 @@ window.MHANIME_DETAIL_FILL = function (D) {
         for (var n = 1; n <= aired; n++) if (haveEps.indexOf(n) < 0) missing.push(n);
       }
       box.hidden = false;
+      /* 重开面板：清掉上一批残留的完成/错误文案状态（下载还在跑则保留「下载中」） */
+      if (dlState === 'done' || dlState === 'err' || dlState === 'local') { dlState = ''; dlTick = null; }
       box.innerHTML = '<div class="tphint">在本页直接补，下载自动落到 '
         + esc(s.dir) + '。点一下切换，按住拖动可批量选。</div><div class="filllist">'
         + missing.map(function (n) {
@@ -45,10 +47,24 @@ window.MHANIME_DETAIL_FILL = function (D) {
         var msg = box.querySelector('[data-fillmsg]');
         msg.textContent = '正在搜资源…';
         fillMissing(s.name, s.dir, want, function (res) {
-          msg.textContent = !res.ok ? ('没补成：' + res.error)
-            : ('已交给下载引擎：补 ' + res.got + ' 集'
-               + (res.no.length ? '；没找到 ' + res.no.length + ' 集' : '')
-               + '，下好自动进剧集');
+          var m = box.querySelector('[data-fillmsg]') || msg;
+          if (!m) return;
+          if (!res.ok) { m.textContent = '没补成：' + res.error; return; }
+          var hs = res.hashes || [], ex = res.existing || [];
+          /* 本地已有（或同目录本就有补集任务在跑）：不另起下载，等下一拍 liveTick 对账 */
+          if (res.got > 0 || hs.length || !ex.length) {
+            m.textContent = res.got > 0
+              ? ('已交给下载引擎：补 ' + res.got + ' 集'
+                 + (res.no.length ? '；没找到 ' + res.no.length + ' 集' : '')
+                 + '，完成后自动刷新')
+              : ('本地已有第 ' + ex.join('、') + ' 集，正在刷新剧集…');
+            if (res.got > 0 || hs.length) dlState = 'busy';
+            return;
+          }
+          dlState = 'local';
+          m.textContent = '第 ' + ex.join('、') + ' 集本地已有，正在刷新剧集…';
+          scanThrottled();
+          dlTick = { at: Date.now(), step: 0 };
         });
       };
     }
@@ -134,6 +150,90 @@ window.MHANIME_DETAIL_FILL = function (D) {
         （/api/anime/dl/list，轻），1.8 秒一次，打开就有。 */
     var pendLast = '';
     var pendRefreshing = false;
+    /* 补集面板文案状态机：busy=还有任务在跑 / wait=任务跑了但列表还没见着 / done=刚下完 / err=批次出错 /
+       local=本地已有刚扫过。文案只写 textContent，不做两段动画。 */
+    var dlState = '', dlTick = null, dlScanAt = 0;
+    function fillMsgEl() { return wrap.querySelector('[data-fillmsg]'); }
+    function setFillMsg(t) { var m = fillMsgEl(); if (m) m.textContent = t; }
+    function scanDirThrottled(minGap) {
+      var now = Date.now();
+      if (!s.dir || now - dlScanAt < (minGap || 15000)) return;
+      dlScanAt = now;
+      post('/api/anime/scan', { roots: [s.dir], why: '补齐对账' }).catch(function () { /* 对账失败不打扰 */ });
+    }
+    /** 按下载任务刷新补集面板文案；返回 true 表示本轮看到了本目录上的任务。 */
+    function watchFill(items, full) {
+      var m = fillMsgEl();
+      if (!m || !dlState) return false;
+      var d = String(s.dir || '').toLowerCase();
+      var mine = (items || []).filter(function (t) {
+        if (!d) return false;
+        var p = String(t.path || '').toLowerCase(), c = String(t.content_path || '').toLowerCase();
+        return p === d || p.indexOf(d + '\\') === 0 || c === d || c.indexOf(d + '\\') === 0;
+      });
+      var active = mine.filter(function (t) { return !t.done && String(t.state || '').toLowerCase() !== 'error'; });
+      var errored = mine.filter(function (t) { return String(t.state || '').toLowerCase() === 'error'; });
+      if (dlState === 'busy' || dlState === 'wait') {
+        if (active.length) {
+          dlState = 'busy';
+          setFillMsg('下载中，完成后自动刷新');
+          return true;
+        }
+        if (!full || dlState === 'wait') return mine.length > 0 || !full;
+        if (errored.length) {
+          dlState = 'err';
+          setFillMsg('部分任务出错，可稍后重试补齐');
+          dlTick = { at: Date.now(), step: 2 }; return true;
+        }
+        if (mine.some(function (t) { return t.done === true; })) {
+          dlState = 'done'; dlTick = { at: Date.now(), step: -1 };
+          setFillMsg('下载完成，正在刷新剧集…');
+          scanDirThrottled(10000);
+          return true;
+        }
+        /* 列表里没有本目录任务了：可能刚入队还没列出，几拍没见着就明确告知 */
+        dlState = 'wait'; dlTick = { at: Date.now(), step: 0 };
+        setFillMsg('下载中，完成后自动刷新');
+        return false;
+      }
+      return mine.length > 0;
+    }
+    function tickFill() {
+      var m = fillMsgEl();
+      if (!m || !dlTick) { dlTick = null; return; }
+      var el = Date.now() - dlTick.at;
+      if (dlTick.step < 0) {
+        /* 下载完成后：fresh 列表回来后看本地是否还缺集，只判一次 */
+        if (!dlTick.seen) { if (el < 1200) return; dlTick.seen = 1; }
+        if (hasMissingNow(freshSeries())) setFillMsg('已刷新，仍有缺集，可稍后重试补齐');
+        else setFillMsg('已刷新，本地剧集已更新');
+        dlTick = { at: Date.now(), step: 2 };
+        return;
+      }
+      if (dlTick.step === 0) {
+        if (el < 8000) return;
+        dlTick.step = 1; dlTick.at = Date.now();
+        return;
+      }
+      if (dlTick.step === 1) {
+        if (el < 10000) return;
+        if (dlState === 'local') setFillMsg('已刷新，本地剧集已更新');
+        dlTick = null;
+        return;
+      }
+      if (dlTick.step === 2) {
+        if (el < 3200) return;
+        if (dlState === 'err') setFillMsg('部分任务出错，可稍后重试补齐');
+        else setFillMsg('');
+        dlTick = null;
+      }
+      /* 老的 error 批已过 3s 静默期：清回默认提示 */
+    }
+    function hasMissingNow(ns) {
+      var aired = Math.max(0, Number(ns.bgmAired) || 0);
+      var localN = haveEps.length;
+      return (aired > 0 && localN < aired) || missing.length > 0;
+    }
     function pendRow() { return wrap.querySelector('[data-pendrow]'); }
     function paintPending(p, full) {
       if (K.isClosed()) return;
@@ -178,7 +278,7 @@ window.MHANIME_DETAIL_FILL = function (D) {
       if (!d) return null;
       var hit = null;
       (items || []).forEach(function (t) {
-        if (float(t.progress) >= 0.999) return;
+        if (float(t.progress) >= 0.999 || t.done === true) return;
         var p = String(t.path || '').toLowerCase();
         var c = String(t.content_path || '').toLowerCase();
         var mine = p === d || p.indexOf(d + '\\') === 0
@@ -225,9 +325,12 @@ window.MHANIME_DETAIL_FILL = function (D) {
       if (!s.online) {
         api('/api/anime/dl/list').then(function (r) {
           if (K.isClosed()) return;
-          paintPending(pendOfDir((r && r.items) || []), true);
+          var its = (r && r.items) || [];
+          paintPending(pendOfDir(its), true);
+          watchFill(its, true);
         }).catch(function () { /* 引擎没开：那一行保持原样 */ });
       }
+      tickFill();
 
       var now = Date.now();
       if (now - listAt < 6000) return;
@@ -241,6 +344,10 @@ window.MHANIME_DETAIL_FILL = function (D) {
         if (ns.pending) { paintPending(ns.pending); }
         else if (pendRow()) { requestRefresh(); return; }   // 下完 → 重开显示剧集
         if (ns.count !== s.count) requestRefresh();
+        /* 对账：本目录已有 done:true 的任务（watch 恢复/刚下完）而 fresh 列表仍缺集 → 节流 scan（≥15s 同 dir） */
+        var localN = (ns.eps || []).length;
+        var aired = Math.max(0, Number(ns.bgmAired) || 0);
+        if (aired > localN || missing.length > 0) scanDirThrottled(15000);
       }).catch(function () { /* 轮询失败不打扰 */ });
     }
 

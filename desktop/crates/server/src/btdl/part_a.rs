@@ -5,6 +5,13 @@ pub(super) const ENGINE_VERSION: &str = "librqbit 9.1.0";
 
 pub(super) static ENGINE: OnceCell<Arc<Api>> = OnceCell::const_new();
 
+/// 引擎初始化失败冷却截止时刻：失败后 60s 内 `tasks()` 直接返回空/错误，不再同步重试
+/// `Session::new_with_opts`（恢复 `data_dir/bt` 持久化会话可能耗时数秒）。否则引擎故障时
+/// 前端每 2s 轮询都会同步初始化一次，把 server runtime 拖死。`get_or_try_init` 保证
+/// 「并发只初始化一次、失败不缓存」，但失败不缓存正是需要这层冷却来兜住反复重试的原因。
+static ENGINE_FAIL_UNTIL: std::sync::Mutex<Option<std::time::Instant>> =
+    std::sync::Mutex::new(None);
+
 /// 引擎有没有在这个进程里启动过。
 ///
 /// 列表 / 缓存统计这类只读请求**不该顺手把 DHT 拉起来**：没下过东西的机器
@@ -163,22 +170,46 @@ pub async fn start(state: &AppState) -> Value {
     }
 }
 
-/// `GET /api/anime/dl/list` —— 任务列表。引擎未启动时回空列表，不冷启动会话。
+/// `GET /api/anime/dl/list` —— 任务列表。
+///
+/// 前端轮询这条接口：**引擎没起来时也要把会话拉起来**（librqbit 的 JSON
+/// 会话持久化会在 `engine` 里恢复上次的任务），否则重启后已持久化的任务
+/// 在列表里永远看不到。`engine()` 用 `OnceCell::get_or_try_init` 保证只
+/// 初始化一次，失败不缓存；DHT/UPnP 的冷启动代价由前端 2 秒一次轮询在
+/// 首帧之后承担，不再由只读的 `status` 触发。初始化失败后由 `ENGINE_FAIL_UNTIL`
+/// 做 60s 冷却，冷却期内直接返回，绝不每 2s 轮询都同步重试恢复会话（否则引擎
+/// 故障会把 server runtime 拖死）。
 ///
 /// ⚠ 必须用 `api_torrent_list_ext { with_stats: true }`：不带 stats 的列表里
 /// `stats` 是 `None`，前端会看到进度恒 0、状态恒 initializing（真机踩过）。
 pub async fn tasks(state: &AppState, limit: usize) -> Value {
-    if !query_ready(started()) {
-        return idle_tasks();
+    // 失败冷却：最近一次初始化失败后 60s 内直接返回，不再每个 2s 轮询都同步重试恢复会话。
+    if let Some(until) = *ENGINE_FAIL_UNTIL.lock().unwrap_or_else(|e| e.into_inner()) {
+        if std::time::Instant::now() < until {
+            return json!({
+                "ok": false,
+                "error": "BT 引擎初始化失败冷却中，60 秒后自动重试",
+                "items": [],
+                "engineStarted": false,
+            });
+        }
     }
     let api = match engine(state).await {
         Ok(a) => a,
-        Err(e) => return json!({"ok": false, "error": e, "items": []}),
+        Err(e) => {
+            *ENGINE_FAIL_UNTIL.lock().unwrap_or_else(|e| e.into_inner()) =
+                Some(std::time::Instant::now() + std::time::Duration::from_secs(60));
+            tracing::warn!(error = %e, "BT 引擎启动失败，任务列表暂不可用（60s 内不再重试）");
+            return json!({"ok": false, "error": e, "items": [], "engineStarted": false});
+        }
     };
+    // 成功启动：清掉失败冷却。
+    *ENGINE_FAIL_UNTIL.lock().unwrap_or_else(|e| e.into_inner()) = None;
     let doc = serde_json::to_value(
         api.api_torrent_list_ext(ApiTorrentListOpts { with_stats: true }),
     )
     .unwrap_or_default();
+    // 不过滤任何状态：done / error / paused 的任务也要留在列表里给前端收尾。
     let items: Vec<Value> = doc
         .get("torrents")
         .and_then(Value::as_array)
@@ -187,7 +218,24 @@ pub async fn tasks(state: &AppState, limit: usize) -> Value {
     json!({"ok": true, "engine": "librqbit", "items": items, "engineStarted": true})
 }
 
+/// 去掉空白的字符串字段。
+fn trimmed_field(v: Option<&Value>) -> String {
+    v.and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("")
+        .to_string()
+}
+
 /// 一条 librqbit 任务 → 前端要的形状。
+///
+/// 字段名是前端契约（`hash/name/progress/size/speed/state/eta/path/content_path/
+/// done/downloaded/left/seeds/peers/swarm/swarm_peers/availability/added/engine`），
+/// 只填值不增删。`done` 只认真值：librqbit 的 `finished`（已选文件下完，做种/暂停
+/// 态下仍为 true）。**state == "error" 是失败终态，绝不算 done**（前端据此清理而非入库）。
+/// `only_files` 选集时 `progress_bytes/total_bytes` 都是「所选文件」口径（`stats()` 用
+/// `HaveNeededSelected`：`total = selected_bytes`、`progress = selected - needed`），
+/// 选中集下完 `progress` 即到 1.0、`finished` 翻真；因此 done 只看 `finished`，
+/// done 时把 progress 强制成 1.0、left 归 0，error 时保持真实比例（通常为 0）。
 pub(super) fn map_task(t: &Value) -> Value {
     let st = t.get("stats").cloned().unwrap_or(Value::Null);
     let total = st.get("total_bytes").and_then(Value::as_u64).unwrap_or(0);
@@ -195,11 +243,14 @@ pub(super) fn map_task(t: &Value) -> Value {
         .get("progress_bytes")
         .and_then(Value::as_u64)
         .unwrap_or(0);
-    let prog = if total > 0 {
-        got as f64 / total as f64
-    } else {
-        0.0
-    };
+    let state = st
+        .get("state")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .unwrap_or_else(|| "initializing".to_string());
+    let finished = st.get("finished").and_then(Value::as_bool).unwrap_or(false);
+    let (done, prog) = crate::btdl::task_state(finished, &state, got, total);
+    let left = if done { 0 } else { total.saturating_sub(got) };
     // Speed 序列化成 `{"mbps": 1.5}`；librqbit 的 Speed::as_bytes 是
     // mbps * 1024 * 1024（这里叫 Mbps 实际是 MiB/s），照它的口径换算成 bytes/s。
     let speed = st
@@ -209,20 +260,22 @@ pub(super) fn map_task(t: &Value) -> Value {
         .and_then(Value::as_f64)
         .map(|m| (m * 1_048_576.0).max(0.0) as u64)
         .unwrap_or(0);
+    let folder = trimmed_field(t.get("output_folder"));
+    // `content_path` 与 `path` 同值（番目录）：librqbit 列表项不吐单文件内容路径，
+    // 补集直接下在番目录内，前端按目录前缀匹配任务。
     json!({
         "hash": t.get("info_hash").and_then(Value::as_str).unwrap_or(""),
         "name": t.get("name").and_then(Value::as_str).unwrap_or(""),
         "progress": prog,
         "size": total,
         "speed": speed,
-        "state": st.get("state").and_then(Value::as_str).unwrap_or("initializing"),
+        "state": state,
         "eta": 0,
-        "path": t.get("output_folder").and_then(Value::as_str).unwrap_or(""),
-        "content_path": "",
-        // 只认引擎的 finished（和 qB 版 `progress >= 0.999` 的口径一致）
-        "done": st.get("finished").and_then(Value::as_bool).unwrap_or(false),
+        "path": folder,
+        "content_path": folder,
+        "done": done,
         "downloaded": got,
-        "left": total.saturating_sub(got),
+        "left": left,
         // librqbit 不提供 swarm 明细：0 = 未知，不是"没种"（见模块注释）
         "seeds": 0,
         "peers": 0,
@@ -261,8 +314,53 @@ mod overwrite_tests {
     }
 }
 
+/// `add_*` 对「已存在」的统一判定：librqbit 的 `add_torrent` 对同 infohash 会
+/// 返回 `AlreadyManaged`（`api_add_torrent` 里走 `Ok` 分支，带 `id` 与
+/// `details.info_hash`），但个别路径（并发/持久化竞争）可能抛 400 文本错误。
+/// 这里两层都兜：成功应答原样按 `add_doc` 规则出文档；报错文案里含
+/// 「already managed / already exists」时按幂等处理——按 seed 只重取 hash 补回
+/// `Ok(已存在 hash)`，语义是「没新增，但任务确实在会话里」，不是致命失败。
+/// 其余错误（种子坏、引擎起不来）照旧 `ok:false`。上层（`qbt_api::post_dl` /
+/// `anime_fill`）按 `ok:true` 计数，故重复提交不会再虚报成新任务。
+pub(super) fn is_already_managed_error(msg: &str) -> bool {
+    let m = msg.to_ascii_lowercase();
+    m.contains("already managed") || m.contains("already exists")
+}
+
+/// 把「已管理」错误映射为 `Ok(已存在任务的 hash)`：拿到错误时手里只有原始
+/// 输入（url 或字节），用同一输入再走一次 `list_only` 解析拿 infohash
+/// （不落盘、不进列表）；拿不到就照实报原来的错。
+async fn already_managed_doc(api: &Api, add: AddTorrent<'_>) -> Value {
+    let parsed = api
+        .api_add_torrent(
+            add,
+            Some(AddTorrentOptions {
+                list_only: true,
+                ..Default::default()
+            }),
+        )
+        .await
+        .ok()
+        .and_then(|resp| serde_json::to_value(&resp).ok());
+    let pick = |p: &str| {
+        parsed
+            .as_ref()
+            .and_then(|d| d.pointer(p).cloned())
+            .unwrap_or(Value::Null)
+    };
+    json!({
+        "ok": true,
+        "exists": true,
+        "id": Value::Null,
+        "hash": pick("/details/info_hash"),
+        "name": pick("/details/name"),
+        "engine": "librqbit",
+    })
+}
+
 /// 加 magnet / http 种子直链。
 /// http(s) 种子先经代理感知客户端下载成字节再 `add_bytes`，避免 librqbit 绕过系统 VPN 直连超时。
+/// 同 infohash 已在会话里时返回 `Ok(已存在 hash)`（见 `already_managed_doc`），不重复新增。
 pub async fn add_link(
     state: &AppState,
     link: &str,
@@ -286,13 +384,20 @@ pub async fn add_link(
         Ok(a) => a,
         Err(e) => return json!({"ok": false, "error": e}),
     };
-    add_doc!(
-        api.api_add_torrent(AddTorrent::from_url(u), Some(add_opts(save, only_files, false)))
-            .await
-    )
+    match api
+        .api_add_torrent(AddTorrent::from_url(u), Some(add_opts(save, only_files, false)))
+        .await
+    {
+        Ok(resp) => add_doc!(Ok::<librqbit::api::ApiAddTorrentResponse, String>(resp)),
+        Err(e) if is_already_managed_error(&format!("{e:#}")) => {
+            already_managed_doc(&api, AddTorrent::from_url(u)).await
+        }
+        Err(e) => json!({"ok": false, "error": format!("{e:#}")}),
+    }
 }
 
 /// 加种子字节（mikan 的直链会挡外部下载器，必须我们自己带 UA/Referer 下好）。
+/// 同 infohash 已在会话里时返回 `Ok(已存在 hash)`（见 `already_managed_doc`），不重复新增。
 pub async fn add_bytes(
     state: &AppState,
     bytes: Vec<u8>,
@@ -306,13 +411,20 @@ pub async fn add_bytes(
         Ok(a) => a,
         Err(e) => return json!({"ok": false, "error": e}),
     };
-    add_doc!(
-        api.api_add_torrent(
-            AddTorrent::from_bytes(bytes),
-            Some(add_opts(save, only_files, false))
+    match api
+        .api_add_torrent(
+            AddTorrent::from_bytes(bytes.clone()),
+            Some(add_opts(save, only_files, false)),
         )
         .await
-    )
+    {
+        Ok(resp) => add_doc!(Ok::<librqbit::api::ApiAddTorrentResponse, String>(resp)),
+        Err(e) if is_already_managed_error(&format!("{e:#}")) => {
+            // 已管理的报错里拿不到 hash，用同一份字节走 list_only 补 hash
+            already_managed_doc(&api, AddTorrent::from_bytes(bytes)).await
+        }
+        Err(e) => json!({"ok": false, "error": format!("{e:#}")}),
+    }
 }
 
 /// 从任务列表里找某个 hash 的落点目录。

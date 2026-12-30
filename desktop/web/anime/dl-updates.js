@@ -58,21 +58,141 @@ window.MHANIME_DL = function (C) {
   /** 补齐缺集：后端按番名四源搜一遍，选质量最高的单集 / 整季合集，
       **直接下进本番目录**（「限定其为直接下载并进入剧集中，
       而非在线视频入库」）。不打开播放器，下完就出现在剧集列表里。 */
+  var WATCH_KEY = 'anidl_watch_v1';
+  var WATCH_TTL = 6 * 3600 * 1000;       // 陈旧（>6h）watch 启动即清
+  var WATCH_MAX = 30 * 60 * 1000;        // 单个 watch 最长跟踪 30 分钟
+  var SCAN_THROTTLE_MS = 10000;          // 同一目录 scan 10s 内只发一次（被节流时记账补发，不丢）
+  var SCAN_RETRY_MS = 3000;              // 完成收尾：与上一次 scan 至少隔 3s 才再发（会话内连点补齐，别被 10s 节流吞掉）
+  var FINISH_SCAN_MIN_MS = 3000;
+  function lsGet(k) {
+    try { return (typeof localStorage !== 'undefined') ? localStorage.getItem(k) : null; }
+    catch (e) { return null; }
+  }
+  function lsSet(k, v) {
+    try { if (typeof localStorage !== 'undefined') localStorage.setItem(k, v); } catch (e) { /* 隐私模式 */ }
+  }
+  function loadWatch() {
+    var raw = lsGet(WATCH_KEY);
+    if (!raw) return {};
+    var obj;
+    try { obj = JSON.parse(raw); } catch (e) { return {}; }
+    if (!obj || typeof obj !== 'object') return {};
+    var out = {}, now = Date.now(), dropped = false;
+    Object.keys(obj).forEach(function (h) {
+      var it = obj[h];
+      if (!it || it.kind !== 'fill' || it.done) { dropped = true; return; }
+      if (!(Number(it.ts) > 0) || now - Number(it.ts) > WATCH_TTL) { dropped = true; return; }
+      out[h] = it;
+    });
+    if (dropped) lsSet(WATCH_KEY, JSON.stringify(out));
+    return out;
+  }
+  function saveWatch() {
+    var w = (window.ANIDL && window.ANIDL._watched) || {};
+    var out = {};
+    Object.keys(w).forEach(function (h) {
+      var it = w[h];
+      if (it && it.kind === 'fill' && !it.done) out[h] = it;
+    });
+    lsSet(WATCH_KEY, JSON.stringify(out));
+  }
+  window.__ANIDL_LOAD_WATCH = loadWatch;
+  function watchDir(it) {
+    return String((it && it.dir) || (it && it.sdir) || '').trim();
+  }
+  function normPath(p) {
+    return String(p || '').replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase();
+  }
+  function pathMatches(t, dir) {
+    var d = normPath(dir), p = normPath(t && t.path), c = normPath(t && t.content_path);
+    if (!d) return false;
+    return p === d || p.indexOf(d + '\\') === 0
+      || c === d || c.indexOf(d + '\\') === 0;
+  }
+  function taskDone(t) {
+    if (t.done === true) return true;
+    if (t.done === undefined || t.done === null || t.done === false) {
+      return t.done !== false && Number(t.progress) >= 0.999;
+    }
+    return false;
+  }
+  function taskErr(t) {
+    var st = String((t && t.state) || '').toLowerCase();
+    return st === 'error' || st === 'errored' || st === 'failed' || !!t.error;
+  }
+  function scanDir(dir, why, opts) {
+    dir = String(dir || '');
+    if (!dir) return Promise.resolve({ ok: false });
+    var sc = window.ANIDL._scanAt = window.ANIDL._scanAt || {};
+    var key = normPath(dir);
+    var gap = opts && typeof opts.minGap === 'number' ? Math.max(opts.minGap, SCAN_RETRY_MS) : SCAN_THROTTLE_MS;
+    var now = Date.now();
+    var last = sc[key] || 0;
+    if (!(opts && opts.force) && now - last < gap) {
+      /* 节流窗口内不直接丢：记一笔，到点补发一次（同一目录多 hash 同轮完成只补一次） */
+      if (!(opts && opts.skipPending)) {
+        var pd = window.ANIDL._scanPending = window.ANIDL._scanPending || {};
+        if (!pd[key]) {
+          pd[key] = setTimeout(function () {
+            delete pd[key];
+            scanDir(dir, why, { force: true });
+          }, gap - (now - last) + 20);
+          if (pd[key] && pd[key].unref) pd[key].unref();
+        }
+      }
+      return Promise.resolve({ ok: true, throttled: true });
+    }
+    sc[key] = now;
+    return post('/api/anime/scan', { roots: [dir], why: why || '补齐对账' })
+      .catch(function () { return { ok: false }; });
+  }
+  function addWatch(hashes, dir, eps) {
+    var w = window.ANIDL._watched = window.ANIDL._watched || {};
+    var now = Date.now(), any = false;
+    (hashes || []).forEach(function (h) {
+      if (!h) return;
+      w[h] = { kind: 'fill', done: false, dir: dir || '', eps: eps || [], ts: now };
+      any = true;
+    });
+    saveWatch();
+    return any;
+  }
   function fillMissing(name, dir, miss, cb) {
     post('/api/anime/fill', { name: name, dir: dir, eps: miss }).then(function (r) {
-      cb({ ok: !!(r && r.ok), got: (r && r.added) || 0, no: (r && r.no) || [],
+      var hashes = (r && Array.isArray(r.hashes) && r.hashes.length)
+        ? r.hashes.slice()
+        : (r && r.hash ? [r.hash] : []);
+      hashes = hashes.filter(function (h) { return !!h; });
+      var existing = (r && Array.isArray(r.existing)) ? r.existing.slice() : [];
+      var got = (r && r.added) || 0;
+      var ok = !!(r && r.ok);
+      cb({ ok: ok, got: got, no: (r && r.no) || [], existing: existing,
+           hashes: hashes, dir: dir, eps: miss || [],
            error: (r && r.error) || '' });
-      if (r && r.ok) {
-        /* 补集的 hash 也进 watch：下完才知道该刷新详情（在线播放那条只点亮入库） */
-        if (r.hash) {
-          window.ANIDL._watched = window.ANIDL._watched || {};
-          window.ANIDL._watched[r.hash] = { kind: 'fill', done: false };
-          startWatch();
-        }
+      if (ok && hashes.length) {
+        /* 补集的全部 hash 都进 watch：下完才知道该刷新详情（在线播放那条只点亮入库） */
+        addWatch(hashes, dir, miss);
+        startWatch();
+      }
+      if (ok && existing.length > 0) {
+        /* 磁盘已有跳过：直接对该目录扫一次对账本地已有集 */
+        scanDir(dir, '补齐对账本地已有集').then(function () {
+          try { C.refreshDetail && C.refreshDetail(); } catch (e) { /* 未开卡 */ }
+        });
+      }
+      if (ok && !hashes.length && !got && existing.length > 0) {
+        /* 没有新增下载任务：不需要 2s 永久 watch，延迟一拍拉刷新让扫描结果进详情 */
+        setTimeout(function () {
+          window.ANIDL._at = 0;
+          pollDl();
+          try { C.refreshDetail && C.refreshDetail(); } catch (e) { /* 未开卡 */ }
+        }, 2500);
+      } else if (ok) {
         pollDl();
       }
-    }).catch(function (e) { cb({ ok: false, error: (e && e.message) || String(e) }); });
+    }).catch(function (e) { cb({ ok: false, got: 0, no: [], existing: [], hashes: [], dir: dir, eps: miss || [], error: (e && e.message) || String(e) }); });
   }
+  function hhashes_has(a) { return !!(a && a.length); }
 
   /** 一键追当季：本周在播 ∩ 本地已有番，老番不在内。 */
   function openUpdates() {
@@ -354,16 +474,68 @@ window.MHANIME_DL = function (C) {
   /* 队列里删掉任务后，让动画页重拉一次（否则「下载中」卡片还挂着） */
   window.ANI_RELOAD = C.load;
   var WATCH = null;
+  /* 对外暴露 watch 状态与启动恢复（队列球/测试用） */
+  function watchApi() {
+    return {
+      hashes: function (dir) {
+        var w = (window.ANIDL && window.ANIDL._watched) || {};
+        return Object.keys(w).filter(function (h) {
+          return w[h] && !w[h].done && (!dir || normPath(watchDir(w[h])) === normPath(dir));
+        });
+      },
+      active: hasActiveWatch,
+      dirs: function () {
+        var w = (window.ANIDL && window.ANIDL._watched) || {};
+        return Object.keys(w).map(function (h) { return watchDir(w[h]); }).filter(Boolean);
+      }
+    };
+  }
+  window.ANIDL_WATCH = watchApi;
+  function hasActiveWatch() {
+    var w = (window.ANIDL && window.ANIDL._watched) || {};
+    return Object.keys(w).some(function (h) { return w[h] && !w[h].done; });
+  }
+  function stopWatch() { if (WATCH) { clearInterval(WATCH); WATCH = null; } }
   function startWatch() {
+    if (!hasActiveWatch()) { stopWatch(); return; }
     if (WATCH) return;
     WATCH = setInterval(function () {
+      if (typeof document !== 'undefined' && document.hidden) return;
       window.ANIDL._at = 0;            // 别被 pollDl 自己的 2.5 秒节流挡掉
       pollDl();
-      var w = window.ANIDL._watched || {};
-      if (!Object.keys(w).some(function (h) { return !w[h].done; })) {
-        clearInterval(WATCH); WATCH = null;
-      }
+      if (!hasActiveWatch()) stopWatch();
     }, 2000);
+  }
+  /* 启动恢复：从 localStorage 取回未完成的 fill watch（老事故：关软件后 _watched 丢失、
+     下载卡 99% 永不收尾）。超过 6 小时的陈旧项已由 loadWatch 清理。 */
+  function restoreWatch() {
+    var saved = loadWatch();
+    var w = window.ANIDL._watched = window.ANIDL._watched || {};
+    var any = false;
+    Object.keys(saved).forEach(function (h) {
+      if (!w[h]) { w[h] = saved[h]; any = true; }
+    });
+    if (any) startWatch();
+  }
+  window.ANIDL_RESTORE = restoreWatch;
+  /** 对一个 watched 目录收尾：节流 scan + 清掉关联 watch + 刷新详情。 */
+  function finishWatchDir(dir, why, keys, removeAll) {
+    keys.forEach(function (h) {
+      var it = (window.ANIDL._watched || {})[h];
+      if (!it) return;
+      if (removeAll) delete window.ANIDL._watched[h];
+      else it.done = true;
+    });
+    saveWatch();
+    /* 完成收尾：scan 至少隔 3s 才发（不足则到点补发，不丢），再让列表/详情读到扫描结果 */
+    scanDir(dir, why, { minGap: FINISH_SCAN_MIN_MS }).then(function () {
+      var tl = setTimeout(function () {
+        try { (C.load || load)(); } catch (e) { /* 未加载 */ }
+        try { if (C.refreshDetail) C.refreshDetail(); } catch (e) { /* 未开卡 */ }
+      }, 700);
+      if (tl && tl.unref) tl.unref();
+    });
+    try { if (C.refreshDetail) C.refreshDetail(); } catch (e) { /* 未开卡 */ }
   }
   function pollDl() {
     var now = Date.now();
@@ -386,15 +558,21 @@ window.MHANIME_DL = function (C) {
       var seen = window.ANIDL._taskState = window.ANIDL._taskState || {};
       var boot = false;
       // 引擎未启动返回的占位空列表（engineStarted:false）不算首拍，保留 boot 收编给首次真实列表
+          // 引擎未启动返回的占位空列表（engineStarted:false）不算首拍，保留 boot 收编给首次真实列表
       if (!window.ANIDL._taskSeeded && r && r.ok !== false && r.engineStarted !== false) {
         window.ANIDL._taskSeeded = true;
         boot = true;
       }
+      var watchedNow = window.ANIDL._watched = window.ANIDL._watched || {};
       items.forEach(function (t) {
         var prev = seen[t.hash];
-        if (boot) { seen[t.hash] = t.done ? 'done' : 'known'; return; }
-        if (!t.done) { if (prev !== 'known') seen[t.hash] = 'run'; return; }
-        if (prev === 'done' || prev === 'known') { seen[t.hash] = 'done'; return; }
+        /* 从 localStorage 恢复的补集 watch：该 hash 首次拉到已 done 也要出声/收尾（下方 watch 循环负责 scan+清 watch），
+           不因 boot 收编被静默跳过；非 _watched 的普通任务 boot 仍只登记不弹 toast。 */
+        if (boot) {
+          if (!watchedNow[t.hash] || seen[t.hash]) { seen[t.hash] = t.done ? 'done' : 'known'; return; }
+        }
+        if (!t.done) { if (prev !== 'known' || boot) seen[t.hash] = 'run'; return; }
+        if (prev === 'done') { seen[t.hash] = 'done'; return; }
         seen[t.hash] = 'done';
         toast('《' + (t.name || '下载任务') + '》下好了', 4200);
         if (!t.path) return;
@@ -406,26 +584,96 @@ window.MHANIME_DL = function (C) {
       var pdone = window.ANIDL._pendDone = window.ANIDL._pendDone || {};
       items.forEach(function (t) {
         if (!t.done || pdone[t.hash]) return;
-        if (!body.querySelector('[data-qbh="' + t.hash + '"]')) return;
+        var bo = C.body || (typeof body !== 'undefined' ? body : null);
+        if (!bo || !bo.querySelector('[data-qbh="' + t.hash + '"]')) return;
         pdone[t.hash] = 1;
         setTimeout(load, 800);
       });
       /* 补的集落在**本番目录**里 → 下完直接并进剧集（老在线播放那套缓存/入库已删：
  在线看只走 AGE 源站，下载引擎只负责补缺集下载）。 */
-      var watched = window.ANIDL._watched || {};
-      var fillDone = items.filter(function (t) {
-        if (!watched[t.hash] || watched[t.hash].done || t.progress < 1) return false;
-        watched[t.hash].done = true;
-        var cp = String(t.content_path || '');
-        return !!(C.DSTATE.dir && cp && C.insidePath(cp, C.DSTATE.dir));
-      }).length;
-      if (fillDone) {
-        toast('补的集已下好，正在加入剧集', 3600);
-        C.refreshDetail();
-      }
+      var watched = window.ANIDL._watched = window.ANIDL._watched || {};
+      var now2 = Date.now();
+      var byHash = {};
+      items.forEach(function (t) { if (t && t.hash) byHash[t.hash] = t; });
+      var dirToKeys = {};   // dir -> { keys:[], err, finished }
+      Object.keys(watched).forEach(function (h) {
+        var w = watched[h];
+        if (!w || w.kind !== 'fill' || w.done) return;
+        var d = watchDir(w);
+        if (!d) { delete watched[h]; return; }
+        var g = dirToKeys[d] = dirToKeys[d] || { keys: [], err: null, finished: false };
+        g.keys.push(h);
+        var t = byHash[h];
+        if (!t) {
+          /* hash 没对上：找该目录下的任务（后端 hash 复用 / 重启后 hash 变化） */
+          var alt = items.filter(function (x) { return pathMatches(x, d); });
+          t = alt.filter(function (x) { return taskErr(x); })[0] || alt[0] || null;
+        }
+        if (t && taskErr(t)) { if (!g.err) g.err = t; g.finished = true; return; }
+        if (t && taskDone(t)) { g.finished = true; return; }
+        if (!t) {
+          /* 任务已不在列表（完成清理/移除）：距登记超过一次轮询时间即视为收尾 */
+          if (now2 - (Number(w.ts) || 0) > 2500) g.finished = true;
+        }
+        if (now2 - (Number(w.ts) || 0) > WATCH_MAX) g.finished = true;
+      });
+      var mutated = false;
+      Object.keys(dirToKeys).forEach(function (d) {
+        var g = dirToKeys[d];
+        if (!g.finished) return;
+        if (g.err) {
+          /* error 态：清 watch + 提示一次（每个 hash 只提示一次），不永远轮询 */
+          var once = window.ANIDL._errToast = window.ANIDL._errToast || {};
+          g.keys.forEach(function (h) {
+            if (!once[h]) {
+              once[h] = 1;
+              var em = (g.err.error && String(g.err.error)) || (g.err.name ? String(g.err.name) : '下载失败');
+              var buf = (g.err && g.err.error && '：' + g.err.error) || '';
+      toast('补的集下载出错' + buf + '，可稍后重试补齐', 5200);
+    }
+            delete watched[h];
+          });
+          mutated = true;
+          return;
+        }
+        finishWatchDir(d, '下载完成', g.keys, true);
+        mutated = true;
+      });
+      if (mutated) saveWatch();
+      if (!hasActiveWatch()) stopWatch();
     }).catch(function () { /* 引擎还没起来：静默，别拿 toast 骚扰 */ });
   }
 
+  var __seenDirKeys = {};
+  function syncDirKeys(w) {
+    Object.keys(w).forEach(function (h) {
+      var it = w[h];
+      if (!it || it.kind !== 'fill' || it.done) return;
+      var d = watchDir(it);
+      if (d) __seenDirKeys[d] = 1;
+    });
+  }
+  function loadWatchDirs() { return __seenDirKeys; }
+
+  /* boot：在任何第一次 pollDl 之前恢复持久化 watch，并保证 startWatch 跑起来 */
+  function restoreAtBoot() {
+    window.ANIDL = window.ANIDL || {};
+    window.ANIDL._watched = window.ANIDL._watched || {};
+    var saved = {};
+    try { saved = loadWatch(); } catch (e) { saved = {}; }
+    var w = window.ANIDL._watched;
+    var any = false;
+    Object.keys(saved).forEach(function (h) {
+      if (!w[h]) { w[h] = saved[h]; any = true; }
+    });
+    /* 首次 poll 之前要保证 hash 对应的 dir 已记录（持久化项自带 dir） */
+    syncDirKeys(w);
+    if (any) startWatch();
+    return saved;
+  }
+  var restored = restoreAtBoot();
+  if (restored && window.ANIDL && !window.ANIDL._watched) window.ANIDL._watched = restored;
+  window.ANIDL_RESTORE_BOOT = restoreAtBoot;
 
   return {
     SITES: SITES,
@@ -437,6 +685,18 @@ window.MHANIME_DL = function (C) {
     afterDl: afterDl,
     openTorrentPick: openTorrentPick,
     startWatch: startWatch,
-    pollDl: pollDl
+    pollDl: pollDl,
+    _watch: {
+      load: loadWatch,
+      save: saveWatch,
+      hashes: function (dir) {
+        var w = (window.ANIDL && window.ANIDL._watched) || {};
+        return Object.keys(w).filter(function (h) {
+          return w[h] && !w[h].done && (!dir || normPath(watchDir(w[h])) === normPath(dir));
+        });
+      },
+      active: function () { return hasActiveWatch(); },
+      restore: restoreAtBoot
+    }
   };
 };

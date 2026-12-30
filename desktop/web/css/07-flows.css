@@ -420,6 +420,12 @@ body.online-mode-on .railresume#railResume{display:none;}
   transition:background-size var(--t-mid) var(--ease-out);
 }
 .railresume .rrscroll.is-scrolling-x{background-image:linear-gradient(var(--thumb-h, rgba(15,17,21,.34)),var(--thumb-h, rgba(15,17,21,.34))),linear-gradient(var(--track, rgba(128,140,155,.16)),var(--track, rgba(128,140,155,.16)));background-size:var(--rr-w,0%) 3px,var(--rr-track,100%) 3px;}
+/* 底部提示条可交互反馈：hover/拖动时略微加粗并给可拖光标（保持细巧，颜色走原 token） */
+.railresume .rrscroll.is-rr-hover{background-size:var(--rr-w,0%) 5px,var(--rr-track,100%) 5px;cursor:grab;}
+.railresume .rrscroll.is-rr-drag{background-size:var(--rr-w,0%) 6px,var(--rr-track,100%) 6px;cursor:grabbing;}
+@media (prefers-reduced-motion: reduce){
+  .railresume .rrscroll{transition:none;}
+}
 
 
 .railresume .rrcard{

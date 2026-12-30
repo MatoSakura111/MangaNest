@@ -236,11 +236,13 @@
       if (railBound.has(sc)) return;
       railBound.add(sc);
     }
-    var drag = null;
-    var wheelTarget = null;
-    var wheelRaf = 0;
-    var wheelLastT = 0;
+    var drag = null;          /* 内容区拖拽 */
+    var thumbDrag = null;     /* 底部提示条 thumb/track 拖拽 */
+    var animTarget = null;    /* 统一 rAF 目标值缓动 */
+    var animRaf = 0;
+    var animLastT = 0;
     var xFlashTimer = 0;
+    var HOT = 10;             /* 底部提示条热区高度(px) */
 
     function flashX(ms) {
       if (!sc.classList || typeof sc.classList.add !== 'function') return;
@@ -278,11 +280,82 @@
       } catch (err) { }
     }
 
-    function cancelWheelAnim() {
-      if (wheelRaf && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(wheelRaf);
-      wheelRaf = 0;
-      wheelTarget = null;
-      wheelLastT = 0;
+    function maxScroll() { return Math.max(0, (Number(sc.scrollWidth) || 0) - (Number(sc.clientWidth) || 0)); }
+    function clampV(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v); }
+
+    function cancelAnim() {
+      if (animRaf && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(animRaf);
+      animRaf = 0;
+      animTarget = null;
+      animLastT = 0;
+    }
+
+    /* 统一 rAF 缓动：k = 1 - exp(-dt/55)，永不越过目标/边界（无过冲无回弹） */
+    function animLoop(now) {
+      animRaf = 0;
+      if (animTarget === null) return;
+      if (typeof document !== 'undefined' && document && document.hidden) { animTarget = null; animLastT = 0; return; }
+      now = now || nowMs();
+      var dt = animLastT ? Math.min(64, now - animLastT) : 16;
+      animLastT = now;
+      var max = maxScroll();
+      animTarget = clampV(animTarget, 0, max);
+      var cur = Number(sc.scrollLeft) || 0;
+      var diff = animTarget - cur;
+      if (Math.abs(diff) <= 1.2) {
+        sc.scrollLeft = animTarget;
+        animTarget = null;
+        animLastT = 0;
+        reportXProgress();
+        return;
+      }
+      var k = 1 - Math.exp(-dt / 55);
+      var next = cur + diff * k;
+      if ((diff > 0 && next > animTarget) || (diff < 0 && next < animTarget)) next = animTarget;
+      sc.scrollLeft = clampV(next, 0, max);
+      reportXProgress();
+      animRaf = requestAnimationFrame(animLoop);
+    }
+
+    function startAnim(target) {
+      animTarget = clampV(Number(target) || 0, 0, maxScroll());
+      if (typeof requestAnimationFrame !== 'function') {
+        sc.scrollLeft = animTarget; animTarget = null; reportXProgress(); return;
+      }
+      if (animRaf) return;
+      animLastT = 0;
+      animRaf = requestAnimationFrame(animLoop);
+    }
+
+    /* 惯性：松手按最近采样速度投一个自然衰减的滑行目标，再交给统一 rAF 平滑收敛 */
+    function applyMomentum(d) {
+      var s = d && d.samples;
+      if (!s || s.length < 2) return;
+      var first = s[0];
+      var last = s[s.length - 1];
+      var dt = last.t - first.t;
+      if (!(dt > 0)) dt = 16;
+      var v = (last.left - first.left) / dt;   /* px/ms */
+      if (Math.abs(v) < 0.02) return;
+      var projected = v * 140;
+      startAnim(clampV((Number(sc.scrollLeft) || 0) + projected, 0, maxScroll()));
+    }
+
+    function pushSample(d, x) {
+      if (!d) return;
+      if (!d.samples) d.samples = [];
+      d.samples.push({ x: x, t: nowMs(), left: Number(sc.scrollLeft) || 0 });
+      if (d.samples.length > 6) d.samples.shift();
+    }
+
+    function rectOf() {
+      return (typeof sc.getBoundingClientRect === 'function') ? sc.getBoundingClientRect() : null;
+    }
+    function setHover(on) {
+      if (sc.classList && typeof sc.classList.toggle === 'function') sc.classList.toggle('is-rr-hover', !!on);
+    }
+    function setDragCls(on) {
+      if (sc.classList && typeof sc.classList.toggle === 'function') sc.classList.toggle('is-rr-drag', !!on);
     }
 
     sc.addEventListener('dragstart', function (e) {
@@ -292,85 +365,99 @@
     sc.addEventListener('wheel', function (e) {
       var dx = Number(e.deltaX) || 0;
       var dy = Number(e.deltaY) || 0;
+      /* 触控板原生横滑：走默认，仅视觉提示 */
       if (Math.abs(dx) > Math.abs(dy)) {
-        if (Math.abs(dx) > 4) flashX(450);       /* 触控板原生横滑：走默认 + 视觉提示 */
+        if (Math.abs(dx) > 4) flashX(450);
         return;
       }
       if (!(Math.abs(dy) > 0 && Math.abs(dx) < 10)) return;
-      /* 纵轮在横条内一律拦截，到头也不冒泡成页面纵向滚动 */
-      if (typeof e.preventDefault === 'function') e.preventDefault();
-      if (Math.abs(dx) > 4) flashX(450);
       var left = Number(sc.scrollLeft) || 0;
-      var maxScroll = Math.max(0, (Number(sc.scrollWidth) || 0) - (Number(sc.clientWidth) || 0));
-      var base = (wheelTarget !== null) ? wheelTarget : left;
+      var max = maxScroll();
+      var base = (animTarget !== null) ? animTarget : left;
       var raw = Math.abs(dy);
       var step = (raw >= 50) ? 110 : Math.min(110, raw);
-      var delta = (dy > 0 ? 1 : -1) * step;
-      var nextTarget = Math.max(0, Math.min(maxScroll, base + delta));
-      if (dy < 0) {
-        if (left <= 0 && nextTarget === 0) return;
-      } else if (left >= maxScroll - 1 && nextTarget >= maxScroll - 1) {
-        return;
-      }
+      var dir = dy > 0 ? 1 : -1;
+      var nextTarget = clampV(base + dir * step, 0, max);
+      /* 边界：继续朝边界外滚不拦截，把竖滚交还页面（不 preventDefault） */
+      if (max <= 0) return;
+      if (dir > 0 && left >= max - 1 && nextTarget >= max - 1) return;
+      if (dir < 0 && left <= 0 && nextTarget <= 0) return;
+      if (typeof e.preventDefault === 'function') e.preventDefault();
       flashX(450);
-      wheelTarget = nextTarget;
-      if (typeof requestAnimationFrame !== 'function') {
-        sc.scrollLeft = wheelTarget;
-        wheelTarget = null;
-        return;
-      }
-      if (wheelRaf) return;
-      wheelLastT = 0;
-      var loop = function (now) {
-        wheelRaf = 0;
-        if (wheelTarget === null) return;
-        now = now || ((typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now());
-        var dt = wheelLastT ? Math.min(64, now - wheelLastT) : 16;
-        wheelLastT = now;
-        var cur = sc.scrollLeft;
-        /* 两端边界直接落位：亚像素写入在 DPR>1 下会被浏览器吃掉，导致停在 4px 收不干净 */
-        if (Math.abs(wheelTarget - cur) <= 8) {
-          sc.scrollLeft = wheelTarget;
-          wheelTarget = null;
-          wheelLastT = 0;
-          return;
-        }
-        var k = 1 - Math.exp(-dt / 55);
-        var next = cur + (wheelTarget - cur) * k;
-        if (Math.abs(wheelTarget - next) < 0.4) {
-          sc.scrollLeft = wheelTarget;
-          wheelTarget = null;
-          wheelLastT = 0;
-          return;
-        }
-        sc.scrollLeft = next;
-        wheelRaf = requestAnimationFrame(loop);
-      };
-      wheelRaf = requestAnimationFrame(loop);
+      startAnim(nextTarget);
     }, { passive: false });
 
-    sc.addEventListener('pointerdown', function (e) {
-      if (!e || e.button !== 0) return;
-      cancelWheelAnim();
-      var tgt = e.target;
-      var card = tgt && tgt.closest ? tgt.closest('.rrcard') : null;
-      if (card && sc.style) {
-        sc.style.userSelect = 'none';
-        sc.style.webkitUserSelect = 'none';
-      }
-      drag = {
+    function startTrackPointer(e, rect) {
+      var trackW = Number(sc.clientWidth) || Number(rect && rect.width) || 0;
+      var max = maxScroll();
+      var sw = Number(sc.scrollWidth) || 0;
+      var frac = (sw > 4 && trackW > 0) ? Math.max(0.18, Math.min(1, trackW / sw)) : 1;
+      var thumbW = frac * trackW;
+      var range = trackW - thumbW;
+      var left = Number(sc.scrollLeft) || 0;
+      var ratio = max > 0 ? clampV(left / max, 0, 1) : 0;
+      var thumbLeft = ratio * range;
+      var localX = (Number(e.clientX) || 0) - (Number(rect && rect.left) || 0);
+      var onThumb = range <= 0 ? true : (localX >= thumbLeft - 6 && localX <= thumbLeft + thumbW + 6);
+      thumbDrag = {
         id: e.pointerId,
+        mode: onThumb ? 'thumb' : 'track',
         startX: Number(e.clientX) || 0,
-        startLeft: Number(sc.scrollLeft) || 0,
-        downAt: nowMs(),
-        maxDx: 0,
+        startLeft: left,
+        trackW: trackW,
+        thumbW: thumbW,
+        range: range,
+        max: max,
         moved: false,
-        captured: false
+        captured: false,
+        samples: [{ x: Number(e.clientX) || 0, t: nowMs(), left: left }]
       };
-    });
+      /* thumb 命中立即 capture（不走内容区 6px 阈值延迟路径） */
+      if (typeof sc.setPointerCapture === 'function') {
+        try { sc.setPointerCapture(e.pointerId); thumbDrag.captured = true; } catch (err) { }
+      }
+      setDragCls(true);
+      setHover(false);
+      if (!onThumb && range > 0) {
+        /* 点在 track 空白：平滑滚到对应比例（之后可继续拖动跟手） */
+        var clickRatio = trackW > 0 ? clampV(localX / trackW, 0, 1) : 0;
+        startAnim(clickRatio * max);
+      }
+    }
 
-    sc.addEventListener('pointermove', function (e) {
-      if (!drag || !e || drag.id !== e.pointerId) return;
+    function moveThumb(e) {
+      var cx = Number(e.clientX) || 0;
+      if (thumbDrag.mode === 'track' && !thumbDrag.moved) {
+        /* 从空白处开始拖动：以当前落位为锚继续跟手 */
+        thumbDrag.moved = true;
+        thumbDrag.startLeft = Number(sc.scrollLeft) || 0;
+        thumbDrag.startX = cx;
+        cancelAnim();
+      }
+      if (thumbDrag.mode === 'thumb') thumbDrag.moved = true;
+      if (thumbDrag.range > 0) {
+        var dx = cx - thumbDrag.startX;
+        var next = clampV(thumbDrag.startLeft + dx / thumbDrag.range * thumbDrag.max, 0, thumbDrag.max);
+        sc.scrollLeft = next;
+        reportXProgress();
+      }
+      pushSample(thumbDrag, cx);
+      if (typeof e.preventDefault === 'function') e.preventDefault();
+    }
+
+    function endThumb(e) {
+      if (!thumbDrag || (e && thumbDrag.id !== e.pointerId)) return;
+      var d = thumbDrag;
+      thumbDrag = null;
+      if (d.captured && typeof sc.releasePointerCapture === 'function') {
+        try { sc.releasePointerCapture(d.id); } catch (err) { }
+      }
+      setDragCls(false);
+      suppressClickUntil = nowMs() + 120;
+      if (d.moved) applyMomentum(d);
+    }
+
+    function moveContent(e) {
       var dx = (Number(e.clientX) || 0) - drag.startX;
       var adx = Math.abs(dx);
       if (adx > drag.maxDx) drag.maxDx = adx;
@@ -387,7 +474,49 @@
         }
       }
       sc.scrollLeft = drag.startLeft - dx;
+      reportXProgress();
+      pushSample(drag, Number(e.clientX) || 0);
       if (typeof e.preventDefault === 'function') e.preventDefault();
+    }
+
+    sc.addEventListener('pointerdown', function (e) {
+      if (!e || e.button !== 0) return;
+      cancelAnim();
+      var rect = rectOf();
+      var cy = Number(e.clientY) || 0;
+      /* 底部提示条热区：按下进入 thumb/track 交互，阻止卡片拖拽与 click */
+      if (rect && cy >= (Number(rect.bottom) || 0) - HOT && cy <= (Number(rect.bottom) || 0) + 2) {
+        if (typeof e.preventDefault === 'function') e.preventDefault();
+        suppressClickUntil = nowMs() + 120;
+        startTrackPointer(e, rect);
+        return;
+      }
+      var tgt = e.target;
+      var card = tgt && tgt.closest ? tgt.closest('.rrcard') : null;
+      if (card && sc.style) {
+        sc.style.userSelect = 'none';
+        sc.style.webkitUserSelect = 'none';
+      }
+      drag = {
+        id: e.pointerId,
+        startX: Number(e.clientX) || 0,
+        startLeft: Number(sc.scrollLeft) || 0,
+        downAt: nowMs(),
+        maxDx: 0,
+        moved: false,
+        captured: false,
+        samples: [{ x: Number(e.clientX) || 0, t: nowMs(), left: Number(sc.scrollLeft) || 0 }]
+      };
+    });
+
+    sc.addEventListener('pointermove', function (e) {
+      if (!e) return;
+      if (thumbDrag && thumbDrag.id === e.pointerId) { moveThumb(e); return; }
+      if (drag && drag.id === e.pointerId) { moveContent(e); return; }
+      /* 悬停反馈：底部热区显示可拖光标并略微加粗 */
+      var rect = rectOf();
+      var cy = Number(e.clientY) || 0;
+      setHover(!!rect && cy >= (Number(rect.bottom) || 0) - HOT && cy <= (Number(rect.bottom) || 0) + 2);
     });
 
     function endDrag(e) {
@@ -405,13 +534,25 @@
       if (d.moved || (nowMs() - d.downAt >= 450 && d.maxDx > 3)) {
         suppressClickUntil = nowMs() + 120;
       }
+      if (d.moved) applyMomentum(d);
     }
-    sc.addEventListener('pointerup', endDrag);
-    sc.addEventListener('pointercancel', endDrag);
+    sc.addEventListener('pointerup', function (e) { endThumb(e); endDrag(e); });
+    sc.addEventListener('pointercancel', function (e) { endThumb(e); endDrag(e); });
+    sc.addEventListener('pointerleave', function () { setHover(false); });
     sc.addEventListener('scroll', function () {
       reportXProgress();
       flashX(380);
     }, { passive: true });
+
+    function cleanupRailScroll() {
+      cancelAnim();
+      if (xFlashTimer && typeof clearTimeout === 'function') clearTimeout(xFlashTimer);
+      xFlashTimer = 0;
+      setHover(false);
+      setDragCls(false);
+    }
+    sc.__rrCleanup = cleanupRailScroll;
+
     reportXProgress();
     if (railReportMap) railReportMap.set(sc, reportXProgress);
     else railReportList.push({ sc: sc, fn: reportXProgress });
@@ -431,6 +572,9 @@
 
   function paint(target, title, cards) {
     if (!target) return;
+    /* 重绘前先取消旧 .rrscroll 上仍在跑的 rAF/定时器，防泄漏 */
+    var prevSc = (typeof target.querySelector === 'function') ? target.querySelector('.rrscroll') : null;
+    if (prevSc && typeof prevSc.__rrCleanup === 'function') { try { prevSc.__rrCleanup(); } catch (err) { } }
     if (!cards.length) { target.hidden = true; target.innerHTML = ''; return; }
     target.innerHTML = '<div class="rrtitle">' + esc(title) + '</div>'
       + '<div class="rrscroll">' + cards.join('') + '</div>';
@@ -941,13 +1085,13 @@
 
   if (libBox) {
     libBox.addEventListener('contextmenu', onCtx);
-    libBox.addEventListener('click', onClick);
     libBox.addEventListener('click', onGuardClick, true);
+    libBox.addEventListener('click', onClick);
   }
   if (aniBox) {
     aniBox.addEventListener('contextmenu', onCtx);
-    aniBox.addEventListener('click', onClick);
     aniBox.addEventListener('click', onGuardClick, true);
+    aniBox.addEventListener('click', onClick);
   }
 
   function loadManga() {

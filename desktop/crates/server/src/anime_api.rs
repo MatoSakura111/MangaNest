@@ -32,9 +32,18 @@ fn task_under_series(task: &Value, dir: &str) -> bool {
     !k.is_empty() && (q == k || q.starts_with(&format!("{k}\\")))
 }
 
-/// 未完成的任务？完成的任务不该再挂成「下载中」。
+/// 未完成的任务？完成 / 失败 / 暂停 / 已停的任务不该再挂成「下载中」。
+///
+/// - `done == Some(true)` → false（终态）；
+/// - `state` 为 `error` / `paused` / `stopped`（大小写不敏感）→ false；
+///   其余（live / initializing / 缺省）按 `done` 判定。
 fn task_running(t: &Value) -> bool {
-    t.get("done").and_then(Value::as_bool) != Some(true)
+    if t.get("done").and_then(Value::as_bool) == Some(true) {
+        return false;
+    }
+    let state = t.get("state").and_then(Value::as_str).unwrap_or("");
+    let s = state.trim().to_ascii_lowercase();
+    !matches!(s.as_str(), "error" | "paused" | "stopped" | "seeding" | "seeding_done")
 }
 
 /// `GET /api/anime/list` —— 动画库现状（含扫描进度）。只读索引，不扫盘。
@@ -541,6 +550,15 @@ mod tests {
         assert!(task_running(&json!({"done": false})));
         assert!(task_running(&json!({})));
         assert!(task_running(&json!({"done": "true"})));
+        // 终态/已停不算 running（大小写不敏感）
+        assert!(!task_running(&json!({"done": false, "state": "error"})));
+        assert!(!task_running(&json!({"done": false, "state": "paused"})));
+        assert!(!task_running(&json!({"done": false, "state": "stopped"})));
+        assert!(!task_running(&json!({"done": false, "state": "SEEDING"})));
+        assert!(!task_running(&json!({"done": false, "state": "seeding_done"})));
+        // 正常下载中仍是 running
+        assert!(task_running(&json!({"done": false, "state": "live"})));
+        assert!(task_running(&json!({"done": false, "state": "initializing"})));
     }
 
     #[test]

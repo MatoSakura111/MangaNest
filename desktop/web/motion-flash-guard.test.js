@@ -100,6 +100,7 @@ test('viewSwap valley >= 0.45 (no bare white flash, clean swap point) and paneIn
     Math,
   };
   const easeOut = animJs.match(/function easeOutCubic\(p\) \{[^}]*\}/)[0];
+  const easeQuint = animJs.match(/function easeOutQuint\(p\) \{[^}]*\}/)[0];
   const easeFn = animJs.match(/function ease\(p\) \{[^}]*\}/)[0];
   const reducedFn = animJs.match(/function reduced\(\) \{[\s\S]*?\n  \}/)[0];
   const tweenFn = animJs.match(/function tween\(ms, step, done, easeFn\) \{[\s\S]*?\n  \}/)[0];
@@ -107,7 +108,7 @@ test('viewSwap valley >= 0.45 (no bare white flash, clean swap point) and paneIn
   const viewSwapEnd = animJs.indexOf('  /* ---------------------------------------------- 2c.');
   const paneStart = animJs.indexOf('  ANIM.paneIn = function');
   const paneEnd = animJs.indexOf('  /* ------------------------------------------------------------ 3.');
-  const code = 'var ANIM = {};\n' + easeFn + '\n' + easeOut + '\n' + reducedFn + '\n' + tweenFn + '\n'
+  const code = 'var ANIM = {};\n' + easeFn + '\n' + easeOut + '\n' + easeQuint + '\n' + reducedFn + '\n' + tweenFn + '\n'
     + animJs.slice(viewSwapStart, viewSwapEnd) + animJs.slice(paneStart, paneEnd) + '\nthis.ANIM = ANIM;';
   vm.runInNewContext(code, ctx);
 

@@ -3,9 +3,6 @@ window.MHANIME_SETTINGS = (function () {
   var bound = false;
   var enhVendor = 0;
   var installedTiers = [];
-  function mb(n) { return (Number(n || 0) / 1048576).toFixed(1) + ' MB'; }
-  function kb(n) { return (Number(n || 0) / 1024).toFixed(0) + ' KB'; }
-  function mark(el, txt) { if (el) el.textContent = txt; }
   function setDirty(on) {
     var d = $('wsAnimeDirty');
     if (d) d.hidden = !on;
@@ -23,85 +20,30 @@ window.MHANIME_SETTINGS = (function () {
   }
 
   function tierNote(t, vendor) {
-    var sel = $('wsBtTier');
-    var el = $('wsBtTierNote');
-    var ul = String(t || '').toLowerCase() === 'ul';
-    var risky = ul && (!window.MHUL || MHUL.risky(vendor, 0));
-    if (sel) sel.classList.toggle('risky', risky);
-    if (!el) return;
-    el.classList.toggle('bad', risky);
-    el.textContent = ul
-      ? (window.MHUL ? MHUL.hint(vendor, 0)
-        : 'UL 最吃 GPU；4K 片源上容易出现明显错时和卡顿，1080p 源可先试 L/VL。')
-      : '档位越高越吃 GPU；改完点「安装」只装该档三件套。';
+    window.DedupD4.tierNote($('wsBtTier'), $('wsBtTierNote'), t, vendor,
+      '档位越高越吃 GPU；改完点「安装」只装该档三件套。');
   }
 
   function paintOsList() {
-    var host = $('wsOsList');
-    if (!host) return;
-    Promise.all([
-      api('/api/anime/onsrc/sources'),
-      (window.MHCFG ? MHCFG.get() : api('/api/config'))
-    ]).then(function (rs) {
-      var list = ((rs[0] && rs[0].sources) || []).slice();
-      var cfg = (rs[1] && rs[1].config) || {};
-      var os = cfg.animeOnsrcSources || {};
-      list.sort(function (a, b) { return (a.order || 0) - (b.order || 0); });
-      host.innerHTML = '';
-      list.forEach(function (s) {
-        var lab = document.createElement('label');
-        lab.className = 'ws-os-pill';
-        lab.title = '点击启用或停用该在线源';
-        var cb = document.createElement('sl-switch');
-        cb.setAttribute('data-ws-os', s.id);
-        cb.checked = os[s.id] !== false;
-        cb.onchange = function () { saveAll(true); };
-        var txt = document.createElement('span');
-        txt.textContent = s.label || s.id;
-        lab.appendChild(txt);
-        lab.appendChild(cb);
-        host.appendChild(lab);
-      });
-      if (!list.length) host.textContent = '源清单读取失败';
-    }).catch(function () {
-      if (host) host.textContent = '源清单读取失败';
+    window.DedupD4.paintOsList($('wsOsList'), {
+      attr: 'data-ws-os', labelClass: 'ws-os-pill', labelTitle: '点击启用或停用该在线源',
+      onChange: function () { saveAll(true); }, textFirst: true
     });
   }
 
   function paintSubStatus() {
-    var el = $('wsOsSubState');
-    if (!el) return;
-    api('/api/anime/onsrc/subscription/status').then(function (s) {
-      if (!s) return;
-      var when = s.at ? new Date(s.at * 1000).toLocaleString() : '';
-      if (s.ok === true) {
-        el.textContent = '上次更新：成功（' + (s.applied || 0) + ' 源）' + (when ? ' · ' + when : '');
-      } else if (s.ok === false) {
-        el.textContent = '上次更新：失败 · ' + (s.error || s.code || '未知原因') + (when ? ' · ' + when : '');
-      } else {
-        el.textContent = '留空使用内置快照；上次更新：还没拉取过';
-      }
-    }).catch(function () { });
+    window.DedupD4.paintSubStatus($('wsOsSubState'), {
+      emptyText: '留空使用内置快照；上次更新：还没拉取过'
+    });
   }
 
   function paintEnhance() {
-    if (window.MHWEB) return;
-    var el = $('wsEnhState');
-    api('/api/anime/enhance').then(function (r) {
-      if (!r || !r.ok) return;
-      var j = r.job || {};
-      var txt;
-      if (j.running) txt = '下载中 ' + mb(j.done) + ' / ' + (j.total ? mb(j.total) : '?');
-      else if (r.installed) {
-        txt = '已装 ' + r.version + ' · ' + (r.models || []).length + ' 套模型 · ' + mb(r.bytes)
-          + ((r.backends || []).length ? ' · ' + r.backends.join(' / ') : '');
-      } else if (j.error) txt = '上次失败：' + j.error;
-      else txt = '未安装（插帧会显示为不可用）';
-      mark(el, txt);
-      var inp = $('wsBtEnhBase');
-      if (inp && !inp.value && r.base) inp.value = r.base;
-      var btn = $('wsEnhInstall');
-      if (btn) {
+    window.DedupD4.paintEnhance({
+      el: function () { return $('wsEnhState'); },
+      base: function () { return $('wsBtEnhBase'); },
+      install: function (r, j) {
+        var btn = $('wsEnhInstall');
+        if (!btn) return;
         var gv = Number((r.gpu && r.gpu.vendor_id) || 0);
         var gpuName = String((r.gpu && r.gpu.name) || '');
         var backends = r.backends || [];
@@ -115,22 +57,10 @@ window.MHANIME_SETTINGS = (function () {
         btn.textContent = j.running
           ? (needOv ? '下载 Intel 加速包中…' : '下载插帧包中…')
           : (needOv ? '下载 Intel 加速包' : '下载插帧包');
-      }
-      var rsBtn = $('wsRsInstall');
-      if (rsBtn) {
-        var gv2 = Number((r.gpu && r.gpu.vendor_id) || 0);
-        var hasRs = (r.backends || []).indexOf('rs') >= 0;
-        rsBtn.hidden = gv2 !== 0x8086 || hasRs;
-        rsBtn.disabled = !!j.running;
-      }
-      var remBtn = $('wsEnhRemove');
-      if (remBtn) {
-        remBtn.disabled = !!j.running || !r.installed;
-        remBtn.textContent = (r.installed && r.bytes > 0) ? ('卸载（' + mb(r.bytes) + '）') : '卸载';
-      }
-      if (j.running) setTimeout(paintEnhance, 1000);
-    }).catch(function () {
-      mark(el, '读不到插帧包状态');
+      },
+      rs: function () { return $('wsRsInstall'); },
+      remove: function () { return $('wsEnhRemove'); },
+      catchText: '读不到插帧包状态'
     });
   }
 
@@ -210,17 +140,21 @@ window.MHANIME_SETTINGS = (function () {
         load();
       }).catch(function (e) { srInst.disabled = false; toast('没装成：' + ((e && e.message) || e), 4600); });
     };
-    var srRem = $('wsSrRemove');
-    if (srRem) srRem.onclick = function () {
-      appConfirm('卸载 Anime4K 超分模块？会清理已安装的 shader 文件。').then(function (yes) {
-        if (!yes) return;
-        post('/api/anime/plugins/superres/remove', {}).then(function (r) {
-          if (!r || !r.ok) { toast('没卸载成：' + ((r && r.error) || '未知原因'), 4600); return; }
-          toast('Anime4K 超分已卸载', 3200);
-          load();
-        }).catch(function () { toast('没卸载成', 4200); });
-      });
-    };
+    function confirmRemove(btn, msg, url, okMsg, errMs, after) {
+      if (!btn) return;
+      btn.onclick = function () {
+        appConfirm(msg).then(function (yes) {
+          if (!yes) return;
+          post(url, {}).then(function (r) {
+            if (!r || !r.ok) { toast('没卸载成：' + ((r && r.error) || '未知原因'), errMs); return; }
+            toast(okMsg, 3200);
+            after();
+          }).catch(function () { toast('没卸载成', 4200); });
+        });
+      };
+    }
+    confirmRemove($('wsSrRemove'), '卸载 Anime4K 超分模块？会清理已安装的 shader 文件。',
+      '/api/anime/plugins/superres/remove', 'Anime4K 超分已卸载', 4600, load);
     function startEnh(backend) {
       var btn = backend === 'rs' ? $('wsRsInstall') : $('wsEnhInstall');
       var base = ((($('wsBtEnhBase') || {}).value) || '').trim();
@@ -248,16 +182,8 @@ window.MHANIME_SETTINGS = (function () {
     }
     if ($('wsEnhInstall')) $('wsEnhInstall').onclick = function () { startEnh(this.dataset.backend || ''); };
     if ($('wsRsInstall')) $('wsRsInstall').onclick = function () { startEnh('rs'); };
-    if ($('wsEnhRemove')) $('wsEnhRemove').onclick = function () {
-      appConfirm('卸载插帧引擎？会清理 extras\\enhance\\current 与 previous。').then(function (yes) {
-        if (!yes) return;
-        post('/api/anime/enhance/remove', {}).then(function (r) {
-          if (!r || !r.ok) { toast('没卸载成：' + ((r && r.error) || '未知原因'), 5200); return; }
-          toast('插帧引擎已卸载', 3200);
-          paintEnhance();
-        }).catch(function () { toast('没卸载成', 4200); });
-      });
-    };
+    confirmRemove($('wsEnhRemove'), '卸载插帧引擎？会清理 extras\\enhance\\current 与 previous。',
+      '/api/anime/enhance/remove', '插帧引擎已卸载', 5200, paintEnhance);
   }
 
   function load() {
@@ -281,11 +207,12 @@ window.MHANIME_SETTINGS = (function () {
         installedTiers = (p.installedTiers || []).map(function (x) { return String(x).toLowerCase(); });
         paintSr();
         var srBytes = Number(p.superResBytes) || 0;
-        mark($('wsSrState'), (p.superResInstalled ? '当前档已装 · ' : '当前档未装 · ') + kb(srBytes) + (have ? ' · 已装 ' + have : ''));
+        window.DedupD4.mark($('wsSrState'), (p.superResInstalled ? '当前档已装 · ' : '当前档未装 · ')
+          + window.DedupD4.fmtKB(srBytes) + (have ? ' · 已装 ' + have : ''));
         var srRem = $('wsSrRemove');
         if (srRem) {
           srRem.disabled = !srBytes && !have;
-          srRem.textContent = srBytes > 0 ? ('卸载（' + kb(srBytes) + '）') : '卸载';
+          srRem.textContent = srBytes > 0 ? ('卸载（' + window.DedupD4.fmtKB(srBytes) + '）') : '卸载';
         }
       }).catch(function () { });
       paintEnhance();

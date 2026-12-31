@@ -252,6 +252,12 @@ test('动画卡 DOM 骨架：.cellchk → .anicov(img) → .tcname → .tchover 
     mhAnimeCoverSrc: (u) => String(u || ''),
   };
   vm.createContext(sandbox);
+  sandbox.window.safeImgUrl = (function () {
+    const sb = {}; sb.window = sb; vm.createContext(sb);
+    const s = fs.readFileSync(path.join(WEB, 'core.js'), 'utf8');
+    vm.runInContext(s.slice(s.indexOf('window.safeImgUrl')), sb);
+    return sb.window.safeImgUrl;
+  })();
   vm.runInContext(fs.readFileSync(path.join(WEB, 'anime', 'cards.js'), 'utf8'), sandbox);
   const AC = {
     SELSET: {}, body: null, sum: null,

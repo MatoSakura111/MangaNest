@@ -19,6 +19,13 @@ window.MH_ONSRC_PROBE = function (OS) {
       if (!src && !sid) return;
       delete OSPROBE[osProbeKey(src, sid)];
     }
+    function lineOk(st, L) {
+      var p = st.probe[L.line];
+      return !!(p && p.state === 'ok');
+    }
+    function lineHeight(st, L) {
+      return Number((st.probe[L.line] || {}).height) || 0;
+    }
 
     /** 站方在限流：停下来、说清楚、给重试。继续测下去只会把每条线路都判成坏的。 */
     function onsrcSiteBusy(ui, why) {
@@ -131,22 +138,16 @@ window.MH_ONSRC_PROBE = function (OS) {
         剩下的标"没测"，点一下才测。站方限流很凶，能少打一次就少打一次。 */
     function onsrcProbeNext(ui, o, st) {
       if (st.halted) return;
-      var okN = 0, triedN = 0;
+      var okN = 0, triedN = 0, bestH = 0;
       st.lines.forEach(function (L) {
-        var p = st.probe[L.line];
-        if (p && p.state === 'ok') okN++;
-        if (p) triedN++;
+        if (st.probe[L.line]) triedN++;
+        if (lineOk(st, L)) { okN++; bestH = Math.max(bestH, lineHeight(st, L)); }
       });
       var L = st.lines.filter(function (x) { return !st.probe[x.line] && !x.vip; })[0];
  /* 广告由后端在重写播放列表时整块剔掉，选源不再看断点数：
          最多测 3 条、够 2 条能播就收手，少打一次上游。 */
  /* ★ 画质优先需要比较样本，所以最多测到 4 条；
          只要已经有 ≥2 条能播且其中一条到了 1080p，就收手（不再多打上游）。 */
-      var bestH = 0;
-      st.lines.forEach(function (x) {
-        var p = st.probe[x.line];
-        if (p && p.state === 'ok') bestH = Math.max(bestH, Number(p.height) || 0);
-      });
       if (!L || triedN >= 4 || (okN >= 2 && bestH >= 1080)) { onsrcProbeDone(ui, o, st); return; }
       onsrcProbeOne(ui, o, st, L).then(function () {
         /* 两条线路之间歇一下：源站那层 WAF 被连着打就整体 RST */
@@ -156,10 +157,7 @@ window.MH_ONSRC_PROBE = function (OS) {
 
     /** 全测完一条能播的都没有：把话说清楚，并给「再测一遍」（源站偶尔抽风）。 */
     function onsrcProbeDone(ui, o, st) {
-      var okN = st.lines.filter(function (L) {
-        var p = st.probe[L.line];
-        return p && p.state === 'ok';
-      }).length;
+      var okN = st.lines.filter(function (L) { return lineOk(st, L); }).length;
       if (okN) {
  /*：静默模式下不报"用哪条线路"（线路区都不显示了），只说画质和速度 */
         var curL = st.lines.filter(function (L) { return L.line === st.cur; })[0];

@@ -365,7 +365,7 @@ pub async fn get_thumb(
 ) -> Response {
     let size = size_param(&q);
     let cover = fit_cover_param(&q);
-    let cfg = state.store.config();
+    let cfg = state.store.config_arc();
     let roots = mh_core::library::scan_roots(&cfg);
     if roots.is_empty() {
         return (StatusCode::NOT_FOUND, axum::Json(json!({"error": "还没设置漫画库目录"}))).into_response();
@@ -468,7 +468,7 @@ pub async fn get_thumbfile(
 
 /// 路径守卫：必须在某个扫描根之下。
 fn allowed(state: &AppState, p: &Path) -> bool {
-    let cfg = state.store.config();
+    let cfg = state.store.config_arc();
     let roots = mh_core::library::scan_roots(&cfg);
     mh_core::paths::is_under_any_root(p, &roots)
 }

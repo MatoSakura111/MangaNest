@@ -5,7 +5,6 @@
 (function () {
   if (typeof document === 'undefined' || !document.getElementById) return;
 
-  var $ = function (id) { return document.getElementById(id); };
   var FILTERS = ['all', 'live', 'done', 'error'];
   var curFilter = 'all';
   var timer = 0, statusInflight = false, lastStatusAt = 0, dlApi = null;
@@ -19,14 +18,14 @@
   }
 
   function syncFilterUi() {
-    var root = $('tab-dl') || document;
+    var root = window.get('tab-dl') || document;
     var btns = root.querySelectorAll ? root.querySelectorAll('[data-dlf]') : [];
     for (var i = 0; i < btns.length; i++) {
       var on = btns[i].getAttribute('data-dlf') === curFilter;
       btns[i].classList.toggle('on', on);
       btns[i].setAttribute('aria-pressed', on ? 'true' : 'false');
     }
-    var segEl = $('dlFilter');
+    var segEl = window.get('dlFilter');
     if (segEl && window.SEG && typeof window.SEG.sync === 'function') {
       try { window.SEG.sync(segEl); } catch (e) { }
     }
@@ -42,7 +41,7 @@
 
   function onSummary(s) {
     var set = function (id, v) {
-      var el = $(id), txt = String(v);
+      var el = window.get(id), txt = String(v);
       if (el && el.textContent !== txt) el.textContent = txt;
     };
     set('dlStatLive', s.live || 0);
@@ -53,7 +52,7 @@
     if (s.error) parts.push(s.error + ' 项失败');
     if (s.done) parts.push(s.done + ' 项已完成');
     var txt = parts.length ? parts.join(' · ') : '暂无进行中的任务';
-    var sumEl = $('dlSummary');
+    var sumEl = window.get('dlSummary');
     if (sumEl && sumEl.textContent !== txt) sumEl.textContent = txt;
   }
 
@@ -117,7 +116,7 @@
     ensureTick: ensureTick
   };
 
-  var tabRoot = $('tab-dl');
+  var tabRoot = window.get('tab-dl');
   if (tabRoot && tabRoot.addEventListener) {
     tabRoot.addEventListener('click', function (ev) {
       var b = ev.target && ev.target.closest ? ev.target.closest('[data-dlf]') : null;
@@ -136,7 +135,7 @@
 
   if (typeof window.MHQ_DOWNLOADS === 'function') {
     var C = {
-      $: $,
+      $: window.get,
       root: tabRoot || document,
       getFilter: function () { return curFilter; },
       onSummary: onSummary,

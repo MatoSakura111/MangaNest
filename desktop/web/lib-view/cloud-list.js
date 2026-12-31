@@ -543,8 +543,9 @@ function setCloudDelButtons(key) {
   if (typeof document === 'undefined' || !document.querySelectorAll) return;
   var nodes = document.querySelectorAll('.cdel');
   Array.prototype.forEach.call(nodes, function (b) {
-    if (cloudDelKey(b.getAttribute('data-store'), b.getAttribute('data-cid')) !== key) return;
-    var job = _cloudDelJobs[key];
+    var k = cloudDelKey(b.getAttribute('data-store'), b.getAttribute('data-cid'));
+    if (key !== undefined && k !== key) return;
+    var job = _cloudDelJobs[k];
     if (job) {
       b.disabled = true;
       b.textContent = cloudDelBtnText(job);
@@ -558,28 +559,18 @@ function setCloudDelButtons(key) {
 }
 
 function restoreCloudDelButtons() {
-  if (typeof document === 'undefined' || !document.querySelectorAll) return;
-  var nodes = document.querySelectorAll('.cdel');
-  Array.prototype.forEach.call(nodes, function (b) {
-    var key = cloudDelKey(b.getAttribute('data-store'), b.getAttribute('data-cid'));
-    var job = _cloudDelJobs[key];
-    if (job) {
-      b.disabled = true;
-      b.textContent = cloudDelBtnText(job);
-      b.setAttribute('title', cloudDelBtnText(job));
-    } else {
-      b.disabled = false;
-      b.textContent = '删除';
-      b.setAttribute('title', '从云端删掉这一本（本机文件不动）');
-    }
-  });
+  setCloudDelButtons();
 }
 
-function ensureCloudDelPoll() {
-  if (_cloudDelTimer) return;
+function startCloudDelPoll() {
+  if (_cloudDelTimer || document.hidden) return;
   _cloudDelTimer = setInterval(function () {
     pollCloudDelJobs().catch(function () { });
   }, 700);
+}
+
+function ensureCloudDelPoll() {
+  startCloudDelPoll();
 }
 
 function stopCloudDelPollIfIdle() {
@@ -595,7 +586,7 @@ try {
     if (document.hidden) {
       if (_cloudDelTimer) { clearInterval(_cloudDelTimer); _cloudDelTimer = 0; }
     } else if (!_cloudDelTimer && Object.keys(_cloudDelJobs).length) {
-      _cloudDelTimer = setInterval(function () { pollCloudDelJobs().catch(function () { }); }, 700);
+      startCloudDelPoll();
     }
   });
 } catch (e) { }

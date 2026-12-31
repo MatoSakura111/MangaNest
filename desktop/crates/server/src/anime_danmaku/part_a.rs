@@ -73,6 +73,30 @@ pub(super) fn build_client(proxy: &str, follow_redirect: bool) -> reqwest::Clien
     b.build().unwrap_or_else(|_| DIRECT_HTTP.clone())
 }
 
+/// 按 (代理, 是否跟随重定向) 复用 `reqwest::Client`（共享连接池/TLS 会话）。
+/// 容量 16，满则清空重建（代理配置极少切换，粗暴有界即可）。
+pub(super) fn cached_client(proxy: &str, follow_redirect: bool) -> reqwest::Client {
+    static CACHE: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<(String, bool), reqwest::Client>>,
+    > = std::sync::OnceLock::new();
+    let map = CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    let key = (proxy.to_string(), follow_redirect);
+    if let Ok(g) = map.lock() {
+        if let Some(c) = g.get(&key) {
+            return c.clone();
+        }
+    }
+    // 同步 build 不持锁执行，避免在锁内做 TLS 初始化。
+    let built = build_client(proxy, follow_redirect);
+    if let Ok(mut g) = map.lock() {
+        if g.len() >= 16 {
+            g.clear();
+        }
+        g.insert(key, built.clone());
+    }
+    built
+}
+
 pub(super) async fn resp_json(resp: reqwest::Response) -> Option<Value> {
     let bytes = resp.bytes().await.ok()?;
     serde_json::from_slice::<Value>(&bytes).ok()

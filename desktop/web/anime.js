@@ -141,7 +141,7 @@
     data: function () { return DATA; },
     lastSearch: function () { return LAST_SEARCH; }, iconText: iconText,
     body: body, DSTATE: DSTATE, SELSET: SELSET,
-    byDir: byDir, labelOf: labelOf, normPath: normPath, insidePath: insidePath, cssEsc: cssEsc,
+    byDir: byDir, labelOf: labelOf, normPath: window.normPath, insidePath: insidePath, cssEsc: cssEsc,
     view: function () { return VIEW; }, sort: function () { return SORT; }, filter: function () { return FILTER; },
     setView: function (v) { VIEW = v === 'card' ? 'card' : 'thumb'; },
     setSort: function (v) { SORT = (v === 'name' || v === 'count') ? v : 'recent'; },
@@ -215,9 +215,7 @@
       if (box) {
         box.classList.remove('wait');
         box.classList.add('fail');
-        var ph = document.createElement('span');
-        ph.className = 'thumbph imgfail';
-        ph.textContent = '重试';
+        var ph = window.DedupD1.el('span', 'thumbph imgfail', '重试');
         ph.title = '封面暂时取不到，点一下重试';
         ph.onclick = function () {
           var again = document.createElement('img');
@@ -272,13 +270,10 @@
   }
   function pad(n) { return (n < 10 ? '0' : '') + n; }
 
-  /** 路径比较用（Windows 不分大小写、斜杠两种都认）。 */
-  function normPath(p) {
-    return String(p || '').replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase();
-  }
+  /* 路径比较统一走全站唯一实现 window.normPath（lib-dom.js），不再本地留副本。 */
   function insidePath(p, dir) {
-    p = normPath(p); dir = normPath(dir);
-    return !!dir && (p === dir || p.indexOf(dir + '\\') === 0);
+    p = window.normPath(p); dir = window.normPath(dir);
+    return !!dir && (p === dir || p.indexOf(dir + '/') === 0);
   }
 
   function byDir(dir) {

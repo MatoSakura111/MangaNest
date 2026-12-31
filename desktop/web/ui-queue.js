@@ -11,7 +11,7 @@ let _lastQueueSnap = null;          // 最近一次队列快照（撤回时按�
 const QUEUE_POLL_MS = 1200;
 /** 队列轮询唯一入口：启动幂等，周期统一；空闲时由 pollQueue 自己停表。 */
 function ensureQueuePolling() {
-  if (!queueTimer) queueTimer = setInterval(pollQueue, QUEUE_POLL_MS);
+  if (!queueTimer) queueTimer = setInterval(function () { if (!document.hidden) pollQueue(); }, QUEUE_POLL_MS);
 }
 function stopQueuePolling() {
   if (queueTimer) { clearInterval(queueTimer); queueTimer = null; }
@@ -23,6 +23,11 @@ window.redrawQueueNow = function () {
   if (_lastQueueSnap) renderQueue(_lastQueueSnap);
   else if (typeof pollQueue === 'function') pollQueue();
 };
+function queueKick() {
+  ensureQueuePolling();
+  pollQueue();
+}
+
 /** 所有队列动作都从这里走。**失败必须说出来** ——
  *  「这俩右边的两个按键按下去啥用也没用」。真相是
  *  `/api/queue/remove` 没注册、`/api/queue/start` 不看 paths，而这里的
@@ -51,11 +56,12 @@ async function queueRetryOne(path) {
   if (!r) return;
   if (!r.retried) return toast('这本没有可重试的失败项（可能在跑或已完成）', 3600);
   toast('已重新排队（已传过的图会跳过）', 3200);
-  ensureQueuePolling();
-  pollQueue();
+  queueKick();
 }
 
 /** 单项「移除」：只移出队列，已上传的图 / 账本 / 页面全都不动。 */
+function queueRenderSnap() { if (_lastQueueSnap) renderQueue(_lastQueueSnap); }
+function queueAfterRemove() { try { if (typeof window.loadLibrary === 'function') window.loadLibrary(true); } catch (e) { } }
 async function queueRemoveOne(path) {
   const item = queueItems.find(it => it.path === path);
   const name = (item && item.name) || String(path || '').split(/[\\/]/).filter(Boolean).pop() || '';
@@ -63,20 +69,20 @@ async function queueRemoveOne(path) {
   if (window.MHUNDO && typeof window.MHUNDO.defer === 'function') {
     qPendingRemove.add(path);
     qSel.delete(path);
-    if (_lastQueueSnap) renderQueue(_lastQueueSnap);
+    queueRenderSnap();
     window.MHUNDO.defer({
       msg: '已移出队列《' + name + '》',
       run: async function () {
         const r = await queueAction('remove', { path: path });
         qPendingRemove.delete(path);
-        if (!r) { if (_lastQueueSnap) renderQueue(_lastQueueSnap); return; }
+        if (!r) { queueRenderSnap(); return; }
         if (!r.removed) { toast('没删掉：这本已经不在队列里了', 3200); return; }
         toast(wasRunning ? '已移除：正在停止上传并保留已传进度…' : '已移出队列（已上传的图和页面保留）', 3600);
-        try { if (typeof window.loadLibrary === 'function') window.loadLibrary(true); } catch (e) { }
+        queueAfterRemove();
       },
       cancel: function () {
         qPendingRemove.delete(path);
-        if (_lastQueueSnap) renderQueue(_lastQueueSnap);
+        queueRenderSnap();
       }
     });
     return;
@@ -86,7 +92,7 @@ async function queueRemoveOne(path) {
   if (!r.removed) return toast('没删掉：这本已经不在队列里了', 3200);
   qSel.delete(path);
   toast(wasRunning ? '已移除：正在停止上传并保留已传进度…' : '已移出队列（已上传的图和页面保留）', 3600);
-  try { if (typeof window.loadLibrary === 'function') window.loadLibrary(true); } catch (e) { }
+  queueAfterRemove();
 }
 
 /** .6：队列的「暂停」必须连**眼前正在传的这一本**一起停。
@@ -97,20 +103,19 @@ async function queueRemoveOne(path) {
  *  现在两个开关一起拨：队列暂停（不再取下一本）+ 运行暂停（在下一张图边界停住）。
  *  ⚠ 这两条是**两套状态**（queue.paused 与 status.mode），缺一条就会出现
  *     "队列停了但书还在传" 或者 "书停了但队列又拉起下一本"。 */
-async function queuePauseAll() {
-  const r = await queueAction('pause');
-  try { await post('/api/pause', {}); } catch (e) { }
-  if (!r) return;        // 失败已经 toast 过，别再报"已暂停"
-  toast('已暂停：队列和当前这本都会停在下一张图的边界', 4500);
+async function queuePauseResume(action, endpoint, msg, ms) {
+  const r = await queueAction(action);
+  try { await post(endpoint, {}); } catch (e) { }
+  if (!r) return;
+  toast(msg, ms);
   if (typeof poll === 'function') poll();
+}
+async function queuePauseAll() {
+  return queuePauseResume('pause', '/api/pause', '已暂停：队列和当前这本都会停在下一张图的边界', 4500);
 }
 
 async function queueResumeAll() {
-  const r = await queueAction('resume');
-  try { await post('/api/resume', {}); } catch (e) { }
-  if (!r) return;
-  toast('已继续', 2200);
-  if (typeof poll === 'function') poll();
+  return queuePauseResume('resume', '/api/resume', '已继续', 2200);
 }
 
 /** 「停止全部」= 取消整个队列（已传进度保留，点继续可续传）。
@@ -149,8 +154,7 @@ async function queueSelected() {
   // 三步（start → queue/resume → /api/resume）都在这一个函数里。
   // 原来只调 start：队列/运行处于暂停时点了没反应（实测踩到）。
   await queueStartRun(paths);
-  ensureQueuePolling();
-  pollQueue();
+  queueKick();
 }
 
 /* 页面隐藏暂停轮询；恢复可见先恢复定时器再补拉，单次拉取失败不会断掉后续轮询。 */
@@ -159,8 +163,7 @@ try {
     if (document.hidden) {
       stopQueuePolling();
     } else {
-      ensureQueuePolling();
-      pollQueue();
+      queueKick();
     }
   });
 } catch (e) { }
@@ -312,13 +315,11 @@ function renderQueue(q) {
     <div class="qlist">${rows}</div>`;
 
   const bind = (sel, fn) => box.querySelectorAll(sel).forEach(b => b.onclick = fn);
-  if ($('qPause')) $('qPause').onclick = () => queuePauseAll();
-  if ($('qStart')) $('qStart').onclick = () => queueResumeAll();
-  if ($('qStop')) $('qStop').onclick = () => queueStopAll();
-  // 一键重试队列里失败的书（后端把它们重置为待跑后重新开跑；
-  // 每本内部已传过的图走索引秒过，只补真正失败的那几张）
-  if ($('qRetryFail')) $('qRetryFail').onclick = () => retryFailedInQueue();
-  if ($('qClear')) $('qClear').onclick = () => queueAction('clear');
+  [['qPause', queuePauseAll], ['qStart', queueResumeAll], ['qStop', queueStopAll],
+   ['qRetryFail', retryFailedInQueue], ['qClear', () => queueAction('clear')]].forEach(function (p) {
+    var b = $(p[0]);
+    if (b) b.onclick = p[1];
+  });
   bind('.rmOne', e => queueRemoveOne(decodeURIComponent(e.target.dataset.p)));
   bind('.retryOne', e => queueRetryOne(decodeURIComponent(e.target.dataset.p)));
   bind('.openLink', e => {
@@ -364,20 +365,20 @@ function renderQueue(q) {
       if (window.MHUNDO && typeof window.MHUNDO.defer === 'function') {
         paths.forEach(p => qPendingRemove.add(p));
         qSel.clear();
-        if (_lastQueueSnap) renderQueue(_lastQueueSnap);
+        queueRenderSnap();
         window.MHUNDO.defer({
           msg: `已移出队列 ${n} 本`,
           run: async function () {
             const res = await queueAction('remove_many', { paths: paths });
             paths.forEach(p => qPendingRemove.delete(p));
-            if (!res) { if (_lastQueueSnap) renderQueue(_lastQueueSnap); return; }
+            if (!res) { queueRenderSnap(); return; }
             toast(`已移出 ${res.removed} 项（已上传的图和页面保留）`, 3200);
-            try { if (typeof window.loadLibrary === 'function') window.loadLibrary(true); } catch (e) { }
+            queueAfterRemove();
           },
           cancel: function () {
             paths.forEach(p => qPendingRemove.delete(p));
             paths.forEach(p => qSel.add(p));
-            if (_lastQueueSnap) renderQueue(_lastQueueSnap);
+            queueRenderSnap();
           }
         });
         return;
@@ -388,7 +389,7 @@ function renderQueue(q) {
       /* 勾选集合由 renderQueue 顶部按"还在队列里"自动清理（正在跑的那本会留下），
          这里不再 clear() —— 那会把没删掉的也一起清空。 */
       toast(`已移出 ${res.removed} 项（已上传的图和页面保留）`, 3200);
-      try { if (typeof window.loadLibrary === 'function') window.loadLibrary(true); } catch (e) { }
+      queueAfterRemove();
     };
   }
 }

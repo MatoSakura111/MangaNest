@@ -197,7 +197,10 @@ test('3) 卡片头契约：无页内返回/关闭键、保留收起展开键、�
   assert.ok(!card.includes('返回（Esc）'), 'card.js 不应再含 返回（Esc）');
   assert.ok(!card.includes('data-a="close"'), 'card.js 不再保留页内关闭 ×');
   assert.ok(card.includes('data-a="peektog"'), 'card.js 应有收起/展开键 data-a="peektog"');
-  assert.ok(card.includes('stroke-width="1.75"'), 'card.js 收起/展开图标应 1.75 描边');
+  const iconBox = { window: {}, document: { readyState: 'loading', addEventListener() {} } };
+  vm.runInNewContext(read('icons.js'), iconBox);
+  const peekIconHtml = vm.runInContext('ICON.peekTogHtml', iconBox);
+  assert.ok(card.includes('ICON.peekTogHtml') && peekIconHtml.includes('stroke-width="1.75"'), 'card/tagpick 收起展开键引用 1.75 描边图标且图标输出含 1.75');
   assert.ok(!card.includes('pd-cardoff'), 'card.js 不应依赖 pd-cardoff');
 
   const tagpick = read('detail/tagpick.js');

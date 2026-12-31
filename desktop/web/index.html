@@ -1623,10 +1623,11 @@
     <div class="statusbar" id="statusBar">
       <div class="statusbar-in">
         <div class="sbpathbox" id="sbPathGroup" role="group" aria-label="扫描目录">
-          <button id="browseBtn" type="button" class="sbp-pick" title="选择目录" aria-label="选择目录"><svg class="ico" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.6 18.6V6.2a1.6 1.6 0 0 1 1.6-1.6h4.1l2 2.4h7.5a1.6 1.6 0 0 1 1.6 1.6v10a1.6 1.6 0 0 1-1.6 1.6H5.2a1.6 1.6 0 0 1-1.6-1.6z"/></svg></button>
+          <button id="browseBtn" type="button" class="sbp-pick" title="选择目录" aria-label="选择目录"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.6 18.6V6.2a1.6 1.6 0 0 1 1.6-1.6h4.1l2 2.4h7.5a1.6 1.6 0 0 1 1.6 1.6v10a1.6 1.6 0 0 1-1.6 1.6H5.2a1.6 1.6 0 0 1-1.6-1.6z"/></svg></button>
           <div class="sbp-main">
             <input type="text" id="folder" class="sbp-input" placeholder="漫画文件夹，例如 F:\manga\某本书" autocomplete="off" spellcheck="false">
-            <button id="scanBtn" type="button" class="sbp-go" title="按这个路径扫描" aria-label="扫描当前目录"><svg class="ico" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4.6V8.2h-3.6"/></svg><span class="sbp-go-t">扫描</span></button>
+            <span class="sbp-div" aria-hidden="true"></span>
+            <button id="scanBtn" type="button" class="sbp-go" title="按这个路径扫描" aria-label="扫描当前目录"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4.6V8.2h-3.6"/></svg><span class="sbp-go-t">扫描</span></button>
           </div>
         </div>
         <span id="dockExtra" class="sbx" hidden></span>
@@ -1836,6 +1837,11 @@
 <script src="/icons.js"></script>
 <script src="/boot.js"></script>
 <script src="/lib-dom.js"></script>
+<script src="/dedup-d1.js"></script>
+<script src="/dedup-d2.js"></script>
+<script src="/dedup-d3.js"></script>
+<script src="/dedup-d4.js"></script>
+<script src="/mem-opt.js"></script>
 <script src="/ui-tip.js"></script>
 <script src="/lib-state.js"></script>
 <script src="/lib-merge.js"></script>

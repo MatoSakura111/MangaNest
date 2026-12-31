@@ -11,6 +11,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const FILL_SRC = fs.readFileSync(path.join(__dirname, 'detail', 'fill.js'), 'utf8');
+const D3_SRC = fs.readFileSync(path.join(__dirname, 'dedup-d3.js'), 'utf8');
 
 /* 迷你 DOM：只实现 fill.js 在这条路径上用到的节点操作。 */
 function makeEl(tag) {
@@ -85,6 +86,7 @@ function loadFill(opts) {
   sandbox.post = () => Promise.resolve({ ok: true });
   sandbox.toast = () => {};
   vm.createContext(sandbox);
+  vm.runInContext(D3_SRC, sandbox);
   vm.runInContext(FILL_SRC, sandbox, { filename: 'detail/fill.js' });
   const D = {
     ctx: { data: () => ({ series: [] }) },

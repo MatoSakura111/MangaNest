@@ -8,38 +8,30 @@
   if (!libBox && !aniBox) return;
 
   var MAX = 50;                 // 横向滚动最多展示 50 张竖版海报
-  var seqM = 0;                 // 漫画请求序号（防乱序）
-  var seqA = 0;                 // 动画请求序号（防乱序）
+  var railSeq = { m: 0, a: 0 };   // 漫画 / 动画请求序号（防乱序）
   var ANI_ITEMS = [];           // 最近一次成功渲染的继续观看列表（供点击/右键按 key 回查）
 
   /* ---------------- 漫画：继续阅读 ---------------- */
+  function rrCardHtml(cls, attrs, title, picHtml, pct, bodyHtml) {
+    return '<button class="rrcard' + cls + '" type="button"' + attrs
+      + ' title="' + title + '">'
+      + '<span class="rrpic">' + picHtml
+      + '<span class="rrbar"><span style="width:' + pct + '%"></span></span>'
+      + '</span>'
+      + '<span class="rrbody">' + bodyHtml + '</span></button>';
+  }
+
   function cardOf(it, i) {
     var pct = it.total > 0 ? Math.round(it.page / it.total * 100) : 0;
     if (pct < 1) pct = 1;
-    return '<button class="rrcard" type="button" data-id="' + esc(it.id) + '"'
-      + ' title="' + esc(it.title) + '">'
-      + '<span class="rrpic">'
-      + coverImgHtml('/api/thumb/' + encodeURIComponent(it.id), {
+    return rrCardHtml('', ' data-id="' + esc(it.id) + '"', esc(it.title),
+      coverImgHtml('/api/thumb/' + encodeURIComponent(it.id), {
         cls: 'rrcov skel', width: 300, height: 400, w: libCoverFitWidth(100), alt: '',
         loading: 'lazy', decoding: 'async',
         order: ['class', 'width', 'height', 'src', 'alt', 'loading', 'decoding'],
-      })
-      + '<span class="rrbar"><span style="width:' + pct + '%"></span></span>'
-      + '</span>'
-      + '<span class="rrbody">'
-      + '<b>' + esc(it.title) + '</b>'
-      + '<i>' + (it.page || 0) + ' / ' + (it.total || 0) + ' 页</i>'
-      + '</span></button>';
-  }
-
-  function fmtClock(sec) {
-    sec = Math.max(0, Math.floor(Number(sec) || 0));
-    var h = Math.floor(sec / 3600);
-    var m = Math.floor((sec % 3600) / 60);
-    var s = sec % 60;
-    var mm = (h && m < 10 ? '0' : '') + m;
-    var ss = (s < 10 ? '0' : '') + s;
-    return h ? (h + ':' + mm + ':' + ss) : (mm + ':' + ss);
+      }), pct,
+      '<b>' + esc(it.title) + '</b>'
+      + '<i>' + (it.page || 0) + ' / ' + (it.total || 0) + ' 页</i>');
   }
 
   /* ---------------- 动画：继续观看 ---------------- */
@@ -97,7 +89,7 @@
     if (pct < 1) pct = 1;
     var subText = (v.nextUp || v.done)
       ? (v.label || '')
-      : (Number(v.pos) > 5 ? ((v.label || '') + ' · ' + fmtClock(v.pos)) : (v.label || ''));
+      : (Number(v.pos) > 5 ? ((v.label || '') + ' · ' + window.fmtClock(v.pos)) : (v.label || ''));
     var dispName = it.displayTitle || v.name || it.name || '';
     var tipText = v.done
       ? (dispName + ' · 已看完 ' + (v.label || ''))
@@ -127,23 +119,17 @@
     var epLabel = v.label || ('第 ' + epNo + ' 集');
     var shortLabel = String(epLabel).replace(/\s+/g, '');
     var timeTail = (!v.nextUp && !v.done && Number(v.pos) > 5)
-      ? (' · ' + fmtClock(v.pos)) : '';
+      ? (' · ' + window.fmtClock(v.pos)) : '';
     var info = it.countLabel || (cnt > 0
       ? (shortLabel + timeTail + ' · 共' + cnt + '集')
       : (shortLabel + timeTail));
     var pinHtml = it.pinned ? '<span class="rr-pin" aria-label="已置顶"></span>' : '';
-    return '<button class="rrcard anircard' + (it.pinned ? ' is-pinned' : '') + '" type="button"'
-      + ' data-key="' + escAttr(aniKeyOf(it)) + '"'
+    return rrCardHtml(' anircard' + (it.pinned ? ' is-pinned' : ''),
+      ' data-key="' + escAttr(aniKeyOf(it)) + '"'
       + ' data-path="' + escAttr(v.path || it.path || '') + '"'
-      + ' data-start="' + startSec + '"'
-      + ' title="' + escAttr(tipText) + '">'
-      + '<span class="rrpic">' + covHtml
-      + '<span class="rrbar"><span style="width:' + pct + '%"></span></span>'
-      + '</span>'
-      + '<span class="rrbody">'
-      + '<b>' + pinHtml + esc(dispName) + '</b>'
-      + '<i>' + esc(info) + '</i>'
-      + '</span></button>';
+      + ' data-start="' + startSec + '"',
+      escAttr(tipText), covHtml, pct,
+      '<b>' + pinHtml + esc(dispName) + '</b><i>' + esc(info) + '</i>');
   }
 
   /* 继续观看封面自愈：① 有本地目录先回落本地封面接口；② 带 retry=1（绕过后端负缓存）最多重试 5 次。
@@ -238,6 +224,7 @@
     var animRaf = 0;
     var animLastT = 0;
     var xFlashTimer = 0;
+    var scrollRaf = 0;
     var HOTGAP = 6;           /* 热区下沿允许超出元素底边的像素 */
     var THUMB_TOL = 24;       /* thumb 左右横向抓取宽容(px) */
     var SNAP_PX = 20;         /* 松手/落点离端点该像素内直接吸附到精确端点 */
@@ -444,6 +431,25 @@
       startAnim(nextTarget);
     }, { passive: false });
 
+    function capPtr(id, on) {
+      if (typeof sc.setPointerCapture !== 'function') return false;
+      try {
+        if (on) sc.setPointerCapture(id);
+        else if (typeof sc.releasePointerCapture === 'function') sc.releasePointerCapture(id);
+        return !!on;
+      } catch (err) { return false; }
+    }
+
+    function writePos(v) { writeSL(v); reportXProgress(); }
+
+    function makeDrag(e, left, extra) {
+      var x = Number(e.clientX) || 0;
+      return Object.assign({
+        id: e.pointerId, startX: x, startLeft: left, moved: false, captured: false,
+        samples: [{ x: x, t: nowMs(), left: left }]
+      }, extra || {});
+    }
+
     function startTrackPointer(e, rect) {
       var trackW = Number(sc.clientWidth) || Number(rect && rect.width) || 0;
       var max = maxScroll();
@@ -457,23 +463,12 @@
       var localX = (Number(e.clientX) || 0) - (Number(rect && rect.left) || 0);
       /* 左右各 THUMB_TOL px 宽容：落在 thumb 附近即抓 thumb，超过则按 track 平滑跳转 */
       var onThumb = range <= 0 ? true : (localX >= thumbLeft - THUMB_TOL && localX <= thumbLeft + thumbW + THUMB_TOL);
-      thumbDrag = {
-        id: e.pointerId,
+      thumbDrag = makeDrag(e, left, {
         mode: onThumb ? 'thumb' : 'track',
-        startX: Number(e.clientX) || 0,
-        startLeft: left,
-        trackW: trackW,
-        thumbW: thumbW,
-        range: range,
-        max: max,
-        moved: false,
-        captured: false,
-        samples: [{ x: Number(e.clientX) || 0, t: nowMs(), left: left }]
-      };
+        trackW: trackW, thumbW: thumbW, range: range, max: max
+      });
       /* thumb 命中立即 capture（不走内容区 6px 阈值延迟路径） */
-      if (typeof sc.setPointerCapture === 'function') {
-        try { sc.setPointerCapture(e.pointerId); thumbDrag.captured = true; } catch (err) { }
-      }
+      thumbDrag.captured = capPtr(e.pointerId, true);
       setDragCls(true);
       setHover(false);
       if (!onThumb && range > 0) {
@@ -501,9 +496,7 @@
       if (thumbDrag.mode === 'thumb') thumbDrag.moved = true;
       if (thumbDrag.range > 0) {
         var dx = cx - thumbDrag.startX;
-        var next = clampV(thumbDrag.startLeft + dx / thumbDrag.range * thumbDrag.max, 0, thumbDrag.max);
-        writeSL(next);
-        reportXProgress();
+        writePos(clampV(thumbDrag.startLeft + dx / thumbDrag.range * thumbDrag.max, 0, thumbDrag.max));
       }
       pushSample(thumbDrag, cx);
       if (typeof e.preventDefault === 'function') e.preventDefault();
@@ -513,9 +506,7 @@
       if (!thumbDrag || (e && thumbDrag.id !== e.pointerId)) return;
       var d = thumbDrag;
       thumbDrag = null;
-      if (d.captured && typeof sc.releasePointerCapture === 'function') {
-        try { sc.releasePointerCapture(d.id); } catch (err) { }
-      }
+      if (d.captured) capPtr(d.id, false);
       setDragCls(false);
       suppressClickUntil = nowMs() + 120;
       if (d.moved) applyMomentum(d);
@@ -529,17 +520,14 @@
       if (!drag.moved) {
         if (adx <= 6) return;
         drag.moved = true;
-        if (typeof sc.setPointerCapture === 'function') {
-          try { sc.setPointerCapture(e.pointerId); drag.captured = true; } catch (err) { }
-        }
+        drag.captured = capPtr(e.pointerId, true);
         if (sc.style) {
           sc.style.cursor = 'grabbing';
           sc.style.userSelect = 'none';
           sc.style.webkitUserSelect = 'none';
         }
       }
-      writeSL(drag.startLeft - dx);
-      reportXProgress();
+      writePos(drag.startLeft - dx);
       pushSample(drag, Number(e.clientX) || 0);
       if (typeof e.preventDefault === 'function') e.preventDefault();
     }
@@ -563,16 +551,7 @@
         sc.style.userSelect = 'none';
         sc.style.webkitUserSelect = 'none';
       }
-      drag = {
-        id: e.pointerId,
-        startX: Number(e.clientX) || 0,
-        startLeft: Number(sc.scrollLeft) || 0,
-        downAt: nowMs(),
-        maxDx: 0,
-        moved: false,
-        captured: false,
-        samples: [{ x: Number(e.clientX) || 0, t: nowMs(), left: Number(sc.scrollLeft) || 0 }]
-      };
+      drag = makeDrag(e, Number(sc.scrollLeft) || 0, { downAt: nowMs(), maxDx: 0 });
     });
 
     sc.addEventListener('pointermove', function (e) {
@@ -589,9 +568,7 @@
       if (!drag || (e && drag.id !== e.pointerId)) return;
       var d = drag;
       drag = null;
-      if (d.captured && typeof sc.releasePointerCapture === 'function') {
-        try { sc.releasePointerCapture(d.id); } catch (err) { }
-      }
+      if (d.captured) capPtr(d.id, false);
       if (sc.style) {
         sc.style.cursor = '';
         sc.style.userSelect = '';
@@ -614,12 +591,27 @@
     });
     sc.addEventListener('pointerleave', function () { setHover(false); });
     sc.addEventListener('scroll', function () {
-      reportXProgress();
-      flashX(380);
+      /* 单帧 rAF 合并滚动事件；无 rAF 环境退回同步刷新 */
+      if (typeof requestAnimationFrame === 'function') {
+        if (!scrollRaf) {
+          scrollRaf = requestAnimationFrame(function () {
+            scrollRaf = 0;
+            reportXProgress();
+          });
+        }
+      } else {
+        reportXProgress();
+      }
+      /* 仅在尚未处于激活态时闪一次，避免每次 scroll 重置 380ms timer */
+      if (!sc.classList || typeof sc.classList.contains !== 'function' || !sc.classList.contains('is-scrolling-x')) {
+        flashX(380);
+      }
     }, { passive: true });
 
     function cleanupRailScroll() {
       cancelAnim();
+      if (scrollRaf && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(scrollRaf);
+      scrollRaf = 0;
       if (xFlashTimer && typeof clearTimeout === 'function') clearTimeout(xFlashTimer);
       xFlashTimer = 0;
       setHover(false);
@@ -688,8 +680,7 @@
     var msg = (err && err.message) ? err.message : String(err || '未知错误');
     var el = (typeof target.querySelector === 'function') ? target.querySelector('.rrerr') : null;
     if (!el && typeof document.createElement === 'function') {
-      el = document.createElement('div');
-      el.className = 'rrerr';
+      el = window.DedupD1.el('div', 'rrerr');
       el.innerHTML = '<span class="rrerr-msg"></span>'
         + '<button type="button" class="ghost small" data-rrretry="1">重试</button>';
       if (typeof target.appendChild === 'function') target.appendChild(el);
@@ -819,15 +810,12 @@
     manageBusy += 1;
     setManageBusy(true);
     var p = manageChain.then(run, run);
-    manageChain = p.then(function () {
+    var done = function () {
       manageBusy = Math.max(0, manageBusy - 1);
       setManageBusy(manageBusy > 0);
       return null;
-    }, function () {
-      manageBusy = Math.max(0, manageBusy - 1);
-      setManageBusy(manageBusy > 0);
-      return null;
-    });
+    };
+    manageChain = p.then(done, done);
     return p;
   }
 
@@ -865,10 +853,6 @@
     var defEp = item.nextUp ? Math.max(1, curEp - 1) : curEp;
     var defDone = !!(item.nextUp || item.done);
 
-    var wrap = document.createElement('div');
-    wrap.className = 'modal rrepmodal';
-    wrap.id = 'rrEpModal';
-
     var chipCount = total > 0 ? Math.min(total, 120) : 0;
     var chipsHtml = '';
     if (chipCount > 0) {
@@ -881,33 +865,34 @@
       chipsHtml = '<div class="rrep-grid">' + list.join('') + '</div>';
     }
 
-    wrap.innerHTML = '<div class="modalbox rrepbox">'
-      + '<div class="mhead"><b>自定义观看进度 · ' + esc(item.name || '') + '</b>'
-      + (window.ICON ? ICON.btn('close', '关闭（Esc）', 'data-rrep="close"') : '<button type="button" data-rrep="close">×</button>')
-      + '</div><div class="mbody">'
-      + '<div class="rrep-row">'
-      + '<label for="rrEpInput">已看到第</label>'
-      + '<input id="rrEpInput" class="rrep-in" type="number" min="0" max="9999" value="' + defEp + '">'
-      + '<span>集' + (total > 0 ? (' / 共 ' + total + ' 集') : '') + '（填 0 重置）</span>'
-      + '</div>'
-      + '<label class="rrep-chk"><sl-switch id="rrEpDone"' + (defDone ? ' checked' : '') + '></sl-switch>'
-      + '<span>该集已看完（继续观看自动推进到下一集）</span></label>'
-      + chipsHtml
-      + '<div class="rrep-acts">'
-      + (total > 0 ? '<button class="ghost small" type="button" data-rrep="all">全部已看</button>' : '')
-      + '<span class="rrep-sp"></span>'
-      + '<button class="ghost small" type="button" data-rrep="close">取消</button>'
-      + '<button class="primary small" type="button" data-rrep="save">保存进度</button>'
-      + '</div></div></div>';
-    document.body.appendChild(wrap);
+    var shell = MHUI.modalShell({
+      /* modalShell 拼出外层 class 'modal rrepmodal'、内层 'modalbox rrepbox'（07-flows.css 契约类名） */
+      className: 'rrepmodal',
+      boxClass: 'rrepbox',
+      html: '<div class="mhead"><b>自定义观看进度 · ' + esc(item.name || '') + '</b>'
+        + (window.ICON ? ICON.btn('close', '关闭（Esc）', 'data-rrep="close"') : '<button type="button" data-rrep="close">×</button>')
+        + '</div><div class="mbody">'
+        + '<div class="rrep-row">'
+        + '<label for="rrEpInput">已看到第</label>'
+        + '<input id="rrEpInput" class="rrep-in" type="number" min="0" max="9999" value="' + defEp + '">'
+        + '<span>集' + (total > 0 ? (' / 共 ' + total + ' 集') : '') + '（填 0 重置）</span>'
+        + '</div>'
+        + '<label class="rrep-chk"><sl-switch id="rrEpDone"' + (defDone ? ' checked' : '') + '></sl-switch>'
+        + '<span>该集已看完（继续观看自动推进到下一集）</span></label>'
+        + chipsHtml
+        + '<div class="rrep-acts">'
+        + (total > 0 ? '<button class="ghost small" type="button" data-rrep="all">全部已看</button>' : '')
+        + '<span class="rrep-sp"></span>'
+        + '<button class="ghost small" type="button" data-rrep="close">取消</button>'
+        + '<button class="primary small" type="button" data-rrep="save">保存进度</button>'
+        + '</div></div>'
+    });
+    var wrap = shell.wrap;
+    wrap.id = 'rrEpModal';
 
     var inp = wrap.querySelector('#rrEpInput');
     var chk = wrap.querySelector('#rrEpDone');
-    var escPop = (typeof escPush === 'function') ? escPush(close, { modal: true }) : null;
-    function close() {
-      if (escPop) { escPop(); escPop = null; }
-      if (wrap.parentNode) wrap.parentNode.removeChild(wrap);
-    }
+    var close = shell.close;
     wrap.addEventListener('click', function (ev) {
       if (ev.target === wrap) { close(); return; }
       var chip = ev.target.closest && ev.target.closest('[data-epv]');
@@ -968,8 +953,7 @@
 
   function ensureRrCtx() {
     if (rrCtx) return rrCtx;
-    rrCtx = document.createElement('div');
-    rrCtx.className = 'ctxmenu';
+    rrCtx = window.DedupD1.el('div', 'ctxmenu');
     rrCtx.id = 'rrCtx';
     document.body.appendChild(rrCtx);
     rrCtx.addEventListener('click', function (ev) {
@@ -980,52 +964,49 @@
       hideRrCtx();
       if (!it) return;
 
-      if (act === 'play') {
-        playResumeItem(it);
-      } else if (act === 'restart_ep') {
-        playResumeItem(it, 0);
-      } else if (act === 'detail') {
-        if (window.MHANIME && typeof MHANIME.openSeries === 'function') MHANIME.openSeries(it);
-      } else if (act === 'mark_done') {
-        var epNo = Number(it.ep) || 1;
-        manageProgress(it, { action: 'set_ep', ep: epNo, done: true },
-          '已标记「' + (it.label || ('第 ' + epNo + ' 集')) + '」看完');
-      } else if (act === 'set_ep') {
-        openSetEpModal(it);
-      } else if (act === 'mark_all') {
-        manageProgress(it, { action: 'mark_all' }, '已将「' + it.name + '」标为全部已看');
-      } else if (act === 'pin') {
-        manageProgress(it, { action: 'pin' }, it.pinned ? '已取消置顶' : '已置顶到继续观看最前');
-      } else if (act === 'fill') {
-        if (window.MHANIME && typeof MHANIME.checkAndFill === 'function') MHANIME.checkAndFill(it);
-      } else if (act === 'reveal') {
-        if (window.MHANIME && typeof MHANIME.revealDir === 'function') MHANIME.revealDir(it.dir, it.online);
-        else post('/api/reveal', { path: it.dir, ensure: !!it.online }).catch(function (e) {
-          if (window.toast) toast('打开目录失败：' + ((e && e.message) || e), 3200);
-        });
-      } else if (act === 'bgm') {
-        if (window.MHANIME && typeof MHANIME.openBangumi === 'function') MHANIME.openBangumi(it);
-      } else if (act === 'copy') {
-        copyTitle(it.name || '');
-      } else if (act === 'hide') {
-        manageProgress(it, { action: 'hide' }, '已从继续观看移出（再次播放时自动恢复）');
-      } else if (act === 'reset') {
-        var doReset = function () {
-          manageProgress(it, { action: 'reset' }, '已重置「' + it.name + '」的全部观看进度');
-        };
-        /* appConfirm 内部会 htmlEsc（fmtMsg），这里传原文，避免番名里的 & / < 被二次转义。 */
-        if (typeof appConfirm === 'function') {
-          appConfirm('确定重置「' + (it.name || '') + '」的全部观看进度？').then(function (ok) {
-            if (ok) doReset();
+      var actions = {
+        play: function () { playResumeItem(it); },
+        restart_ep: function () { playResumeItem(it, 0); },
+        detail: function () { if (window.MHANIME && typeof MHANIME.openSeries === 'function') MHANIME.openSeries(it); },
+        mark_done: function () {
+          var epNo = Number(it.ep) || 1;
+          manageProgress(it, { action: 'set_ep', ep: epNo, done: true },
+            '已标记「' + (it.label || ('第 ' + epNo + ' 集')) + '」看完');
+        },
+        set_ep: function () { openSetEpModal(it); },
+        mark_all: function () { manageProgress(it, { action: 'mark_all' }, '已将「' + it.name + '」标为全部已看'); },
+        pin: function () { manageProgress(it, { action: 'pin' }, it.pinned ? '已取消置顶' : '已置顶到继续观看最前'); },
+        fill: function () { if (window.MHANIME && typeof MHANIME.checkAndFill === 'function') MHANIME.checkAndFill(it); },
+        reveal: function () {
+          if (window.MHANIME && typeof MHANIME.revealDir === 'function') MHANIME.revealDir(it.dir, it.online);
+          else post('/api/reveal', { path: it.dir, ensure: !!it.online }).catch(function (e) {
+            if (window.toast) toast('打开目录失败：' + ((e && e.message) || e), 3200);
           });
-        } else {
-          doReset();
+        },
+        bgm: function () { if (window.MHANIME && typeof MHANIME.openBangumi === 'function') MHANIME.openBangumi(it); },
+        copy: function () { copyTitle(it.name || ''); },
+        hide: function () { manageProgress(it, { action: 'hide' }, '已从继续观看移出（再次播放时自动恢复）'); },
+        reset: function () {
+          var doReset = function () {
+            manageProgress(it, { action: 'reset' }, '已重置「' + it.name + '」的全部观看进度');
+          };
+          /* appConfirm 内部会 htmlEsc（fmtMsg），这里传原文，避免番名里的 & / < 被二次转义。 */
+          if (typeof appConfirm === 'function') {
+            appConfirm('确定重置「' + (it.name || '') + '」的全部观看进度？').then(function (ok) {
+              if (ok) doReset();
+            });
+          } else {
+            doReset();
+          }
         }
-      } else if (act.indexOf('src:') === 0) {
+      };
+      if (act.indexOf('src:') === 0) {
         var ti = Number(act.slice(4));
         var targets = Array.isArray(it.targets) ? it.targets : [];
         if (targets[ti]) playResumeItem(it, undefined, targets[ti]);
+        return;
       }
+      if (actions[act]) actions[act]();
     });
     return rrCtx;
   }
@@ -1163,41 +1144,35 @@
     aniBox.addEventListener('click', onClick);
   }
 
-  function loadManga() {
-    if (!libBox) return;
-    var seq = ++seqM;
+  function loadRail(box, url, seqKey, onItems) {
+    if (!box) return;
+    var seq = ++railSeq[seqKey];
     var p;
-    try { p = api('/api/reading/resume'); }
-    catch (e) { if (seq === seqM) showRailError(libBox, e); return; }
+    try { p = api(url); }
+    catch (e) { if (seq === railSeq[seqKey]) showRailError(box, e); return; }
     Promise.resolve(p).then(function (d) {
-      if (seq !== seqM) return;
+      if (seq !== railSeq[seqKey]) return;
       var items = (d && d.items) || [];
-      clearRailError(libBox);
-      paint(libBox, '继续阅读', items.slice(0, MAX).map(cardOf));
+      clearRailError(box);
+      onItems(items.slice(0, MAX));
     }).catch(function (e) {
-      if (seq !== seqM) return;
+      if (seq !== railSeq[seqKey]) return;
       /* 失败不清空已显示卡片：保留旧 DOM，仅加错误横条 + 重试 */
-      showRailError(libBox, e);
+      showRailError(box, e);
+    });
+  }
+
+  function loadManga() {
+    loadRail(libBox, '/api/reading/resume', 'm', function (items) {
+      paint(libBox, '继续阅读', items.map(cardOf));
     });
   }
 
   function loadAnime() {
-    if (!aniBox) return;
-    var seq = ++seqA;
-    var p;
-    try { p = api('/api/anime/resume'); }
-    catch (e) { if (seq === seqA) showRailError(aniBox, e); return; }
-    Promise.resolve(p).then(function (d) {
-      if (seq !== seqA) return;
-      var items = (d && d.items) || [];
-      clearRailError(aniBox);
-      ANI_ITEMS = items.slice(0, MAX);
+    loadRail(aniBox, '/api/anime/resume', 'a', function (items) {
+      ANI_ITEMS = items;
       hideRrCtx();
       paint(aniBox, '继续观看', ANI_ITEMS.map(aniCardOf));
-    }).catch(function (e) {
-      if (seq !== seqA) return;
-      /* 保留 ANI_ITEMS 与旧 DOM，仅显示非阻塞错误 */
-      showRailError(aniBox, e);
     });
   }
 

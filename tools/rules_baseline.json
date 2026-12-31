@@ -248,7 +248,7 @@
     ".statusbar-main -> desktop/web/css/05b-tokens.css, desktop/web/css/05d-chrome.css",
     ".swatch -> desktop/web/css/01-base.css, desktop/web/css/05b-tokens.css",
     ".tchover .tclink -> desktop/web/css/02-library.css, desktop/web/css/05c-controls.css",
-    ".thumbcell -> desktop/web/css/02-library.css, desktop/web/css/05c-controls.css, desktop/web/css/05f-nobg-scene.css",
+    ".thumbcell -> desktop/web/css/05c-controls.css, desktop/web/css/05f-nobg-scene.css",
     ".thumbcell .tchover -> desktop/web/css/03-appearance.css, desktop/web/css/05c-controls.css",
     ".thumbcell:hover .tchover -> desktop/web/css/03-appearance.css, desktop/web/css/05c-controls.css",
     ".thumbgrid -> desktop/web/css/02-library.css, desktop/web/css/03-appearance.css, desktop/web/css/05c-controls.css",

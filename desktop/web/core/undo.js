@@ -71,6 +71,25 @@
     if (active === item) active = null;
   }
 
+  function runMaybeAsync(fn, failLabel) {
+    try {
+      var r = fn();
+      if (r && typeof r.catch === 'function') {
+        r.catch(function (e) { notify(failLabel + ((e && e.message) || e)); });
+      }
+    } catch (e) {
+      notify(failLabel + ((e && e.message) || e));
+    }
+  }
+
+  function dropPending(task, state) {
+    task.state = state;
+    if (task.timer) { clearTimeout(task.timer); task.timer = 0; }
+    var i = pending.indexOf(task);
+    if (i >= 0) pending.splice(i, 1);
+    if (active && active.task === task) dismiss(active);
+  }
+
   function triggerUndo(item) {
     if (!item || item.closed) return;
     if (item.kind === 'defer') {
@@ -79,51 +98,19 @@
     }
     var fn = item.undo;
     dismiss(item);
-    if (typeof fn !== 'function') return;
-    try {
-      var r = fn();
-      if (r && typeof r.then === 'function') {
-        r.catch(function (e) { notify('撤回失败：' + ((e && e.message) || e)); });
-      }
-    } catch (e) {
-      notify('撤回失败：' + ((e && e.message) || e));
-    }
+    if (typeof fn === 'function') runMaybeAsync(fn, '撤回失败：');
   }
 
   function cancelTask(task) {
     if (!task || task.state !== 'pending') return;
-    task.state = 'cancelled';
-    if (task.timer) { clearTimeout(task.timer); task.timer = 0; }
-    var i = pending.indexOf(task);
-    if (i >= 0) pending.splice(i, 1);
-    if (active && active.task === task) dismiss(active);
-    if (typeof task.cancel === 'function') {
-      try {
-        var r = task.cancel();
-        if (r && typeof r.then === 'function') {
-          r.catch(function (e) { notify('撤回失败：' + ((e && e.message) || e)); });
-        }
-      } catch (e) {
-        notify('撤回失败：' + ((e && e.message) || e));
-      }
-    }
+    dropPending(task, 'cancelled');
+    if (typeof task.cancel === 'function') runMaybeAsync(task.cancel, '撤回失败：');
   }
 
   function executeTask(task) {
     if (!task || task.state !== 'pending') return;
-    task.state = 'done';
-    if (task.timer) { clearTimeout(task.timer); task.timer = 0; }
-    var i = pending.indexOf(task);
-    if (i >= 0) pending.splice(i, 1);
-    if (active && active.task === task) dismiss(active);
-    try {
-      var r = task.run();
-      if (r && typeof r.catch === 'function') {
-        r.catch(function (e) { notify('操作失败：' + ((e && e.message) || e)); });
-      }
-    } catch (e) {
-      notify('操作失败：' + ((e && e.message) || e));
-    }
+    dropPending(task, 'done');
+    runMaybeAsync(task.run, '操作失败：');
   }
 
   function flushAll() {
@@ -270,24 +257,20 @@
       }
     };
 
-    var body = document.createElement('div');
-    body.className = 'mhundo-body';
-
-    var txt = document.createElement('div');
-    txt.className = 'mhundo-txt';
-    var msgEl = document.createElement('span');
-    msgEl.className = 'mhundo-msg';
-    msgEl.textContent = item.msg;
-    txt.appendChild(msgEl);
-    if (item.kind === 'defer') {
-      var sub = document.createElement('span');
-      sub.className = 'mhundo-sub';
-      sub.textContent = Math.max(1, Math.round(item.duration / 1000)) + ' 秒后执行';
-      txt.appendChild(sub);
+    function mk(tag, cls, text) {
+      var n = document.createElement(tag);
+      n.className = cls;
+      if (text !== undefined) n.textContent = text;
+      return n;
     }
+    var body = mk('div', 'mhundo-body');
+    var txt = mk('div', 'mhundo-txt');
+    var msgEl = mk('span', 'mhundo-msg', item.msg);
+    txt.appendChild(msgEl);
+    if (item.kind === 'defer') txt.appendChild(mk('span', 'mhundo-sub', Math.max(1, Math.round(item.duration / 1000)) + ' 秒后执行'));
     body.appendChild(txt);
 
-    if (item.kind === 'push' && typeof item.undo === 'function') {
+    if ((item.kind === 'push' && typeof item.undo === 'function') || item.kind === 'defer') {
       var undoBtn = document.createElement('button');
       undoBtn.type = 'button';
       undoBtn.className = 'mhundo-undo';
@@ -298,17 +281,6 @@
       });
       body.appendChild(undoBtn);
       item.undoBtn = undoBtn;
-    } else if (item.kind === 'defer') {
-      var cancelBtn = document.createElement('button');
-      cancelBtn.type = 'button';
-      cancelBtn.className = 'mhundo-undo';
-      cancelBtn.textContent = '撤回';
-      cancelBtn.addEventListener('click', function (ev) {
-        if (ev && ev.stopPropagation) ev.stopPropagation();
-        triggerUndo(item);
-      });
-      body.appendChild(cancelBtn);
-      item.undoBtn = cancelBtn;
     }
 
     var closeBtn = document.createElement('button');
@@ -322,10 +294,8 @@
     });
     body.appendChild(closeBtn);
 
-    var prog = document.createElement('div');
-    prog.className = 'mhundo-prog';
-    var bar = document.createElement('i');
-    bar.className = 'mhundo-bar';
+    var prog = mk('div', 'mhundo-prog');
+    var bar = mk('i', 'mhundo-bar');
     if (bar.style) bar.style.animationDuration = item.duration + 'ms';
     prog.appendChild(bar);
 

@@ -40,6 +40,7 @@ function harness() {
   ctx.MHPD_PAINT_OSD = () => ({ say() {}, osd() {}, osdOff() {} });
   ctx.MHPD_PAINT_VOL = () => ({ sendVolNow() {}, pushVol() {}, volUI() {} });
   vm.createContext(ctx);
+  vm.runInContext(read('dedup-d1.js'), ctx);
   vm.runInContext(read('player/paint.js'), ctx);
   const S = { root: mkEl('div') };
   const C = new Proxy({ S, ICON: {}, $: () => null, SRC: { paintSrcChip() {} }, sourceAspect: () => 1.777, queueHas: () => false, INPUT: { setPaused: () => true, setDuration: () => {} }, fireInput() {} }, {

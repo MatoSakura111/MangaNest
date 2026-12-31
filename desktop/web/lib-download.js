@@ -181,8 +181,6 @@ function dlPublish() {
   if (typeof window.syncDownloadUI === 'function') window.syncDownloadUI();
 }
 
-var _dlTimer = null;
-
 /** 跟到跑完为止（最多 20 分钟），结束时报一句结果并刷新漫画库。 */
 function watchDownload() {
   if (_dlTimer) clearInterval(_dlTimer);

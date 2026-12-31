@@ -4,10 +4,6 @@ window.MHFINDER_SUGGEST = function (C) {
 
   var S = C.S;
   var esc = C.esc, escAttr = C.escAttr || esc, api = C.api, post = C.post;
-  function safeImgUrl(u) {
-    var s = String(u || '').trim();
-    return /^(?:https?:\/\/|data:image\/|\/(?!\/))/i.test(s) ? s : '';
-  }
   var input = C.input, sugBox = C.sugBox, goBtn = C.goBtn;
 
       /* ---------------- 搜索联想 ----------------
@@ -34,9 +30,7 @@ window.MHFINDER_SUGGEST = function (C) {
 
       function sugCacheRead() {
         try {
-          var raw = localStorage.getItem(SUG_POOL_KEY);
-          if (!raw) return null;
-          var o = JSON.parse(raw);
+          var o = window.DedupD2.lsJsonGet(SUG_POOL_KEY, null);
           if (!o || !o.items || !o.items.length) return null;
           if (Date.now() - Number(o.at || 0) > SUG_POOL_TTL) return null;
           return o.items;
@@ -44,8 +38,8 @@ window.MHFINDER_SUGGEST = function (C) {
       }
       function sugCacheWrite() {
         try {
-          localStorage.setItem(SUG_POOL_KEY,
-            JSON.stringify({ at: Date.now(), items: SUG_POOL.slice(0, 2500) }));
+          window.DedupD2.lsJsonSet(SUG_POOL_KEY,
+            { at: Date.now(), items: SUG_POOL.slice(0, 2500) });
         } catch (e) { /* 隐私模式 / 配额满：不影响功能 */ }
       }
       /** 一个条目的拼音（缓存在条目上）。日文假名不参与 —— 与漫画库同一口径。
@@ -210,6 +204,7 @@ window.MHFINDER_SUGGEST = function (C) {
         SUG_I = -1; SUG_LOADING = false;
         if (sugBox) { sugBox.hidden = true; sugBox.innerHTML = ''; }
       }
+      function sugDone() { SUG_LOADING = false; sugPaint(); }
       /** 程序化搜索时调用：抑制自动联想，直到用户真实输入。
           递增 SUG_SEQ 让当前所有在途 suggest 回调（sugRemote 的 then/catch）因代数不匹配直接丢弃，
           绝不重开下拉；再 sugHide() 清空并保持 hidden=true。 */
@@ -226,9 +221,9 @@ window.MHFINDER_SUGGEST = function (C) {
           var cn = it.name_cn || it.name || '';
           var sub = [it.name && it.name !== cn ? it.name : '', it.year || '']
             .filter(Boolean).join(' · ');
-          var thumbUrl = safeImgUrl(it.thumb);
+          var thumbUrl = window.safeImgUrl(it.thumb);
           var sugCoverW = (typeof LIB_W_ROW === 'number' && LIB_W_ROW > 0) ? LIB_W_ROW : 96;
-          var coverUrl = !thumbUrl && it.cover ? safeImgUrl(mhAnimeCoverSrc(it.cover, sugCoverW)) : '';
+          var coverUrl = !thumbUrl && it.cover ? window.safeImgUrl(mhAnimeCoverSrc(it.cover, sugCoverW)) : '';
           return '<div class="afsg' + (i === SUG_I ? ' on' : '') + '" data-si="' + i + '">'
             /* 池子里带 `thumb`（服务端压好的 60px data URL）就直接内联 —— 下拉是
                本地即时出现的，等 6 条 HTTP 连接排队会一直露白底。没有 thumb 的
@@ -259,7 +254,7 @@ window.MHFINDER_SUGGEST = function (C) {
       /** 远端：只对含中文的词发；纯拼音打过去必然 0 条，白等两秒。 */
       function sugRemote(q) {
         var low = String(q || '').toLowerCase();
-        if (!low) { SUG_LOADING = false; sugPaint(); return; }
+        if (!low) { sugDone(); return; }
         /* compositionend 已经发过一次，紧跟其后的 input 事件（同一个词）
            别再发第二次 —— 两次请求会互相作废，反而更慢。 */
         var nowMs = Date.now();
@@ -269,15 +264,13 @@ window.MHFINDER_SUGGEST = function (C) {
         /* 纯字母：本地有候选就当成拼音，不打远端（`baiquan` / `dao j` 过去必然
            0 条）；本地一个都没有才让远端试一次 —— 英文 / 罗马音标题还能搜到。 */
         if (sugPinyinQ(q) && SUG_LOCAL.length) {
-          SUG_LOADING = false;
-          sugPaint();
+          sugDone();
           return;
         }
         var ck = low;
         if (SUG_CACHE[ck]) {
           SUG_REMOTE = SUG_CACHE[ck];
-          SUG_LOADING = false;
-          sugPaint();
+          sugDone();
           return;
         }
         var my = ++SUG_SEQ;
@@ -290,12 +283,10 @@ window.MHFINDER_SUGGEST = function (C) {
           var items = (r && r.items) || [];
           SUG_CACHE[ck] = items;
           SUG_REMOTE = items;
-          SUG_LOADING = false;
-          sugPaint();
+          sugDone();
         }).catch(function () {
           if (my !== SUG_SEQ) return;
-          SUG_LOADING = false;
-          sugPaint();
+          sugDone();
         });
       }
       function sugRun(q, now) {

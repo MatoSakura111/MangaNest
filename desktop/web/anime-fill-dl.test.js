@@ -13,6 +13,7 @@ const vm = require('node:vm');
 
 const DL_SRC = fs.readFileSync(path.join(__dirname, 'anime', 'dl-updates.js'), 'utf8');
 const CARD_SRC = fs.readFileSync(path.join(__dirname, 'detail', 'card.js'), 'utf8');
+const D3_SRC = fs.readFileSync(path.join(__dirname, 'dedup-d3.js'), 'utf8');
 const WATCH_KEY = 'anidl_watch_v1';
 
 function makeLs(seed) {
@@ -61,6 +62,7 @@ function loadDl(opts) {
     body: { querySelector: () => null },
   };
   vm.createContext(sandbox);
+  sandbox.window.normPath = function (p) { return String(p == null ? '' : p).replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase(); };
   vm.runInContext(DL_SRC, sandbox, { filename: 'anime/dl-updates.js' });
   const C = {
     load() { calls.loads += 1; },
@@ -167,14 +169,23 @@ test('done:true 但 progress 0.99 视为已完成（收尾清 watch）', async (
   assert.equal(h.mod._watch.active(), false, 'done:true progress .99 finishes watch');
 });
 
+const ICON_FOR_TEST = (function () {
+  const box = { window: {}, document: { readyState: 'loading', addEventListener() {} } };
+  vm.createContext(box);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, 'icons.js'), 'utf8'), box);
+  return vm.runInContext('ICON', box);
+})();
+
 test('card.haveEps 对重复集号去重并过滤非正整数', () => {
   const sandbox = {
-    window: {},
+    window: { ICON: ICON_FOR_TEST },
+    ICON: ICON_FOR_TEST,
     document: { createElement: () => ({}) },
     fmtBytes: () => '0 B',
     Number, Math, String, Object, Array, JSON,
   };
   vm.createContext(sandbox);
+  vm.runInContext(D3_SRC, sandbox);
   vm.runInContext(CARD_SRC, sandbox, { filename: 'detail/card.js' });
   const D = {
     ctx: { seriesWatchInfo: () => null },
@@ -204,13 +215,15 @@ test('card.haveEps 对重复集号去重并过滤非正整数', () => {
 /* 用真实 CARD.build 输出（非源码字符串断言）验证「正在下载」行的取舍与取消按钮。 */
 function buildCardHtml(s) {
   const sandbox = {
-    window: {},
+    window: { ICON: ICON_FOR_TEST },
+    ICON: ICON_FOR_TEST,
     document: { createElement: () => ({}) },
     fmtBytes: () => '0 B',
     Number, Math, String, Object, Array, JSON,
     mhAnimeCoverSrc: () => '',
   };
   vm.createContext(sandbox);
+  vm.runInContext(D3_SRC, sandbox);
   vm.runInContext(CARD_SRC, sandbox, { filename: 'detail/card.js' });
   const D = {
     ctx: { seriesWatchInfo: () => null },

@@ -6,11 +6,6 @@ window.MHONLINE_HOME = function (O) {
   var histPendingClear = false;   // 已点清空、尚未到期：先按空列表显示
   var histPendingDel = {};        // 已点移除、尚未到期的历史 key（src#id）
 
-  function safeImgUrl(u) {
-    var s = String(u == null ? '' : u).trim();
-    return /^(?:https?:\/\/|data:image\/|\/(?!\/))/i.test(s) ? s : '';
-  }
-
   function iconText(name, label, size) {
     return (window.ICON && typeof window.ICON.text === 'function') ? window.ICON.text(name, label, size || 15) : label;
   }
@@ -59,7 +54,7 @@ window.MHONLINE_HOME = function (O) {
   }
 
   function cardHtml(c) {
-    var cover = safeImgUrl(c.__cover ? O.onlineImgThumbUrl(c.__cover, 240) : '');
+    var cover = window.safeImgUrl(c.__cover ? O.onlineImgThumbUrl(c.__cover, 240) : '');
     var sub = c.subtitle || '';
     var fav = O.favHas(c.id);
     return '<div class="thumbcell oncell" data-c="' + esc0(c.id) + '"'
@@ -90,7 +85,7 @@ window.MHONLINE_HOME = function (O) {
       var meta = [src ? src.name : h.s];
       if (h.epTitle) meta.push(h.epTitle);
       if (h.total > 0) meta.push('第 ' + ((Number(h.page) || 0) + 1) + '/' + h.total + ' 页');
-      var hcov = safeImgUrl(O.onlineImgThumbUrl(h.cover, 160));
+      var hcov = window.safeImgUrl(O.onlineImgThumbUrl(h.cover, 160));
       return '<div class="onhist-row" data-hs="' + esc0(h.s) + '" data-hc="' + esc0(h.id) + '" data-hep="' + esc0(h.ep || '') + '">'
         + '<div class="onhist-cov">' + (hcov ? '<img width="300" height="400" src="' + esc0(hcov) + '" loading="lazy" decoding="async" alt="">' : '') + '</div>'
         + '<div class="onhist-info"><b>' + esc0(h.title || '（没有书名）') + '</b>'
@@ -184,10 +179,9 @@ window.MHONLINE_HOME = function (O) {
 
   /* 对容器内所有 .seg 同步一次（首帧无过渡落位由 SEG 自己处理）。 */
   function syncSegs(root) {
-    if (!root) return;
-    if (window.SEG && window.SEG.syncIn) { window.SEG.syncIn(root); return; }
-    if (!window.SEG) return;
-    root.querySelectorAll('.seg').forEach(function (el) { window.SEG.sync(el); });
+    if (!root || !window.SEG) return;
+    if (window.SEG.syncIn) window.SEG.syncIn(root);
+    else root.querySelectorAll('.seg').forEach(function (el) { window.SEG.sync(el); });
   }
 
   function renderHome(anim) {
@@ -267,11 +261,17 @@ window.MHONLINE_HOME = function (O) {
       if (!job) return;
       job.then(function (src) {
         if (!el.isConnected) return;
-        var safe = safeImgUrl(O.onlineImgThumbUrl(src, 240));
+        var safe = window.safeImgUrl(O.onlineImgThumbUrl(src, 240));
         if (safe) el.src = safe;
         else el.classList.remove('skel');
       }).catch(function () { if (el.isConnected) el.classList.remove('skel'); });
     });
+  }
+
+  function deferUndo(msg, run, cancel) {
+    if (!(window.MHUNDO && typeof window.MHUNDO.defer === 'function')) return false;
+    window.MHUNDO.defer({ msg: msg, run: run, cancel: cancel });
+    return true;
   }
 
   function wireHome() {
@@ -279,14 +279,11 @@ window.MHONLINE_HOME = function (O) {
     var hc = document.getElementById('onHistClear');
     if (hc) hc.onclick = function () {
       if (!O.histList(null).length) return;
-      if (window.MHUNDO && typeof window.MHUNDO.defer === 'function') {
+      if (deferUndo('已清空在线阅读历史',
+        function () { histPendingClear = false; O.histClear(); renderHome(); },
+        function () { histPendingClear = false; renderHome(); })) {
         histPendingClear = true;
         renderHome();
-        window.MHUNDO.defer({
-          msg: '已清空在线阅读历史',
-          run: function () { histPendingClear = false; O.histClear(); renderHome(); },
-          cancel: function () { histPendingClear = false; renderHome(); }
-        });
         return;
       }
       appConfirm('确定清空所有在线阅读历史？', { title: '清空历史', okText: '清空', danger: true }).then(function (ok) {
@@ -349,14 +346,11 @@ window.MHONLINE_HOME = function (O) {
           var hk = String(srcKey) + '#' + String(cid);
           var titleEl = row.querySelector('.onhist-info b');
           var hname = (titleEl && titleEl.textContent) || '这条记录';
-          if (window.MHUNDO && typeof window.MHUNDO.defer === 'function') {
+          if (deferUndo('已移除阅读记录《' + hname + '》',
+            function () { delete histPendingDel[hk]; O.histRemove(srcKey, cid); renderHome(); },
+            function () { delete histPendingDel[hk]; renderHome(); })) {
             histPendingDel[hk] = 1;
             renderHome();
-            window.MHUNDO.defer({
-              msg: '已移除阅读记录《' + hname + '》',
-              run: function () { delete histPendingDel[hk]; O.histRemove(srcKey, cid); renderHome(); },
-              cancel: function () { delete histPendingDel[hk]; renderHome(); }
-            });
             return;
           }
           O.histRemove(srcKey, cid);

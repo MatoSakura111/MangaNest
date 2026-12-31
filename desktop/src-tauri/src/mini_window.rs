@@ -8,8 +8,9 @@
 //!   · owned（`.parent(&main)`）+ `WS_EX_TOOLWINDOW`，不置顶、不进任务栏/Alt-Tab；
 //!     用 `SW_SHOWNOACTIVATE` 弹出不抢主窗焦点，但**允许点击激活**：必须去掉
 //!     `WS_EX_NOACTIVATE`，否则小窗永远拿不到键盘焦点，空格/方向键等快捷键全失效；
-//!   · 建窗只在 setup 的 UI 主线程预建（`precreate`），运行期只碰 HWND；
-//!     其余 Win32 定位可直接在调用线程做；
+//!   · 建窗按需在首次 `open()` 时经 `ensure_window` 创建（启动只 `init` 登记句柄），
+//!     运行期只碰 HWND；`build()` 由 HTTP handler 线程调用、内部投递主线程等待，
+//!     不能在主线程回调里建窗（会自等死锁）；
 //!   · 隐藏/离开只 `ShowWindow(SW_HIDE)`；隐藏超过 `IDLE_DESTROY_SECS` 且仍是
 //!     「闲置」（不再给小窗供帧）时才销毁窗口回收 WebView2 renderer 内存，
 //!     下次 `open()` 经 `ensure_window` 按需重建；
@@ -53,7 +54,7 @@ static WANT_VISIBLE: AtomicBool = AtomicBool::new(false);
 /// 最近一次已执行的缩放请求序号（丢弃乱序旧包与超时重发包）。
 static LAST_SEQ: AtomicU64 = AtomicU64::new(0);
 static RESIZE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-/// `schedule_idle_destroy` 投递主线程销毁时要用 `AppHandle`（`precreate` 里存下）。
+/// `schedule_idle_destroy` 投递主线程销毁时要用 `AppHandle`（`init` 里存下）。
 static APP: OnceLock<AppHandle> = OnceLock::new();
 /// 隐藏代次令牌：每次隐藏都会换新值，旧定时器据此作废。
 static HIDE_GEN: AtomicU64 = AtomicU64::new(0);
@@ -125,7 +126,8 @@ pub fn set_port(port: u16) {
     PORT.store(port, Ordering::SeqCst);
 }
 
-/// 建窗本体（必须在 UI 主线程调用；只给 `precreate` 在 setup 里用）。
+/// 建窗本体（从 HTTP handler 线程调用；`build()` 内部投递主线程并等待，
+/// 不能在主线程回调里调用，否则自等死锁）。
 fn build_window(app: &AppHandle) -> Result<WebviewWindow, String> {
     let port = PORT.load(Ordering::SeqCst);
     if port == 0 {
@@ -138,6 +140,7 @@ fn build_window(app: &AppHandle) -> Result<WebviewWindow, String> {
         .get_webview_window(crate::host_impl::MAIN)
         .ok_or_else(|| "主窗不存在，无法建小窗".to_string())?;
     let builder = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::External(url))
+        .additional_browser_args(&crate::browser_args())
         .title("MangaNest Mini")
         .inner_size(DEFAULT_W, DEFAULT_H)
         .decorations(false)
@@ -160,32 +163,20 @@ fn build_window(app: &AppHandle) -> Result<WebviewWindow, String> {
     Ok(win)
 }
 
-/// 启动时在 UI 主线程预建小窗（隐藏）：`WebviewWindowBuilder::build()` 若在
-/// `run_on_main_thread` 回调里调用会自等死锁（真机 8s 超时实测），所以建窗只在
-/// `setup` 里做一次；`open()` 只拿 HWND 走 Win32 定位/显隐。
-pub fn precreate(app: &AppHandle) -> Result<(), String> {
+/// 启动时只登记 `AppHandle`，**不建窗**：小窗 WebView2 首次 `open()` 时按需创建，
+/// 冷启动不再多常驻一份隐藏 renderer 进程（约 100MB+ Private）。
+/// 若已有同名窗口（Tauri 配置预建）则直接接管其 HWND。
+pub fn init(app: &AppHandle) {
     let _ = APP.set(app.clone());
     if let Some(w) = app.get_webview_window(LABEL) {
-        let hwnd = hwnd_of(&w)?;
-        apply_style(hwnd);
-        MINI_HWND.store(hwnd, Ordering::SeqCst);
-        /*
-         * 预建的隐藏窗口若用户一直不开小窗，也要在闲置超时后回收（`APP.set` 已在
-         * 上面执行过，销毁定时器拿得到句柄）。真正 `open()` 时会换代次作废它。
-         */
-        if !WANT_VISIBLE.load(Ordering::SeqCst) {
-            schedule_idle_destroy();
+        if let Ok(hwnd) = hwnd_of(&w) {
+            apply_style(hwnd);
+            MINI_HWND.store(hwnd, Ordering::SeqCst);
+            if !WANT_VISIBLE.load(Ordering::SeqCst) {
+                schedule_idle_destroy();
+            }
         }
-        return Ok(());
     }
-    let win = build_window(app)?;
-    let hwnd = hwnd_of(&win)?;
-    apply_style(hwnd);
-    MINI_HWND.store(hwnd, Ordering::SeqCst);
-    if !WANT_VISIBLE.load(Ordering::SeqCst) {
-        schedule_idle_destroy();
-    }
-    Ok(())
 }
 
 /// 取小窗 HWND（已预建或已缓存）；空闲销毁后按需重建。

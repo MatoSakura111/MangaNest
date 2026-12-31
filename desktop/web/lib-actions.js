@@ -116,10 +116,28 @@ function libCopyLine(m) {
   return t ? (s + ' ' + t) : s;
 }
 
+/* ---------------- 合集选择：单本动作共用 ---------------- */
+function setOfBook(b) {
+  if (typeof LIBSET === 'undefined' || typeof SETVIEW === 'undefined') return [];
+  var k = SETVIEW.keyOf(b);
+  return k ? LIBSET.ofKey(k) : [];
+}
+async function pickSetOfBook(b, title, hintFn) {
+  var sets = setOfBook(b);
+  if (!sets.length) { toast('这本不在任何合集里'); return null; }
+  if (sets.length <= 1) return sets[0];
+  var v = await appChoose(title,
+    hintFn ? hintFn(sets.length) : ('这本同时在 ' + sets.length + ' 套里。'),
+    sets.map(function (s) {
+      return { label: s.name + '（' + s.keys.length + ' 卷）', value: s.id, primary: true };
+    }).concat([{ label: '取消', value: 'cancel' }]));
+  if (!v || v === 'cancel') return null;
+  return LIBSET.byId(v) || sets[0];
+}
+
 /* ---------------- 依赖的安全调用（缺函数只记诊断，不崩） ---------------- */
-function dep(name) { return typeof window[name] === 'function' ? window[name] : null; }
 function callDep(name) {
-  var fn = dep(name);
+  var fn = typeof window[name] === 'function' ? window[name] : null;
   if (!fn) { DIAG.add('缺函数 ' + name + '()'); return null; }
   return fn.apply(null, Array.prototype.slice.call(arguments, 1));
 }
@@ -128,16 +146,6 @@ function ask(msg, opts) {
   DIAG.add('缺函数 appConfirm()');
   return Promise.resolve(false);
 }
-function goGenTab(folder) {
-  var tab = Array.prototype.slice.call(document.querySelectorAll('nav button'))
-    /* 按 data-tab 找，不按文案找：以前这里是 indexOf('生成')，
-       页签一改叫「上传」就整条链断掉（而且改文案就得回来改代码）。 */
-    .filter(function (x) { return x.dataset && x.dataset.tab === 'run'; })[0];
-  if (tab) tab.click(); else DIAG.add('缺 data-tab=run 的页签');
-  var f = get('folder');
-  if (f) f.value = folder || '';
-}
-
 /* ---------------- 阅读入口两条：各司其职 ----------------
  * 「📖 阅读」       = 内置阅读器（本地图集 / 云端直链 / 归档 pdf·zip·tar 都能逐页翻）
  * 「🔗 打开阅读页」 = **只**跳外面那个 Telegraph 阅读页（不碰内置阅读器）
@@ -203,7 +211,7 @@ var ACTIONS = [
         var picked = await pickSetLink(mem, 'open');
         if (!picked) return;
         if (picked.act === 'copy') {
-          var ok = await copyText(libCopyLine(picked.meta));
+          var ok = await window.copyText(libCopyLine(picked.meta));
           toast(ok ? '已复制这一卷的链接' : '复制失败，请手动选择');
           return;
         }
@@ -225,12 +233,12 @@ var ACTIONS = [
         var picked = await pickSetLink(mem, 'copy');
         if (!picked) return;
         if (picked.act === 'open') { openExternal(picked.url); return; }
-        var ok2 = await copyText(libCopyLine(picked.meta));
+        var ok2 = await window.copyText(libCopyLine(picked.meta));
         toast(ok2 ? ('已复制：' + picked.meta.title) : '复制失败，请手动选择');
         return;
       }
       // 复制的是「链接 #分类 标题」整行，不是光秃秃的链接（约定，见 libCopyLine）
-      var ok = await copyText(libCopyLine(m));
+      var ok = await window.copyText(libCopyLine(m));
       toast(ok ? ('已复制链接' + (m.category ? ('（含话题 #' + m.category + '）') : ''))
         : '复制失败，请手动选择');
     }
@@ -239,7 +247,7 @@ var ACTIONS = [
     id: 'copyPath', label: '复制完整路径', icon: 'copyPath', ctx: true, panel: false,
     off: function (m) { return !m.folder; },
     run: async function (b, m) {
-      var ok = await copyText(m.folder);
+      var ok = await window.copyText(m.folder);
       toast(ok ? '已复制路径' : '复制失败');
     }
   },
@@ -378,28 +386,13 @@ var ACTIONS = [
        合集卡右键最该看到的是「解散这一套」，而不是「把这一本拿出来」。
        两条并存，解散排前面；文案也分开（解散 = 整套，移出 = 这一本）。 */
     id: 'setdissolve', label: '解散合集…', icon: 'setout', ctx: true, panel: false,
-    showIf: function (m, b) {
-      if (typeof LIBSET === 'undefined' || typeof SETVIEW === 'undefined') return false;
-      var k = SETVIEW.keyOf(b);
-      return !!(k && LIBSET.ofKey(k).length);
-    },
+    showIf: function (m, b) { return setOfBook(b).length > 0; },
     title: function () {
       return '把这一套拆散（只删分组，书一本都不动、上传记录也不动）';
     },
     run: async function (b) {
-      var key = SETVIEW.keyOf(b);
-      var sets = LIBSET.ofKey(key);
-      if (!sets.length) return toast('这本不在任何合集里');
-      var pick = sets[0];
-      if (sets.length > 1) {
-        var v = await appChoose('解散哪一套？',
-          '这本同时在 ' + sets.length + ' 套里。',
-          sets.map(function (s) {
-            return { label: s.name + '（' + s.keys.length + ' 卷）', value: s.id, primary: true };
-          }).concat([{ label: '取消', value: 'cancel' }]));
-        if (!v || v === 'cancel') return;
-        pick = LIBSET.byId(v) || pick;
-      }
+      var pick = await pickSetOfBook(b, '解散哪一套？');
+      if (!pick) return;
       if (!await appConfirm('解散《' + pick.name + '》？\n\n'
         + '这 ' + (pick.keys || []).length + ' 卷会变回各自独立的卡片。\n'
         + '只删这条分组 —— 书、上传记录、阅读页都不动。')) return;
@@ -413,28 +406,14 @@ var ACTIONS = [
        那样，不然有屁用」）—— 以前这条拿到的永远是**第 1 卷**（卡片 id 就是第一卷），
        别的卷根本选不到，等于只能拆头。现在先弹勾选面板，想移哪几卷就勾哪几卷。 */
     id: 'setremove', label: '移出合集…', icon: 'setout', ctx: true, panel: false,
-    showIf: function (m, b) {
-      if (typeof LIBSET === 'undefined' || typeof SETVIEW === 'undefined') return false;
-      var k = SETVIEW.keyOf(b);
-      return !!(k && LIBSET.ofKey(k).length);
-    },
+    showIf: function (m, b) { return setOfBook(b).length > 0; },
     title: function () {
       return '勾选要从它所在的合集里移出哪几卷（书本身不动，只是不再算那一套的卷）';
     },
     run: async function (b) {
-      var key = SETVIEW.keyOf(b);
-      var sets = LIBSET.ofKey(key);
-      if (!sets.length) return toast('这本不在任何合集里');
-      var pick = sets[0];
-      if (sets.length > 1) {
-        var v = await appChoose('从哪一套移出？',
-          '这本同时在 ' + sets.length + ' 套里 —— 一次只能从一套里拿出来。',
-          sets.map(function (s) {
-            return { label: s.name + '（' + s.keys.length + ' 卷）', value: s.id, primary: true };
-          }).concat([{ label: '取消', value: 'cancel' }]));
-        if (!v || v === 'cancel') return;
-        pick = LIBSET.byId(v) || pick;
-      }
+      var pick = await pickSetOfBook(b, '从哪一套移出？',
+        function (n) { return '这本同时在 ' + n + ' 套里 —— 一次只能从一套里拿出来。'; });
+      if (!pick) return;
       var chosen = await pickSetMembers(pick);
       if (!chosen || !chosen.length) return;
       var left = (pick.keys || []).filter(function (k) { return chosen.indexOf(k) < 0; });

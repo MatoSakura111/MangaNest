@@ -2,8 +2,9 @@
 //!
 //! 口径（03 §B1/§C2）：
 //! - **普通短暂失焦（alt-tab、点开任务管理器/Argus 看一眼）不再立刻切 `Low`**：
-//!   只有失焦/最小化持续超过防抖阈值 `LOW_AFTER_BLUR_SEC` 且本进程 Private 超过
-//!   `LOW_PRIVATE_THRESHOLD_MB` 才降档；阅读器开启期间禁止降档。
+//!   只有失焦/最小化持续超过防抖阈值 `LOW_AFTER_BLUR_SEC` 且应用进程树 Private
+//!   （宿主 + WebView2 子进程，`tree_private_mb`）超过 `LOW_PRIVATE_THRESHOLD_MB`
+//!   才降档；阅读器开启期间禁止降档。
 //! - 回焦立刻恢复 `Normal`；`transition` 去重，重复失焦/回焦不重复调 WebView2。
 //! - **先写成功再改状态位**：失败（Runtime < 114 等）不落原子量，避免档位漂移后
 //!   同向事件被去重而永不重试。
@@ -24,7 +25,8 @@ use windows_core::Interface;
 /// 失焦/最小化后持续这么久才允许降 `Low`（防抖，避免一失焦就丢缓存）。
 pub const LOW_AFTER_BLUR_SEC: u64 = 30;
 pub const LOW_AFTER_BLUR_MS: u64 = LOW_AFTER_BLUR_SEC * 1000;
-/// 降 `Low` 前要求的宿主私有内存水位（MB）；低于它不降档。
+/// 降 `Low` 前要求的应用进程树 Private 水位（MB）；低于它不降档。
+/// 宿主单进程只有几十 MB，WebView2 子进程才是大头，所以按进程树合计判定。
 pub const LOW_PRIVATE_THRESHOLD_MB: f64 = 160.0;
 
 /// 是否已处于 `Low` 档。初值 false：WebView2 启动默认就是 `Normal`。
@@ -131,7 +133,7 @@ pub fn on_focus(win: &WebviewWindow, focused: bool) {
             if LOW.load(Ordering::Relaxed) || mh_core::memtrim::reader_open() {
                 return;
             }
-            if mh_core::memtrim::private_mb() < LOW_PRIVATE_THRESHOLD_MB {
+            if mh_core::memtrim::tree_private_mb() < LOW_PRIVATE_THRESHOLD_MB {
                 return;
             }
             if apply_level(&win, true) {

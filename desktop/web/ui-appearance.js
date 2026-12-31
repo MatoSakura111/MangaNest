@@ -113,21 +113,21 @@ async function syncLookFromServer() {
     // 迁移结果要落盘一次，否则 config.json 永远停在旧 lv 上、每次启动都得重算一遍
     // （而且老数据里的"白玻璃 + 亮字"会在迁移前的那一帧闪一下）。
     const needUpgrade = Number(saved.lv || 0) < LOOK_DEF.lv;
-    look = normalizeLook(migrateLook(saved));
-    _lookSyncedJson = JSON.stringify(look);
-    syncLookControls();
-    applyLook();
-    if (needUpgrade) saveLook();
+    adoptSyncedLook(normalizeLook(migrateLook(saved)), needUpgrade);
   } else {
     /* 配置里没有有效 look = 新数据目录 / 首次启动：**以出厂预设（深海蓝）为准**。
        以前这里直接 saveLook()，把 loadLook 从旧 localStorage 捡来的暗色写进新配置，
        结果「新装第一次是暗的、重启还是暗的」。config 是唯一真相，缓存不能反过来定调。 */
-    look = normalizeLook(FACTORY_LOOK);
-    _lookSyncedJson = JSON.stringify(look);
-    syncLookControls();
-    applyLook();
-    saveLook();
+    adoptSyncedLook(normalizeLook(FACTORY_LOOK), true);
   }
+}
+
+function adoptSyncedLook(next, persist) {
+  look = next;
+  _lookSyncedJson = JSON.stringify(look);
+  syncLookControls();
+  applyLook();
+  if (persist) saveLook();
 }
 
 /* ============================ 字色引擎 ============================ */
@@ -144,10 +144,8 @@ const INK = {
    CSS 的 rgba 叠色发生在 sRGB(gamma) 空间，所以"面板有多亮"要用简单 luma 混（lum）；
    而对比度必须按 WCAG 的相对亮度（线性化）算。
    混用会把结果算偏两倍以上，这里分开写清楚。 */
-const relFromGray = g => {
-  const c = clamp(g, 0, 1);
-  return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
-};
+const relLinear = c => c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+const relFromGray = g => relLinear(clamp(g, 0, 1));
 /** 两档灰度（0-1，sRGB 亮度）之间的 WCAG 对比度。 */
 const contrastGray = (a, b) => {
   const la = relFromGray(a), lb = relFromGray(b);
@@ -160,10 +158,7 @@ const contrastRatio = (a, b) => contrastGray(lum(a), lum(b));
 function relRgb(rgb) {
   let y = 0;
   const w = [0.2126, 0.7152, 0.0722];
-  for (let i = 0; i < 3; i++) {
-    const c = clamp(rgb[i] / 255, 0, 1);
-    y += w[i] * (c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
-  }
+  for (let i = 0; i < 3; i++) y += w[i] * relLinear(clamp(rgb[i] / 255, 0, 1));
   return y;
 }
 function glazePrimary(acHex, gtHex, dark) {
@@ -219,17 +214,10 @@ function wallFallback() {
 /** 当前壁纸的亮度分位（没壁纸就用底色）。首次调用异步解码，回来再重刷一次。 */
 function wallStats() {
   const key = bgImage || '';
-  if (!key) {
-    const fb = wallFallback();
-    _wall = { key: '', p15: fb.p15, p85: fb.p85, ready: true };
-    return _wall;
-  }
-  if (_wall.key === key && _wall.ready) return _wall;
-  if (_wall.key !== key) {
-    const fb = wallFallback();
-    _wall = { key, p15: fb.p15, p85: fb.p85, ready: false };
-    decodeWall(key);
-  }
+  if (key && _wall.key === key) return _wall;
+  const fb = wallFallback();
+  _wall = { key: key, p15: fb.p15, p85: fb.p85, ready: !key };
+  if (key) decodeWall(key);
   return _wall;
 }
 
@@ -519,20 +507,8 @@ function applyLook() {
   }
 
   // 色块跟着走（元素可能还没进 HTML，静默跳过）
-  const acc = $('accentSwatch');
-  if (acc) {
-    acc.style.background = look.accent;
-    if (acc.parentNode && acc.parentNode.setAttribute) {
-      acc.parentNode.setAttribute('aria-label', '选择强调色（当前 ' + look.accent + '）');
-    }
-  }
-  const gs = $('glassSwatch');
-  if (gs) {
-    gs.style.background = look.glassTint;
-    if (gs.parentNode && gs.parentNode.setAttribute) {
-      gs.parentNode.setAttribute('aria-label', '选择玻璃底色（当前 ' + look.glassTint + '）');
-    }
-  }
+  window.DedupD3.paintSwatch($('accentSwatch'), look.accent, '选择强调色');
+  window.DedupD3.paintSwatch($('glassSwatch'), look.glassTint, '选择玻璃底色');
 
   // 明暗变了 → 让宿主的 DWM 深色边框跟着走。shell.js 在启动时自己也会同步一次
   // （applyLook 第一次跑时 SHELL 还没 init），这里只管外观页里的即时改动。

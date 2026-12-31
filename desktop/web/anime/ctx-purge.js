@@ -76,11 +76,7 @@ window.MHANIME_CTX = function (C) {
       else if (act === 'copy') copyText(s.dir);
       else if (act === 'bgm') {
         /* 目录名带 [bgm-554779] 时直接直达条目页，比按番名模糊搜准得多 */
-        api('/api/anime/aired?dir=' + encodeURIComponent(s.dir)
-            + '&q=' + encodeURIComponent(s.name)).then(function (r) {
-          if (r && r.ok && r.url) { C.openUrl(r.url); return; }
-          C.openSite('bangumi', s.name, null, '');
-        }).catch(function () { C.openSite('bangumi', s.name, null, ''); });
+        if (C.openBangumi) C.openBangumi(s);
       }
       else if (act === 'block') blockSeries(s.dir, null);
       else if (act === 'purge') purgeSeries(s);

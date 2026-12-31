@@ -161,6 +161,11 @@ var PANEL = (function () {
     bodyEl.innerHTML = '';
   }
 
+  function runMount(fn) {
+    if (typeof fn !== 'function') return;
+    try { fn(bodyEl); } catch (e) { /* 忽略 */ }
+  }
+
   /* 清掉上一次未完成的退场清理（兜底定时器 + transitionend 监听）。 */
   function clearClosePending() {
     if (closeTimer) { try { clearTimeout(closeTimer); } catch (e) { /* 忽略 */ } closeTimer = null; }
@@ -193,9 +198,7 @@ var PANEL = (function () {
       bodyEl.innerHTML = opts.html || '';
     }
 
-    if (typeof opts.onMount === 'function') {
-      try { opts.onMount(bodyEl); } catch (e) { /* 单个面板挂载失败不该拖死整个抽屉 */ }
-    }
+    runMount(opts.onMount);
     /* 抽屉已开着又切到另一类面板：只让主体区轻入场，抽屉外框不重放滑出。 */
     if (wasOpen && !same && window.ANIM && ANIM.paneIn) {
       ANIM.paneIn(bodyEl, { axis: 'y', dir: 1 });
@@ -221,9 +224,7 @@ var PANEL = (function () {
     if (!isOpen()) return;
     clearBody();
     bodyEl.innerHTML = html || '';
-    if (typeof mountFn === 'function') {
-      try { mountFn(bodyEl); } catch (e) { /* 忽略 */ }
-    }
+    runMount(mountFn);
   }
 
   function setBadge(text) {
@@ -254,8 +255,7 @@ var PANEL = (function () {
       clearBody();
     };
     if (reduced || !wrap) {
-      clearClosePending();
-      clearBody();
+      finalize();
     } else {
       closeTranHandler = function (ev) {
         if (!ev || ev.target !== wrap || ev.propertyName !== 'transform') return;

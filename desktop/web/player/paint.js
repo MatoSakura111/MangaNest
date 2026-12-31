@@ -93,9 +93,7 @@ window.MHPD_PAINT = function (C) {
 
   /** 集身份：sessionSeq 优先，否则媒体键 + 队列下标（04A）。 */
   function epIdentity(s) {
-    if (!s) return '';
-    if (s.sessionSeq !== undefined && s.sessionSeq !== null) return String(s.sessionSeq);
-    return String(s.media || s.path || s.url || '') + '#' + (S.queue ? S.queue.index : 0);
+    return window.DedupD1.epIdentity(s, S.queue ? S.queue.index : 0, false);
   }
   /** 当前集身份：优先取队列项，否则取最近一拍的集身份。 */
   function currentIdentity() {

@@ -39,6 +39,9 @@ function loadFactory(file, ctxExtra) {
     setTimeout, clearTimeout, setInterval: () => 1, clearInterval() {}, Promise, Date, Math, Number, JSON
   }, ctxExtra && ctxExtra.globals);
   vm.createContext(ctx);
+  if (ctxExtra && ctxExtra.withD1) {
+    vm.runInContext(fs.readFileSync(path.join(ROOT, '..', 'dedup-d1.js'), 'utf8'), ctx);
+  }
   vm.runInContext(code, ctx);
   return { window };
 }
@@ -309,6 +312,7 @@ test('UI-04: tracks loading state, no-subs only after playing, sid no failure su
   const env = loadFactory('menu-ui.js', {
     window: { console },
     document: doc,
+    withD1: true,
     globals: { requestAnimationFrame: (fn) => fn(), CSS: { supports: () => false } }
   });
   const S = {

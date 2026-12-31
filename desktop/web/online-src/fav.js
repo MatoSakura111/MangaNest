@@ -5,11 +5,6 @@ window.MHONLINE_FAV = function (O) {
   var esc0 = OU.esc0;
   var flatChapters = OU.flatChapters;
 
-  function safeImgUrl(u) {
-    var s = String(u == null ? '' : u).trim();
-    return /^(?:https?:\/\/|data:image\/|\/(?!\/))/i.test(s) ? s : '';
-  }
-
   var FAV = window.ONLINE_FAV({
     S: O.S, api: api, post: post,
     renderHome: function (anim) { return O.renderHome(anim); },
@@ -42,7 +37,7 @@ window.MHONLINE_FAV = function (O) {
       var src = O.curSourceOf(f.s);
       var k = favKey(f.s, f.id);
       var on = !!sel[k];
-      var cov = safeImgUrl(O.onlineImgThumbUrl(f.cover, 240));
+      var cov = window.safeImgUrl(O.onlineImgThumbUrl(f.cover, 240));
       var upN = Number(f.up) || 0;
       return '<div class="thumbcell oncell onfavcell' + (on ? ' sel' : '') + '" data-fs="' + esc0(f.s) + '"'
         + ' data-fc="' + esc0(f.id) + '" data-fk="' + esc0(k) + '" data-notip="1" title="' + esc0(f.title || '') + '">'
@@ -201,20 +196,18 @@ window.MHONLINE_FAV = function (O) {
     });
   }
 
-  document.addEventListener('load', function (ev) {
-    var img = ev.target;
+  function clearSkel(img) {
     if (!img || img.tagName !== 'IMG' || !img.classList) return;
     if (img.classList.contains('skel') && img.closest && img.closest('#onlinePane, .ondetail-dlg')) {
       img.classList.remove('skel');
     }
-  }, true);
+  }
+  document.addEventListener('load', function (ev) { clearSkel(ev.target); }, true);
 
   document.addEventListener('error', function (ev) {
     var img = ev.target;
     if (!img || img.tagName !== 'IMG' || !img.getAttribute) return;
-    if (img.classList && img.classList.contains('skel') && img.closest && img.closest('#onlinePane, .ondetail-dlg')) {
-      img.classList.remove('skel');
-    }
+    clearSkel(img);
     var key = img.getAttribute('data-fkey');
     if (!key || img.getAttribute('data-fix') === '1') return;
     img.setAttribute('data-fix', '1');

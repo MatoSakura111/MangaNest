@@ -107,8 +107,7 @@ window.MHFINDER_SEARCH = function (C) {
         OSBACK = null;
         if (pageBar) { pageBar.hidden = true; pageBar.innerHTML = ''; }
         wrap.classList.remove('osing');
-        osBusy = false;
-        if (osBtn) osBtn.disabled = false;
+        setOsBusy(false);
       }
 
  /* 状态机：主题页（发现 / 季度追番）与搜索方式（资源下载 / 在线看）正交。
@@ -134,9 +133,7 @@ window.MHFINDER_SEARCH = function (C) {
         S.RES_Q = q;                 /* 占位：这时候切去资源下载，ensureResources 不会再发一遍 */
         RES_BUSY = true;
         postWithSignal('/api/anime/resources', { q: q }, ac ? ac.signal : null).then(function (r) {
-          if (my !== WARM_SEQ) return;
-          warmCtrl = null;
-          warmQ = '';
+          if (!warmSettle(my)) return;
           /* 面板已收 / 词已换 / 渲染代次变了：整份丢掉，晚到的响应不许覆盖新搜索。
              只有 S.RES_Q 还属于这一份时才回收状态，别把新搜索的占位一起清掉。 */
           if (gen !== S.OS_GEN || token !== RENDER_TOKEN || q !== S.SEARCH_Q) {
@@ -158,9 +155,7 @@ window.MHFINDER_SEARCH = function (C) {
           S.HAS_RESULT = true;
           if (errBox) { errBox.hidden = true; errBox.innerHTML = ''; }
         }, function (e) {
-          if (my !== WARM_SEQ) return;
-          warmCtrl = null;
-          warmQ = '';
+          if (!warmSettle(my)) return;
           if (S.RES_Q !== q) return;
           if (token !== RENDER_TOKEN) {
             if (!searchCtrl && q === S.SEARCH_Q && gen === S.OS_GEN) {
@@ -193,31 +188,39 @@ window.MHFINDER_SEARCH = function (C) {
       function syncSearchQuery() {
         var typed = input.value.trim();
         if (typed && typed !== S.SEARCH_Q) {
-          abortWarm();
-          abortSearch();
-          WARM_SEQ++;
-          RES_BUSY = false;
-          busy = false;
-          if (goBtn) goBtn.disabled = false;
+          resetSearchBusy();
           S.SEARCH_Q = typed;
           C.setLast(typed);
           S.RES_Q = '';
-          RENDER_TOKEN++;
           /* 换了词，上一部的全局提示 / 错误块都不再属于这一页：
              A 无源失败（toast 5600ms）后 1 秒内改搜 B，B 打开时不能还挂着 A 的错。 */
-          if (toast.clear) toast.clear();
-          if (errBox) { errBox.hidden = true; errBox.innerHTML = ''; }
+          clearSearchErr();
           /* 旧结果必须一起作废：onlineGo 失败走 back() 时会恢复 listEl 的
              hidden 状态并 paintResults()，如果 S.rows 还是上一条番的资源，
              用户会先看到上一部的资源列表再等新搜索。 */
-          S.rows = [];
-          S.HAS_RESULT = false;
+          resetRows();
         }
         return S.SEARCH_Q;
       }
       function isMobileBody() {
         return !!(document.body && document.body.classList.contains('mh-mobile'));
       }
+      function blurMobile() { if (isMobileBody()) { try { input.blur(); } catch (e) { } } }
+      function resetSearchBusy() {
+        abortWarm(); abortSearch();
+        WARM_SEQ++; RENDER_TOKEN++;
+        RES_BUSY = false; busy = false;
+        if (goBtn) goBtn.disabled = false;
+      }
+      function clearSearchErr() {
+        if (toast.clear) toast.clear();
+        if (errBox) { errBox.hidden = true; errBox.innerHTML = ''; }
+      }
+      function setOsBusy(on) { osBusy = !!on; if (osBtn) osBtn.disabled = !!on; }
+      function resetRows() { S.rows = []; S.HAS_RESULT = false; }
+      function clearResultState() { input.value = ''; resetRows(); }
+      function osDone(gen) { if (gen !== S.OS_GEN) return false; setOsBusy(false); return true; }
+      function warmSettle(my) { if (my !== WARM_SEQ) return false; warmCtrl = null; warmQ = ''; return true; }
 
       function startSearch(q, mode, want) {
         q = String(q || '').trim();
@@ -226,12 +229,9 @@ window.MHFINDER_SEARCH = function (C) {
            旧控制器没有 suppress 时回退到 hide()。 */
         if (C.suggest && C.suggest.suppress) C.suggest.suppress();
         else if (C.suggest && C.suggest.hide) C.suggest.hide();
-        if (isMobileBody()) {
-          try { input.blur(); } catch (e) { }
-        }
+        blurMobile();
         /* 新一次搜索从干净的一页开始：上一部的提示 / 资源源错误都不再显示。 */
-        if (toast.clear) toast.clear();
-        if (errBox) { errBox.hidden = true; errBox.innerHTML = ''; }
+        clearSearchErr();
         if (!q) { toast('先输入番名'); if (!isMobileBody()) input.focus(); return; }
         /* 首页封面 / 联想条目点进来时带上它自己的年份：同名 IP 的总集篇、
            剧场版、不同季度太多，只拿一个裸标题去源站比赛会摸错门。 */
@@ -294,9 +294,8 @@ window.MHFINDER_SEARCH = function (C) {
         var q = (S.SEARCH_Q || input.value || '').trim();
         if (!q) { toast('先输入番名，再点「在线看」'); if (!isMobileBody()) input.focus(); return; }
         if (osBusy) return;
-        if (isMobileBody()) { try { input.blur(); } catch (e) { } }
-        osBusy = true;
-        osBtn.disabled = true;
+        blurMobile();
+        setOsBusy(true);
         var gen = ++S.OS_GEN;
         /* P2：在线 prepare 慢过 1.2s 仍没结果时，后台静默预热一次资源搜索。
            有源命中就丢掉（用户看不到），无源时这次搜索已经跑完，少等一整轮。 */
@@ -344,23 +343,18 @@ window.MHFINDER_SEARCH = function (C) {
  /* ★ **任何**一条退出路都要复位 busy —— 以前只有 .then 那条路复位，
              从面板里点「返回」之后 osBusy 永远卡在 true，下一次点「在线看」直接
              什么都不发生。 */
-          osBusy = false;
-          if (osBtn) osBtn.disabled = false;
+          setOsBusy(false);
           /* 正在离开整层（关弹层 / 回发现页）：调用方会自己画，这里别抢 */
           if (S.OS_QUIET) return;
           if (OSRET === 'home') {
             /* 从发现页点进来的：回发现页，搜索框一起清掉（和 goBack 退一层同一个手感） */
-            input.value = '';
-            S.rows = [];
-            S.HAS_RESULT = false;
+            clearResultState();
             C.home.showHome();
             return;
           }
           if (OSRET === 'topic') {
             /* 从季度 / 推荐 / 经典 / 排行榜点进来的：退回那一页，复原原 DOM 保留已加载缩略图。 */
-            input.value = '';
-            S.rows = [];
-            S.HAS_RESULT = false;
+            clearResultState();
             S.TOPIC = 'home';
             var ptBack = S.PREV_TOPIC;
             if (ptBack && ptBack.mode) {
@@ -403,9 +397,7 @@ window.MHFINDER_SEARCH = function (C) {
             clearTimeout(warmT);
             /* 这一页已经收掉了（返回 / Esc / 又搜了别的）就别再动它；
                但 busy 一定要复位 —— 否则「在线看」那颗从此点不动。 */
-            if (gen !== S.OS_GEN) return;
-            osBusy = false;
-            osBtn.disabled = false;
+            if (!osDone(gen)) return;
             if (found) {
               /* 新面板已经打开：上一部的失败提示不该继续挂在底部。 */
               if (toast.clear) toast.clear();
@@ -420,9 +412,7 @@ window.MHFINDER_SEARCH = function (C) {
             }
           }, function (e) {
             clearTimeout(warmT);
-            if (gen !== S.OS_GEN) return;
-            osBusy = false;
-            osBtn.disabled = false;
+            if (!osDone(gen)) return;
             if (!OSBACK) return;
             toast('在线看没打开：' + ((e && e.message) || e), 5600);
             ensureResources(q, true);
@@ -491,7 +481,7 @@ window.MHFINDER_SEARCH = function (C) {
           var b = ev.target.closest && ev.target.closest('button[data-afmode]');
           if (!b || b.disabled) return;
           if (S.AF_SUG_PICKED_AT && Date.now() - S.AF_SUG_PICKED_AT < 350) return;
-          if (isMobileBody()) { try { input.blur(); } catch (e) { } }
+          if (isMobileBody()) blurMobile();
           var m = b.getAttribute('data-afmode');
           if (m === 'os') {
             if (S.TOPIC === 'result' && S.AFMODE === 'os') {
@@ -537,13 +527,7 @@ window.MHFINDER_SEARCH = function (C) {
 
       input.addEventListener('input', function () {
         if (input.value.trim()) return;
-        abortWarm();
-        abortSearch();
-        WARM_SEQ++;
-        RENDER_TOKEN++;
-        RES_BUSY = false;
-        busy = false;
-        if (goBtn) goBtn.disabled = false;
+        resetSearchBusy();
         filtersEl.hidden = true;
         S.rows = [];
         C.home.showHome();

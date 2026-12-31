@@ -65,9 +65,7 @@ window.MHONLINE_DL_RESUME = function (O, D) {
         source: batch.source,
         comicTitle: batch.comicTitle,
         destDir: batch.destDir || '',
-        chapters: batch.picked.map(function (c) {
-          return { id: c.id == null ? '' : c.id, title: c.title, index: c.index, chapterNo: c.no != null ? c.no : '' };
-        }),
+        chapters: window.DedupD2.chapterPayload(batch.picked),
       });
       if (res && res.ok) {
         var ex = {};

@@ -420,11 +420,7 @@ var SETVIEW = (function () {
        后端曾经不给 `key` 字段，这里就成了空表 → 每一套都凑不到 2 本 → 合集卡
        永远折不出来（只有上传页用 keyOf 现算，所以那边是对的）。
         截图：「上传页还显示图集，但是漫画拆了」。 */
-    var byKey = Object.create(null);
-    arr.forEach(function (b) {
-      var k = keyOf(b);
-      if (k && !byKey[k]) byKey[k] = b;
-    });
+    var byKey = bookByKeyMap(arr);
 
     var reps = Object.create(null);        // set.id → {set, members:[book]}
     var consumed = Object.create(null);    // book.key → set.id

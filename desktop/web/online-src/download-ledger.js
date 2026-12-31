@@ -58,6 +58,21 @@ window.MHONLINE_DL_LEDGER = function (O, D) {
     return (doc.subs || []).filter(function (s) { return String(s.id) === String(id); })[0] || null;
   }
 
+  function newSub(id, sourceId, comicId, title, destDir) {
+    return {
+      id: id,
+      sourceId: String(sourceId),
+      comicId: String(comicId),
+      title: title || '未命名',
+      destDir: destDir || '',
+      autoDl: false,
+      autoCloud: false,
+      storeKey: '',
+      makeLink: true,
+      chapters: {},
+    };
+  }
+
   async function loadChannelTarget() {
     try {
       var d = await api('/api/channels');
@@ -95,25 +110,10 @@ window.MHONLINE_DL_LEDGER = function (O, D) {
     var res = await post('/api/online/dl/check', {
       source: srcKey,
       comicTitle: detail.title || '未命名',
-      chapters: chapters.map(function (c) {
-        return { id: c.id == null ? '' : c.id, title: c.title, index: c.index, chapterNo: c.no != null ? c.no : '' };
-      }),
+      chapters: window.DedupD2.chapterPayload(chapters),
     });
     if (!res || !res.ok) throw new Error((res && res.error) || '检查下载目录失败');
-    if (!sub) {
-      sub = {
-        id: id,
-        sourceId: String(srcKey),
-        comicId: String(comicId),
-        title: detail.title || '未命名',
-        destDir: res.dir || '',
-        autoDl: false,
-        autoCloud: false,
-        storeKey: '',
-        makeLink: true,
-        chapters: {},
-      };
-    }
+    if (!sub) sub = newSub(id, srcKey, comicId, detail.title, res.dir);
     if (!sub.destDir && res.dir) sub.destDir = res.dir;
     sub.chapters = sub.chapters || {};
     (res.chapters || []).forEach(function (r) {
@@ -197,20 +197,7 @@ window.MHONLINE_DL_LEDGER = function (O, D) {
     var doc = await loadSubsDoc();
     var sub = findSub(doc, id);
     var isNew = !sub;
-    if (!sub) {
-      sub = {
-        id: id,
-        sourceId: String(ctx.source),
-        comicId: String(ctx.comicId),
-        title: ctx.comicTitle || '未命名',
-        destDir: ctx.destDir || '',
-        autoDl: false,
-        autoCloud: false,
-        storeKey: '',
-        makeLink: true,
-        chapters: {},
-      };
-    }
+    if (!sub) sub = newSub(id, ctx.source, ctx.comicId, ctx.comicTitle, ctx.destDir);
     if (!sub.destDir && ctx.destDir) sub.destDir = ctx.destDir;
     sub.title = ctx.comicTitle || sub.title;
     sub.chapters = sub.chapters || {};
@@ -219,13 +206,7 @@ window.MHONLINE_DL_LEDGER = function (O, D) {
     (okList || []).forEach(function (it) {
       var ch = it.chapter;
       var res = it.result || {};
-      var rec = {
-        title: ch.title || ('第 ' + ch.index + ' 话'),
-        no: ch.no != null ? ch.no : (parseChapterNo(ch.title, null) || String(ch.index)),
-        zip: res.zip || res.path || '',
-        doneAt: now,
-      };
-      if (sub.autoCloud) rec.cloudQueued = false;
+      var rec = window.DedupD2.chapterRecord(ch, res, now, sub.autoCloud, parseChapterNo);
       sub.chapters[chapterKey(ch)] = rec;
       patch[chapterKey(ch)] = rec;
     });

@@ -572,26 +572,25 @@ pub(super) fn write_anime_doc(data_dir: &Path, doc: &Value) {
     }
 }
 
+/// 从已读出的 `anime.json` 文档派生 `{seen: {路径: 时间}}`（缺省 `{}`）。
+pub(super) fn seen_from_doc(doc: &Value) -> Value {
+    doc.get("seen").cloned().unwrap_or_else(|| json!({}))
+}
+
+/// 从已读出的文档派生 `{watch: {路径: {pos, duration, done, at}}}`（缺省 `{}`）。
+pub(super) fn watch_from_doc(doc: &Value) -> Value {
+    doc.get("watch").cloned().unwrap_or_else(|| json!({}))
+}
+
 /// `data/anime.json` 里的 `{seen: {路径: 时间}}`。
 pub fn seen_map(data_dir: &Path) -> Value {
-    read_anime_doc(data_dir)
-        .get("seen")
-        .cloned()
-        .unwrap_or_else(|| json!({}))
+    seen_from_doc(&read_anime_doc(data_dir))
 }
 
-/// `data/anime.json` 里的 `{watch: {路径: {pos, duration, done, at}}}`。
-pub fn watch_map(data_dir: &Path) -> Value {
-    read_anime_doc(data_dir)
-        .get("watch")
-        .cloned()
-        .unwrap_or_else(|| json!({}))
-}
-
-/// `data/anime.json` 里的 `{onlineWatch: {name_key: {ep, label, pos, duration, done, at, eps}}}`。
+/// 从已读出的文档派生 `{onlineWatch: {name_key: {ep, label, pos, duration, done, at, eps}}}`。
 /// 读取时按 `eps` 归一顶层最远进度，确保旧数据里回看过前几集也不会回退。
-pub fn online_watch_map(data_dir: &Path) -> Value {
-    let mut val = read_anime_doc(data_dir)
+pub(super) fn online_watch_from_doc(doc: &Value) -> Value {
+    let mut val = doc
         .get("onlineWatch")
         .cloned()
         .unwrap_or_else(|| json!({}));
@@ -614,6 +613,11 @@ pub fn online_watch_map(data_dir: &Path) -> Value {
         }
     }
     val
+}
+
+/// `data/anime.json` 里的 `{onlineWatch: ...}`（读取时按 `eps` 归一顶层最远进度）。
+pub fn online_watch_map(data_dir: &Path) -> Value {
+    online_watch_from_doc(&read_anime_doc(data_dir))
 }
 
 /// 从在线观看记录（顶层 + `eps` 映射）推导进度，返回 `(ep, label, pos, dur, done, latest_at)`。
@@ -1481,20 +1485,32 @@ pub(super) fn bgm_sid_from_dir(dir: &str) -> u64 {
     0
 }
 
+/// 读本地评分缓存 `anime_scores.json` 为 map；不存在/解析失败/非 object 一律按空 Map（对应查不到回 0）。
+pub(super) fn scores_map(data_dir: &Path) -> Map<String, Value> {
+    let Ok(raw) = std::fs::read(data_dir.join("anime_scores.json")) else {
+        return Map::new();
+    };
+    let Ok(doc) = serde_json::from_slice::<Value>(&raw) else {
+        return Map::new();
+    };
+    doc.as_object().cloned().unwrap_or_default()
+}
+
 /// 读本地评分缓存，按番名取 in-memory `bgmSid`（仅用于 resume 合并代表，不写回、不作持久常量键）。
 /// 与 `anime_scores` 的 `key_of`/`SCORE_FILE` 对齐；读失败/无条目回 0。
 pub(super) fn cached_bgm_sid(data_dir: &Path, name: &str) -> u64 {
+    if name.trim().is_empty() {
+        return 0;
+    }
+    cached_bgm_sid_in(&scores_map(data_dir), name)
+}
+
+/// 在已解析的评分缓存 map 里按番名取 `bgmSid`（纯查表，同一请求内可复用一次读盘结果）。
+pub(super) fn cached_bgm_sid_in(map: &Map<String, Value>, name: &str) -> u64 {
     let name = name.trim();
     if name.is_empty() {
         return 0;
     }
-    let Ok(raw) = std::fs::read(data_dir.join("anime_scores.json")) else {
-        return 0;
-    };
-    let Ok(doc) = serde_json::from_slice::<Value>(&raw) else {
-        return 0;
-    };
-    let Some(map) = doc.as_object() else { return 0 };
     let parsed = anime::title::parse_title(name);
     let season = parsed.season.unwrap_or(1).to_string();
     // 1) 精确新键 `q:{name_key}|s{season}|zh`（与 anime_scores::key_of 同构，name_key 保留季词再剥集号）。

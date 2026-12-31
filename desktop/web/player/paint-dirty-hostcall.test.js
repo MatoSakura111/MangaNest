@@ -93,6 +93,7 @@ function makePaintHarness() {
   sandbox.MHPD_PAINT_OSD = () => ({ say() {}, osd() {}, osdOff() {} });
   sandbox.MHPD_PAINT_VOL = () => ({ sendVolNow() {}, pushVol() {}, volUI() {} });
   vm.createContext(sandbox);
+  vm.runInContext(read('dedup-d1.js'), sandbox);
   vm.runInContext(read('player/paint.js'), sandbox);
   const P = sandbox.window.MHPD_PAINT(C);
   const snapshot = () => ({
@@ -155,6 +156,7 @@ test('pdHostCall：与 host 同引用、参数透传、成功 resolve、{ok:fals
   };
   sandbox.window = sandbox;
   vm.createContext(sandbox);
+  vm.runInContext(read('dedup-d1.js'), sandbox);
   vm.runInContext(read('player/dom-bind.js'), sandbox);
   const dom = sandbox.window.MHPD_DOM({
     S: {}, ICON: {}, $: () => null,

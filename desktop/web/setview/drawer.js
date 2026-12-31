@@ -16,6 +16,20 @@ window.MHSETVIEW_DRAWER = function (C) {
 
     var list = box.querySelector('.sdlist');
 
+    async function addQueue(paths, okMsg, useAllow) {
+      var allow = (typeof reupGuard === 'function') ? await reupGuard(paths) : paths;
+      if (!allow || !allow.length) return;
+      var send = useAllow ? allow : paths;
+      try {
+        await post('/api/queue/add', {
+      store: (window.RUNSTORE ? RUNSTORE.key() : ''),
+          paths: send,
+        });
+        await queueStartRun(send);
+        toast(okMsg(allow));
+      } catch (e) { toast('加入失败：' + e.message, 4000); }
+    }
+
     if (r.missing.length) {
       var miss = document.createElement('div');
       miss.className = 'sdmissing';
@@ -41,19 +55,8 @@ window.MHSETVIEW_DRAWER = function (C) {
         + '<button class="ghost small" data-a="dir" title="在资源管理器里打开这一卷">文件夹</button>';
       list.appendChild(row);
 
-      row.querySelector('[data-a="up"]').onclick = async function () {
-        if (typeof reupGuard === 'function') {
-          var okp = await reupGuard([b.path]);
-          if (!okp || !okp.length) return;
-        }
-        try {
-          await post('/api/queue/add', {
-      store: (window.RUNSTORE ? RUNSTORE.key() : ''),
-            paths: [b.path],
-          });
-          await queueStartRun([b.path]);
-          toast('已加入队列：' + (b.title || ''));
-        } catch (e) { toast('加入失败：' + e.message, 4000); }
+      row.querySelector('[data-a="up"]').onclick = function () {
+        return addQueue([b.path], function () { return '已加入队列：' + (b.title || ''); }, false);
       };
       row.querySelector('[data-a="dir"]').onclick = function () {
         post('/api/reveal', { path: b.path }).then(function (r2) {
@@ -90,19 +93,10 @@ window.MHSETVIEW_DRAWER = function (C) {
     }
 
     /* 关闭按钮在抽屉头部（PANEL 自带），这里不再绑 .sdclose */
-    box.querySelector('[data-a="all"]').onclick = async function () {
+    box.querySelector('[data-a="all"]').onclick = function () {
       var paths = r.books.map(function (b) { return b.path; }).filter(Boolean);
       if (!paths.length) return;
-      var allow = (typeof reupGuard === 'function') ? await reupGuard(paths) : paths;
-      if (!allow || !allow.length) return;
-      try {
-        await post('/api/queue/add', {
-      store: (window.RUNSTORE ? RUNSTORE.key() : ''),
-          paths: allow,
-        });
-        await queueStartRun(allow);
-        toast('已加入 ' + allow.length + ' 卷');
-      } catch (e) { toast('加入失败：' + e.message, 4000); }
+      return addQueue(paths, function (allow) { return '已加入 ' + allow.length + ' 卷'; }, true);
     };
     box.querySelector('[data-a="rename"]').onclick = async function () {
       var n = await textDialog('合集改名', '现在的名字', set.name);
@@ -147,55 +141,49 @@ window.MHSETVIEW_DRAWER = function (C) {
       第1話前面），现在可以拖。「组成合集居然没有自定义顺序，
       就在这个界面干，各个可以拖动的那种来排序」。 */
   function textDialog(title, hint, value, order) {
-    return new Promise(function (resolve) {
-      var sorted = Array.isArray(order) && order.length > 1;
-      var wrap = document.createElement('div');
-      wrap.className = 'modal setdlg';
-      wrap.innerHTML = '<div class="modalbox" style="width:min(440px,96vw)">'
-        + '<div class="mhead"><b></b></div>'
+    var sorted = Array.isArray(order) && order.length > 1;
+    var shell = window.MHUI.modalShell({
+      className: 'setdlg',
+      boxStyle: 'width:min(440px,96vw)',
+      html: '<div class="mhead"><b></b></div>'
         + '<div class="mbody"><p class="setdlg-hint"></p><input type="text" class="setdlg-in">'
         + (sorted ? '<ul class="setorder"></ul>'
           + '<p class="hint" style="margin:6px 0 0">拖动可以调卷序（从上到下 = 第 1 卷到最后一卷）。</p>'
           : '')
         + '</div>'
         + '<div class="mfoot"><button class="ghost" data-a="no">取消</button>'
-        + '<button class="primary" data-a="yes">确定</button></div></div>';
-      wrap.querySelector('.mhead b').textContent = title || '输入';
-      wrap.querySelector('.setdlg-hint').textContent = hint || '';
-      var input = wrap.querySelector('.setdlg-in');
-      input.value = value || '';
-      if (sorted) {
-        var ul = wrap.querySelector('.setorder');
-        ul.innerHTML = order.map(function (it) {
-          return '<li draggable="true" data-key="'
-            + htmlEsc(it.key).replace(/"/g, '&quot;') + '">'
-            + '<i>⠿</i><span>' + htmlEsc(it.label || it.key) + '</span></li>';
-        }).join('');
-        bindDragSort(ul);
-      }
-      var done = false;
-      function close(v) {
-        if (done) return; done = true;
-        MHMOTION.leave(wrap);
-        resolve(v);
-      }
-      function take() {
-        var name = input.value.trim() || null;
-        if (!name) return null;
-        if (!sorted) return name;
-        var keys = Array.prototype.map.call(
-          wrap.querySelectorAll('.setorder li'), function (li) { return li.dataset.key; });
-        return { name: name, keys: keys };
-      }
-      wrap.querySelector('[data-a="no"]').onclick = function () { close(null); };
-      wrap.querySelector('[data-a="yes"]').onclick = function () { close(take()); };
-      input.addEventListener('keydown', function (e) {
-        if (e.key === 'Enter') { e.preventDefault(); close(take()); }
-        if (e.key === 'Escape') { e.preventDefault(); close(null); }
-      });
-      document.body.appendChild(wrap);
-      try { input.focus(); input.select(); } catch (e) { }
+        + '<button class="primary" data-a="yes">确定</button></div>'
     });
+    var wrap = shell.wrap;
+    wrap.querySelector('.mhead b').textContent = title || '输入';
+    wrap.querySelector('.setdlg-hint').textContent = hint || '';
+    var input = wrap.querySelector('.setdlg-in');
+    input.value = value || '';
+    if (sorted) {
+      var ul = wrap.querySelector('.setorder');
+      ul.innerHTML = order.map(function (it) {
+        return '<li draggable="true" data-key="'
+          + htmlEsc(it.key).replace(/"/g, '&quot;') + '">'
+          + '<i>⠿</i><span>' + htmlEsc(it.label || it.key) + '</span></li>';
+      }).join('');
+      bindDragSort(ul);
+    }
+    function take() {
+      var name = input.value.trim() || null;
+      if (!name) return null;
+      if (!sorted) return name;
+      var keys = Array.prototype.map.call(
+        wrap.querySelectorAll('.setorder li'), function (li) { return li.dataset.key; });
+      return { name: name, keys: keys };
+    }
+    wrap.querySelector('[data-a="no"]').onclick = function () { shell.close(null); };
+    wrap.querySelector('[data-a="yes"]').onclick = function () { shell.close(take()); };
+    input.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') { e.preventDefault(); shell.close(take()); }
+      if (e.key === 'Escape') { e.preventDefault(); shell.close(null); }
+    });
+    try { input.focus(); input.select(); } catch (e) { }
+    return shell.promise;
   }
 
   /** 「组成合集」：先给一个按卷号剥好的默认名（用户：去掉卷号的书名，但可改），

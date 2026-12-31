@@ -3,6 +3,39 @@
 /** 上传壁纸前的预设底色（也存 localStorage lookPresetBg，跨重启恢复用） */
 let _bgPresetBg = '';
 
+async function clearBgPost(errMsg) {
+  const res = await post('/api/bg', { dataUrl: '' });
+  if (!res || res.ok === false || res.ok === 0) {
+    throw new Error((res && res.error) || errMsg);
+  }
+}
+
+function rememberBgPreset(v) {
+  _bgPresetBg = v;
+  try { localStorage.setItem('lookPresetBg', v); } catch (e) { }
+}
+
+function syncLookAll() {
+  syncLookControls();
+  saveLook(); applyLook(); syncBgUI();
+}
+
+async function runBgAction(btn, failLabel, fn) {
+  if (btn.disabled) return;
+  btn.disabled = true;
+  try { await fn(); }
+  catch (e) { toast(failLabel + '：' + ((e && e.message) || e), 4500); }
+  finally { btn.disabled = false; }
+}
+
+async function runBgAction(btn, failText, fn) {
+  if (btn.disabled) return;
+  btn.disabled = true;
+  try { await fn(); }
+  catch (e) { toast(failText + '：' + ((e && e.message) || e), 4500); }
+  finally { btn.disabled = false; }
+}
+
 /** 旧版本的 look 迁移到当前语义（lv 2 起）。
  *  为什么必须迁移：老版本 maskRatio 默认 0、cardAlpha 默认 0.72 ——
  *  那是「实心白卡片」时代的取值。新皮肤的玻璃只看 --glass-alpha 与 --scrim，
@@ -112,12 +145,8 @@ function migrateLook(raw) {
   const hit = OLD_PRESET_MAP[fp];
   if (hit !== undefined && GLASS_PRESETS[hit]) {
     const n = GLASS_PRESETS[hit].look;
-    out.glassTint = n.glassTint; out.cardAlpha = n.cardAlpha;
-    out.maskRatio = n.maskRatio; out.radius = n.radius;
-    out.bg = n.bg; out.accent = n.accent;
-    out.bgSat = n.bgSat; out.bgBri = n.bgBri; out.bgCont = n.bgCont;
-    out.tone = n.tone; out.darkMode = n.darkMode;
-
+    ['glassTint', 'cardAlpha', 'maskRatio', 'radius', 'bg', 'accent',
+      'bgSat', 'bgBri', 'bgCont', 'tone', 'darkMode'].forEach(k => { out[k] = n[k]; });
   }
   // —— lv8预设加了壁纸色调 ——
   // 老数据里没有 wash/washA。分两种：
@@ -130,12 +159,8 @@ function migrateLook(raw) {
       Number(raw.cardAlpha), Number(raw.maskRatio), Number(raw.radius)]
       .map(x => (typeof x === 'number' ? Math.round(x * 1000) / 1000 : x)).join('|');
     const hit8 = OLD8_PRESET_MAP[key];
-    if (hit8 !== undefined && GLASS_PRESETS[hit8]) {
-      const n8 = GLASS_PRESETS[hit8].look;
-      Object.keys(n8).forEach(k => { out[k] = n8[k]; });
-    } else {
-      out.washA = 0;
-    }
+    if (hit8 !== undefined && GLASS_PRESETS[hit8]) Object.assign(out, GLASS_PRESETS[hit8].look);
+    else out.washA = 0;
   }
   // —— lv9 液态玻璃迁移 ——
   // 先按旧预设底色快照匹配，命中就整套换成对应的新预设；未命中的自定义配色
@@ -143,10 +168,8 @@ function migrateLook(raw) {
   const bg9 = String(raw.bg || '').toLowerCase();
   var map9 = { '#eef2f8': 5, '#dfe8f7': 4, '#f5eee2': 6, '#e6efe9': 7, '#0d1524': 0, '#061a21': 2 };
   if (v < 9) {
-    if (map9[bg9] !== undefined) {
-      const n9 = GLASS_PRESETS[map9[bg9]].look;
-      Object.keys(n9).forEach(k => { out[k] = n9[k]; });
-    } else {
+    if (map9[bg9] !== undefined) Object.assign(out, GLASS_PRESETS[map9[bg9]].look);
+    else {
       if (!out.wash || Number(out.washA) <= 0) { out.wash = out.accent || '#38bdf8'; out.washA = 0.12; }
       if (out.tone !== 'dark' && out.tone !== 'light') out.tone = (raw.darkMode === false ? 'light' : 'dark');
       out.darkMode = out.tone === 'dark';
@@ -204,8 +227,7 @@ function renderPresets() {
         // 注意：换配色**不动背景图**。以前这里会 post('/api/bg', {dataUrl:''})，
         // 把 data\bg.jpg 删掉，导致"一换配色自定义背景就失效"。
         // 背景图只由「移除背景图」按钮清除。
-        syncLookControls();     // 顺手把 #darkMode / #autoAccent 的勾选状态同步回去
-        saveLook(); applyLook(); syncBgUI();
+        syncLookAll();
       };
       g.appendChild(b);
     }
@@ -314,10 +336,8 @@ function applyGlassPreset(i) {
     bgZoom: look.bgZoom, bgPosX: look.bgPosX, bgPosY: look.bgPosY,
     lv: LOOK_DEF.lv,
   });
-  _bgPresetBg = look.bg;
-  try { localStorage.setItem('lookPresetBg', _bgPresetBg); } catch (e) { }
-  syncLookControls();
-  saveLook(); applyLook(); syncBgUI();
+  rememberBgPreset(look.bg);
+  syncLookAll();
   markGlassPreset();
   toast('已套用「' + p.name + '」');
 }
@@ -401,16 +421,12 @@ function bindLook() {
       if (!res || !res.ok) {
         throw new Error((res && res.error) || '保存失败');
       }
-      if (!bgImage) {
-        _bgPresetBg = look.bg;
-        try { localStorage.setItem('lookPresetBg', _bgPresetBg); } catch (e) { }
-      }
+      if (!bgImage) rememberBgPreset(look.bg);
       if (look.autoAccent) look.accent = suggestAccent(look.bg);
       bgImage = comp;
       const kb = res.bytes ? Math.round(res.bytes / 1024) : Math.round(comp.length * 0.75 / 1024);
       toast('背景图已保存（' + kb + ' KB）');
-      syncLookControls();
-      saveLook(); applyLook(); syncBgUI();
+      syncLookAll();
     } catch (err) {
       toast('背景图处理失败：' + err.message, 4000);
     }
@@ -418,28 +434,16 @@ function bindLook() {
 
   /* ---- 移除背景图 ---- */
   const rm = $('removeBg');
-  if (rm) rm.onclick = async () => {
-    if (rm.disabled) return;
-    rm.disabled = true;
-    try {
-      const res = await post('/api/bg', { dataUrl: '' });
-      if (!res || res.ok === false || res.ok === 0) {
-        throw new Error((res && res.error) || '移除失败');
-      }
-      bgImage = '';
-      var savedTint = '';
-      try { savedTint = localStorage.getItem('lookPresetBg') || ''; } catch (e) { }
-      var restoreBg = (typeof safeHex === 'function') ? safeHex(_bgPresetBg || savedTint, '') : (_bgPresetBg || savedTint);
-      if (restoreBg) look.bg = restoreBg;
-      syncLookControls();
-      saveLook(); applyLook(); syncBgUI();
-      toast('已移除背景图');
-    } catch (e) {
-      toast('移除背景图失败：' + ((e && e.message) || e), 4500);
-    } finally {
-      rm.disabled = false;
-    }
-  };
+  if (rm) rm.onclick = () => runBgAction(rm, '移除背景图失败', async () => {
+    await clearBgPost('移除失败');
+    bgImage = '';
+    var savedTint = '';
+    try { savedTint = localStorage.getItem('lookPresetBg') || ''; } catch (e) { }
+    var restoreBg = (typeof safeHex === 'function') ? safeHex(_bgPresetBg || savedTint, '') : (_bgPresetBg || savedTint);
+    if (restoreBg) look.bg = restoreBg;
+    syncLookAll();
+    toast('已移除背景图');
+  });
 
   /* ---- 纯色当背景（顺带清掉图片，否则图片会盖住纯色）---- */
   const pbc = $('pickBgColor');
@@ -447,26 +451,16 @@ function bindLook() {
     if (pbc.disabled) return;
     const c = await appPickColor(look.bg);
     if (!c) return;
-    pbc.disabled = true;
-    try {
-      const res = await post('/api/bg', { dataUrl: '' });
-      if (!res || res.ok === false || res.ok === 0) {
-        throw new Error((res && res.error) || '清除背景图失败');
-      }
+    await runBgAction(pbc, '设置纯色背景失败', async () => {
+      await clearBgPost('清除背景图失败');
       look.bg = c;
       look.darkMode = lum(c) < 0.5;
       look.tone = lum(c) < 0.5 ? 'dark' : 'light';
-      _bgPresetBg = c;
-      try { localStorage.setItem('lookPresetBg', _bgPresetBg); } catch (e) { }
+      rememberBgPreset(c);
       if (look.autoAccent) look.accent = suggestAccent(c);
       bgImage = '';
-      syncLookControls();
-      saveLook(); applyLook(); syncBgUI();
-    } catch (e) {
-      toast('设置纯色背景失败：' + ((e && e.message) || e), 4500);
-    } finally {
-      pbc.disabled = false;
-    }
+      syncLookAll();
+    });
   };
 
   /* ---- 强调色：手选后必须关掉自动，否则下次换底色就被覆盖 ---- */
@@ -534,22 +528,13 @@ function bindLook() {
     if (!await appConfirm(hasBg
       ? '恢复默认外观会同时移除当前背景图，确定继续？'
       : '恢复默认外观？')) return;
-    if (rl.disabled) return;
-    rl.disabled = true;
-    try {
-      const res = await post('/api/bg', { dataUrl: '' });
-      if (!res || res.ok === false || res.ok === 0) {
-        throw new Error((res && res.error) || '移除背景图失败');
-      }
+    await runBgAction(rl, '恢复默认外观失败', async () => {
+      await clearBgPost('移除背景图失败');
       look = { ...LOOK_DEF };
       bgImage = '';
-      saveLook(); syncLookControls(); applyLook(); syncBgUI();
+      syncLookAll();
       toast('已恢复默认外观');
-    } catch (e) {
-      toast('恢复默认外观失败：' + ((e && e.message) || e), 4500);
-    } finally {
-      rl.disabled = false;
-    }
+    });
   };
 }
 
@@ -586,13 +571,7 @@ function syncLookControls() {
   }
 
   // 玻璃底色色块：没有独立函数暴露给 init.js，就顺带在这里刷
-  const gs = $('glassSwatch');
-  if (gs) {
-    gs.style.background = look.glassTint;
-    if (gs.parentNode && gs.parentNode.setAttribute) {
-      gs.parentNode.setAttribute('aria-label', '选择玻璃底色（当前 ' + look.glassTint + '）');
-    }
-  }
+  window.DedupD3.paintSwatch($('glassSwatch'), look.glassTint, '选择玻璃底色');
 
   markGlassPreset();
   syncBgUI();

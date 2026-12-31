@@ -49,45 +49,7 @@ window.MHONLINE_DOWNLOAD = function (O) {
 
   D.scheduleDailyAuto();
 
-  return {
-    safeName: D.safeName,
-    parseChapterNo: D.parseChapterNo,
-    chapterKey: D.chapterKey,
-    chapterListOf: D.chapterListOf,
-    pickChapters: D.pickChapters,
-    defaultCheckedIndexes: D.defaultCheckedIndexes,
-    chapterLabel: D.chapterLabel,
-    downloadOneChapter: D.downloadOneChapter,
-    runChapters: D.runChapters,
-    openDownloadDialog: D.openDownloadDialog,
-    requestCancel: D.requestCancel,
-    isWebClient: D.isWebClient,
-    isConflictError: D.isConflictError,
-    normTitle: D.normTitle,
-    isChapterDownloaded: D.isChapterDownloaded,
-    filterNewChapters: D.filterNewChapters,
-    recordManualDownload: D.recordManualDownload,
-    bindDetailAuto: D.bindDetailAuto,
-    runAutoFollow: D.runAutoFollow,
-    manualAutoCheck: D.manualAutoCheck,
-    onlineAutoFollowDaily: D.onlineAutoFollowDaily,
-    resumePendingDownload: D.resumePendingDownload,
-    checkPendingOnStart: D.checkPendingOnStart,
-    reduceRemainingChapters: D.reduceRemainingChapters,
-    queueZipOk: D.queueZipOk,
-    normPathKey: D.normPathKey,
-    bookKeyOf: D.bookKeyOf,
-    collectKeysFromBooks: D.collectKeysFromBooks,
-    collectKeysForDir: D.collectKeysForDir,
-    planDownloadedSet: D.planDownloadedSet,
-    applyDownloadedSetPlan: D.applyDownloadedSetPlan,
-    syncDownloadedSets: D.syncDownloadedSets,
-    reconcileDownloadedSets: D.reconcileDownloadedSets,
-    loadChannelTarget: D.loadChannelTarget,
-    channelTargetText: D.channelTargetText,
-    todayKey: D.todayKey,
-    _AUTO: AUTO,
-    _RUN: RUN,
-    _PAGE_INTERVAL_MS: D._PAGE_INTERVAL_MS,
-  };
+  D._RUN = RUN;
+  D._AUTO = AUTO;
+  return D;
 };

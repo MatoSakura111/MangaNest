@@ -21,8 +21,6 @@ var UPD = (function () {
   var last = null;
   var pollTimer = 0;
 
-  function $(id) { return document.getElementById(id); }
-
   function setLabel(text, title) {
     if (!btn) return;
     btn.textContent = text;
@@ -32,15 +30,8 @@ var UPD = (function () {
 
   /** 宿主桥：与 player-dock 同一个入口（window.manganest.api）。 */
   function host(name) {
-    var a = (window.manganest && window.manganest.api) || null;
-    if (!a || typeof a[name] !== 'function') {
-      return Promise.reject(new Error('宿主桥没有 ' + name));
-    }
-    var args = Array.prototype.slice.call(arguments, 1);
-    return Promise.resolve(a[name].apply(a, args)).then(function (r) {
-      if (r && r.ok === false) throw new Error(r.error || '宿主调用失败');
-      return r;
-    });
+    return window.DedupD1.hostCall(window.manganest && window.manganest.api,
+      name, Array.prototype.slice.call(arguments, 1));
   }
 
   function fmtMB(n) {
@@ -133,6 +124,11 @@ var UPD = (function () {
       last.path = path;
       return;
     }
+    await runInstall(path);
+  }
+
+  /** 启动安装器并统一处理失败复位（下载完成与已下载再点共用）。 */
+  async function runInstall(path) {
     setLabel('正在安装…');
     try {
       var res = await host('mh_update_install', path);
@@ -191,16 +187,7 @@ var UPD = (function () {
       '安装已下载的 v' + ver + '？安装过程中软件会关闭，完成后自动重新打开。'
     );
     if (!ok) return;
-    setLabel('正在安装…');
-    try {
-      var res = await host('mh_update_install', last.path);
-      if (res && res.ok === false) throw new Error(res.error || '安装失败');
-      setLabel('安装完成，请重启');
-    } catch (e) {
-      last = null;
-      setLabel('检查更新');
-      toast('安装失败：' + errText(e), 5200);
-    }
+    await runInstall(last.path);
   }
 
   function onClick() {
@@ -212,7 +199,7 @@ var UPD = (function () {
 
   /** 初始化：只有桌面宿主才显示（网页版没有安装包，也没有安装器）。 */
   function init() {
-    btn = $('updBtn');
+    btn = window.get('updBtn');
     if (!btn) return;
     if (!(window.manganest && window.manganest.api && window.manganest.api.mh_install_info)) return;
     btn.hidden = false;

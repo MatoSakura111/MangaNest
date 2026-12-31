@@ -3,6 +3,7 @@ window.MHONLINE_SETTINGS = function (O) {
   'use strict';
 
   var UI_KEY = '__mh_ui';
+  var MHUI = window.MHUI;
   var uiRow = null;
   var uiLoading = null;
 
@@ -108,15 +109,16 @@ window.MHONLINE_SETTINGS = function (O) {
     });
   }
 
-  var CLOSE_SVG = '<svg class="ico" width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">'
-    + '<path d="M4 4l8 8M12 4l-8 8"/></svg>';
-
-  function dismissModal(wrap) {
-    if (window.MHMOTION && MHMOTION.leave) MHMOTION.leave(wrap);
-    else if (wrap && wrap.parentNode) wrap.parentNode.removeChild(wrap);
+  /* 当前源的改动要重载并重拉探索页；非当前源只落盘，不碰当前界面。 */
+  function openOnsetModal(titleHtml, closeLabel, bodyHtml, footHtml) {
+    return MHUI.modalShell({
+      className: 'onhub', boxClass: 'onhub-box onhub-sm onset-box', backdrop: true,
+      html: '<div class="mhead"><b>' + titleHtml + '</b>'
+        + '<button class="ghost iconbtn" type="button" data-v="no" aria-label="' + closeLabel + '">' + window.ICON.close15Html + '</button></div>'
+        + '<div class="mbody onset-body">' + bodyHtml + '</div>' + (footHtml || ''),
+    });
   }
 
-  /* 当前源的改动要重载并重拉探索页；非当前源只落盘，不碰当前界面。 */
   function persistInst(inst) {
     var isCur = !!(inst && O.S.inst === inst);
     if (isCur) {
@@ -137,9 +139,6 @@ window.MHONLINE_SETTINGS = function (O) {
     var keys = Object.keys(schema);
     var meta = O.S.sources.filter(function (s) { return String(s.key) === String(key); })[0];
     var srcName = meta ? meta.name : (O.curSource() ? O.curSource().name : '源');
-    var wrap = document.createElement('div');
-    wrap.className = 'modal onhub';
-
     function fieldHtml(k) {
       var d = schema[k] || {};
       var v = inst.loadSetting(k);
@@ -155,10 +154,10 @@ window.MHONLINE_SETTINGS = function (O) {
           + '<button class="ghost small" type="button" data-cb="' + O.esc0(k) + '">'
           + O.esc0(tr(d.buttonText || '执行')) + '</button></div>';
       }
+      var fieldHead = '<label class="onset-field"><b>' + labelText + '</b>'
+        + (desc ? '<span class="onset-desc">' + O.esc0(tr(desc)) + '</span>' : '');
       if (d.type === 'select') {
-        return '<label class="onset-field"><b>' + labelText + '</b>'
-          + (desc ? '<span class="onset-desc">' + O.esc0(tr(desc)) + '</span>' : '')
-          + '<select data-set="' + O.esc0(k) + '">'
+        return fieldHead + '<select data-set="' + O.esc0(k) + '">'
           + (d.options || []).map(function (o) {
             var val = (o && typeof o === 'object') ? o.value : o;
             var rawTxt = (o && typeof o === 'object') ? (o.title || o.text || o.value) : o;
@@ -166,9 +165,7 @@ window.MHONLINE_SETTINGS = function (O) {
               + (String(val) === String(v) ? ' selected' : '') + '>' + O.esc0(tr(rawTxt)) + '</option>';
           }).join('') + '</select></label>';
       }
-      return '<label class="onset-field"><b>' + labelText + '</b>'
-        + (desc ? '<span class="onset-desc">' + O.esc0(tr(desc)) + '</span>' : '')
-        + '<input type="text" data-set="' + O.esc0(k) + '" value="' + O.esc0(v == null ? '' : v) + '"></label>';
+      return fieldHead + '<input type="text" data-set="' + O.esc0(k) + '" value="' + O.esc0(v == null ? '' : v) + '"></label>';
     }
 
     var accHtml = '';
@@ -202,27 +199,16 @@ window.MHONLINE_SETTINGS = function (O) {
         + keys.map(fieldHtml).join('') + '</div></section>'
       : '<p class="on-tip">这个源没有额外设置项。</p>';
 
-    wrap.innerHTML = '<div class="modalbox onhub-box onhub-sm onset-box">'
-      + '<div class="mhead"><b>' + O.esc0(srcName) + ' · 账号与设置</b>'
-      + '<button class="ghost iconbtn" type="button" data-v="no" aria-label="关闭">' + CLOSE_SVG + '</button></div>'
-      + '<div class="mbody onset-body">' + accHtml + setHtml + '</div>'
-      + (keys.length
+    var shell = openOnsetModal(O.esc0(srcName) + ' · 账号与设置', '关闭', accHtml + setHtml,
+      keys.length
         ? '<div class="mfoot"><button class="ghost small" type="button" id="onCancelSet">取消</button>'
           + '<button class="primary small" type="button" id="onSaveSet">保存并重载</button></div>'
-        : '')
-      + '</div>';
-    document.body.appendChild(wrap);
-
-    var escPop = null;
-    function close() {
-      if (escPop) { escPop(); escPop = null; }
-      dismissModal(wrap);
-    }
-    escPop = window.MHESC ? window.MHESC.push(close, { modal: true }) : null;
+        : '');
+    var wrap = shell.wrap;
+    var close = shell.close;
     wrap.querySelector('[data-v="no"]').onclick = close;
     var cancelBtn = wrap.querySelector('#onCancelSet');
     if (cancelBtn) cancelBtn.onclick = close;
-    wrap.onclick = function (ev) { if (ev.target === wrap) close(); };
 
     var reg = wrap.querySelector('#onReg');
     if (reg) reg.onclick = function () { openExternal(regUrl); };
@@ -280,26 +266,14 @@ window.MHONLINE_SETTINGS = function (O) {
 
   function loginDialog(acc, inst) {
     var target = inst || O.S.inst;
-    var wrap = document.createElement('div');
-    wrap.className = 'modal onhub';
-    wrap.innerHTML = '<div class="modalbox onhub-box onhub-sm onset-box">'
-      + '<div class="mhead"><b>账号登录</b>'
-      + '<button class="ghost iconbtn" type="button" data-v="no" aria-label="取消">' + CLOSE_SVG + '</button></div>'
-      + '<div class="mbody onset-body">'
-      + '<label class="onfield"><b>账号 / 邮箱</b><input class="onhub-input" type="text" id="onUser" autocomplete="username"></label>'
+    var shell = openOnsetModal('账号登录', '取消',
+      '<label class="onfield"><b>账号 / 邮箱</b><input class="onhub-input" type="text" id="onUser" autocomplete="username"></label>'
       + '<label class="onfield"><b>密码</b><input class="onhub-input" type="password" id="onPwd" autocomplete="current-password"></label>'
       + '<p class="on-tip" id="onLoginTip">凭据仅发给源站，本机只保存返回的 token。</p>'
-      + '<div class="onhub-acts"><button class="primary small" type="button" id="onLoginGo">登录</button></div>'
-      + '</div></div>';
-    document.body.appendChild(wrap);
-    var escPop = null;
-    function close() {
-      if (escPop) { escPop(); escPop = null; }
-      dismissModal(wrap);
-    }
-    escPop = window.MHESC ? window.MHESC.push(close, { modal: true }) : null;
+      + '<div class="onhub-acts"><button class="primary small" type="button" id="onLoginGo">登录</button></div>');
+    var wrap = shell.wrap;
+    var close = shell.close;
     wrap.querySelector('[data-v="no"]').onclick = close;
-    wrap.onclick = function (ev) { if (ev.target === wrap) close(); };
     var tip = wrap.querySelector('#onLoginTip');
     var submitLogin = function () {
       var u = wrap.querySelector('#onUser').value.trim();
@@ -321,28 +295,16 @@ window.MHONLINE_SETTINGS = function (O) {
   function cookieLoginDialog(spec, inst) {
     var target = inst || O.S.inst;
     var fields = (spec && spec.fields) || [];
-    var wrap = document.createElement('div');
-    wrap.className = 'modal onhub';
-    wrap.innerHTML = '<div class="modalbox onhub-box onhub-sm onset-box">'
-      + '<div class="mhead"><b>Cookie / Token 登录</b>'
-      + '<button class="ghost iconbtn" type="button" data-v="no" aria-label="取消">' + CLOSE_SVG + '</button></div>'
-      + '<div class="mbody onset-body">'
-      + fields.map(function (f, i) {
+    var shell = openOnsetModal('Cookie / Token 登录', '取消',
+      fields.map(function (f, i) {
         return '<label class="onfield"><b>' + O.esc0(tr(f)) + '</b>'
           + '<input class="onhub-input" type="text" data-ckf="' + i + '" autocomplete="off"></label>';
       }).join('')
       + '<p class="on-tip" id="onCkTip">从浏览器复制对应字段填入，校验通过后会自动保存。</p>'
-      + '<div class="onhub-acts"><button class="primary small" type="button" id="onCkGo">校验并保存</button></div>'
-      + '</div></div>';
-    document.body.appendChild(wrap);
-    var escPop = null;
-    function close() {
-      if (escPop) { escPop(); escPop = null; }
-      dismissModal(wrap);
-    }
-    escPop = window.MHESC ? window.MHESC.push(close, { modal: true }) : null;
+      + '<div class="onhub-acts"><button class="primary small" type="button" id="onCkGo">校验并保存</button></div>');
+    var wrap = shell.wrap;
+    var close = shell.close;
     wrap.querySelector('[data-v="no"]').onclick = close;
-    wrap.onclick = function (ev) { if (ev.target === wrap) close(); };
     var tip = wrap.querySelector('#onCkTip');
     wrap.querySelector('#onCkGo').onclick = function () {
       var vals = fields.map(function (_, i) {

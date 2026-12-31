@@ -8,6 +8,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const src = fs.readFileSync(path.join(__dirname, 'detail', 'card.js'), 'utf8');
+const D3_SRC = fs.readFileSync(path.join(__dirname, 'dedup-d3.js'), 'utf8');
 const flush = async (n = 8) => { for (let i = 0; i < n; i++) await new Promise((r) => setImmediate(r)); };
 
 function mkBtn() {
@@ -24,6 +25,7 @@ function mkBtn() {
 function loadCard(postImpl) {
   const win = {};
   const ctx = { window: win, setTimeout, clearTimeout, encodeURIComponent };
+  vm.runInNewContext(D3_SRC, ctx);
   vm.runInNewContext(src, ctx);
   const calls = [];
   const D = {

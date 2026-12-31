@@ -27,18 +27,14 @@ function chanAddPreset(prov) {
     endpoint: '', region: 'auto', bucket: '', publicBase: '', prefix: 'mh',
     quotaGB: 0, accessKey: '', secretKey: '',
   };
-  if (prov === 'r2') {
+  if (prov === 'r2' || prov === 'b2') {
+    const isR2 = prov === 'r2';
     row.provider = 's3';
-    row.label = 'R2 图床';
-    row.region = 'auto';
-    row.endpoint = 'https://替换成你的账户ID.r2.cloudflarestorage.com';
-    row.publicBase = '';
-    row.quotaGB = 10;
-  } else if (prov === 'b2') {
-    row.provider = 's3';
-    row.label = 'B2 存储';
-    row.region = 'us-west-004';
-    row.endpoint = 'https://s3.us-west-004.backblazeb2.com';
+    row.label = isR2 ? 'R2 图床' : 'B2 存储';
+    row.region = isR2 ? 'auto' : 'us-west-004';
+    row.endpoint = isR2
+      ? 'https://替换成你的账户ID.r2.cloudflarestorage.com'
+      : 'https://s3.us-west-004.backblazeb2.com';
     row.quotaGB = 10;
   }
   chanChannels.push(row);
@@ -60,9 +56,7 @@ async function chanTestRow(btn) {
     if (use) use.textContent = '先保存这条库，再点测试（新加的还没有 key）';
     return;
   }
-  const old = btn.textContent;
-  btn.disabled = true;
-  btn.textContent = '测试中…';
+  const restore = window.DedupD4.busyBtn(btn, '测试中…');
   if (use) { use.textContent = '正在连…'; use.className = 'chan-use'; }
   try {
     const r = await post('/api/store/probe', { key: key });
@@ -93,8 +87,7 @@ async function chanTestRow(btn) {
       use.className = 'chan-use bad';
     }
   } finally {
-    btn.disabled = false;
-    btn.textContent = old;
+    restore();
   }
 }
 
@@ -118,20 +111,15 @@ async function chanDeleteChannel(btn) {
     chanRender();
     toast(saved ? '已从列表移除，点「保存频道设置」生效' : '已从列表移除');
   };
-  if (window.MHUNDO && typeof window.MHUNDO.defer === 'function') {
+  if (window.DedupD4.undoDefer('已移除频道「' + (label || key) + '」', applyRemove, function () {
+    chanChannels = snapChannels;
+    chanRules = snapRules;
+    chanRender();
+  })) {
     /* 界面先移除，6 秒后到点才真正落到待删除名单；撤回恢复原列表。 */
     chanChannels = snapChannels.filter(function (c) { return c.key !== key; });
     chanRules = snapRules.filter(function (r) { return r.key !== key; });
     chanRender();
-    window.MHUNDO.defer({
-      msg: '已移除频道「' + (label || key) + '」',
-      run: applyRemove,
-      cancel: function () {
-        chanChannels = snapChannels;
-        chanRules = snapRules;
-        chanRender();
-      }
-    });
     return;
   }
   const ok = await appConfirm('删除频道 **' + (label || key) + '**（' + key + '）？\n\n'
@@ -179,9 +167,7 @@ async function chanSetDefault(btn) {
     toast('先保存这条库，再设为默认', 3600);
     return;
   }
-  const old = btn.textContent;
-  btn.disabled = true;
-  btn.textContent = '设置中…';
+  const restore = window.DedupD4.busyBtn(btn, '设置中…');
   try {
     const r = await post('/api/channels/default', { key: key });
     if (!r || !r.ok) throw new Error((r && r.error) || '设置失败');
@@ -192,8 +178,7 @@ async function chanSetDefault(btn) {
     chanNote('ok', '默认上传库已切换为「' + key + '」，没配分类规则的书都进它。');
     if (window.RUNSTORE && typeof RUNSTORE.load === 'function') RUNSTORE.load(true);
   } catch (e) {
-    btn.disabled = false;
-    btn.textContent = old;
+    restore();
     toast('设置默认库失败：' + ((e && e.message) || e), 5000);
   }
 }

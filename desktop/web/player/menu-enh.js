@@ -4,6 +4,20 @@ window.MHPD_ENH = function (C) {
   var S = C.S, ICON = C.ICON, A = C.A;
   var enhJobStop = null;
 
+  function el(tag, cls, text) { return window.DedupD1.el(tag, cls, text); }
+
+  function labelFrom(list, k, def) {
+    for (var i = 0; i < list.length; i++) if (list[i].k === k) return list[i].label;
+    return def;
+  }
+
+  function segBtn(seg, label, on, title, onClick) {
+    var b = window.DedupD1.btn(on ? 'on' : '', label, onClick);
+    b.title = title || '';
+    seg.appendChild(b);
+    return b;
+  }
+
   var FRAME_MODES = [
     { k: 'off', label: '关', hint: '不插帧' },
     { k: 'cpu', label: 'CPU', hint: 'CPU 块匹配（mvtools，纯 C）：不吃显卡，建议 720p' },
@@ -21,10 +35,7 @@ window.MHPD_ENH = function (C) {
   }
 
   function modeLabel(m) {
-    for (var i = 0; i < FRAME_MODES.length; i++) {
-      if (FRAME_MODES[i].k === m) return FRAME_MODES[i].label;
-    }
-    return '关';
+    return labelFrom(FRAME_MODES, m, '关');
   }
 
   /* 补帧工作分辨率原画 / 1080p / 720p。
@@ -43,10 +54,7 @@ window.MHPD_ENH = function (C) {
   }
 
   function heightLabel(h) {
-    for (var i = 0; i < FRAME_HEIGHTS.length; i++) {
-      if (FRAME_HEIGHTS[i].k === h) return FRAME_HEIGHTS[i].label;
-    }
-    return '原画';
+    return labelFrom(FRAME_HEIGHTS, h, '原画');
   }
 
   function renderEnh(box) {
@@ -70,15 +78,10 @@ window.MHPD_ENH = function (C) {
     };
 
     var s1 = C.card(box, '补帧', mode === 'off' ? '已关' : (modeLabel(mode) + ' · ' + heightLabel(h)));
-    var seg = document.createElement('div');
-    seg.className = 'pdseg pdseg3';
+    var seg = el('div', 'pdseg pdseg3');
     FRAME_MODES.forEach(function (m) {
-      var b = document.createElement('button');
-      b.type = 'button';
-      b.textContent = m.label;
-      b.className = m.k === mode ? 'on' : '';
-      b.title = m.hint || '';
       /* 只判文件在不在，不判显卡强弱。缺引擎时挂 vf 会让整集播不出来。 */
+      var b = segBtn(seg, m.label, m.k === mode, m.hint, function () { setEnh({ mode: m.k }); });
       if (m.k === 'rife' && !p.rifeReady) {
         b.disabled = true;
         b.title = '插帧引擎未安装：点下面的下载入口';
@@ -87,8 +90,6 @@ window.MHPD_ENH = function (C) {
         b.disabled = true;
         b.title = 'CPU 档需要 mvtools 包（引擎目录里的 mvt\\），当前没装';
       }
-      b.onclick = function () { setEnh({ mode: m.k }); };
-      seg.appendChild(b);
     });
     s1.appendChild(seg);
 
@@ -100,12 +101,8 @@ window.MHPD_ENH = function (C) {
       && /\b[AB]\d{3}\b/.test(String(p.gpuName || ''));
     var needIntel = recMissing && intelDgpu;
     if (!p.rifeReady || needIntel) {
-      var dl = document.createElement('button');
-      dl.type = 'button';
-      dl.className = 'pdopt';
-      dl.textContent = !p.rifeReady ? '下载插帧包' : '下载 Intel 加速包';
-      var dtip = document.createElement('div');
-      dtip.className = 'pdnote';
+      var dl = window.DedupD1.btn('pdopt', !p.rifeReady ? '下载插帧包' : '下载 Intel 加速包');
+      var dtip = el('div', 'pdnote');
       s1.appendChild(dl);
       s1.appendChild(dtip);
 
@@ -135,21 +132,12 @@ window.MHPD_ENH = function (C) {
 
     /* 工作分辨率只在插帧开着时出现：加小标让两排按钮一眼可区分。 */
     if (mode !== 'off') {
-      var hsub = document.createElement('div');
-      hsub.className = 'pdsub-t';
-      hsub.textContent = '工作分辨率';
+      var hsub = el('div', 'pdsub-t', '工作分辨率');
       s1.appendChild(hsub);
 
-      var hseg = document.createElement('div');
-      hseg.className = 'pdseg pdseg3';
+      var hseg = el('div', 'pdseg pdseg3');
       FRAME_HEIGHTS.forEach(function (o) {
-        var b = document.createElement('button');
-        b.type = 'button';
-        b.textContent = o.label;
-        b.className = o.k === h ? 'on' : '';
-        b.title = o.hint;
-        b.onclick = function () { setEnh({ height: o.k }); };
-        hseg.appendChild(b);
+        segBtn(hseg, o.label, o.k === h, o.hint, function () { setEnh({ height: o.k }); });
       });
       s1.appendChild(hseg);
     }
@@ -158,38 +146,26 @@ window.MHPD_ENH = function (C) {
     var s2 = C.card(box, 'Anime4K 超分', sr ? tier.toUpperCase() + ' 档' : '已关');
     /* 超分只有一排按钮：关 + 五档。选中即生效，不再单独占一行开关 ——
        同一件事摆两个入口，状态就会出现两种说法（"已关"和档位按钮同时亮）。 */
-    var tseg = document.createElement('div');
-    tseg.className = 'pdseg pdseg6';
-    var offB = document.createElement('button');
-    offB.type = 'button';
-    offB.textContent = '关';
-    offB.title = '不挂 Anime4K 着色器';
-    offB.className = sr ? '' : 'on';
-    offB.onclick = function () { setEnh({ super: false }); };
-    tseg.appendChild(offB);
+    var tseg = el('div', 'pdseg pdseg6');
+    var offB = segBtn(tseg, '关', !sr, '不挂 Anime4K 着色器', function () { setEnh({ super: false }); });
     tiers.forEach(function (k) {
       var key = String(k).toLowerCase();
       var on = key === tier && sr;
-      var b = document.createElement('button');
-      b.type = 'button';
-      b.textContent = key.toUpperCase();
       /* UL 的红只按厂商 + 片源高给：i 卡 UL·i 不标红，N/A 4K 源才标红。
          不做自动禁用：拦着用户选不是我们的权力（不再使用 tier_for_height），
          选中后下面还有一行把代价说清楚。 */
-      b.className = (on ? 'on' : '') + (key === 'ul' && ulRisky ? ' risky' : '');
+      var b = segBtn(tseg, key.toUpperCase(), on, '', function () { setEnh({ tier: k, super: true }); });
       if (key === 'ul') {
+        if (ulRisky) b.classList.add('risky');
         b.title = window.MHUL
           ? MHUL.hint(vendor, videoH)
           : 'UL 最吃 GPU，4K 片源上容易出现明显错时和卡顿。';
       }
-      b.onclick = function () { setEnh({ tier: k, super: true }); };
-      tseg.appendChild(b);
     });
     s2.appendChild(tseg);
     /* 选中 UL 后必须有一句人话把代价说出来，不能只有一个按钮。 */
     if (sr && tier === 'ul') {
-      var ulNote = document.createElement('div');
-      ulNote.className = 'pdnote' + (ulRisky ? ' bad' : '');
+      var ulNote = el('div', 'pdnote' + (ulRisky ? ' bad' : ''));
       ulNote.textContent = window.MHUL
         ? MHUL.hint(vendor, videoH)
         : 'UL 最吃 GPU，4K 片源上容易出现明显错时和卡顿。';

@@ -104,6 +104,11 @@ function baseSandbox(api, post) {
     api, post,
   };
   sandbox.window = sandbox;
+  sandbox.safeImgUrl = (function () {
+    const sb = {}; sb.window = sb; vm.createContext(sb);
+    const s = read('core.js'); vm.runInContext(s.slice(s.indexOf('window.safeImgUrl')), sb);
+    return sb.window.safeImgUrl;
+  })();
   sandbox.window.addEventListener = () => { };
   sandbox.window.removeEventListener = () => { };
   return sandbox;

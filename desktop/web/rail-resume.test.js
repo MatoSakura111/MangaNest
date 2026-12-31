@@ -264,6 +264,9 @@ function createEnv() {
   sandbox.globalThis = sandbox;
 
   const ctx = vm.createContext(sandbox);
+  const NAV_SRC = fs.readFileSync(path.join(__dirname, 'core', 'nav.js'), 'utf8');
+  vm.runInContext(NAV_SRC.slice(NAV_SRC.indexOf('function fmtClock(')), ctx);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, 'dedup-d1.js'), 'utf8'), ctx);
   vm.runInContext(RAIL_SRC, ctx, { filename: RAIL_PATH });
 
   return {
@@ -1037,9 +1040,11 @@ test('设备像素对齐：DPR 1.25/1.5 下滚轮写入均落设备像素网格�
 
     sc.scrollLeft = 700;
     sc.dispatch('scroll', {});
+    env.stepFrame(16); // scroll 进度刷新经单帧 rAF 合并，flush 一帧后落值
     assert.strictEqual(sc.style._props['--rr-pos'], '100.00%', `dpr=${dpr} 滑条满端精确 100%`);
     sc.scrollLeft = 0;
     sc.dispatch('scroll', {});
+    env.stepFrame(16);
     assert.strictEqual(sc.style._props['--rr-pos'], '0.00%', `dpr=${dpr} 滑条原点精确 0%`);
   }
 });

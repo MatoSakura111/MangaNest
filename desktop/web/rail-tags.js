@@ -35,69 +35,69 @@
 'use strict';
 
 (function () {
-  var $ = function (id) { return document.getElementById(id); };
-  var box = $('railTags');
+  var box = get('railTags');
+
+  function bindBtnGroup(box, attr, sel, curFn, onPick, after, segSync) {
+    function paint() {
+      var cur = curFn();
+      Array.prototype.forEach.call(box.querySelectorAll('[' + attr + ']'), function (b) {
+        b.classList.toggle('on', typeof cur === 'object' ? !!cur[b.getAttribute(attr)] : b.getAttribute(attr) === cur);
+      });
+      if (segSync && window.SEG) SEG.sync(box);
+    }
+    box.onclick = function (ev) {
+      var b = ev.target.closest ? ev.target.closest(sel) : null;
+      if (!b) return;
+      onPick(b.getAttribute(attr));
+      paint();
+      if (after) after();
+    };
+    paint();
+    return paint;
+  }
 
  /*：分类面板里的排序（最新 / 书名 / 页数 / 大小）。
      点一下只改偏好 + 重画列表，不动筛选状态。 */
   (function bindSort() {
-    var sb = $('rtSort');
+    var sb = get('rtSort');
     if (!sb) return;
-    function paintSort() {
-      var k = (typeof PREF !== 'undefined' && PREF.libSort) || 'time';
-      Array.prototype.forEach.call(sb.querySelectorAll('[data-sort]'), function (b) {
-        b.classList.toggle('on', b.getAttribute('data-sort') === k);
-      });
-      if (window.SEG) SEG.sync(sb);      /*：滑块挪到选中的那颗底下 */
-    }
-    sb.onclick = function (ev) {
-      var b = ev.target.closest ? ev.target.closest('button[data-sort]') : null;
-      if (!b) return;
-      PREF.setLibSort(b.getAttribute('data-sort'));
-      paintSort();
-      /* 排序只改次序：交 renderLibrary 内部按 data-id 复用节点做 FLIP 飞行归位，不再整块淡出再重建。 */
-      if (typeof renderLibrary === 'function') renderLibrary({ motion: 'auto' });
-    };
-    paintSort();
-    window.__paintSort = paintSort;      /* 设置改回来时同步高亮 */
+    window.__paintSort = bindBtnGroup(sb, 'data-sort', 'button[data-sort]',
+      function () { return (typeof PREF !== 'undefined' && PREF.libSort) || 'time'; },
+      function (k) { PREF.setLibSort(k); },
+      function () {
+        /* 排序只改次序：交 renderLibrary 内部按 data-id 复用节点做 FLIP 飞行归位，不再整块淡出再重建。 */
+        if (typeof renderLibrary === 'function') renderLibrary({ motion: 'auto' });
+      }, true);      /*：滑块挪到选中的那颗底下 */
 
  /* 「只看合集 / 只看离线」：两个独立开关，可同时打开。
        跳页时要把高亮补回来 —— 面板重画后 DOM 是新的。 */
-    var ob = $('rtOnly');
+    var ob = get('rtOnly');
     if (!ob) return;
-    function paintOnly() {
-      var o = (typeof PREF !== 'undefined' && PREF.libOnly) || {};
-      Array.prototype.forEach.call(ob.querySelectorAll('[data-only]'), function (b) {
-        b.classList.toggle('on', !!o[b.getAttribute('data-only')]);
-      });
-    }
-    ob.onclick = function (ev) {
-      var b = ev.target.closest ? ev.target.closest('button[data-only]') : null;
-      if (!b) return;
-      var k = b.getAttribute('data-only');
-      var cur = (typeof PREF !== 'undefined' && PREF.libOnly) || {};
-      var patch = {};
-      patch[k] = !cur[k];
-      PREF.setLibOnly(patch);
-      paintOnly();
-      if (typeof SEL !== 'undefined' && SEL.clear) SEL.clear();
-      /* 浏览型筛选：存活卡由 renderLibrary 内部 FLIP 归位、整体被替换时轻淡入，不再额外推整个容器下滑。 */
-      if (typeof renderLibrary === 'function') renderLibrary({ motion: 'auto' });
-    };
-    paintOnly();
-    window.__paintOnly = paintOnly;
+    window.__paintOnly = bindBtnGroup(ob, 'data-only', 'button[data-only]',
+      function () { return (typeof PREF !== 'undefined' && PREF.libOnly) || {}; },
+      function (k) {
+        var cur = (typeof PREF !== 'undefined' && PREF.libOnly) || {};
+        var patch = {};
+        patch[k] = !cur[k];
+        PREF.setLibOnly(patch);
+      },
+      function () {
+        if (typeof SEL !== 'undefined' && SEL.clear) SEL.clear();
+        /* 浏览型筛选：存活卡由 renderLibrary 内部 FLIP 归位、整体被替换时轻淡入，不再额外推整个容器下滑。 */
+        if (typeof renderLibrary === 'function') renderLibrary({ motion: 'auto' });
+      }, false);
   })();
   if (!box) return;
 
-  var listEl = $('rtList');
-  var emptyEl = $('rtEmpty');
-  var countEl = $('rtCount');
-  var searchEl = $('rtSearch');
-  var clearEl = $('rtSearchClear');
-  var openEl = $('rtOpen');
-  var newEl = $('rtNew');
-  var foldEl = $('rtFold');
-  var curEl = $('rtCur');
+  var listEl = get('rtList');
+  var emptyEl = get('rtEmpty');
+  var countEl = get('rtCount');
+  var searchEl = get('rtSearch');
+  var clearEl = get('rtSearchClear');
+  var openEl = get('rtOpen');
+  var newEl = get('rtNew');
+  var foldEl = get('rtFold');
+  var curEl = get('rtCur');
 
   var q = '';            // 搜索词（小写；判据交给 core.js 的 bookHit）
   var UNC_TOKEN = '~uncat~';   /* 「未分类」筛选标识：区分 LIB.category 的 ''（全部） */
@@ -183,7 +183,7 @@
         LIB.setCategory(name);
         renderLibCats();
         if (typeof renderLibrary === 'function') renderLibrary();
-        var lc = $('libContent');
+        var lc = get('libContent');
         if (lc && window.ANIM && ANIM.paneIn) ANIM.paneIn(lc, { axis: 'y', dir: 1 });
       }
       return;

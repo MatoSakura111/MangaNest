@@ -62,6 +62,7 @@ function loadDownloads({ tab = 'lib', uploads = [], manga = [], bt = [], run = n
     ANIDL: { items: bt.slice(), poll() {} },
     post: post || ((url, body) => { posts.push({ url, body }); return Promise.resolve({ ok: true }); }),
     toast() {},
+    retryFailedInQueue: async () => {},
     appConfirm: async () => true,
     esc: (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])),
     fmtBytes: (n) => String(Number(n) || 0) + 'B',
@@ -201,6 +202,7 @@ test('renderQueue 在动画标签 + 筛选条件下按 bucket 过滤行但保留
     esc: (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])),
     resultSafeUrl: () => '',
     toast: () => {},
+  retryFailedInQueue: async () => {},
   };
   vm.runInNewContext(read('ui-queue.js'), ctx);
   ctx.renderQueue({

@@ -31,10 +31,28 @@ static STATIC_CACHE: LazyLock<RwLock<HashMap<PathBuf, CachedStatic>>> =
 /// 容量上限与单次淘汰条数：超限只淘汰最旧的一批，不清空整表（避免下一批请求集中重读）。
 const STATIC_CACHE_MAX: usize = 256;
 const STATIC_CACHE_EVICT: usize = 32;
+/// 静态缓存总字节上限：条目数有界但单文件可达 2MB，按字节封顶防大图/大数据把宿主堆撑大。
+const STATIC_CACHE_MAX_BYTES: usize = 16 * 1024 * 1024;
 static STATIC_TICK: AtomicU64 = AtomicU64::new(0);
 
 fn next_tick() -> u64 {
     STATIC_TICK.fetch_add(1, Ordering::Relaxed)
+}
+
+/// 淘汰最旧的 `count` 条，返回释放的字节数。
+fn evict_oldest(g: &mut HashMap<PathBuf, CachedStatic>, count: usize) -> usize {
+    let mut oldest: Vec<(u64, PathBuf)> = g
+        .iter()
+        .map(|(k, v)| (v.last_used.load(Ordering::Relaxed), k.clone()))
+        .collect();
+    oldest.sort_by_key(|(t, _)| *t);
+    let mut freed = 0usize;
+    for (_, k) in oldest.into_iter().take(count) {
+        if let Some(old) = g.remove(&k) {
+            freed = freed.saturating_add(old.body.len());
+        }
+    }
+    freed
 }
 
 fn insert_cached(
@@ -43,16 +61,19 @@ fn insert_cached(
     etag: &str,
     body: axum::body::Bytes,
 ) {
-    if !g.contains_key(&key) && g.len() >= STATIC_CACHE_MAX {
+    if body.len() > STATIC_CACHE_MAX_BYTES {
+        return;
+    }
+    if let Some(old) = g.remove(&key) {
+        drop(old);
+    }
+    let mut used: usize = g.values().map(|c| c.body.len()).sum();
+    if !g.is_empty() && g.len() >= STATIC_CACHE_MAX {
         let evict = STATIC_CACHE_EVICT.min(g.len().saturating_sub(1));
-        let mut oldest: Vec<(u64, PathBuf)> = g
-            .iter()
-            .map(|(k, v)| (v.last_used.load(Ordering::Relaxed), k.clone()))
-            .collect();
-        oldest.sort_by_key(|(t, _)| *t);
-        for (_, k) in oldest.into_iter().take(evict) {
-            g.remove(&k);
-        }
+        used = used.saturating_sub(evict_oldest(g, evict));
+    }
+    while !g.is_empty() && used.saturating_add(body.len()) > STATIC_CACHE_MAX_BYTES {
+        used = used.saturating_sub(evict_oldest(g, 1));
     }
     g.insert(
         key,
@@ -234,7 +255,10 @@ pub async fn serve(state: &AppState, url_path: &str, req_headers: &axum::http::H
             axum::body::Bytes::from(bytes)
         };
         if let Some(tag) = etag.as_deref() {
-            if prepared.len() <= 2 * 1024 * 1024 {
+            /* 预烤封面/弹幕是内容寻址的静态资源，WebView2 自己有磁盘缓存；
+               放进宿主堆只会和渲染进程重复占内存，这里不缓存。 */
+            let cacheable = !url_path.starts_with("/prebaked/");
+            if cacheable && prepared.len() <= 2 * 1024 * 1024 {
                 if let Ok(mut g) = STATIC_CACHE.write() {
                     insert_cached(&mut g, file.clone(), tag, prepared.clone());
                 }
@@ -339,6 +363,28 @@ mod tests {
         assert!(!g.contains_key(Path::new("f1.js")), "最旧未访问项应被淘汰");
         let last = PathBuf::from(format!("f{}.js", STATIC_CACHE_MAX - 1));
         assert!(g.contains_key(&last), "最新项应保留");
+    }
+
+    #[test]
+    fn static_cache_respects_byte_budget() {
+        let mut g: HashMap<PathBuf, CachedStatic> = HashMap::new();
+        let chunk = axum::body::Bytes::from(vec![0u8; 4 * 1024 * 1024]);
+        for i in 0..5 {
+            insert_cached(
+                &mut g,
+                PathBuf::from(format!("big{i}.bin")),
+                "e",
+                chunk.clone(),
+            );
+        }
+        let total: usize = g.values().map(|c| c.body.len()).sum();
+        assert!(total <= STATIC_CACHE_MAX_BYTES, "总字节必须受限：{total}");
+        assert!(g.contains_key(Path::new("big4.bin")), "新插入项应保留");
+        assert!(!g.contains_key(Path::new("big0.bin")), "最旧项应被淘汰");
+        // 超过总预算的单个文件直接不入缓存
+        let huge = axum::body::Bytes::from(vec![0u8; STATIC_CACHE_MAX_BYTES + 1]);
+        insert_cached(&mut g, PathBuf::from("huge.bin"), "e", huge);
+        assert!(!g.contains_key(Path::new("huge.bin")));
     }
 
     #[test]

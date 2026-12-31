@@ -145,8 +145,13 @@ window.MHPD_ENH_PROMPT = function (C) {
         var srDone = !!(pl && pl.superResInstalled);
         var enhDone = !!(enh && enh.installed);
         var rec = null;
-        var wrap = document.createElement('div');
-        wrap.className = 'modal pd-enh-onboard';
+        function mk(tag, cls, text) {
+          var e = document.createElement(tag);
+          if (cls) e.className = cls;
+          if (text != null) e.textContent = text;
+          return e;
+        }
+        var wrap = mk('div', 'modal pd-enh-onboard');
         wrap.innerHTML = '<div class="modalbox">'
           + '<div class="mhead"><b>可选画质增强</b>'
           + '<button class="ghost small iconbtn" type="button" data-ob="close"'
@@ -194,30 +199,28 @@ window.MHPD_ENH_PROMPT = function (C) {
         /* 一行 = 圆点 + 左标签 + 右值（和连接自检同一套读法，
            不再把"标签：值"揉成一串灰字）。 */
         function row(it) {
-          var d = document.createElement('div');
-          d.className = 'pdobrow2'
-            + (it.state === 'bad' ? ' err' : (it.state === 'ok' ? ' ok' : ''));
-          var dot = document.createElement('i'); dot.className = 'dot';
-          var k = document.createElement('span'); k.className = 'k';
-          k.textContent = it.label || '';
-          var v = document.createElement('span'); v.className = 'v';
-          v.textContent = it.detail || '';
+          var d = mk('div', 'pdobrow2'
+            + (it.state === 'bad' ? ' err' : (it.state === 'ok' ? ' ok' : '')));
+          var k = mk('span', 'k', it.label || '');
+          var v = mk('span', 'v', it.detail || '');
           v.title = it.detail || '';
-          d.appendChild(dot); d.appendChild(k); d.appendChild(v);
+          d.appendChild(mk('i', 'dot'));
+          d.appendChild(k);
+          d.appendChild(v);
           result.appendChild(d);
         }
         function note(text, cls) {
-          var d = document.createElement('div');
-          d.className = 'pdobrec' + (cls ? ' ' + cls : '');
-          d.textContent = text;
-          result.appendChild(d);
+          result.appendChild(mk('div', 'pdobrec' + (cls ? ' ' + cls : ''), text));
         }
-        /* go=false 表示用户放弃了这次播放：调用方要直接收手，不许继续开播放器。 */
-        function finish(go) {
+        function teardownPopup() {
           stopPopupSubs();
           if (intelSub) { intelSub.stop(); intelSub = null; }
           if (escPop) { escPop(); escPop = null; }
           if (wrap.parentNode) wrap.parentNode.removeChild(wrap);
+        }
+        /* go=false 表示用户放弃了这次播放：调用方要直接收手，不许继续开播放器。 */
+        function finish(go) {
+          teardownPopup();
           resolve(go);
         }
         function markPrompted() {
@@ -241,10 +244,7 @@ window.MHPD_ENH_PROMPT = function (C) {
         wrap.querySelector('[data-ob="close"]').onclick = cancel;
         wrap.querySelector('[data-ob="skip"]').onclick = skip;
         function retryLoad() {
-          stopPopupSubs();
-          if (intelSub) { intelSub.stop(); intelSub = null; }
-          if (escPop) { escPop(); escPop = null; }
-          if (wrap.parentNode) wrap.parentNode.removeChild(wrap);
+          teardownPopup();
           S.promptChecked = false;
           resolve(maybePromptEnhanceOnce());
         }
@@ -253,43 +253,51 @@ window.MHPD_ENH_PROMPT = function (C) {
         var loadRetryBtn = wrap.querySelector('[data-ob="loadretry"]');
         if (loadRetryBtn) loadRetryBtn.onclick = retryLoad;
 
+        function dlText(j) {
+          return j.total
+            ? '下载中 ' + Math.round(j.done / j.total * 100) + '%'
+            : '下载中 ' + (j.done / 1048576).toFixed(1) + ' MB';
+        }
+        function enhOther(dl) {
+          return function (r, j) {
+            if (j.phase === 'unzip' || j.phase === 'verify') {
+              dl.textContent = '正在校验…';
+              return true;
+            }
+            return false;
+          };
+        }
+        function bindDlJob(btn, backend, retryLabel, onFail, onDone) {
+          return bindEnhanceJob({
+            btn: btn, backend: backend,
+            onStart: function () { btn.disabled = true; btn.textContent = '正在开始…'; },
+            onStartFail: function (msg) {
+              btn.disabled = false; btn.textContent = retryLabel;
+              if (onFail) onFail('start', msg);
+            },
+            onRunning: function (j) { btn.disabled = true; btn.textContent = dlText(j); },
+            onError: function (j) {
+              btn.disabled = false; btn.textContent = retryLabel;
+              if (onFail) onFail('error', j);
+            },
+            onOther: enhOther(btn),
+            onDone: onDone
+          });
+        }
         /* 插帧包的下载入口就摆在 RIFE 那一行：不装也能播，所以给的是选择，
            不是一句"未安装"。装完勾选自动打开，再点「应用并播放」即可生效。 */
         var enhDl = wrap.querySelector('[data-ob="enhdl"]');
         var enhChk = wrap.querySelector('#pdObEnh');
         var enhHint = wrap.querySelector('.pdobhint');
         if (enhDl) {
-          trackSub(bindEnhanceJob({
-            btn: enhDl,
-            backend: 'auto',
-            onStart: function () { enhDl.disabled = true; enhDl.textContent = '正在开始…'; },
-            onStartFail: function (msg) {
-              enhDl.disabled = false; enhDl.textContent = '重新下载';
-              if (enhHint) enhHint.textContent = '没开始下载：' + msg;
-            },
-            onRunning: function (j) {
-              enhDl.disabled = true;
-              enhDl.textContent = j.total
-                ? '下载中 ' + Math.round(j.done / j.total * 100) + '%'
-                : '下载中 ' + (j.done / 1048576).toFixed(1) + ' MB';
-            },
-            onError: function (j) {
-              enhDl.disabled = false; enhDl.textContent = '重新下载';
-              if (enhHint) enhHint.textContent = '下载失败：' + j.error;
-            },
-            onOther: function (r, j) {
-              if (j.phase === 'unzip' || j.phase === 'verify') {
-                enhDl.textContent = '正在校验…';
-                return true;
-              }
-              return false;
-            },
-            onDone: function () {
-              if (enhDl) enhDl.remove();
-              if (enhChk) { enhChk.disabled = false; enhChk.checked = true; }
-              if (enhHint) enhHint.textContent = '插帧包已安装，将按检测结果启用。';
-              refreshPlugins().then(autoDetectIfReady);
-            }
+          trackSub(bindDlJob(enhDl, 'auto', '重新下载', function (kind, x) {
+            if (!enhHint) return;
+            enhHint.textContent = kind === 'start' ? ('没开始下载：' + x) : ('下载失败：' + x.error);
+          }, function () {
+            enhDl.remove();
+            if (enhChk) { enhChk.disabled = false; enhChk.checked = true; }
+            if (enhHint) enhHint.textContent = '插帧包已安装，将按检测结果启用。';
+            refreshPlugins().then(autoDetectIfReady);
           }));
         }
 
@@ -354,46 +362,16 @@ window.MHPD_ENH_PROMPT = function (C) {
               var prev = wrap.querySelector('[data-ob="intelpack"]');
               if (prev) prev.remove();
               if (intelSub) { intelSub.stop(); intelSub = null; }
-              var dl = document.createElement('button');
+              var dl = mk('button', 'ghost small', '下载 Intel 加速包');
               dl.type = 'button';
               dl.dataset.ob = 'intelpack';
-              dl.className = 'ghost small';
               dl.style.marginRight = 'auto';   /* 推到行首，确定/跳过仍在右侧 */
-              dl.textContent = '下载 Intel 加速包';
-              var mbText = function (j) {
-                return j.total
-                  ? '下载中 ' + Math.round(j.done / j.total * 100) + '%'
-                  : '下载中 ' + (j.done / 1048576).toFixed(1) + ' MB';
-              };
-              intelSub = bindEnhanceJob({
-                btn: dl,
-                backend: 'ov',
-                onStart: function () { dl.disabled = true; dl.textContent = '正在开始…'; },
-                onStartFail: function (msg) {
-                  dl.disabled = false;
-                  dl.textContent = '下载 Intel 加速包（重试）';
-                  note(msg || '下载失败', 'err');
-                },
-                onRunning: function (j) {
-                  dl.disabled = true;
-                  dl.textContent = mbText(j);
-                },
-                onError: function () {
-                  dl.disabled = false;
-                  dl.textContent = '下载 Intel 加速包（重试）';
-                },
-                onOther: function (r, j) {
-                  if (j.phase === 'unzip' || j.phase === 'verify') {
-                    dl.textContent = '正在校验…';
-                    return true;
-                  }
-                  return false;
-                },
-                onDone: function () {
-                  dl.disabled = true;
-                  dl.textContent = '已安装';
-                  refreshPlugins().then(autoDetectIfReady);
-                }
+              intelSub = bindDlJob(dl, 'ov', '下载 Intel 加速包（重试）', function (kind, x) {
+                if (kind === 'start') note(x || '下载失败', 'err');
+              }, function () {
+                dl.disabled = true;
+                dl.textContent = '已安装';
+                refreshPlugins().then(autoDetectIfReady);
               });
               var acts = wrap.querySelector('.pdobacts');
               if (acts) acts.insertBefore(dl, acts.firstChild);

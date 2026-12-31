@@ -107,7 +107,7 @@ window.MHONLINE_CATALOG = function (O) {
 
   function histEnsureLocal() {
     if (histCache) return histCache;
-    try { histCache = JSON.parse(localStorage.getItem(HIST_LS) || '{}') || {}; } catch (e) { histCache = {}; }
+    histCache = window.DedupD2.lsJsonGet(HIST_LS, {});
     return histCache;
   }
 
@@ -122,7 +122,7 @@ window.MHONLINE_CATALOG = function (O) {
         return histCache;
       }
       histCache = got;
-      try { localStorage.setItem(HIST_LS, JSON.stringify(got)); } catch (e) {}
+      window.DedupD2.lsJsonSet(HIST_LS, got);
       return histCache;
     }).catch(function () {
       histLoaded = false;
@@ -139,7 +139,7 @@ window.MHONLINE_CATALOG = function (O) {
 
   function histSave() {
     histTrim(histCache);
-    try { localStorage.setItem(HIST_LS, JSON.stringify(histCache || {})); } catch (e) {}
+    window.DedupD2.lsJsonSet(HIST_LS, histCache || {});
     if (histTimer) clearTimeout(histTimer);
     histTimer = setTimeout(function () {
       histTimer = 0;
@@ -185,9 +185,7 @@ window.MHONLINE_CATALOG = function (O) {
   }
 
   function histMarkPage(srcKey, comicId, epId, page, total) {
-    var map = histEnsureLocal();
-    var k = histKey(srcKey, comicId);
-    var prev = map[k];
+    var prev = histEnsureLocal()[histKey(srcKey, comicId)];
     if (!prev) return;
     prev.ep = epId == null ? '' : String(epId);
     prev.page = Number(page) || 0;
@@ -199,8 +197,7 @@ window.MHONLINE_CATALOG = function (O) {
   }
 
   function histRemove(srcKey, comicId) {
-    var map = histEnsureLocal();
-    delete map[histKey(srcKey, comicId)];
+    delete histEnsureLocal()[histKey(srcKey, comicId)];
     histSave();
   }
 

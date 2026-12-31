@@ -16,22 +16,12 @@ window.MHONLINE_DL_QUEUE = function (O, D) {
   }
 
   function isWebClient() {
-    if (typeof document !== 'undefined') {
-      if (document.body && document.body.classList && document.body.classList.contains('mh-web')) return true;
-    }
-    return typeof window !== 'undefined' && typeof window.MHWEB === 'object' && !!window.MHWEB;
+    return !!(window.DedupD2 && window.DedupD2.isWebClient());
   }
 
   function safeName(raw) {
     var s = String(raw == null ? '' : raw);
-    var out = '';
-    for (var i = 0; i < s.length; i++) {
-      var ch = s[i];
-      var code = s.charCodeAt(i);
-      if (code < 32 || code === 127 || '<>:"/\\|?*'.indexOf(ch) >= 0) out += '_';
-      else out += ch;
-    }
-    out = out.trim().replace(/[. ]+$/g, '');
+    var out = s.replace(/[\x00-\x1f\x7f<>:"\/\\|?*]/g, '_').trim().replace(/[. ]+$/g, '');
     if (!out) return '未命名';
     if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(out)) return '_' + out;
     return out.slice(0, 60);
@@ -55,8 +45,6 @@ window.MHONLINE_DL_QUEUE = function (O, D) {
       if (m) return normNo(m[1]);
       var ms = s.match(/(?:^|[^\d])(\d+(?:\.\d+)?)(?:[^\d]|$)/);
       if (ms) return normNo(ms[1]);
-      var pure = s.trim().match(/^0*(\d+(?:\.\d+)?)$/);
-      if (pure) return normNo(pure[1]);
     }
     var f = String(fallbackStr == null ? '' : fallbackStr).trim();
     if (f) {
@@ -303,7 +291,11 @@ window.MHONLINE_DL_QUEUE = function (O, D) {
     });
   }
 
-  function realDeps(onPage, beforeFinish) {
+  function postCancel(jobId, cleanup) {
+    return post('/api/online/dl/cancel', { taskId: jobId, cleanup: !!cleanup }).catch(function () { });
+  }
+
+  function baseDeps() {
     return {
       loadPages: function (ctx, ch) {
         return O.loadChapterPagesFor(ctx.inst, ctx.source, ctx.comicId, ch.epKey);
@@ -316,15 +308,25 @@ window.MHONLINE_DL_QUEUE = function (O, D) {
       postPage: postBinaryPage,
       finishJob: function (jobId) { return post('/api/online/dl/finish', { taskId: jobId }); },
       cancelJob: function (jobId, cleanup) {
-        return post('/api/online/dl/cancel', { taskId: jobId, cleanup: !!cleanup }).catch(function () { });
+        return postCancel(jobId, cleanup);
       },
+    };
+  }
+
+  function realDeps(onPage, beforeFinish) {
+    return Object.assign(baseDeps(), {
       pauseJob: function (jobId) {
-        return post('/api/online/dl/cancel', { taskId: jobId, cleanup: false }).catch(function () { });
+        return postCancel(jobId, false);
       },
       sleep: sleepMs,
       onPage: onPage,
       beforeFinish: beforeFinish,
-    };
+    });
+  }
+
+  function endChapterNo(list, from, step) {
+    for (var i = from; i >= 0 && i < list.length; i += step) if (list[i].no != null) return Number(list[i].no);
+    return null;
   }
 
   function chapterListOf(detail) {
@@ -341,13 +343,8 @@ window.MHONLINE_DL_QUEUE = function (O, D) {
           epKey: c.id,
         };
       });
-      var firstNo = null, lastNo = null;
-      for (var i = 0; i < mapped.length; i++) {
-        if (mapped[i].no != null) { firstNo = Number(mapped[i].no); break; }
-      }
-      for (var j = mapped.length - 1; j >= 0; j--) {
-        if (mapped[j].no != null) { lastNo = Number(mapped[j].no); break; }
-      }
+      var firstNo = endChapterNo(mapped, 0, 1);
+      var lastNo = endChapterNo(mapped, mapped.length - 1, -1);
       if (mapped.length >= 2 && firstNo != null && lastNo != null && firstNo > lastNo) {
         mapped.reverse();
         mapped.forEach(function (c, idx) { c.index = idx + 1; });
@@ -360,14 +357,8 @@ window.MHONLINE_DL_QUEUE = function (O, D) {
     return [];
   }
 
-  function fmtBytes(n) {
-    n = Number(n) || 0;
-    if (n >= 1048576) return (n / 1048576).toFixed(1) + ' MB';
-    if (n >= 1024) return Math.round(n / 1024) + ' KB';
-    return n + ' B';
-  }
-
   return {
+    baseDeps: baseDeps,
     chapterKey: chapterKey,
     chapterLabel: chapterLabel,
     chapterListOf: chapterListOf,
@@ -375,7 +366,6 @@ window.MHONLINE_DL_QUEUE = function (O, D) {
     cloneChap: cloneChap,
     defaultCheckedIndexes: defaultCheckedIndexes,
     downloadOneChapter: downloadOneChapter,
-    fmtBytes: fmtBytes,
     hasMoreUploadPages: hasMoreUploadPages,
     isBatchRunning: isBatchRunning,
     isConflictError: isConflictError,

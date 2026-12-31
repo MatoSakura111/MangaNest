@@ -34,21 +34,20 @@ window.MH_ONSRC_DOM = function (OS) {
         if (Math.abs(sc.scrollTop - top) > 2) sc.scrollTop = top;
       }, (ms || 260) + 180);
     }
+    function findScrollParent(p) {
+      while (p && p !== document.body) {
+        var ov = window.getComputedStyle(p).overflowY;
+        if ((ov === 'auto' || ov === 'scroll') && p.scrollHeight > p.clientHeight + 2) return p;
+        p = p.parentElement;
+      }
+      return null;
+    }
  /** ★ 把某个宿主（面板 / 骨架）的顶边送到滚动区顶部，留 pad 缝。
         详情页「点在线看当场滚到番剧信息卡」用它 —— 那一刻真内容还没到，
         滚的是骨架，但骨架和真面板同一套结构，落点完全一致。 */
     function onsrcScrollToHost(host, pad, instant) {
       if (!host) return;
-      var box = null;
-      var p = host;
-      while (p && p !== document.body) {
-        var ov = window.getComputedStyle(p).overflowY;
-        if ((ov === 'auto' || ov === 'scroll') && p.scrollHeight > p.clientHeight + 2) {
-          box = p;
-          break;
-        }
-        p = p.parentElement;
-      }
+      var box = findScrollParent(host);
       if (!box) return;
       var top = host.getBoundingClientRect().top - box.getBoundingClientRect().top
         + box.scrollTop - (pad == null ? 8 : pad);
@@ -64,17 +63,7 @@ window.MH_ONSRC_DOM = function (OS) {
          下面才是选集。打开时再把首屏滚到选集，等于把刚做的标题区顶走。 */
       var card = ui.wrap && ui.wrap.closest && ui.wrap.closest('.modal.anidetail');
       if (card) return;
-      var box = null;
-      var p = ui.wrap && ui.wrap.parentElement;
-      while (p && p !== document.body) {
-        var ov = window.getComputedStyle(p).overflowY;
-        if ((ov === 'auto' || ov === 'scroll') && p.scrollHeight > p.clientHeight + 2) {
-          box = p;
-          break;
-        }
-        p = p.parentElement;
-      }
-      if (!box) box = ui.wrap.querySelector('.mbody');
+      var box = findScrollParent(ui.wrap && ui.wrap.parentElement) || ui.wrap.querySelector('.mbody');
       /* 详情页把源标记/番名搬进页签行之后，紧凑条的 .oshead 是空的（display:none）——
          量它只会得到 0×0，滚过去等于滚到顶。那种情况滚到「选集」那张卡。 */
       var head = ui.wrap.querySelector('.oshead');
@@ -83,22 +72,20 @@ window.MH_ONSRC_DOM = function (OS) {
       var delta = head.getBoundingClientRect().top - box.getBoundingClientRect().top;
       onsrcTweenScroll(box, box.scrollTop + delta - 8, 300);
     }
-    function safeImgUrl(u) {
-      var s = String(u == null ? '' : u).trim();
-      return /^(?:https?:\/\/|data:image\/|\/(?!\/))/i.test(s) ? s : '';
+    function coverImgHtml(src) {
+      return '<img class="cvimg" src="' + escAttr(src) + '" decoding="async" alt=""'
+        + ' onload="this.classList.add(\'ok\');this.parentElement&&this.parentElement.classList.add(\'ok\')"'
+        + ' onerror="aniCoverRetry(this)">';
     }
     /** 源站封面走本机 /api/anime/pic 代理（直连会被防盗链挡）。 */
     function onsrcCover(u, slim) {
-      var raw = safeImgUrl(u);
+      var raw = window.safeImgUrl(u);
       /* 默认 .oscov 116×155 用 240；.osslim 显示 240×320，按 DPR 取档（1x 240 / 1.5x 360 / 2x 480） */
       var coverW = slim
         ? ((typeof libCoverFitWidth === 'function') ? libCoverFitWidth(240) : 240)
         : 240;
-      var src = raw ? safeImgUrl(mhAnimeCoverSrc(raw, coverW)) : '';
-      if (!src) return '';
-      return '<img class="cvimg" src="' + escAttr(src) + '" decoding="async" alt=""'
-        + ' onload="this.classList.add(\'ok\');this.parentElement&&this.parentElement.classList.add(\'ok\')"'
-        + ' onerror="aniCoverRetry(this)">';
+      var src = raw ? window.safeImgUrl(mhAnimeCoverSrc(raw, coverW)) : '';
+      return src ? coverImgHtml(src) : '';
     }
     /** 番剧信息。搜索页（keepable）输出「标签 / 值」事实表 —— 像详情页左侧那张
         信息表，一行一条；详情页 / 独立弹层继续用胶囊。 */
@@ -157,12 +144,8 @@ window.MH_ONSRC_DOM = function (OS) {
       if (ui.epN) ui.epN.textContent = '';
       if (ui.epEl) ui.epEl.innerHTML = osDots(true);
       if (ui.msgEl) ui.msgEl.textContent = o.note || '正在打开在线看…';
-      var skelCover = safeImgUrl(o.coverSrc);
-      if (skelCover && ui.covEl) {
-        ui.covEl.innerHTML = '<img class="cvimg" src="' + escAttr(skelCover) + '" decoding="async" alt=""'
-          + ' onload="this.classList.add(\'ok\');this.parentElement&&this.parentElement.classList.add(\'ok\')"'
-          + ' onerror="aniCoverRetry(this)">';
-      }
+      var skelCover = window.safeImgUrl(o.coverSrc);
+      if (skelCover && ui.covEl) ui.covEl.innerHTML = coverImgHtml(skelCover);
       /* 骨架至少占满一屏：详情页要把"番剧信息卡"顶到滚动区最上面，如果这一页比
          视口矮，滚到底也只能挪一半（界面看到的还是"没动到位"）。
          写在 .anosrcp 上而不是宿主上 —— 真面板进来时整块被替换，样式跟着走，
@@ -398,6 +381,26 @@ window.MH_ONSRC_DOM = function (OS) {
       return s;
     }
 
+    function mountEpList(ui, st, opts) {
+      if (window.MHEPLIST) {
+        st.epCtrl = window.MHEPLIST.mount({
+          listEl: ui.epEl,
+          slotEl: onsrcJumpSlot(ui),
+          getScrollBox: function () { return onsrcScrollBox(ui); },
+          items: st.eps,
+          epNoOf: function (ep, idx) { return Number(ep && ep.no) || (idx + 1); },
+          focusIdx: opts.focusIdx,
+          focusLabel: opts.focusLabel,
+          autoScroll: !!opts.autoScroll,
+          renderRow: opts.renderRow,
+          onHydrate: opts.onHydrate || function () { }
+        });
+        return;
+      }
+      ui.epEl.innerHTML = st.eps.map(opts.renderRow).join('');
+      if (opts.onHydrate) opts.onHydrate();
+    }
+
     function renderBgmPlaceholder(ui, st, autoScroll) {
       function row(ep) {
         /* 占位阶段：有 Bangumi 真实集名就显示，没有则显示中性加载占位，绝不拿番名充数 */
@@ -408,22 +411,7 @@ window.MH_ONSRC_DOM = function (OS) {
           + '<span class="epplay" data-ospage="' + escAttr(ep.no) + '" title="播放" aria-label="播放">'
           + ICON.svg('play', 14) + '</span></button>';
       }
-      if (window.MHEPLIST) {
-        st.epCtrl = window.MHEPLIST.mount({
-          listEl: ui.epEl,
-          slotEl: onsrcJumpSlot(ui),
-          getScrollBox: function () { return onsrcScrollBox(ui); },
-          items: st.eps,
-          epNoOf: function (ep, idx) { return Number(ep && ep.no) || (idx + 1); },
-          focusIdx: -1,
-          focusLabel: '',
-          autoScroll: !!autoScroll,
-          renderRow: row,
-          onHydrate: function () { }
-        });
-      } else {
-        ui.epEl.innerHTML = st.eps.map(row).join('');
-      }
+      mountEpList(ui, st, { focusIdx: -1, focusLabel: '', autoScroll: autoScroll, renderRow: row });
       onsrcEmptyHide(ui);
     }
 
@@ -509,23 +497,10 @@ window.MH_ONSRC_DOM = function (OS) {
           + '<span class="epplay" data-ospage="' + escAttr(ep.no) + '" title="播放" aria-label="播放">'
           + ICON.svg('play', 14) + '</span></button>';
       }
-      if (window.MHEPLIST) {
-        st.epCtrl = window.MHEPLIST.mount({
-          listEl: ui.epEl,
-          slotEl: onsrcJumpSlot(ui),
-          getScrollBox: function () { return onsrcScrollBox(ui); },
-          items: st.eps,
-          epNoOf: function (ep, idx) { return Number(ep && ep.no) || (idx + 1); },
-          focusIdx: focusIdx,
-          focusLabel: focusLab,
-          autoScroll: !!autoScroll,
-          renderRow: renderEp,
-          onHydrate: function () { onsrcMarkEps(ui, st); }
-        });
-      } else {
-        ui.epEl.innerHTML = st.eps.map(renderEp).join('');
-        onsrcMarkEps(ui, st);
-      }
+      mountEpList(ui, st, {
+        focusIdx: focusIdx, focusLabel: focusLab, autoScroll: autoScroll,
+        renderRow: renderEp, onHydrate: function () { onsrcMarkEps(ui, st); }
+      });
       if (!st.eps.length) {
         onsrcEmpty(ui, '这一部没有可播的集', '');
       } else {

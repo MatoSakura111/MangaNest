@@ -50,10 +50,8 @@ var LIBPURE = (function () {
     return out;
   }
 
-  /** 路径归一（"队列中"标记与目录比较共用）。 */
-  function normPath(p) {
-    return String(p == null ? '' : p).replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
-  }
+  /** 路径归一（"队列中"标记与目录比较共用）——统一走全站唯一实现 window.normPath（lib-dom.js）。 */
+  var normPath = window.normPath;
 
   /** child 是否在 parent 之下（同一条归一规则）。 */
   function pathUnder(child, parent) {

@@ -81,6 +81,13 @@ window.MHFINDER_HOME = function (C) {
   function topicNotify() {
     TOPIC_SUBS.slice().forEach(function (fn) { fn(); });
   }
+  function topicFail(st, msg) {
+    st.busy = false;
+    st.loaded = false;
+    st.fail = msg;
+    topicNotify();
+  }
+  function fetchTopicAll() { fetchQuarters(); fetchSeason(); fetchShelf(); }
 
  /*：连不上时如实给原因（ok:false），别让三点一直转。 */
   function fetchSeason() {
@@ -98,10 +105,7 @@ window.MHFINDER_HOME = function (C) {
       SEASON.loaded = true;
       topicNotify();
     }).catch(function () {
-      SEASON.busy = false;
-      SEASON.loaded = false;      /* 不留"已加载"的假账：下次进面板会再试 */
-      SEASON.fail = '取不到放送表（后端没响应）';
-      topicNotify();
+      topicFail(SEASON, '取不到放送表（后端没响应）');   /* 不留"已加载"的假账：下次进面板会再试 */
     });
   }
 
@@ -158,11 +162,8 @@ window.MHFINDER_HOME = function (C) {
       topicNotify();
       if (SHELF.stale) setTimeout(function () { fetchShelf(true); }, 5000);
     }).catch(function () {
-      SHELF.busy = false;
-      SHELF.loaded = false;       /* 同上：下次进面板会再试 */
-      SHELF.stale = false;
-      SHELF.fail = '取不到榜单（后端没响应）';
-      topicNotify();
+      SHELF.stale = false;       /* 同上：下次进面板会再试 */
+      topicFail(SHELF, '取不到榜单（后端没响应）');
     });
   }
 
@@ -179,9 +180,7 @@ window.MHFINDER_HOME = function (C) {
   function warmTopic() {
     if (WARMED) return;
     WARMED = true;
-    fetchQuarters();
-    fetchSeason();
-    fetchShelf();
+    fetchTopicAll();
   }
 
   /** 上一次没取到：点模块就地重来，不用退出去再进。 */
@@ -275,29 +274,25 @@ window.MHFINDER_HOME = function (C) {
         if (!strip) return;
         /* 只给「当前横向可视区」排封面：四块 × 10 张一起发，8 路闸门会被
            首屏外的图占满。用户横向滚动时再把新露出的格子入队。 */
+        function enqueueCell(cell, idx) {
+          var u = cell.getAttribute('data-cover');
+          if (!u) { cell.classList.add('fail'); cell.removeAttribute('data-cover'); return; }
+          cell.removeAttribute('data-cover');
+          CV_Q.push({ cell: cell, url: u, row: row | 0, idx: idx });
+        }
         function fill() {
           var sr = strip.getBoundingClientRect();
           var cells = strip.querySelectorAll('.stripcell[data-cover]');
           /* 面板还没显示 / 宽度为 0：先取前 4 张，等它真正可见时会重画再补。 */
-          if (sr.width < 10) {
-            for (var k = 0; k < cells.length && k < 4; k++) {
-              var uk = cells[k].getAttribute('data-cover');
-              if (!uk) { cells[k].classList.add('fail'); cells[k].removeAttribute('data-cover'); continue; }
-              cells[k].removeAttribute('data-cover');
-              CV_Q.push({ cell: cells[k], url: uk, row: row | 0, idx: k });
-            }
-            pumpCovers();
-            return;
-          }
+          var narrow = sr.width < 10;
           for (var i = 0; i < cells.length; i++) {
-            var cell = cells[i];
-            var cr = cell.getBoundingClientRect();
-            var visible = cr.right > sr.left - 80 && cr.left < sr.right + 80;
-            if (!visible) continue;
-            var u = cell.getAttribute('data-cover');
-            if (!u) { cell.classList.add('fail'); cell.removeAttribute('data-cover'); continue; }
-            cell.removeAttribute('data-cover');
-            CV_Q.push({ cell: cell, url: u, row: row | 0, idx: i });
+            if (narrow && i >= 4) break;
+            if (!narrow) {
+              var cr = cells[i].getBoundingClientRect();
+              var visible = cr.right > sr.left - 80 && cr.left < sr.right + 80;
+              if (!visible) continue;
+            }
+            enqueueCell(cells[i], i);
           }
           pumpCovers();
         }
@@ -476,9 +471,7 @@ window.MHFINDER_HOME = function (C) {
         subscribe(repaint);
         /* 直接叫三个取数（它们各自幂等）：上次失败的那份这里会重试，
            warmTopic 只在软件启动时发第一枪。 */
-        fetchQuarters();
-        fetchSeason();
-        fetchShelf();
+        fetchTopicAll();
       }
 
       /** 面板真正关闭（播放器停靠态之后）才退订，别让晚到的榜单去画已摘掉的树。 */

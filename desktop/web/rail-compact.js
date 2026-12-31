@@ -7,10 +7,8 @@
 'use strict';
 
 (function () {
-  var $ = function (id) { return document.getElementById(id); };
-
-  var catBtn = $('libCatBtn');
-  var tags = $('railTags');
+  var catBtn = get('libCatBtn');
+  var tags = get('railTags');
   var fly = document.createElement('div');
   fly.className = 'rtfly';
   fly.id = 'rtFly';
@@ -21,7 +19,7 @@
     tags.removeAttribute('hidden');
   }
   if (document.body) document.body.appendChild(fly);
-  var host = $('railTagsHost');
+  var host = get('railTagsHost');
   if (host && !host.children.length) {
     if (host.parentNode) host.parentNode.removeChild(host);
   }

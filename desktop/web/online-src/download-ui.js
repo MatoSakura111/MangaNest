@@ -11,28 +11,24 @@ window.MHONLINE_DL_UI = function (O, D) {
     var bar = document.getElementById('statusBar');
     if (!bar) return null;
     var host = bar.querySelector('.statusbar-in') || bar;
+    function mkBtn(id, text, fn) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.id = id;
+      b.className = 'ghost small';
+      b.textContent = text;
+      b.style.display = 'none';
+      b.onclick = fn;
+      return b;
+    }
     var box = document.getElementById('onlineDlStatus');
     if (!box) {
       box = document.createElement('span');
       box.id = 'onlineDlStatus';
       box.style.display = 'none';
-      var cont = document.createElement('button');
-      cont.type = 'button';
-      cont.id = 'onlineDlStatusContinue';
-      cont.className = 'ghost small';
-      cont.textContent = '继续下载';
-      cont.style.display = 'none';
-      cont.onclick = function () { resumePendingDownload(); };
-      var btn = document.createElement('button');
-      btn.type = 'button';
-      btn.id = 'onlineDlStatusCancel';
-      btn.className = 'ghost small';
-      btn.textContent = '取消';
-      btn.style.display = 'none';
-      btn.onclick = function () { requestCancel(); };
       host.appendChild(box);
-      host.appendChild(cont);
-      host.appendChild(btn);
+      host.appendChild(mkBtn('onlineDlStatusContinue', '继续下载', function () { resumePendingDownload(); }));
+      host.appendChild(mkBtn('onlineDlStatusCancel', '取消', function () { requestCancel(); }));
     }
     return box;
   }

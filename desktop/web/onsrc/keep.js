@@ -5,43 +5,29 @@ window.MH_ONSRC_KEEP = function (OS) {
   var MHMOTION = OS.MHMOTION, escPush = OS.escPush, reloadList = OS.reloadList;
 
     function askLocalRemove(title, dir) {
-      return new Promise(function (resolve) {
-        var ic = function (k, s) { return window.ICON ? ICON.svg(k, s || 16) : ''; };
-        var wrap = document.createElement('div');
-        wrap.className = 'modal anidel';
-        wrap.innerHTML = '<div class="modalbox" style="width:min(400px,92vw)">'
-          + '<div class="mhead"><b>删除《' + esc(title || '') + '》</b>'
-          + ICON.btn('close', '关闭（Esc）', 'data-a="cancel"')
-          + '</div>'
+      var ic = function (k, s) { return window.ICON ? ICON.svg(k, s || 16) : ''; };
+      var shell = window.MHUI.modalShell({
+        className: 'anidel',
+        boxStyle: 'width:min(400px,92vw)',
+        backdrop: true,
+        escValue: '',
+        html: '<div class="mhead"><b>删除《' + esc(title || '') + '》</b>'
+          + ICON.btn('close', '关闭（Esc）', 'data-a="cancel"') + '</div>'
           + '<div class="mbody anidel-body">'
           + (dir ? '<div class="anidel-path" title="' + esc(dir) + '">' + esc(dir) + '</div>' : '')
           + '<button class="anidel-opt" type="button" data-a="folder">' + ic('folder', 16)
           + '<span><b>仅删本地文件夹</b><i>视频目录进回收站并停任务，动画库保留在线卡</i></span></button>'
           + '<button class="rtpurge" type="button" data-a="all">' + ic('trash', 16)
           + '<span><b>整个卡全删</b><i>视频目录进回收站，并把整张卡从动画库移出</i></span></button>'
-          + '</div></div>';
-        var done = false;
-        var escPop = null;
-        function finish(val) {
-          if (done) return;
-          done = true;
-          if (escPop) { escPop(); escPop = null; }
-          MHMOTION.leave(wrap, function () {
-            if (wrap.parentNode) wrap.parentNode.removeChild(wrap);
-          });
-          resolve(val);
-        }
-        wrap.onclick = function (ev) {
-          if (ev.target === wrap) { finish(''); return; }
-          var btn = ev.target.closest && ev.target.closest('[data-a]');
-          if (!btn) return;
-          var a = btn.getAttribute('data-a');
-          finish(a === 'cancel' ? '' : a);
-        };
-        escPop = escPush(function () { finish(''); }, { modal: true });
-        document.body.appendChild(wrap);
-        MHMOTION.enter(wrap);
+          + '</div>'
       });
+      shell.wrap.querySelectorAll('[data-a]').forEach(function (btn) {
+        btn.onclick = function () {
+          var a = btn.getAttribute('data-a');
+          shell.close(a === 'cancel' ? '' : a);
+        };
+      });
+      return shell.promise;
     }
     function removeLocalAnime(info) {
       if (!info || !info.dir) return Promise.resolve(null);

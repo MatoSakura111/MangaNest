@@ -192,28 +192,16 @@ window.MHWIZ_CLOUD = function (W) {
   function s3Doc(kind) {
     var d = S3_DOC[kind];
     if (!d) return;
-    var wrap = document.createElement('div');
-    wrap.className = 'modal';
-    wrap.style.zIndex = '10160';
-    wrap.innerHTML = '<div class="modalbox s3docbox">'
-      + '<div class="mhead"><b>' + esc(d.name) + ' · ' + esc(d.sub) + '</b>'
-      + '<button class="ghost small" type="button" data-v="no">关闭</button></div>'
-      + '<div class="mbody s3doc">' + d.html + '</div></div>';
-    document.body.appendChild(wrap);
-
-    var closed = false;
-    function close() {
-      if (closed) return;
-      closed = true;
-      document.removeEventListener('keydown', onKey, true);
-      MHMOTION.leave(wrap);
-    }
-    function onKey(e) {
-      if (e.key === 'Escape' || e.key === 'Esc') { e.stopPropagation(); close(); }
-    }
-    document.addEventListener('keydown', onKey, true);
-    wrap.querySelector('[data-v="no"]').onclick = close;
-    wrap.onclick = function (ev) { if (ev.target === wrap) close(); };
+    var shell = window.MHUI.modalShell({
+      backdrop: true,
+      boxClass: 's3docbox',
+      html: '<div class="mhead"><b>' + esc(d.name) + ' · ' + esc(d.sub) + '</b>'
+        + '<button class="ghost small" type="button" data-v="no">关闭</button></div>'
+        + '<div class="mbody s3doc">' + d.html + '</div>'
+    });
+    /* 向导是 10150 的固定层 —— 弹窗不提层级会被压在卡片底下。 */
+    shell.wrap.style.zIndex = '10160';
+    shell.wrap.querySelector('[data-v="no"]').onclick = function () { shell.close(); };
   }
 
   /** 换服务商 = 换模板。R2 要「账户 ID」拼 endpoint；B2 的 endpoint 由区域拼，
@@ -221,35 +209,37 @@ window.MHWIZ_CLOUD = function (W) {
    *  区域只在 B2 出现（R2 恒为 auto，摆出来纯属多填一格）。 */
   function s3Fill() {
     var v = s3Vendor();
+    var b2 = v === 'b2';
     var acctBox = W.$id('wzS3AcctBox'), regBox = W.$id('wzS3RegionBox');
-    var where = W.$id('wzS3Where');
-    if (v === 'b2') {
-      if (acctBox) acctBox.style.display = 'none';
-      if (regBox) regBox.hidden = false;
-      var autoBox = W.$id('wzS3AutoBox');
-      if (autoBox) autoBox.style.display = 'none';
-      if (W.$id('wzS3AkLabel')) W.$id('wzS3AkLabel').textContent = 'keyID';
-      if (W.$id('wzS3SkLabel')) W.$id('wzS3SkLabel').textContent = 'applicationKey';
-      if (W.$id('wzS3Ak')) W.$id('wzS3Ak').placeholder = 'Application Keys 里给的 keyID';
-      if (W.$id('wzS3Sk')) W.$id('wzS3Sk').placeholder = 'applicationKey（只显示一次）';
-      if (W.$id('wzS3Public')) W.$id('wzS3Public').placeholder = 'https://f004.backblazeb2.com/file/桶名/';
-      if (where) where.innerHTML = '在 <a href="https://secure.backblaze.com/b2_buckets.htm" target="_blank" rel="noopener">B2 控制台 ↗</a>'
+    var autoBox = W.$id('wzS3AutoBox'), where = W.$id('wzS3Where');
+    if (acctBox) acctBox.style.display = b2 ? 'none' : '';
+    if (regBox) regBox.hidden = !b2;
+    if (autoBox) autoBox.style.display = b2 ? 'none' : '';
+    var t = b2 ? {
+      akLabel: 'keyID', skLabel: 'applicationKey',
+      akPh: 'Application Keys 里给的 keyID', skPh: 'applicationKey（只显示一次）',
+      pubPh: 'https://f004.backblazeb2.com/file/桶名/',
+      where: '在 <a href="https://secure.backblaze.com/b2_buckets.htm" target="_blank" rel="noopener">B2 控制台 ↗</a>'
         + ' 建一个 <b>Public</b> 桶，记下它的 <b>Region</b>（桶详情里有，例如 us-west-004）；'
-        + '公开地址就是那个桶的 <b>Friendly URL</b>，末尾要带 <code>/</code>。';
-    } else {
-      if (acctBox) acctBox.style.display = '';
-      if (regBox) regBox.hidden = true;
-      var autoBox2 = W.$id('wzS3AutoBox');
-      if (autoBox2) autoBox2.style.display = '';
-      if (W.$id('wzS3AkLabel')) W.$id('wzS3AkLabel').textContent = 'Access Key ID';
-      if (W.$id('wzS3SkLabel')) W.$id('wzS3SkLabel').textContent = 'Secret Access Key';
-      if (W.$id('wzS3Ak')) W.$id('wzS3Ak').placeholder = '32 位（不是上面那个 Token）';
-      if (W.$id('wzS3Sk')) W.$id('wzS3Sk').placeholder = '64 位，只显示一次';
-      if (W.$id('wzS3Public')) W.$id('wzS3Public').placeholder = 'https://pub-xxxx.r2.dev/';
-      if (where) where.innerHTML = '在 <a href="https://dash.cloudflare.com/?to=/:account/r2" target="_blank" rel="noopener">R2 控制台 ↗</a>'
+        + '公开地址就是那个桶的 <b>Friendly URL</b>，末尾要带 <code>/</code>。'
+    } : {
+      akLabel: 'Access Key ID', skLabel: 'Secret Access Key',
+      akPh: '32 位（不是上面那个 Token）', skPh: '64 位，只显示一次',
+      pubPh: 'https://pub-xxxx.r2.dev/',
+      where: '在 <a href="https://dash.cloudflare.com/?to=/:account/r2" target="_blank" rel="noopener">R2 控制台 ↗</a>'
         + ' 右上角能看到 <b>账户 ID</b>；桶建好后在 Settings → Public access 开 <code>r2.dev</code>，'
-        + '给你的 <code>pub-xxxx.r2.dev</code> 就是「公开地址」。';
-    }
+        + '给你的 <code>pub-xxxx.r2.dev</code> 就是「公开地址」。'
+    };
+    var put = function (id, prop, txt) {
+      var el = W.$id(id);
+      if (el) el[prop] = txt;
+    };
+    put('wzS3AkLabel', 'textContent', t.akLabel);
+    put('wzS3SkLabel', 'textContent', t.skLabel);
+    put('wzS3Ak', 'placeholder', t.akPh);
+    put('wzS3Sk', 'placeholder', t.skPh);
+    put('wzS3Public', 'placeholder', t.pubPh);
+    if (where) where.innerHTML = t.where;
     /* 换服务商才清状态行：同一个服务商反复进来，别把"已连上"闪成"还没连上" */
     if (v !== s3LastV) {
       var bEl = W.$id('wzS3Bucket'), pEl = W.$id('wzS3Public');
@@ -409,7 +399,6 @@ window.MHWIZ_CLOUD = function (W) {
    *  没绿就停在原地并把原因写清楚（**不许"存上了就当配好了"**）。 */
   async function s3Save(btn, advance) {
     var box = W.$id('wzS3Note');
-    var v0 = s3Vendor();
     var row = s3Build();
     var miss = [];
     if (row.provider === 's3' && !/^https:\/\/[^./]+\./.test(row.endpoint)) miss.push('账户 ID');

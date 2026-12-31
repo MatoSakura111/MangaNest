@@ -25,40 +25,24 @@
    「跳过已完成的 / 全部照传 / 取消」三种语义 —— 硬塞进两按钮会让"取消"变成
    "照传"，是最糟的一种暗示。自建节点，样式全部复用 .modal 那一套。 */
 function appChoose(title, bodyHtml, choices) {
-  return new Promise(function (resolve) {
-    var wrap = document.createElement('div');
-    wrap.className = 'modal guardbox';
-    wrap.innerHTML = '<div class="modalbox" style="width:min(560px,96vw)">'
-      + '<div class="mhead"><b></b></div>'
-      + '<div class="mbody"></div>'
-      + '<div class="mfoot"></div>'
-      + '</div>';
-    wrap.querySelector('.mhead b').textContent = title || '请确认';
-    wrap.querySelector('.mbody').innerHTML = bodyHtml || '';
-
-    var foot = wrap.querySelector('.mfoot');
-    var picked = null;
-    var escPop = null;
-    function close(v) {
-      if (picked !== null) return;
-      picked = v;
-      if (escPop) { escPop(); escPop = null; }
-      MHMOTION.leave(wrap);
-      resolve(v);
-    }
-    (choices || []).forEach(function (c) {
-      var btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = c.primary ? 'primary' : 'ghost';
-      btn.textContent = c.label;
-      btn.onclick = function () { close(c.value); };
-      foot.appendChild(btn);
-    });
-    escPop = window.MHESC ? window.MHESC.push(function () { close('cancel'); }, { modal: true }) : null;
-    document.body.appendChild(wrap);
-    var first = foot.querySelector('button.primary') || foot.querySelector('button');
-    if (first) try { first.focus(); } catch (e) { }
+  var foot = (choices || []).map(function (c, i) {
+    return '<button type="button" class="' + (c.primary ? 'primary' : 'ghost') + '" data-cv="' + i + '">'
+      + esc(c.label) + '</button>';
+  }).join('');
+  var shell = window.MHUI.modalShell({
+    className: 'guardbox',
+    boxStyle: 'width:min(560px,96vw)',
+    escValue: 'cancel',
+    html: '<div class="mhead"><b>' + esc(title || '请确认') + '</b></div>'
+      + '<div class="mbody">' + (bodyHtml || '') + '</div>'
+      + '<div class="mfoot">' + foot + '</div>'
   });
+  shell.box.querySelectorAll('.mfoot [data-cv]').forEach(function (btn) {
+    btn.onclick = function () { shell.close(choices[Number(btn.getAttribute('data-cv'))].value); };
+  });
+  var first = shell.box.querySelector('button.primary') || shell.box.querySelector('.mfoot button');
+  if (first) try { first.focus(); } catch (e) { }
+  return shell.promise;
 }
 
 /* ---------------- 按路径找回扫描条目 ----------------

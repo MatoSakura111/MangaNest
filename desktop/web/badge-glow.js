@@ -34,17 +34,12 @@
   }
 
   function buildUptime(hist) {
-    var box = document.createElement('div');
-    box.className = 'sc-uptime';
-    var lab = document.createElement('span');
-    lab.className = 'sc-up-label';
-    lab.textContent = '健康度 · 最近 30 次';
-    var bars = document.createElement('div');
-    bars.className = 'sc-up-bars';
+    var box = window.DedupD1.el('div', 'sc-uptime');
+    var bars = window.DedupD1.el('div', 'sc-up-bars');
     var pad = HIST_MAX - hist.length;
     var okN = 0;
     for (var i = 0; i < HIST_MAX; i++) {
-      var b = document.createElement('span');
+      var b = window.DedupD1.el('span');
       var v = i < pad ? -1 : hist[i - pad];
       if (v === 0) {
         b.className = 'sc-up-bar ok';
@@ -62,10 +57,9 @@
       }
       bars.appendChild(b);
     }
-    var pct = document.createElement('span');
-    pct.className = 'sc-up-pct';
-    pct.textContent = hist.length ? Math.round(okN / hist.length * 100) + '%' : '--';
-    box.appendChild(lab);
+    var pct = window.DedupD1.el('span', 'sc-up-pct',
+      hist.length ? Math.round(okN / hist.length * 100) + '%' : '--');
+    box.appendChild(window.DedupD1.el('span', 'sc-up-label', '健康度 · 最近 30 次'));
     box.appendChild(bars);
     box.appendChild(pct);
     return box;

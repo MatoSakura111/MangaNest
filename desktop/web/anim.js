@@ -124,7 +124,6 @@
       return;
     }
     var tok = (box.__swapTok = (box.__swapTok || 0) + 1);
-    var quint = function (p) { return 1 - Math.pow(1 - p, 5); };
     box.style.willChange = 'opacity, transform';
     tween(110, function (e) {
       if (tok !== box.__swapTok) return;
@@ -144,7 +143,7 @@
         box.style.opacity = '';
         box.style.transform = '';
         clearWC();
-      }, quint);
+      }, easeOutQuint);
     }, easeOutCubic);
   };
 
@@ -170,7 +169,6 @@
       el.style.willChange = '';
       return;
     }
-    var quint = function (p) { return 1 - Math.pow(1 - p, 5); };
     var shift = dir * dist;
     var fmt = function (e) {
       return 'translate' + (axis === 'x' ? 'X' : 'Y') + '(' + ((1 - e) * shift).toFixed(2) + 'px)';
@@ -187,7 +185,7 @@
       el.style.opacity = '';
       el.style.transform = '';
       el.style.willChange = '';
-    }, quint);
+    }, easeOutQuint);
   };
 
   /* ------------------------------------------------------------ 3. 阅读器关闭
@@ -251,7 +249,6 @@
       el.style.willChange = '';
       return;
     }
-    var quint = function (p) { return 1 - Math.pow(1 - p, 5); };
     var fmt = function (e) { return 'translateY(' + ((1 - e) * lift).toFixed(2) + 'px)'; };
     el.style.transition = 'none';
     el.style.opacity = String(from);
@@ -267,7 +264,7 @@
       el.style.opacity = '';
       el.style.transform = '';
       el.style.willChange = '';
-    }, quint);
+    }, easeOutQuint);
   };
 
   /* 瞬态菜单与模态框：状态驱动的纯 CSS 出入场（与 .dock 的 dockSetShown 同一原理）。
@@ -281,28 +278,86 @@
     for (var i = 0; i < list.length; i++) { try { list[i](); } catch (e) { } }
   }
 
-  function completeMenuOut(el) {
-    el.classList.remove('mh-menu-leave', 'mh-menu-hold', 'show');
-    el.style.pointerEvents = '';
-    runMotionCbs(el, '__mMenuCbs');
-    var after = el.__afterMenuClose;
-    el.__afterMenuClose = null;
-    if (after) { try { after(); } catch (e) { } }
-  }
-
-  function finishMenuOut(el) {
-    if (el.__mMenuT) { clearTimeout(el.__mMenuT); el.__mMenuT = 0; }
-    if (!el.classList.contains('mh-menu-leave')) return;
-    completeMenuOut(el);
-  }
-
-  function bindMenuMotion(el) {
-    if (el.__mMenuBound || !el.addEventListener) return;
-    el.__mMenuBound = true;
+  function bindOutMotion(el, boundKey, animName, finish) {
+    if (el[boundKey] || !el.addEventListener) return;
+    el[boundKey] = true;
     el.addEventListener('animationend', function (ev) {
-      if (ev.target === el && ev.animationName === 'mhMenuOut') finishMenuOut(el);
+      if (ev.target === el && ev.animationName === animName) finish(el);
     });
   }
+
+  function clearOutState(el, o) {
+    el.classList.remove.apply(el.classList, o.outClasses);
+    if (o.resetStyle) o.resetStyle(el);
+    runMotionCbs(el, o.cbsKey);
+    if (o.after) { try { o.after(el); } catch (e) { } }
+  }
+
+  function finishOut(el, o) {
+    if (el[o.timerKey]) { clearTimeout(el[o.timerKey]); el[o.timerKey] = 0; }
+    if (!el.classList.contains(o.outClass)) return;
+    clearOutState(el, o);
+  }
+
+  function finishMenuOut(el) { finishOut(el, MENU_MOTION); }
+
+  function enterMotion(el, o) {
+    bindOutMotion(el, o.boundKey, o.outAnim, o.finish);
+    if (o.before) o.before(el);
+    if (el[o.timerKey]) { clearTimeout(el[o.timerKey]); el[o.timerKey] = 0; }
+    el.style.pointerEvents = '';
+    if (o.reveal) o.reveal(el);
+    if (el.classList.contains(o.outClass)) {
+      el.classList.remove(o.outClass, o.inClass);
+      el.classList.add(o.holdClass);
+      if (o.keepActiveOnLeave) el.classList.add(o.inClass);
+      el[o.cbsKey] = [];
+      return;
+    }
+    if (el.classList.contains(o.inClass) || el.classList.contains(o.holdClass)) return;
+    el.classList.remove(o.outClass, o.holdClass);
+    el.classList.add(o.inClass);
+  }
+
+  function leaveMotion(el, o, done) {
+    var finish = function () { if (done) done(); };
+    if (!el || (o.guard && !o.guard(el))) { finish(); return; }
+    bindOutMotion(el, o.boundKey, o.outAnim, o.finish);
+    if (o.preLeave) o.preLeave(el);
+    if (o.activeCheck && !o.activeCheck(el)) { finish(); return; }
+    if (done) (el[o.cbsKey] = el[o.cbsKey] || []).push(finish);
+    if (o.shouldComplete && o.shouldComplete(el)) {
+      if (el[o.timerKey]) { clearTimeout(el[o.timerKey]); el[o.timerKey] = 0; }
+      if (o.complete) o.complete(el);
+      else clearOutState(el, o);
+      return;
+    }
+    if (o.beforeOut) o.beforeOut(el);
+    if (el.classList.contains(o.outClass)) return;
+    if (!o.keepActiveOnOut) el.classList.remove(o.inClass);
+    el.classList.remove(o.holdClass);
+    el.classList.add(o.outClass);
+    el.style.pointerEvents = 'none';
+    el[o.timerKey] = setTimeout(function () { o.finish(el); }, o.fallback);
+  }
+
+  var MENU_MOTION = {
+    boundKey: '__mMenuBound', outAnim: 'mhMenuOut', timerKey: '__mMenuT', cbsKey: '__mMenuCbs',
+    inClass: 'show', outClass: 'mh-menu-leave', holdClass: 'mh-menu-hold',
+    outClasses: ['mh-menu-leave', 'mh-menu-hold', 'show'], fallback: MENU_OUT_FALLBACK,
+    keepActiveOnLeave: true, keepActiveOnOut: true,
+    before: function (el) { el.__mtok = (el.__mtok || 0) + 1; queueMenuOrigin(el); },
+    activeCheck: function (el) { return el.classList.contains('show') || el.classList.contains('mh-menu-leave'); },
+    shouldComplete: function () { return reduced(); },
+    beforeOut: function (el) { el.__mtok = (el.__mtok || 0) + 1; },
+    resetStyle: function (el) { el.style.pointerEvents = ''; },
+    after: function (el) {
+      var after = el.__afterMenuClose;
+      el.__afterMenuClose = null;
+      if (after) { try { after(); } catch (e) { } }
+    },
+    finish: function (el) { finishMenuOut(el); }
+  };
 
   /* 学 Transitions menu-dropdown：transform-origin 跟随触发点（光标右键位置或按钮锚点），
      而不是永远从菜单左上角缩放。调用方在 showMenu 后才写 left/top，故放到微任务里（首帧 paint 前）
@@ -352,58 +407,38 @@
 
   ANIM.menuIn = function (el) {
     if (!el) return;
-    bindMenuMotion(el);
-    el.__mtok = (el.__mtok || 0) + 1;
-    queueMenuOrigin(el);
-    if (el.__mMenuT) { clearTimeout(el.__mMenuT); el.__mMenuT = 0; }
-    el.style.pointerEvents = '';
-    if (el.classList.contains('mh-menu-leave')) {
-      el.classList.remove('mh-menu-leave');
-      el.classList.add('mh-menu-hold');
-      el.classList.add('show');
-      el.__mMenuCbs = [];
-      return;
-    }
-    if (el.classList.contains('show')) return;
-    el.classList.remove('mh-menu-hold');
-    el.classList.add('show');
+    enterMotion(el, MENU_MOTION);
   };
 
   ANIM.menuOut = function (el, done) {
-    var finish = function () { if (done) done(); };
-    if (!el) { finish(); return; }
-    bindMenuMotion(el);
-    if (!el.classList.contains('show') && !el.classList.contains('mh-menu-leave')) { finish(); return; }
-    if (done) (el.__mMenuCbs = el.__mMenuCbs || []).push(finish);
-    if (reduced()) {
-      if (el.__mMenuT) { clearTimeout(el.__mMenuT); el.__mMenuT = 0; }
-      completeMenuOut(el);
-      return;
-    }
-    el.__mtok = (el.__mtok || 0) + 1;
-    if (el.classList.contains('mh-menu-leave')) return;
-    el.classList.remove('mh-menu-hold');
-    el.classList.add('mh-menu-leave');
-    el.style.pointerEvents = 'none';
-    el.__mMenuT = setTimeout(function () { finishMenuOut(el); }, MENU_OUT_FALLBACK);
+    leaveMotion(el, MENU_MOTION, done);
   };
 
-  function finishModalOut(el) {
-    if (el.__mModalT) { clearTimeout(el.__mModalT); el.__mModalT = 0; }
-    if (!el.classList.contains('mh-modal-out')) return;
-    el.classList.remove('mh-modal-out', 'mh-modal-hold', 'mh-modal-in');
-    el.style.opacity = '';
-    el.style.pointerEvents = '';
-    runMotionCbs(el, '__mModalCbs');
-  }
+  function finishModalOut(el) { finishOut(el, MODAL_MOTION); }
 
-  function bindModalMotion(el) {
-    if (el.__mModalBound || !el.addEventListener) return;
-    el.__mModalBound = true;
-    el.addEventListener('animationend', function (ev) {
-      if (ev.target === el && ev.animationName === 'mhModalBgOut') finishModalOut(el);
-    });
-  }
+  var MODAL_MOTION = {
+    boundKey: '__mModalBound', outAnim: 'mhModalBgOut', timerKey: '__mModalT', cbsKey: '__mModalCbs',
+    inClass: 'mh-modal-in', outClass: 'mh-modal-out', holdClass: 'mh-modal-hold',
+    outClasses: ['mh-modal-out', 'mh-modal-hold', 'mh-modal-in'], fallback: MODAL_OUT_FALLBACK,
+    guard: function (el) { return !!(el && el.classList); },
+    reveal: function (el) { el.hidden = false; el.style.opacity = ''; },
+    preLeave: function (el) {
+      el.__floatTok = (el.__floatTok || 0) + 1;
+      el.__mtok = (el.__mtok || 0) + 1;
+      var boxOut = el.querySelector && el.querySelector('.modalbox');
+      if (boxOut && boxOut.style) {
+        boxOut.__floatTok = (boxOut.__floatTok || 0) + 1;
+        boxOut.style.transition = '';
+        boxOut.style.opacity = '';
+        boxOut.style.transform = '';
+        boxOut.style.willChange = '';
+      }
+    },
+    shouldComplete: function (el) { return reduced() || el.hidden; },
+    complete: function (el) { clearOutState(el, MODAL_MOTION); el.hidden = true; },
+    resetStyle: function (el) { el.style.opacity = ''; el.style.pointerEvents = ''; },
+    finish: function (el) { finishModalOut(el); }
+  };
 
   ANIM.modalIn = function (el) {
     if (!el || !el.classList) return;
@@ -420,52 +455,11 @@
       if (boxP && !reduced()) ANIM.floatIn(boxP, { ms: 250, lift: 16 });
       return;
     }
-    bindModalMotion(el);
-    var isLeaving = el.classList.contains('mh-modal-out');
-    if (el.__mModalT) { clearTimeout(el.__mModalT); el.__mModalT = 0; }
-    el.style.pointerEvents = '';
-    el.hidden = false;
-    el.style.opacity = '';
-    if (isLeaving) {
-      el.classList.remove('mh-modal-out', 'mh-modal-in');
-      el.classList.add('mh-modal-hold');
-      el.__mModalCbs = [];
-      return;
-    }
-    if (el.classList.contains('mh-modal-in') || el.classList.contains('mh-modal-hold')) return;
-    el.classList.remove('mh-modal-out', 'mh-modal-hold');
-    el.classList.add('mh-modal-in');
+    enterMotion(el, MODAL_MOTION);
   };
 
   ANIM.modalOut = function (el, done) {
-    var finish = function () { if (done) done(); };
-    if (!el || !el.classList) { finish(); return; }
-    bindModalMotion(el);
-    el.__floatTok = (el.__floatTok || 0) + 1;
-    el.__mtok = (el.__mtok || 0) + 1;
-    var boxOut = el.querySelector && el.querySelector('.modalbox');
-    if (boxOut && boxOut.style) {
-      boxOut.__floatTok = (boxOut.__floatTok || 0) + 1;
-      boxOut.style.transition = '';
-      boxOut.style.opacity = '';
-      boxOut.style.transform = '';
-      boxOut.style.willChange = '';
-    }
-    if (done) (el.__mModalCbs = el.__mModalCbs || []).push(finish);
-    if (reduced() || el.hidden) {
-      if (el.__mModalT) { clearTimeout(el.__mModalT); el.__mModalT = 0; }
-      el.classList.remove('mh-modal-out', 'mh-modal-hold', 'mh-modal-in');
-      el.style.opacity = '';
-      el.style.pointerEvents = '';
-      el.hidden = true;
-      runMotionCbs(el, '__mModalCbs');
-      return;
-    }
-    if (el.classList.contains('mh-modal-out')) return;
-    el.classList.remove('mh-modal-in', 'mh-modal-hold');
-    el.classList.add('mh-modal-out');
-    el.style.pointerEvents = 'none';
-    el.__mModalT = setTimeout(function () { finishModalOut(el); }, MODAL_OUT_FALLBACK);
+    leaveMotion(el, MODAL_MOTION, done);
   };
 
   ANIM.watchModals = function () {

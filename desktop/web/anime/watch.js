@@ -140,6 +140,26 @@ window.MHANIME_WATCH = function (C) {
     }
   }
 
+  function finishedPayload(s, value) {
+    return { action: 'set_finished', name: s.name || '', dir: s.dir || '', value: value };
+  }
+  function pushFinishUndo(label, targetDone, mergeLabel, undo, extra) {
+    if (!window.MHUNDO) { toast(label, 2600); return; }
+    MHUNDO.push(Object.assign({
+      label: label,
+      group: targetDone ? 'ani-finish' : 'ani-unfinish',
+      mergeLabel: mergeLabel,
+      undo: undo,
+    }, extra || {}));
+  }
+  function emitFinished(s, done, manual) {
+    try {
+      window.dispatchEvent(new CustomEvent('mh:anime-finished', {
+        detail: { dir: s.dir || '', name: s.name || '', done: done, manual: manual }
+      }));
+    } catch (e) { }
+  }
+
   function toggleSeriesFinished(s) {
     if (!s) return Promise.resolve(false);
     var info = completionInfo(s);
@@ -150,44 +170,19 @@ window.MHANIME_WATCH = function (C) {
     var key = seriesDoneKey(s);
     applySeriesDoneLocal(key, sendVal);
     C.render();
-    try {
-      window.dispatchEvent(new CustomEvent('mh:anime-finished', {
-        detail: { dir: s.dir || '', name: s.name || '', done: targetDone, manual: sendVal }
-      }));
-    } catch (e) { }
-    return post('/api/anime/progress/manage', {
-      action: 'set_finished',
-      name: s.name || '',
-      dir: s.dir || '',
-      value: sendVal
-    }).then(function (r) {
+    emitFinished(s, targetDone, sendVal);
+    return post('/api/anime/progress/manage', finishedPayload(s, sendVal)).then(function (r) {
       if (!r || r.ok === false) throw new Error((r && r.error) || '保存失败');
       var label = targetDone ? ('已将《' + (s.name || '') + '》标为已看完') : ('已将《' + (s.name || '') + '》标为未看完');
-      if (window.MHUNDO) {
-        MHUNDO.push({
-          label: label,
-          group: targetDone ? 'ani-finish' : 'ani-unfinish',
-          mergeLabel: function (c) { return '已将 ' + c + ' 部标为' + (targetDone ? '已看完' : '未看完'); },
-          undo: function () {
-            applySeriesDoneLocal(key, prevVal);
-            C.render();
-            return post('/api/anime/progress/manage', {
-              action: 'set_finished',
-              name: s.name || '',
-              dir: s.dir || '',
-              value: prevVal
-            }).then(function () {
-              try {
-                window.dispatchEvent(new CustomEvent('mh:anime-finished', {
-                  detail: { dir: s.dir || '', name: s.name || '', done: info.done, manual: prevVal }
-                }));
-              } catch (e) { }
-            });
-          }
+      pushFinishUndo(label, targetDone,
+        function (c) { return '已将 ' + c + ' 部标为' + (targetDone ? '已看完' : '未看完'); },
+        function () {
+          applySeriesDoneLocal(key, prevVal);
+          C.render();
+          return post('/api/anime/progress/manage', finishedPayload(s, prevVal)).then(function () {
+            emitFinished(s, info.done, prevVal);
+          });
         });
-      } else {
-        toast(label, 2600);
-      }
       return targetDone;
     }).catch(function (e) {
       applySeriesDoneLocal(key, prevVal);
@@ -219,26 +214,19 @@ window.MHANIME_WATCH = function (C) {
     }).then(function (r) {
       if (!r || r.ok === false) throw new Error((r && r.error) || '批量保存失败');
       var label = '已将 ' + snapshots.length + ' 部标为' + (targetDone ? '已看完' : '未看完');
-      if (window.MHUNDO) {
-        MHUNDO.push({
-          label: label,
-          group: targetDone ? 'ani-finish' : 'ani-unfinish',
-          count: snapshots.length,
-          mergeLabel: function (c) { return '已将 ' + c + ' 部标为' + (targetDone ? '已看完' : '未看完'); },
-          undo: function () {
-            snapshots.forEach(function (it) { applySeriesDoneLocal(it.key, it.prevVal); });
-            C.render();
-            return post('/api/anime/progress/manage', {
-              action: 'set_finished_many',
-              items: snapshots.map(function (it) {
-                return { name: it.s.name || '', dir: it.s.dir || '', value: it.prevVal };
-              })
-            });
-          }
-        });
-      } else {
-        toast(label, 2600);
-      }
+      pushFinishUndo(label, targetDone,
+        function (c) { return '已将 ' + c + ' 部标为' + (targetDone ? '已看完' : '未看完'); },
+        function () {
+          snapshots.forEach(function (it) { applySeriesDoneLocal(it.key, it.prevVal); });
+          C.render();
+          return post('/api/anime/progress/manage', {
+            action: 'set_finished_many',
+            items: snapshots.map(function (it) {
+              return { name: it.s.name || '', dir: it.s.dir || '', value: it.prevVal };
+            })
+          });
+        },
+        { count: snapshots.length });
     }).catch(function (e) {
       snapshots.forEach(function (it) { applySeriesDoneLocal(it.key, it.prevVal); });
       C.render();
@@ -249,16 +237,6 @@ window.MHANIME_WATCH = function (C) {
 
 
   var EP_PLAY_SVG = ICON.svg('play', 14);
-
-  function fmtWatchClock(sec) {
-    sec = Math.max(0, Math.floor(Number(sec) || 0));
-    var h = Math.floor(sec / 3600);
-    var m = Math.floor((sec % 3600) / 60);
-    var s = sec % 60;
-    var mm = (h && m < 10 ? '0' : '') + m;
-    var ss = (s < 10 ? '0' : '') + s;
-    return h ? (h + ':' + mm + ':' + ss) : (mm + ':' + ss);
-  }
 
   function onlineKeyOf(name) {
     return String(name || '')
@@ -340,7 +318,7 @@ window.MHANIME_WATCH = function (C) {
           ? ('已看完 ' + oLbl + ' · 下一集 第 ' + (ow.ep + 1) + ' 集')
           : ow.done
             ? ('已看完 ' + oLbl + (oCnt > 0 && ow.ep >= oCnt ? ('（全 ' + oCnt + ' 集）') : ''))
-            : (ow.pos > 5 ? ('看到 ' + oLbl + ' · ' + fmtWatchClock(ow.pos)) : ('看到 ' + oLbl));
+            : (ow.pos > 5 ? ('看到 ' + oLbl + ' · ' + window.fmtClock(ow.pos)) : ('看到 ' + oLbl));
         return {
           online: true, lastEp: null, lastIdx: -1, lastWatch: ow, nextEp: null,
           resumeEp: null, resumeStart: 0, seenCount: Object.keys(ow.eps || {}).length || 1,
@@ -390,12 +368,12 @@ window.MHANIME_WATCH = function (C) {
       ? ('已看完 ' + lbl + ' · 下一集 ' + C.labelOf(nextEp))
       : done
         ? ('已看完 ' + lbl + (lastIdx === eps.length - 1 ? '（全 ' + eps.length + ' 集）' : ''))
-        : (pos > 5 ? ('看到 ' + lbl + ' · ' + fmtWatchClock(pos)) : ('看到 ' + lbl));
+        : (pos > 5 ? ('看到 ' + lbl + ' · ' + window.fmtClock(pos)) : ('看到 ' + lbl));
     var playLabel = nextEp
       ? ('继续看 ' + C.labelOf(nextEp))
       : done
         ? ('重看 ' + lbl)
-        : (pos > 5 ? ('继续看 ' + lbl + ' · ' + fmtWatchClock(pos)) : ('继续看 ' + lbl));
+        : (pos > 5 ? ('继续看 ' + lbl + ' · ' + window.fmtClock(pos)) : ('继续看 ' + lbl));
     return {
       online: false, lastEp: lastEp, lastIdx: lastIdx, lastWatch: lw, nextEp: nextEp,
       resumeEp: resumeEp, resumeStart: resumeStart, seenCount: seenCount,
@@ -419,7 +397,7 @@ window.MHANIME_WATCH = function (C) {
       badge = '<span class="epst next">下一集</span>';
     } else if (isLast && !done) {
       cls += ' last';
-      badge = '<span class="epst cur">' + (pos > 5 ? ('看到 ' + fmtWatchClock(pos)) : '上次看到') + '</span>';
+      badge = '<span class="epst cur">' + (pos > 5 ? ('看到 ' + window.fmtClock(pos)) : '上次看到') + '</span>';
     } else if (done) {
       cls += ' seen done';
       badge = '<span class="epst done">已看到</span>';
@@ -448,7 +426,7 @@ window.MHANIME_WATCH = function (C) {
     applySeriesDoneLocal: applySeriesDoneLocal,
     toggleSeriesFinished: toggleSeriesFinished,
     setSeriesFinishedBatch: setSeriesFinishedBatch,
-    fmtWatchClock: fmtWatchClock,
+    fmtWatchClock: window.fmtClock,
     onlineKeyOf: onlineKeyOf,
     isEpDoneClient: isEpDoneClient,
     normalizeOnlineWatch: normalizeOnlineWatch,

@@ -37,7 +37,7 @@ impl ScanState {
 }
 
 pub struct AnimeService {
-    pub(super) index: Arc<Mutex<Option<AnimeIndex>>>,
+    pub(super) index: Arc<Mutex<Option<Arc<AnimeIndex>>>>,
     pub(super) scan: Arc<Mutex<ScanState>>,
     /// 上次「为旧版兜底索引自动触发重扫」的时刻（epoch 秒，0 = 从未）；用于节流。
     pub(super) auto_ts: Arc<AtomicU64>,
@@ -60,13 +60,15 @@ impl AnimeService {
     pub(super) fn index_path(data_dir: &Path) -> PathBuf {
         data_dir.join("anime_index.json")
     }
-    /// 索引（首次读盘，之后走缓存）。
-    pub(super) fn index(&self, data_dir: &Path) -> AnimeIndex {
+    /// 索引（首次读盘，之后走缓存）。返回 `Arc` 共享同一份索引，避免整份深拷。
+    pub(super) fn index(&self, data_dir: &Path) -> Arc<AnimeIndex> {
         let mut g = self.index.lock().unwrap_or_else(|e| e.into_inner());
-        if g.is_none() {
-            *g = Some(anime::load_index(&Self::index_path(data_dir)));
+        if let Some(hit) = g.as_ref() {
+            return Arc::clone(hit);
         }
-        g.clone().unwrap_or_default()
+        let loaded = Arc::new(anime::load_index(&Self::index_path(data_dir)));
+        *g = Some(Arc::clone(&loaded));
+        loaded
     }
     /// 索引文件被外部（如删集/删番）改写后清空内存缓存，下次读取重新从盘加载。
     pub fn invalidate_index(&self) {
@@ -139,6 +141,8 @@ impl AnimeService {
         } else {
             -1
         };
+        // 单次读盘派生 seen/watch/onlineWatch/seriesDone 四个视图，避免每字段各读一遍 anime.json。
+        let doc = read_anime_doc(data_dir);
         json!({
             "ok": true,
             "scanning": st.running,
@@ -152,10 +156,10 @@ impl AnimeService {
             "bytes": bytes,
             "indexed": idx.files.len(),
             "series": series,
-            "seen": seen_map(data_dir),
-            "watch": watch_map(data_dir),
-            "onlineWatch": online_watch_map(data_dir),
-            "seriesDone": series_done_map(data_dir),
+            "seen": seen_from_doc(&doc),
+            "watch": watch_from_doc(&doc),
+            "onlineWatch": online_watch_from_doc(&doc),
+            "seriesDone": series_done_from_doc(&doc),
             "blocked": cfg.get("animeBlocked").cloned().unwrap_or(json!([])),
             // 空态要写清"该往哪儿放"：主目录 = 下载落点，附加目录 = 只读的那几个
             "root": anime::anime_root(cfg, data_dir),
@@ -211,6 +215,7 @@ impl AnimeService {
         let series = anime::group(&idx.files, &blocked, &loose);
         ensure_anime_migrated(data_dir);
         let doc = read_anime_doc(data_dir);
+        let scores = scores_map(data_dir);
         let seen_obj = doc.get("seen").and_then(Value::as_object);
         let watch_obj = doc.get("watch").and_then(Value::as_object);
         let mut by_key: HashMap<String, Value> = HashMap::new();
@@ -232,7 +237,7 @@ impl AnimeService {
             };
             let bgm_sid = bgm_sid_from_dir(&s.dir)
                 .max(bgm_sid_from_dir(&s.name))
-                .max(cached_bgm_sid(data_dir, &s.name));
+                .max(cached_bgm_sid_in(&scores, &s.name));
             let kind = anime::title::parse_title(&s.name).kind;
             let item = if let Some(next) = next_ep {
                 json!({
@@ -255,7 +260,7 @@ impl AnimeService {
             merge_resume_item(&mut by_key, k, item);
         }
 
-        append_online_resume(data_dir, &doc, &mut by_key);
+        append_online_resume(data_dir, &doc, &scores, &mut by_key);
         let hidden_obj = doc.get("resumeHidden").and_then(Value::as_object);
         let pinned_obj = doc.get("resumePinned").and_then(Value::as_object);
         let mut items: Vec<Value> = by_key
@@ -508,7 +513,7 @@ pub(crate) fn pending_take() -> Vec<String> {
 /// 也能在后台起扫描：`anime_online` 等处的既有测试用**非 `Arc`** 的 `AnimeService`
 /// 调 `list_payload`，无法把它的接收者改成 `&Arc<Self>`。
 pub(super) fn begin_scan(
-    index: Arc<Mutex<Option<AnimeIndex>>>,
+    index: Arc<Mutex<Option<Arc<AnimeIndex>>>>,
     scan: Arc<Mutex<ScanState>>,
     cfg: Map<String, Value>,
     data_dir: PathBuf,
@@ -573,7 +578,7 @@ pub(super) fn begin_scan(
 /// 后台扫描 worker 主体：分波多线程 walk、逐波落索引、消化排队进来的定向 roots。
 fn scan_worker(
     scan_w: Arc<Mutex<ScanState>>,
-    index_w: Arc<Mutex<Option<AnimeIndex>>>,
+    index_w: Arc<Mutex<Option<Arc<AnimeIndex>>>>,
     cfg: Map<String, Value>,
     data_dir: PathBuf,
     mut roots: Vec<String>,
@@ -639,7 +644,7 @@ fn scan_worker(
             match save_scan_index(&index_path, &roots, &all, targeted) {
                 Ok(doc) => {
                     *index_w.lock().unwrap_or_else(|e| e.into_inner()) =
-                        Some(AnimeIndex { stale: false, ..doc })
+                        Some(Arc::new(AnimeIndex { stale: false, ..doc }))
                 }
                 Err(e) => {
                     err = format!("索引落盘失败：{e}");

@@ -5,9 +5,9 @@
    每请求一次都重新从 zip/PDF 里取页。所以前端自己缓存**字节**：
    同源 /api/reader/* 用 fetch -> Blob -> createObjectURL，命中直接把 blobURL 当 src，
    翻回去这一页是 0 网络的；远端跨域（Telegraph）拿不到字节（CORS），改用 Image 预热。
-   LRU 24 条（= 前 20 页 + 回退 4 页）；readerClose 时全部 revoke（验收：blob 归零）。 */
-var READER_BYTES_LRU = 48;   /* 24 屏：预取窗口 20 + 后 2 屏 + 相邻余量，避免边翻边被自己挤掉 */
-var READER_BYTES_MAX = 180 * 1024 * 1024;
+   LRU 16 条（= 当前页 + 预取与回退余量）；readerClose 时全部 revoke（验收：blob 归零）。 */
+var READER_BYTES_LRU = 16;   /* 预留页数上限，超出即 revoke 最远旧 blob；单条上限 64MB */
+var READER_BYTES_MAX = 64 * 1024 * 1024;
 var readerByteCache = { map: new Map(), sizes: new Map(), inflight: new Map(), order: [],
                         bytes: 0, hits: 0, miss: 0 };
 
@@ -117,24 +117,28 @@ function readerCachePeek(p) {
 }
 
 function readerByteSweep() {
+  var pages0 = readerState && readerState.pages;
+  var cur0 = readerState && readerState.cur || 0;
+  /* 预建 key → 首次出现页索引映射（复刻原循环「首次命中即 break」语义），
+     避免淘汰循环内对每个候选都全量扫描 pages 的 O(缓存数×页数)。 */
+  var keyIdx = null;
+  if (pages0 && pages0.length && readerByteCache.order.length > 1) {
+    keyIdx = Object.create(null);
+    for (var pj = 0; pj < pages0.length; pj++) {
+      var pk = readerCacheKey(pages0[pj]);
+      if (pk && !(pk in keyIdx)) keyIdx[pk] = pj;
+    }
+  }
   while (readerByteCache.order.length > READER_BYTES_LRU || readerByteCache.bytes > READER_BYTES_MAX) {
     if (!readerByteCache.order.length) break;
     var pickIdx = 0;
-    var pages = readerState && readerState.pages;
-    if (pages && pages.length && readerByteCache.order.length > 1) {
-      var cur = readerState.cur || 0;
+    if (keyIdx) {
       var bestDist = -1;
       for (var i = 0; i < readerByteCache.order.length; i++) {
         var kCand = readerByteCache.order[i];
         /* 初始 Infinity：不匹配当前开关 key 的旧后缀缓存（切开关前的残留）
            视为最远，优先淘汰；原先把 0 当默认值会让它被当成「离当前页最近」留到最后。 */
-        var dist = Infinity;
-        for (var j = 0; j < pages.length; j++) {
-          if (readerCacheKey(pages[j]) === kCand) {
-            dist = Math.abs(j - cur);
-            break;
-          }
-        }
+        var dist = (kCand in keyIdx) ? Math.abs(keyIdx[kCand] - cur0) : Infinity;
         if (dist > bestDist) {
           bestDist = dist;
           pickIdx = i;

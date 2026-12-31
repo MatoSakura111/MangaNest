@@ -19,6 +19,7 @@ window.MHANIME_DETAIL_SELECT = function (D) {
       return (s.eps || []).map(function (ep) { return ep && ep.path; })
         .filter(function (p) { return p && selMap[p]; });
     }
+    function pathKey(p) { return String(p || '').replace(/\//g, '\\').toLowerCase(); }
     function syncSelUI() {
       var total = (s.eps || []).length;
       var picked = selPaths().length;
@@ -142,9 +143,7 @@ window.MHANIME_DETAIL_SELECT = function (D) {
       var paths = selPaths();
       if (!paths.length) return;
       var gone = {};
-      paths.forEach(function (p) {
-        gone[String(p || '').replace(/\//g, '\\').toLowerCase()] = 1;
-      });
+      paths.forEach(function (p) { gone[pathKey(p)] = 1; });
       var snapEps = (s.eps || []).slice();
       var snapSel = Object.assign({}, selMap);
       var snapSelMode = selMode;
@@ -164,11 +163,10 @@ window.MHANIME_DETAIL_SELECT = function (D) {
       }
       function dropPaths(goneMap) {
         s.eps = (s.eps || []).filter(function (ep) {
-          var k = String((ep && ep.path) || '').replace(/\//g, '\\').toLowerCase();
-          return !goneMap[k];
+          return !goneMap[pathKey(ep && ep.path)];
         });
         Object.keys(selMap).forEach(function (p) {
-          if (goneMap[String(p || '').replace(/\//g, '\\').toLowerCase()]) delete selMap[p];
+          if (goneMap[pathKey(p)]) delete selMap[p];
         });
       }
       function sendDelete() {
@@ -182,9 +180,7 @@ window.MHANIME_DETAIL_SELECT = function (D) {
           var removedList = (Array.isArray(r.removedPaths) && r.removedPaths.length)
             ? r.removedPaths : paths;
           var gone2 = {};
-          removedList.forEach(function (p) {
-            gone2[String(p || '').replace(/\//g, '\\').toLowerCase()] = 1;
-          });
+          removedList.forEach(function (p) { gone2[pathKey(p)] = 1; });
           dropPaths(gone2);
           paintEps();
           var parts = [];

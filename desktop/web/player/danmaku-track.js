@@ -101,6 +101,25 @@
     return bestLane;
   }
 
+  function spawnItem(engine, item, text, tw, nowPos, mode, lane, y, durMs, cls) {
+    var node = engine._acquireNode();
+    var obj = {
+      mode: mode, text: text, color: colorCss(item[2]),
+      start: nowPos, durMs: durMs,
+      lane: lane, y: y, tw: tw, node: node, anim: null,
+      fading: false, fadeTimer: 0, dead: false
+    };
+    if (node) {
+      node.className = 'pddm-i ' + cls;
+      node.textContent = text;
+      node.style.color = obj.color;
+      engine._setNodeY(obj, y);
+      if (mode === 1) engine._startScrollAnim(obj, 0);
+      else engine._startFixedAnim(obj, 0);
+    }
+    return obj;
+  }
+
   function spawn(engine, item, nowPos) {
     if (engine.w < 40 || engine.h < 40) return false;
     var mode = item[1];
@@ -123,20 +142,7 @@
       var y = mode === 5
         ? (m.padTop + slot * m.lineH)
         : (m.padTop + m.usableH - (slot + 1) * m.lineH);
-      var nodeF = engine._acquireNode();
-      var objF = {
-        mode: mode, text: text, color: colorCss(item[2]),
-        start: nowPos, durMs: FIXED_LIFE_SEC * 1000,
-        lane: slot, y: y, tw: tw, node: nodeF, anim: null,
-        fading: false, fadeTimer: 0, dead: false
-      };
-      if (nodeF) {
-        nodeF.className = 'pddm-i pddm-fix';
-        nodeF.textContent = text;
-        nodeF.style.color = objF.color;
-        engine._setNodeY(objF, y);
-        engine._startFixedAnim(objF, 0);
-      }
+      var objF = spawnItem(engine, item, text, tw, nowPos, mode, slot, y, FIXED_LIFE_SEC * 1000, 'pddm-fix');
       lanes[slot] = objF;
       engine.active.push(objF);
       return true;
@@ -147,20 +153,7 @@
     if (lane < 0) return false;
 
     var laneY = m.padTop + lane * m.lineH;
-    var node = engine._acquireNode();
-    var obj = {
-      mode: 1, text: text, color: colorCss(item[2]),
-      start: nowPos, durMs: Math.round(durSec * 1000),
-      lane: lane, y: laneY, tw: tw, node: node, anim: null,
-      fading: false, fadeTimer: 0, dead: false
-    };
-    if (node) {
-      node.className = 'pddm-i pddm-scroll';
-      node.textContent = text;
-      node.style.color = obj.color;
-      engine._setNodeY(obj, laneY);
-      engine._startScrollAnim(obj, 0);
-    }
+    var obj = spawnItem(engine, item, text, tw, nowPos, 1, lane, laneY, Math.round(durSec * 1000), 'pddm-scroll');
     engine.scrollLanes[lane] = obj;
     engine.active.push(obj);
     return true;

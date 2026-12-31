@@ -3,6 +3,14 @@ window.MHPD_PAINT_ERR = function (C) {
   'use strict';
   var S = C.S, $ = C.$;
 
+  function el(tag, cls, text) { return window.DedupD1.el(tag, cls, text); }
+
+  function errBtn(cls, text, busy, fn) {
+    var b = window.DedupD1.btn('pderr-btn ' + cls, text, fn);
+    b.disabled = busy;
+    return b;
+  }
+
   /* 错误条：安全构建 DOM（禁用 innerHTML），用 errSig 避免 300ms tick 吃掉点击。 */
   function clearErrState(dismissVal) {
     if (S.errTimer) { clearTimeout(S.errTimer); S.errTimer = 0; }
@@ -113,37 +121,17 @@ window.MHPD_PAINT_ERR = function (C) {
     S.errSig = sig;
     while (e.firstChild) e.removeChild(e.firstChild);
 
-    var msg = document.createElement('span');
-    msg.className = 'pderr-msg';
-    msg.textContent = err;
+    var msg = el('span', 'pderr-msg', err);
     e.appendChild(msg);
 
-    var acts = document.createElement('span');
-    acts.className = 'pderr-acts';
+    var acts = el('span', 'pderr-acts');
     if (retryOk) {
-      var bRetry = document.createElement('button');
-      bRetry.type = 'button';
-      bRetry.className = 'pderr-btn pderr-retry';
-      bRetry.textContent = '重试当前源';
-      bRetry.disabled = busy;
-      bRetry.onclick = function () { retryCurrent(S.st || s); };
-      acts.appendChild(bRetry);
+      acts.appendChild(errBtn('pderr-retry', '重试当前源', busy, function () { retryCurrent(S.st || s); }));
     }
     if (nextOk) {
-      var bNext = document.createElement('button');
-      bNext.type = 'button';
-      bNext.className = 'pderr-btn pderr-next';
-      bNext.textContent = '换下一个源';
-      bNext.disabled = busy;
-      bNext.onclick = function () { switchNextSource(); };
-      acts.appendChild(bNext);
+      acts.appendChild(errBtn('pderr-next', '换下一个源', busy, function () { switchNextSource(); }));
     }
-    var bClose = document.createElement('button');
-    bClose.type = 'button';
-    bClose.className = 'pderr-btn pderr-close';
-    bClose.textContent = '收起';
-    bClose.onclick = function () { clearErrState(rawErr); };
-    acts.appendChild(bClose);
+    acts.appendChild(errBtn('pderr-close', '收起', false, function () { clearErrState(rawErr); }));
 
     e.appendChild(acts);
     return err;

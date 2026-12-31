@@ -90,11 +90,14 @@
   var autoBtn = $('pdMiniAuto');
   var restoreBtn = $('pdMiniRestore');
   var closeBtn = $('pdMiniClose');
-  if (playBtn) playBtn.onclick = function (ev) { if (ev && ev.stopPropagation) ev.stopPropagation(); cmd('toggle'); };
+  function wireBtn(btn, action) {
+    if (btn) btn.onclick = function (ev) { if (ev && ev.stopPropagation) ev.stopPropagation(); cmd(action); };
+  }
+  wireBtn(playBtn, 'toggle');
   /* pdMini 唯一真源在主窗 S.pdMiniCfg：点击只发意图，不本地预翻状态。 */
-  if (autoBtn) autoBtn.onclick = function (ev) { if (ev && ev.stopPropagation) ev.stopPropagation(); cmd('toggleAuto'); };
-  if (restoreBtn) restoreBtn.onclick = function (ev) { if (ev && ev.stopPropagation) ev.stopPropagation(); cmd('restore'); };
-  if (closeBtn) closeBtn.onclick = function (ev) { if (ev && ev.stopPropagation) ev.stopPropagation(); cmd('close'); };
+  wireBtn(autoBtn, 'toggleAuto');
+  wireBtn(restoreBtn, 'restore');
+  wireBtn(closeBtn, 'close');
 
   function paintAuto(on) {
     if (!autoBtn || typeof on !== 'boolean') return;
@@ -207,6 +210,9 @@
     if (el.getAttribute && el.getAttribute('role') === 'textbox') return true;
     return false;
   }
+  function keyMsg(type, ev) {
+    return { type: type, key: ev.key || '', code: ev.code || '', repeat: !!ev.repeat, isComposing: !!ev.isComposing };
+  }
   function onKeyDown(ev) {
     if (!ev) return;
     if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
@@ -225,13 +231,7 @@
       ev.preventDefault();
     }
     if (ev.stopPropagation) ev.stopPropagation();
-    call('mh_player_mini_key', {
-      type: 'keydown',
-      key: key || '',
-      code: ev.code || '',
-      repeat: !!ev.repeat,
-      isComposing: !!ev.isComposing
-    });
+    call('mh_player_mini_key', keyMsg('keydown', ev));
   }
   /* 方向键单击要等 keyup 才结算、长按/持续快进要 keyup 收尾，必须一起转发。 */
   function onKeyUp(ev) {
@@ -239,13 +239,7 @@
     if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
     if (isEditableTarget(ev.target)) return;
     if (ev.stopPropagation) ev.stopPropagation();
-    call('mh_player_mini_key', {
-      type: 'keyup',
-      key: ev.key || '',
-      code: ev.code || '',
-      repeat: !!ev.repeat,
-      isComposing: !!ev.isComposing
-    });
+    call('mh_player_mini_key', keyMsg('keyup', ev));
   }
   if (!window.__mhMiniKeysBound) {
     window.__mhMiniKeysBound = true;

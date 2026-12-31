@@ -294,3 +294,9 @@ window.dockSetShown = (function () {
   };
 })();
 
+/* 图片来源地址白名单校验（唯一真源）：只放行 http(s)://、data:image/ 与站内绝对路径（排除 // 协议相对） */
+window.safeImgUrl = function (u) {
+  var s = String(u == null ? '' : u).trim();
+  return /^(?:https?:\/\/|data:image\/|\/(?!\/))/i.test(s) ? s : '';
+};
+

@@ -57,6 +57,11 @@ function makeSuggest() {
     requestIdleCallback(fn) { idleCb = fn; return 0; },
   };
   sandbox.window = sandbox;
+  sandbox.safeImgUrl = (function () {
+    const sb = {}; sb.window = sb; vm.createContext(sb);
+    const s = read('core.js'); vm.runInContext(s.slice(s.indexOf('window.safeImgUrl')), sb);
+    return sb.window.safeImgUrl;
+  })();
   sandbox.MHLOAD = { pinyin() { return pinyinPromise; } };
   vm.createContext(sandbox);
   vm.runInContext(src, sandbox, { filename: 'suggest.js' });

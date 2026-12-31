@@ -203,14 +203,25 @@ async function mhOfferCopy(paths) {
   }
 }
 
-async function _mhOfferCopyInner(list) {
+async function ensureLibRootCats() {
   var rc = await mhLibRootAndCats();
-  if (!rc.root) {
-    var picked = await mhPickRootNow();
-    if (!picked) return;
-    rc = await mhLibRootAndCats();
-    if (!rc.root) return;
+  if (rc.root) return rc;
+  var picked = await mhPickRootNow();
+  if (!picked) return null;
+  rc = await mhLibRootAndCats();
+  return rc.root ? rc : null;
+}
+
+async function removeDropSources(bridge, pairs) {
+  if (!pairs || !pairs.length || typeof bridge.mh_source_remove !== 'function') return;
+  for (var i = 0; i < pairs.length; i++) {
+    try { await bridge.mh_source_remove(pairs[i][0]); } catch (e) { }
   }
+}
+
+async function _mhOfferCopyInner(list) {
+  var rc = await ensureLibRootCats();
+  if (!rc) return;
   var root = rc.root, cats = rc.cats;
   var v = await mhCopyDialog(root, cats, list.length);
   if (!v || v.mode !== 'copy') return;
@@ -231,11 +242,7 @@ async function _mhOfferCopyInner(list) {
     /* 复制成功就把「原位置的登记」撤掉 —— 不撤的话书架上是两本同名的书
        （一份来自来源、一份是新副本），用户第一眼只会问"怎么重复了"。
        撤掉之后语义也干净：书已经在库里了，不再引用原位置。 */
-    if (r.pairs && r.pairs.length && typeof bridge.mh_source_remove === 'function') {
-      for (var i = 0; i < r.pairs.length; i++) {
-        try { await bridge.mh_source_remove(r.pairs[i][0]); } catch (e) { }
-      }
-    }
+    await removeDropSources(bridge, r.pairs);
     try { gotoTab('lib', { animate: true }); } catch (e) { }
     try { loadLibrary(true); } catch (e) { }
   }
@@ -260,13 +267,8 @@ async function mhRecategorize(books) {
   if (!bridge || typeof bridge.mh_move_book !== 'function') {
     return toast('这个包的宿主还不支持「更改分类」（要 v78 以上）', 7000);
   }
-  var rc = await mhLibRootAndCats();
-  if (!rc.root) {
-    var picked0 = await mhPickRootNow();
-    if (!picked0) return;
-    rc = await mhLibRootAndCats();
-    if (!rc.root) return;
-  }
+  var rc = await ensureLibRootCats();
+  if (!rc) return;
   var v = await mhCopyDialog(rc.root, rc.cats, list.length, {
     title: '更改分类 · ' + list.length + ' 本',
     primary: '放进去',
@@ -289,11 +291,7 @@ async function mhRecategorize(books) {
       try { c = await bridge.mh_copy_into_library([p], cat); } catch (e) { c = null; }
       if (c && c.copied && c.copied.length) {
         copied++;
-        if (c.pairs && typeof bridge.mh_source_remove === 'function') {
-          for (var k = 0; k < c.pairs.length; k++) {
-            try { await bridge.mh_source_remove(c.pairs[k][0]); } catch (e) { }
-          }
-        }
+        await removeDropSources(bridge, c.pairs);
       } else { fail++; }
       continue;
     }
@@ -319,22 +317,20 @@ function mhCopyDialog(root, cats, n, opts) {
   var secondary = (opts.secondary === null) ? null : (opts.secondary || '只登记引用');
   var note = opts.note || ('「复制进库」= 在漫画里存一份独立文件，之后原文件可以删；'
     + '「只登记引用」= 一个字节都不动，但原文件挪走或删掉，这本就打不开了。');
-  return new Promise(function (resolve) {
-    var esc0 = esc;
-    var none = !cats.length;
-    var lastCat = '';
-    try { lastCat = localStorage.getItem('mhLastCat') || ''; } catch (e) { }
-    var wrap = document.createElement('div');
-    wrap.className = 'modal';
-    wrap.innerHTML =
-      '<div class="modalbox" style="width:min(560px,96vw)">'
-      + '<div class="mhead"><b>' + title + '</b></div>'
+  var none = !cats.length;
+  var lastCat = '';
+  try { lastCat = localStorage.getItem('mhLastCat') || ''; } catch (e) { }
+  var shell = MHUI.modalShell({
+    boxStyle: 'width:min(560px,96vw)',
+    escValue: { mode: 'skip' },
+    backdrop: true,
+    html: '<div class="mhead"><b>' + title + '</b></div>'
       + '<div class="mbody">'
       + '<div class="field"><label>放到哪个分类</label>'
       + '<select id="mhCopyCat">'
       + '<option value="">（不分类 · 直接放库根目录）</option>'
       + cats.map(function (c) {
-        return '<option value="' + esc0(c) + '">' + esc0(c) + '</option>';
+        return '<option value="' + esc(c) + '">' + esc(c) + '</option>';
       }).join('')
       + '</select></div>'
       + '<div class="field"><label>或者新建一个分类</label>'
@@ -347,52 +343,41 @@ function mhCopyDialog(root, cats, n, opts) {
       + '<div class="mfoot">'
       + '<button class="primary" type="button" data-v="copy">' + primary + '</button>'
       + (secondary ? ('<button class="ghost" type="button" data-v="skip">' + secondary + '</button>') : '')
-      + '</div></div>';
-    var sel = wrap.querySelector('#mhCopyCat');
-    var inp = wrap.querySelector('#mhCopyNew');
-    var dstEl = wrap.querySelector('#mhCopyDest');
-    // 上次用过的分类记一下：连着入好几本同一分类时不用每次重新挑
-    if (lastCat) {
-      var hit = false;
-      Array.prototype.forEach.call(sel.options, function (o) {
-        if (o.value && o.value === lastCat) { sel.value = lastCat; hit = true; }
-      });
-      if (!hit) inp.value = lastCat;
-    }
-    function curCat() {
-      var s = (inp && inp.value || '').trim();
-      return s || (sel && sel.value) || '';
-    }
-    function paint() {
-      var c = curCat();
-      dstEl.textContent = c ? (root + '\\' + c) : root;
-    }
-    sel.onchange = function () { if (inp.value.trim()) inp.value = ''; paint(); };
-    inp.oninput = paint;
-    paint();
-
-    var done = false;
-    var escPop = null;
-    function close(v) {
-      if (done) return;
-      done = true;
-      if (escPop) { escPop(); escPop = null; }
-      MHMOTION.leave(wrap);
-      resolve(v);
-    }
-    wrap.querySelectorAll('[data-v]').forEach(function (el) {
-      el.onclick = function () {
-        if (el.dataset.v !== 'copy') { close({ mode: 'skip' }); return; }
-        var c = curCat();
-        try { if (c) localStorage.setItem('mhLastCat', c); } catch (e) { }
-        close({ mode: 'copy', category: c });
-      };
-    });
-    wrap.onclick = function (e) { if (e.target === wrap) close({ mode: 'skip' }); };
-    escPop = window.MHESC ? window.MHESC.push(function () { close({ mode: 'skip' }); }, { modal: true }) : null;
-    document.body.appendChild(wrap);
-    try { ((none || inp.value) ? inp : sel).focus(); } catch (e) { }
+      + '</div>'
   });
+  var wrap = shell.wrap;
+  var sel = wrap.querySelector('#mhCopyCat');
+  var inp = wrap.querySelector('#mhCopyNew');
+  var dstEl = wrap.querySelector('#mhCopyDest');
+  // 上次用过的分类记一下：连着入好几本同一分类时不用每次重新挑
+  if (lastCat) {
+    var hit = false;
+    Array.prototype.forEach.call(sel.options, function (o) {
+      if (o.value && o.value === lastCat) { sel.value = lastCat; hit = true; }
+    });
+    if (!hit) inp.value = lastCat;
+  }
+  function curCat() {
+    var s = (inp && inp.value || '').trim();
+    return s || (sel && sel.value) || '';
+  }
+  function paint() {
+    var c = curCat();
+    dstEl.textContent = c ? (root + '\\' + c) : root;
+  }
+  sel.onchange = function () { if (inp.value.trim()) inp.value = ''; paint(); };
+  inp.oninput = paint;
+  paint();
+  wrap.querySelectorAll('[data-v]').forEach(function (el) {
+    el.onclick = function () {
+      if (el.dataset.v !== 'copy') { shell.close({ mode: 'skip' }); return; }
+      var c = curCat();
+      try { if (c) localStorage.setItem('mhLastCat', c); } catch (e) { }
+      shell.close({ mode: 'copy', category: c });
+    };
+  });
+  try { ((none || inp.value) ? inp : sel).focus(); } catch (e) { }
+  return shell.promise;
 }
 
 

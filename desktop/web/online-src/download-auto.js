@@ -3,7 +3,7 @@ window.MHONLINE_DL_AUTO = function (O, D) {
   'use strict';
 
   /* 跨子模块依赖：由入口在全部子模块挂到 D 后统一接线（见 download.js）。 */
-  var AUTO, chapterKey, chapterLabel, chapterListOf, downloadOneChapter, filterNewChapters, isConflictError, isNetworkError, isWebClient, joinPath, loadSubsDoc, normPathKey, parseChapterNo, postBinaryPage, refreshShelf, saveSub, schedulePendingCheck, scheduleSetsReconcile, setAutoStatus, sleepMs, sleepOf, syncDownloadedSets, todayKey;
+  var AUTO, baseDeps, chapterKey, chapterLabel, chapterListOf, downloadOneChapter, filterNewChapters, isConflictError, isNetworkError, isWebClient, joinPath, loadSubsDoc, normPathKey, parseChapterNo, refreshShelf, saveSub, schedulePendingCheck, scheduleSetsReconcile, setAutoStatus, sleepMs, sleepOf, syncDownloadedSets, todayKey;
 
   var DEBOUNCE_MS = 30000;
   var MAX_DAY_TRIES = 3;
@@ -15,20 +15,8 @@ window.MHONLINE_DL_AUTO = function (O, D) {
     var r = await api('/api/online/sources');
     var meta = ((r && r.sources) || []).filter(function (s) { return String(s.key) === String(sourceId); })[0];
     if (!meta) throw new Error('源不存在：' + sourceId);
-    var rs = await Promise.all([
-      api('/api/online/src?key=' + encodeURIComponent(sourceId)),
-      api('/api/online/data?key=' + encodeURIComponent(sourceId)).catch(function () { return { ok: false, data: {} }; }),
-    ]);
-    if (!rs[0] || rs[0].ok === false) throw new Error((rs[0] && rs[0].error) || '脚本取不回来');
-    var inst = await O.instantiate(sourceId, rs[0].js, meta, (rs[1] && rs[1].data) || {});
-    if (inst && inst.__initJob) {
-      await new Promise(function (resolve) {
-        var done = false;
-        var finish = function () { if (done) return; done = true; clearTimeout(timer); resolve(); };
-        var timer = setTimeout(finish, 12000);
-        Promise.resolve(inst.__initJob).then(finish, finish);
-      });
-    }
+    var inst = await window.DedupD2.instantiateKey(sourceId, meta, O.instantiate, api);
+    await window.DedupD2.waitInit(inst);
     return inst;
   }
 
@@ -71,20 +59,7 @@ window.MHONLINE_DL_AUTO = function (O, D) {
   }
 
   function autoDeps() {
-    return {
-      loadPages: function (ctx, ch) {
-        return O.loadChapterPagesFor(ctx.inst, ctx.source, ctx.comicId, ch.epKey);
-      },
-      fetchBlob: function (page, opts) {
-        if (typeof window.readerFetchPageBlob !== 'function') return Promise.reject(new Error('取页函数未就绪'));
-        return window.readerFetchPageBlob(page, opts);
-      },
-      startJob: function (body) { return post('/api/online/dl/start', body); },
-      postPage: postBinaryPage,
-      finishJob: function (jobId) { return post('/api/online/dl/finish', { taskId: jobId }); },
-      cancelJob: function (jobId) {
-        return post('/api/online/dl/cancel', { taskId: jobId, cleanup: false }).catch(function () { });
-      },
+    return Object.assign(baseDeps(), {
       saveSub: saveSub,
       queueZip: async function (zipPath, storeKey) {
         var r = null;
@@ -110,7 +85,15 @@ window.MHONLINE_DL_AUTO = function (O, D) {
         return { ok: true, handed: true, added: added, already: already, store: r.store };
       },
       sleep: sleepMs,
-    };
+    });
+  }
+
+  async function queueCloudZip(deps, summary, zipPath, storeKey) {
+    try {
+      var q = await deps.queueZip(zipPath, storeKey || '');
+      if (queueZipOk(q)) { summary.cloudQueued++; return true; }
+      summary.cloudRetry++; return false;
+    } catch (e) { summary.cloudRetry++; return false; }
   }
 
   async function runAutoFollow(opts) {
@@ -171,19 +154,11 @@ window.MHONLINE_DL_AUTO = function (O, D) {
                 if (pc && pc.ok && !row) continue; // 本地 zip 不在了就不补传
                 var zpath = rec0.zip || (row && pc && pc.dir && row.name ? joinPath(pc.dir, row.name) : '');
                 if (!zpath) continue;
-                try {
-                  var qz = await deps.queueZip(zpath, sub.storeKey || '');
-                  if (queueZipOk(qz)) {
-                    rec0.cloudQueued = true;
-                    summary.cloudQueued++;
-                    var patchQ = {};
-                    patchQ[bk] = rec0;
-                    await deps.saveSub({ id: sub.id, chapters: patchQ });
-                  } else {
-                    summary.cloudRetry++;
-                  }
-                } catch (eq) {
-                  summary.cloudRetry++;
+                if (await queueCloudZip(deps, summary, zpath, sub.storeKey)) {
+                  rec0.cloudQueued = true;
+                  var patchQ = {};
+                  patchQ[bk] = rec0;
+                  await deps.saveSub({ id: sub.id, chapters: patchQ });
                 }
               }
             }
@@ -193,9 +168,7 @@ window.MHONLINE_DL_AUTO = function (O, D) {
               source: sub.sourceId,
               comicTitle: sub.title || loaded.title,
               destDir: sub.destDir || '',
-              chapters: chapters.map(function (c) {
-                return { id: c.id == null ? '' : c.id, title: c.title, index: c.index, chapterNo: c.no != null ? c.no : '' };
-              }),
+              chapters: window.DedupD2.chapterPayload(chapters),
             });
             if (!chk || chk.ok === false) {
               var ckErr = new Error((chk && chk.error) || '检查落点失败');
@@ -220,21 +193,9 @@ window.MHONLINE_DL_AUTO = function (O, D) {
               try {
                 var res = await downloadOneChapter(ctx, ch, deps);
                 summary.downloaded++;
-                var rec = {
-                  title: ch.title || ('第 ' + ch.index + ' 话'),
-                  no: ch.no != null ? ch.no : (parseChapterNo(ch.title, null) || String(ch.index)),
-                  zip: res.zip || res.path || '',
-                  doneAt: Math.floor(Date.now() / 1000),
-                };
-                if (sub.autoCloud) {
-                  rec.cloudQueued = false;
-                  if (rec.zip) {
-                    try {
-                      var q = await deps.queueZip(rec.zip, sub.storeKey || '');
-                      if (queueZipOk(q)) { rec.cloudQueued = true; summary.cloudQueued++; }
-                      else summary.cloudRetry++;
-                    } catch (eq2) { summary.cloudRetry++; }
-                  }
+                var rec = window.DedupD2.chapterRecord(ch, res, Math.floor(Date.now() / 1000), sub.autoCloud, parseChapterNo);
+                if (sub.autoCloud && rec.zip && await queueCloudZip(deps, summary, rec.zip, sub.storeKey)) {
+                  rec.cloudQueued = true;
                 }
                 var key = chapterKey(ch);
                 sub.chapters[key] = rec;
@@ -331,33 +292,22 @@ window.MHONLINE_DL_AUTO = function (O, D) {
   }
 
   function readDayState() {
-    try {
-      if (typeof window === 'undefined' || !window.localStorage) return null;
-      var raw = window.localStorage.getItem(DAY_TRIES_KEY);
-      if (!raw) return null;
-      var st = JSON.parse(raw);
-      if (st && st.date) return { date: String(st.date), tries: Number(st.tries) || 0 };
-    } catch (e) { }
+    var st = window.DedupD2 && window.DedupD2.lsJsonGet(DAY_TRIES_KEY, null);
+    if (st && st.date) return { date: String(st.date), tries: Number(st.tries) || 0 };
     return null;
   }
 
   function writeDayState(date, tries) {
-    try {
-      if (typeof window !== 'undefined' && window.localStorage) {
-        window.localStorage.setItem(DAY_TRIES_KEY, JSON.stringify({ date: date, tries: tries }));
-      }
-    } catch (e) { }
+    if (window.DedupD2) window.DedupD2.lsJsonSet(DAY_TRIES_KEY, { date: date, tries: tries });
   }
 
   function onlineAutoFollowDaily() {
     if (isWebClient() || AUTO.dayDone || AUTO.running) return;
     var today = todayKey();
-    try {
-      if (typeof window !== 'undefined' && window.localStorage && window.localStorage.getItem(DAY_KEY) === today) {
-        AUTO.dayDone = true;
-        return;
-      }
-    } catch (e) { }
+    if (window.DedupD2 && window.DedupD2.lsGet(DAY_KEY) === today) {
+      AUTO.dayDone = true;
+      return;
+    }
     var st = readDayState();
     if (!st || st.date !== today) {
       st = { date: today, tries: 0 };
@@ -383,7 +333,7 @@ window.MHONLINE_DL_AUTO = function (O, D) {
       if (out.conflict) return; // 冲突中止：不写 dayDone，允许稍后重试
       if (out.downloaded === 0 && out.failed > 0 && out.networkTrouble) return; // 整体网络异常允许有限重试
       AUTO.dayDone = true;
-      try { if (window.localStorage) window.localStorage.setItem(DAY_KEY, today); } catch (e) { }
+      if (window.DedupD2) window.DedupD2.lsSet(DAY_KEY, today);
     }).catch(function () { });
   }
 
@@ -415,7 +365,7 @@ window.MHONLINE_DL_AUTO = function (O, D) {
     startQueueRun: startQueueRun,
     writeDayState: writeDayState,
     _wire: function () {
-      AUTO = D.AUTO; chapterKey = D.chapterKey; chapterLabel = D.chapterLabel; chapterListOf = D.chapterListOf; downloadOneChapter = D.downloadOneChapter; filterNewChapters = D.filterNewChapters; isConflictError = D.isConflictError; isNetworkError = D.isNetworkError; isWebClient = D.isWebClient; joinPath = D.joinPath; loadSubsDoc = D.loadSubsDoc; normPathKey = D.normPathKey; parseChapterNo = D.parseChapterNo; postBinaryPage = D.postBinaryPage; refreshShelf = D.refreshShelf; saveSub = D.saveSub; schedulePendingCheck = D.schedulePendingCheck; scheduleSetsReconcile = D.scheduleSetsReconcile; setAutoStatus = D.setAutoStatus; sleepMs = D.sleepMs; sleepOf = D.sleepOf; syncDownloadedSets = D.syncDownloadedSets; todayKey = D.todayKey;
+      AUTO = D.AUTO; baseDeps = D.baseDeps; chapterKey = D.chapterKey; chapterLabel = D.chapterLabel; chapterListOf = D.chapterListOf; downloadOneChapter = D.downloadOneChapter; filterNewChapters = D.filterNewChapters; isConflictError = D.isConflictError; isNetworkError = D.isNetworkError; isWebClient = D.isWebClient; joinPath = D.joinPath; loadSubsDoc = D.loadSubsDoc; normPathKey = D.normPathKey; parseChapterNo = D.parseChapterNo; refreshShelf = D.refreshShelf; saveSub = D.saveSub; schedulePendingCheck = D.schedulePendingCheck; scheduleSetsReconcile = D.scheduleSetsReconcile; setAutoStatus = D.setAutoStatus; sleepMs = D.sleepMs; sleepOf = D.sleepOf; syncDownloadedSets = D.syncDownloadedSets; todayKey = D.todayKey;
     },
   };
 };

@@ -187,6 +187,90 @@ pub fn private_mb() -> f64 {
     counters_mb().0
 }
 
+/// 纯函数：按 `(pid, ppid, private_bytes)` 表汇总 `root_pid` 及其全部后代的私有字节。
+/// 表不要求父子顺序（循环到不动点），防子进程先于父进程出现在快照里。
+pub fn tree_private_sum(root_pid: u32, rows: &[(u32, u32, u64)]) -> u64 {
+    let mut seen = std::collections::HashSet::new();
+    seen.insert(root_pid);
+    let mut total = 0u64;
+    for &(pid, _, bytes) in rows {
+        if pid == root_pid {
+            total = total.saturating_add(bytes);
+        }
+    }
+    loop {
+        let mut grew = false;
+        for &(pid, ppid, bytes) in rows {
+            if !seen.contains(&pid) && seen.contains(&ppid) {
+                seen.insert(pid);
+                total = total.saturating_add(bytes);
+                grew = true;
+            }
+        }
+        if !grew {
+            break;
+        }
+    }
+    total
+}
+
+/// 当前进程树（宿主 + 所有后代，含 WebView2 浏览器/GPU/渲染子进程）Private 合计（MB）。
+/// 拿不到快照时退回宿主单进程 `private_mb()`，调用方按阈值判定即可。
+#[cfg(windows)]
+pub fn tree_private_mb() -> f64 {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+        TH32CS_SNAPPROCESS,
+    };
+    use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
+    use windows::Win32::System::Threading::{
+        GetCurrentProcessId, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    let me = unsafe { GetCurrentProcessId() };
+    let mut rows: Vec<(u32, u32, u64)> = Vec::new();
+    unsafe {
+        let snap = match CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) {
+            Ok(h) => h,
+            Err(_) => return private_mb(),
+        };
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        if Process32FirstW(snap, &mut entry).is_ok() {
+            loop {
+                let pid = entry.th32ProcessID;
+                let ppid = entry.th32ParentProcessID;
+                let mut bytes = 0u64;
+                if pid != 0 {
+                    if let Ok(handle) =
+                        OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+                    {
+                        let mut counters = PROCESS_MEMORY_COUNTERS::default();
+                        counters.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+                        if GetProcessMemoryInfo(handle, &mut counters, counters.cb).is_ok() {
+                            bytes = counters.PagefileUsage as u64;
+                        }
+                        let _ = CloseHandle(handle);
+                    }
+                }
+                rows.push((pid, ppid, bytes));
+                if Process32NextW(snap, &mut entry).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = CloseHandle(snap);
+    }
+    tree_private_sum(me, &rows) as f64 / 1048576.0
+}
+
+#[cfg(not(windows))]
+pub fn tree_private_mb() -> f64 {
+    private_mb()
+}
+
 /// 给诊断页/自检的快照。
 ///
 /// 现有字段 `n/at/before/after/skip/held/hold/reader/aggressive` 只增不改；
@@ -498,6 +582,21 @@ mod tests {
         hold(60.0);
         assert!(held_for() > 0.0);
         assert!(held_for() <= 60.0);
+    }
+
+    /// 进程树 Private 汇总：含宿主 + 全部后代，子进程先于父出现也要算进去，无关进程不计。
+    #[test]
+    fn tree_private_sum_walks_descendants_regardless_of_order() {
+        let rows = [
+            (30u32, 20u32, 300u64),
+            (10u32, 0u32, 100u64), // 宿主
+            (20u32, 10u32, 200u64), // WebView2 浏览器进程
+            (40u32, 30u32, 400u64), // 渲染进程（孙）
+            (99u32, 0u32, 9_999u64), // 无关进程
+        ];
+        assert_eq!(super::tree_private_sum(10, &rows), 1_000);
+        assert_eq!(super::tree_private_sum(20, &rows), 900);
+        assert_eq!(super::tree_private_sum(999, &rows), 0);
     }
 
     /// MEM-02：EmptyWorkingSet 只压 WS，不动 Private/Commit（不得拿"WS 必降"当回收证明）。

@@ -23,6 +23,12 @@ function loadFavHtml() {
     document: { addEventListener: function () {} },
   };
   sandbox.window = sandbox;
+  sandbox.safeImgUrl = (function () {
+    const sb = {}; sb.window = sb; vm.createContext(sb);
+    const s = fs.readFileSync(path.join(__dirname, 'core.js'), 'utf8');
+    vm.runInContext(s.slice(s.indexOf('window.safeImgUrl')), sb);
+    return sb.window.safeImgUrl;
+  })();
   sandbox.ONLINE_UTILS = {
     esc0: function (s) { return String(s == null ? '' : s); },
     flatChapters: function () { return []; },

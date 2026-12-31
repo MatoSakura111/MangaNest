@@ -32,23 +32,28 @@ var CLOUDRESTORE = (function () {
     return out;
   }
 
+  async function cloudList() {
+    try { return await api('/api/cloud/list'); } catch (e) { return null; }
+  }
+  async function cloudPost(path, body, errPrefix) {
+    var r = null;
+    try { r = await post(path, body); }
+    catch (e) { r = { ok: false, error: (e && e.message) || e }; }
+    if (!r || r.ok === false) {
+      toast(errPrefix + '：' + ((r && r.error) || '接口没回应'), 6000);
+      return null;
+    }
+    return r;
+  }
+
   /** 放进书库。`items` = [{store, id}]。返回放进去了几本（失败直接 toast 并返回 -1）。 */
   async function put(items, quiet) {
     if (!items || !items.length) {
       if (!quiet) toast('云端没有可放进书库的书');
       return 0;
     }
-    var r;
-    try {
-      r = await post('/api/cloud/import', { items: items });
-    } catch (e) {
-      toast('放进书库失败：' + ((e && e.message) || e), 6000);
-      return -1;
-    }
-    if (!r || r.ok === false) {
-      toast('放进书库失败：' + ((r && r.error) || '接口没回应'), 6000);
-      return -1;
-    }
+    var r = await cloudPost('/api/cloud/import', { items: items }, '放进书库失败');
+    if (!r) return -1;
     var n = Number(r.imported) || 0;
     var sk = (r.stores || []).reduce(function (a, x) {
       return a + ((x.skipped || []).length);
@@ -78,15 +83,8 @@ var CLOUDRESTORE = (function () {
   async function run(op, d, box) {
     d = d || {};
     if (op === 'backfill') {
-      var r;
-      try {
-        r = await post('/api/cloud/backfill', { store: d.store || '' });
-      } catch (e) {
-        return toast('写清单失败：' + ((e && e.message) || e), 6000);
-      }
-      if (!r || r.ok === false) {
-        return toast('写清单失败：' + ((r && r.error) || '接口没回应'), 6000);
-      }
+      var r = await cloudPost('/api/cloud/backfill', { store: d.store || '' }, '写清单失败');
+      if (!r) return;
       toast('已把 ' + (r.written || 0) + ' 本书名写到云端'
         + ((r.skipped || 0) ? '（' + r.skipped + ' 本早就有）' : '')
         + '；以后换电脑/重装都能认出书名', 7000);
@@ -98,9 +96,7 @@ var CLOUDRESTORE = (function () {
     if (op === 'importall') {
       var data = null;
       try { data = (typeof _cloudData !== 'undefined' && _cloudData) || null; } catch (e) { }
-      if (!data) {
-        try { data = await api('/api/cloud/list'); } catch (e) { data = null; }
-      }
+      if (!data) data = await cloudList();
       return put(importables(data));
     }
   }
@@ -111,14 +107,16 @@ var CLOUDRESTORE = (function () {
     if (asking) return;
     asking = true;
     try {
-      var data = null;
-      try { data = await api('/api/cloud/list'); } catch (e) { return; }
+      var data = await cloudList();
+      if (!data) return;
       var items = importables(data);
       if (!items.length) return;
       var local = (typeof LIB !== 'undefined' && LIB.books) ? LIB.books.length : 0;
       if (local) return;      /* 本机已经有书了：不打扰，云端页里还有那颗按钮 */
       found = items.length;
-      if (!(await ask(items.length))) return;
+      if (!(await window.appConfirm('**云端还有 ' + items.length + ' 本**\n\n'
+        + '这些书以前传上去过，本机一本都没有。放进书库**不用下载** —— 打开哪本才取哪本的图。\n\n'
+        + '书名和页数是从云端读回来的（每本书的目录里有一份 mh.json），不是编号。'))) return;
       await put(items);
       try { if (typeof gotoTab === 'function') gotoTab('lib', { animate: true }); } catch (e) { }
     } finally {
@@ -126,43 +124,13 @@ var CLOUDRESTORE = (function () {
     }
   }
 
-  /** 一句话 + 两颗按钮的小弹层（自建 DOM，复用 .modal；项目禁止原生弹窗）。 */
-  function ask(n) {
-    return new Promise(function (resolve) {
-      var wrap = document.createElement('div');
-      wrap.className = 'modal';
-      wrap.innerHTML = '<div class="modalbox" style="width:min(560px,96vw)">'
-        + '<div class="mhead"><b></b></div>'
-        + '<div class="mbody"><p class="caa"></p><p class="caa2"></p></div>'
-        + '<div class="mfoot"><button class="ghost" data-a="no">以后再说</button>'
-        + '<button class="primary" data-a="yes">放进书库并查看</button></div></div>';
-      wrap.querySelector('.mhead b').textContent = '云端还有 ' + n + ' 本';
-      wrap.querySelector('.caa').innerHTML = '这些书以前传上去过，本机一本都没有。'
-        + '放进书库<b>不用下载</b> —— 打开哪本才取哪本的图。';
-      wrap.querySelector('.caa2').className = 'hint';
-      wrap.querySelector('.caa2').textContent = '书名和页数是从云端读回来的'
-        + '（每本书的目录里有一份 mh.json），不是编号。';
-      var done = false;
-      function close(v) {
-        if (done) return;
-        done = true;
-        if (typeof MHMOTION !== 'undefined') MHMOTION.leave(wrap); else wrap.remove();
-        resolve(v);
-      }
-      wrap.querySelector('[data-a="no"]').onclick = function () { close(false); };
-      wrap.querySelector('[data-a="yes"]').onclick = function () { close(true); };
-      document.body.appendChild(wrap);
-      if (typeof MHMOTION !== 'undefined') MHMOTION.enter(wrap);
-    });
-  }
-
   /** 库空着的时候探一次云端：有可进书库的书，就把数量给空库提示用。 */
   async function probeQuiet() {
     if (probed) return;
     if (typeof LIB === 'undefined' || !LIB.books || LIB.books.length) return;
     probed = true;
-    var data = null;
-    try { data = await api('/api/cloud/list'); } catch (e) { return; }
+    var data = await cloudList();
+    if (!data) return;
     var items = importables(data);
     found = items.length;
     if (found) { try { renderLibrary(); } catch (e) { } }

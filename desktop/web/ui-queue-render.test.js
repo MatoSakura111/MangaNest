@@ -26,6 +26,7 @@ function loadQueue() {
     }[c])),
     resultSafeUrl: (u) => (/^https?:\/\//i.test(String(u || '')) ? String(u) : ''),
     toast: () => {},
+  retryFailedInQueue: async () => {},
     pollQueue: () => {},
     openExternal: () => {},
   };

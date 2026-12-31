@@ -128,10 +128,11 @@ var READER_BG_LEGACY = {
 };
 var readerPref = { bg: 'black', full: false, enhance: false };
 
-function readerBgOk(k) {
-  for (var i = 0; i < READER_BGS.length; i++) if (READER_BGS[i].k === k) return true;
-  return false;
+function readerBgDef(k) {
+  for (var i = 0; i < READER_BGS.length; i++) if (READER_BGS[i].k === k) return READER_BGS[i];
+  return null;
 }
+function readerBgOk(k) { return !!readerBgDef(k); }
 /** 老配置迁移：把 .29 及以前的键换成现在的键（换不到就原样返回，交给调用方回退） */
 function readerBgKey(k) {
   k = String(k || '');
@@ -156,43 +157,37 @@ function readerApplyBg(k) {
  *  宿主只负责“整屏盖住”，颜色必须由这里给：浅色皮肤（宣纸 / 雪白）上
  *  一块纯黑幕就是一次刺眼的白→黑→白闪烁。 */
 function readerCurtainColor() {
-  var k = readerBgKey(readerPref.bg);
-  for (var i = 0; i < READER_BGS.length; i++) {
-    if (READER_BGS[i].k === k) return READER_BGS[i].c;
-  }
-  return "#000000";
+  var def = readerBgDef(readerBgKey(readerPref.bg));
+  return def ? def.c : "#000000";
 }
 
 function readerPrefSave(key, val) {
-  try { localStorage.setItem(key, val); } catch (e) { }
+  window.DedupD2.lsSet(key, val);
   try { post('/api/config', (function () { var o = {}; o[key] = val; return o; })()).catch(function () { }); }
   catch (e) { }
 }
 
 /** 启动时读一次：本地优先，服务端只补本地没有的键（换机器场景）。 */
 function readerPrefInit() {
-  try {
-    var bg = localStorage.getItem('readerBg') || '';
-    bg = readerBgKey(bg);
-    if (readerBgOk(bg)) readerPref.bg = bg;
-    /* 设置项「进入时全屏」（默认开，键名沿用旧的 readerMaxOnOpen 兼容老数据）：
-       打开阅读器即真全屏（覆盖任务栏，与网页版 HTML5 全屏一致），
-       退出阅读器时退出全屏并还原到进入前的窗口大小。 */
-    var _mx = localStorage.getItem('readerMaxOnOpen');
-    readerPref.full = (_mx === null || _mx === 'yes');
-    readerPref.enhance = localStorage.getItem('readerEnhance') === '1';
-  } catch (e) { }
+  var bg = window.DedupD2.lsGet('readerBg') || '';
+  bg = readerBgKey(bg);
+  if (readerBgOk(bg)) readerPref.bg = bg;
+  /* 设置项「进入时全屏」（默认开，键名沿用旧的 readerMaxOnOpen 兼容老数据）：
+     打开阅读器即真全屏（覆盖任务栏，与网页版 HTML5 全屏一致），
+     退出阅读器时退出全屏并还原到进入前的窗口大小。 */
+  var _mx = window.DedupD2.lsGet('readerMaxOnOpen');
+  readerPref.full = (_mx === null || _mx === 'yes');
+  readerPref.enhance = window.DedupD2.lsGet('readerEnhance') === '1';
   readerApplyBg(readerPref.bg);
   try {
     (window.MHCFG ? MHCFG.get() : api('/api/config')).then(function (d) {
       var c = (d && d.config) || {};
-      var changed = false;
       var cb = readerBgKey(c.readerBg);
-      if (!localStorage.getItem('readerBg') && readerBgOk(cb)) {
-        readerPref.bg = cb; changed = true;
+      if (!window.DedupD2.lsGet('readerBg') && readerBgOk(cb)) {
+        readerPref.bg = cb;
+        readerApplyBg(readerPref.bg);
       }
       /* 全屏由 readerPref.full（开关）与宿主真值决定，旧 config.readerFullscreen 不再参与判定 */
-      if (changed) readerApplyBg(readerPref.bg);
     }).catch(function () { });
   } catch (e) { }
 }
@@ -230,13 +225,8 @@ function makeReaderState(init) {
    （旧残留字段一并清掉）。session 的 readerOpen / readerOpenRemote 只走这里。 */
 function resetReaderState(initObj) {
   var next = makeReaderState(initObj);
-  var rk;
-  for (rk in readerState) {
-    if (Object.prototype.hasOwnProperty.call(readerState, rk)) delete readerState[rk];
-  }
-  for (rk in next) {
-    if (Object.prototype.hasOwnProperty.call(next, rk)) readerState[rk] = next[rk];
-  }
+  Object.keys(readerState).forEach(function (rk) { delete readerState[rk]; });
+  Object.keys(next).forEach(function (rk) { readerState[rk] = next[rk]; });
   return readerState;
 }
 
@@ -262,7 +252,7 @@ var readerChromeTimer = null;
 var readerMenuOpen = false;
 var readerKeysBound = false;
 
-function readerEl(id) { return document.getElementById(id); }
+var readerEl = window.get;
 
 function readerNormMode(v) {
   var m = String(v || "").trim();
@@ -307,16 +297,11 @@ var readerSpreads = null;        // null = 还不知道，按默认「两页一�
    首次打开仍然会有一点偏差（图还不知道多大），这是物理限制，只能靠 250ms 那次兜底。 */
 var readerSizeCache = {};
 var readerSizeBookOrder = [];
-try {
-  var _szRaw = localStorage.getItem("readerSizes");
-  if (_szRaw) {
-    var _sz = JSON.parse(_szRaw);
-    if (_sz && _sz.books && typeof _sz.books === "object") {
-      readerSizeCache = _sz.books;
-      readerSizeBookOrder = Array.isArray(_sz.order) ? _sz.order : [];
-    }
-  }
-} catch (e) { readerSizeCache = {}; readerSizeBookOrder = []; }
+var _sz = window.DedupD2.lsJsonGet("readerSizes", null);
+if (_sz && _sz.books && typeof _sz.books === "object") {
+  readerSizeCache = _sz.books;
+  readerSizeBookOrder = Array.isArray(_sz.order) ? _sz.order : [];
+}
 
 var readerSizeSaveT = 0;
 function readerSizeTouch(bookId) {
@@ -336,8 +321,7 @@ function readerSizeTouch(bookId) {
       readerSizeBookOrder.forEach(function (k) {
         if (readerSizeCache[k]) out[k] = readerSizeCache[k];
       });
-      localStorage.setItem("readerSizes",
-        JSON.stringify({ books: out, order: readerSizeBookOrder }));
+      window.DedupD2.lsJsonSet("readerSizes", { books: out, order: readerSizeBookOrder });
     } catch (e) { }
   }, 1500);
 }
@@ -411,6 +395,6 @@ function readerFirstPageOfScreen(s) {
 function readerClampZoom(v) {
   var n = Number(v);
   if (!isFinite(n) || n <= 0) return 1;
-  return Math.min(READER_ZOOM_MAX, Math.max(READER_ZOOM_MIN, n));
+  return window.DedupD1.clampNum(n, READER_ZOOM_MIN, READER_ZOOM_MAX, 1);
 }
 

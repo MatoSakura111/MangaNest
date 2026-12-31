@@ -26,10 +26,8 @@ window.MHONLINE_SANDBOX_MAIN = function () {
   var rpcSeq = 1;
   var pendingHostCalls = new Map();
 
-  function Comic(o) { Object.assign(this, o || {}); }
-  function ComicDetails(o) { Object.assign(this, o || {}); }
-  function Comment(o) { Object.assign(this, o || {}); }
-  function ImageLoadingConfig(o) { Object.assign(this, o || {}); }
+  function makeCtor() { return function (o) { Object.assign(this, o || {}); }; }
+  var Comic = makeCtor(), ComicDetails = makeCtor(), Comment = makeCtor(), ImageLoadingConfig = makeCtor();
 
   function ComicSource() {}
   Object.defineProperty(ComicSource.prototype, 'isLogged', {
@@ -122,7 +120,7 @@ window.MHONLINE_SANDBOX_MAIN = function () {
 
   /* 通过沙箱内联 <script> 同步执行表达式并回传结果：不使用 eval/new Function，
      因此即使 srcdoc 继承宿主不含 unsafe-eval 的 CSP 也能正常运行。 */
-  function evalInline(exprSrc) {
+  function runScriptValue(exprSrc) {
     var key = '__mhSbRet_' + (++evalSeq);
     var errKey = key + '_err';
     var el = document.createElement('script');
@@ -136,6 +134,8 @@ window.MHONLINE_SANDBOX_MAIN = function () {
     if (err) throw new Error(String(err));
     return val;
   }
+
+  function evalInline(exprSrc) { return runScriptValue(exprSrc); }
 
   function compileComputeFn(script) {
     var src = String(script || '').trim();
@@ -162,19 +162,9 @@ window.MHONLINE_SANDBOX_MAIN = function () {
       var argKey = '__mhSbArgs_' + (++evalSeq);
       window[argKey] = args;
       try {
-        var el = document.createElement('script');
-        var retKey = '__mhSbOut_' + evalSeq;
-        var errKey = retKey + '_err';
-        el.textContent = 'try{window[' + JSON.stringify(retKey) + ']=(function(' + names.join(',')
+        return runScriptValue('(function(' + names.join(',')
           + '){\n' + js + '\n;return (typeof ' + clsName + '!=="undefined")?' + clsName + ':null;}).apply(null, window['
-          + JSON.stringify(argKey) + ']);}catch(e){window[' + JSON.stringify(errKey) + ']=String((e&&e.stack)||e);}';
-        (document.head || document.documentElement || document.body).appendChild(el);
-        var out = window[retKey];
-        var err = window[errKey];
-        try { delete window[retKey]; delete window[errKey]; } catch (e2) { window[retKey] = undefined; window[errKey] = undefined; }
-        if (el.parentNode) el.parentNode.removeChild(el);
-        if (err) throw new Error(String(err));
-        return out;
+          + JSON.stringify(argKey) + '])');
       } finally {
         window[argKey] = undefined;
         try { delete window[argKey]; } catch (e3) { }

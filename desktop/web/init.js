@@ -7,12 +7,12 @@
 
 /* ============================ 绑定与初始化 ============================ */
 $('scanBtn').onclick = dockScan;
-/* 状态栏路径胶囊：只有点在容器本身空隙（非 input、非按钮）才触发扫描；
+/* 状态栏路径胶囊：只有点在容器本身空隙（非 input、非按钮、非 1px 分隔线）才触发扫描；
    input 点击用于正常聚焦编辑，按钮自身各走原 onclick，不重复触发。
    扫描中（aria-busy=true，按钮文案为「停止」）点空隙不动作，避免误取消扫描。 */
 var sbMain = document.querySelector('.sbp-main');
 if (sbMain) sbMain.onclick = function (e) {
-  if (e.target !== sbMain) return;
+  if (e.target !== sbMain && !(e.target.classList && e.target.classList.contains('sbp-div'))) return;
   var b = $('scanBtn');
   if (b && !b.disabled && b.getAttribute('aria-busy') !== 'true') b.click();
 };
@@ -334,3 +334,16 @@ async function retryFailedInQueue() {
 // 双击输入框打开原生文件夹选择器
 if ($('folder')) $('folder').ondblclick = browseFolder;
 
+
+/* 内存卫生共享模块兜底加载：index.html 未挂 mem-opt.js 时在 DOM 就绪后补一次（幂等，已加载则跳过） */
+(function () {
+  function ensureMemOpt() {
+    if (window.MemOpt && window.MemOpt.__memoptReady) return;
+    if (document.querySelector('script[src*="mem-opt.js"]')) return;
+    var s = document.createElement('script');
+    s.src = '/mem-opt.js';
+    (document.head || document.documentElement).appendChild(s);
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', ensureMemOpt, { once: true });
+  else ensureMemOpt();
+})();

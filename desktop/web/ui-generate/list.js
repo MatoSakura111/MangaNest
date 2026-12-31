@@ -21,11 +21,9 @@ function renderBookList() {
   box.innerHTML = '';
   if (!shown.length && (scanQuery || books.length)) {
     // 搜索命中 0 本时给一句话，别让书单区空着一片（过"搜索完全用不了"）
-    const p = document.createElement('p');
-    p.className = 'hint';
-    p.textContent = scanQuery
+    const p = window.DedupD1.el('p', 'hint', scanQuery
       ? ('没有书名含「' + scanQuery + '」的漫画（左栏搜索框可以清空）')
-      : (scanOnlyNew ? '全部书都传完了，没有未上传的。' : '这个目录下没有书。');
+      : (scanOnlyNew ? '全部书都传完了，没有未上传的。' : '这个目录下没有书。'));
     box.appendChild(p);
   }
 
@@ -50,11 +48,9 @@ function renderBookList() {
   });
 
   groups.forEach(function (g) {
-    const wrap = document.createElement('div');
-    wrap.className = 'bookgrp';
+    const wrap = window.DedupD1.el('div', 'bookgrp');
     wrap.dataset.cat = g.cat;                                // 左栏点分类 → 滚到这里
-    const head = document.createElement('div');
-    head.className = 'bookgrphead';
+    const head = window.DedupD1.el('div', 'bookgrphead');
     const rawCatColor = String(catColorOf(g.cat) || '').trim();
     const safeCatColor = /^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(rawCatColor)
       || /^(?:rgb|hsl)a?\([\d.,\s%\/+-]+\)$/i.test(rawCatColor)
@@ -64,8 +60,7 @@ function renderBookList() {
         ? '<b class="catdot" style="background:' + escAttr(safeCatColor) + '"></b>' : '')
       + '<b>' + escText(g.cat || '未分类') + '</b>'
       + '<span>' + g.n + ' 本</span>';
-    const grid = document.createElement('div');
-    grid.className = 'bookgrid';
+    const grid = window.DedupD1.el('div', 'bookgrid');
     g.items.forEach(function (it) {
       if (it && it.__set) {
         grid.appendChild(SETVIEW.setCard(it, { books: books, isDone: libComplete }));
@@ -324,11 +319,10 @@ async function queueArchivePaths(paths) {
   try {
     await preflightArchive(list);
  // 重传保护（.8）：线上已齐的先问一句，不然会在频道里多出一份
-    if (typeof reupGuard === 'function') { list = await reupGuard(list); if (!list || !list.length) return; }
-    const res = await post('/api/queue/add', {
-      store: (window.RUNSTORE ? RUNSTORE.key() : ''),
-      paths: list,
-    });
+    const added = await window.DedupD1.queueAdd(list);
+    if (!added) return;
+    list = added.list;
+    const res = added.res;
     const names = list.map(p => p.split(/[\\/]/).pop()).join('、');
     toast(res.added ? ('已加入 ' + res.added + ' 个归档：' + names + '，开始处理…')
                     : ('这些已经在队列里了：' + names + '，这就把它跑起来…'), 5000);
@@ -356,11 +350,10 @@ async function queueAddFolders(paths, opts) {
   if (!list.length) return;
   try {
     // 重传保护：线上已经齐全的先问一句（和 zip/pdf 那条路同一套判断）
-    if (typeof reupGuard === 'function') { list = await reupGuard(list); if (!list || !list.length) return; }
-    const res = await post('/api/queue/add', {
-      store: (window.RUNSTORE ? RUNSTORE.key() : ''),
-      paths: list,
-    });
+    const added = await window.DedupD1.queueAdd(list);
+    if (!added) return;
+    list = added.list;
+    const res = added.res;
     toast(res.added
       ? ('已加入上传队列 ' + res.added + ' 本，去「上传」页点开始')
       : '这些书已经在队列里了，去「上传」页点开始', 6500);
@@ -428,12 +421,12 @@ async function addExternalBooks(paths) {
  *  --glass-alpha 洗成了半透明，字压在书卡上）。
  *  这里不再借 appChoose：卡片竖排、整块可点、标题 + 说明两级，取消单独沉底。 */
 function chooseAddKind() {
-  return new Promise(function (resolve) {
-    var wrap = document.createElement('div');
-    wrap.className = 'modal addkind';
-    wrap.innerHTML =
-      '<div class="modalbox" style="width:min(500px,92vw)">'
-      + '<div class="mhead"><b>批量添加到队列</b></div>'
+  var shell = MHUI.modalShell({
+    className: 'addkind',
+    boxStyle: 'width:min(500px,92vw)',
+    escValue: 'cancel',
+    backdrop: true,
+    html: '<div class="mhead"><b>批量添加到队列</b></div>'
       + '<div class="mbody">'
       + '<p class="akhint">系统选择器一次只能选一种类型，先选这次要加什么。</p>'
       + '<button class="akcard" data-v="dir" type="button">'
@@ -444,26 +437,11 @@ function chooseAddKind() {
       + '</button>'
       + '</div>'
       + '<div class="mfoot"><button class="ghost" data-v="cancel" type="button">取消</button></div>'
-      + '</div>';
-
-    var done = false;
-    function close(v) {
-      if (done) return;
-      done = true;
-      document.removeEventListener('keydown', onKey, true);
-      MHMOTION.leave(wrap);
-      resolve(v);
-    }
-    function onKey(e) {
-      if (e.key === 'Escape') { e.stopPropagation(); close('cancel'); }
-    }
-    wrap.querySelectorAll('[data-v]').forEach(function (el) {
-      el.onclick = function () { close(el.dataset.v); };
-    });
-    wrap.onclick = function (e) { if (e.target === wrap) close('cancel'); };
-    document.addEventListener('keydown', onKey, true);
-    document.body.appendChild(wrap);
   });
+  shell.wrap.querySelectorAll('[data-v]').forEach(function (el) {
+    el.onclick = function () { shell.close(el.dataset.v); };
+  });
+  return shell.promise;
 }
 
 /** 「批量添加」—— 抽屉里唯一的入口（.11）
@@ -491,11 +469,10 @@ async function pickMultiFolders() {
     // 记住最后一个（下次打开填回）—— 放在守卫之前，取消了也照样记住
     await rememberFolder(paths[paths.length - 1]);
  // 重传保护（.8）
-    if (typeof reupGuard === 'function') { paths = await reupGuard(paths); if (!paths || !paths.length) return; }
-    const res = await post('/api/queue/add', {
-      store: (window.RUNSTORE ? RUNSTORE.key() : ''),
-      paths,
-    });
+    const added = await window.DedupD1.queueAdd(paths);
+    if (!added) return;
+    paths = added.list;
+    const res = added.res;
     // 已经在队列里也要把它跑起来 —— 以前这里直接 return，点了没反应。
     toast(res.added ? ('已加入 ' + res.added + ' 本，开始处理…')
                     : '这些文件夹已经在队列里了，这就把队列跑起来…');

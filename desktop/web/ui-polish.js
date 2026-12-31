@@ -27,13 +27,11 @@
   if (window.__UIPOLISH) return;
   window.__UIPOLISH = 1;
 
-  var $ = function (id) { return document.getElementById(id); };
-
   /* （阅读器入场统一由 reader.js 处理，避免与外部缩放补间冲突） */
 
   /* ------------------------------------------------------- 设置折叠记忆 */
   function rememberFolds() {
-    var box = $('tab-set');
+    var box = get('tab-set');
     if (!box) return;
     Array.prototype.forEach.call(box.querySelectorAll('details.exp'), function (d) {
       var sm = d.querySelector('summary');

@@ -57,20 +57,18 @@
     return (document.body && document.body.dataset && document.body.dataset.tab) || '';
   }
 
+  function viewSeg(tab) {
+    if (tab === 'lib') return { el: byId('viewSw'), attr: 'data-view' };
+    if (tab === 'anime') return { el: byId('aniViewSw'), attr: 'data-aview' };
+    return null;
+  }
+
   /** 当前页的视图值：'thumb' = 网格，其它 = 列表；非 lib/anime 返回 null。 */
   function currentView() {
-    var tab = currentTab();
-    if (tab === 'lib') {
-      var sw = byId('viewSw');
-      var on = sw && sw.querySelector('button.on');
-      return (on && on.getAttribute('data-view')) || 'thumb';
-    }
-    if (tab === 'anime') {
-      var asw = byId('aniViewSw');
-      var aon = asw && asw.querySelector('button.on');
-      return (aon && aon.getAttribute('data-aview')) || 'thumb';
-    }
-    return null;
+    var s = viewSeg(currentTab());
+    if (!s) return null;
+    var on = s.el && s.el.querySelector('button.on');
+    return (on && on.getAttribute(s.attr)) || 'thumb';
   }
 
   function syncViewIcon() {
@@ -86,14 +84,12 @@
   }
 
   function onViewClick() {
-    var tab = currentTab();
-    var seg = tab === 'lib' ? byId('viewSw') : (tab === 'anime' ? byId('aniViewSw') : null);
-    if (!seg) return;
-    var attr = tab === 'anime' ? 'data-aview' : 'data-view';
-    var cur = seg.querySelector('button.on');
-    var isThumb = !cur || cur.getAttribute(attr) === 'thumb';
+    var s = viewSeg(currentTab());
+    if (!s || !s.el) return;
+    var cur = s.el.querySelector('button.on');
+    var isThumb = !cur || cur.getAttribute(s.attr) === 'thumb';
     var want = isThumb ? 'card' : 'thumb';
-    var target = seg.querySelector('button[' + attr + '="' + want + '"]');
+    var target = s.el.querySelector('button[' + s.attr + '="' + want + '"]');
     if (target) target.click();
     raf(syncViewIcon);
   }

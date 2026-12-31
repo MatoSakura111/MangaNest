@@ -94,11 +94,10 @@ window.MHWIZ_STEPS = function (W) {
   }
   function loadDrafts(cfg) {
     if (!cfg) return;
-    var m = { wzBotToken: 'wizBot', wzChannel: 'wizChan', wzRoot: 'wizRoot', wzCfToken: 'wizCf' };
-    Object.keys(m).forEach(function (id) {
+    Object.keys(DRAFT).forEach(function (id) {
       var el = W.$id(id);
       if (!el || el.value) return;
-      var v = cfg[m[id]];
+      var v = cfg[DRAFT[id]];
       if (v) el.value = v;
     });
   }
@@ -127,32 +126,36 @@ window.MHWIZ_STEPS = function (W) {
 
   /* ---------------------------- 第 2 步：机器人 ---------------------------- */
 
+  async function verifyStep(btn, box, cfg, key, onOk, onFail) {
+    busy(true, btn, '测试中…');
+    note(box, '', '');
+    try {
+      await cfgSet(cfg);
+      var c = await runCheck(key);
+      if (c && c.state === 'ok') onOk(c);
+      else onFail(c, String((c && c.detail) || '没拿到结果'));
+    } catch (e) {
+      note(box, 'bad', '✗ ' + esc((e && e.message) || e));
+    } finally { busy(false, btn); }
+  }
+
   async function botGo(btn) {
     var tok = (W.$id('wzBotToken').value || '').trim();
     var box = W.$id('wzBotNote');
     if (!tok) return note(box, 'bad', '先把 Token 粘进来。');
-    busy(true, btn, '测试中…');
-    note(box, '', '');
-    try {
-      await cfgSet({ tgBotToken: tok });
-      var c = await runCheck('bot');
-      if (c && c.state === 'ok') {
-        W.S.ok.bot = true;
-        W.S.botName = pickAt(c.detail);
-        note(box, 'ok', '✓ ' + esc(W.S.botName || '已连通') + '　<span class="wz-sub">'
-          + esc(String(c.detail || '')) + '</span>');
-        W.rail();
-        setTimeout(function () { W.show('chan', 1); }, 420);
-      } else {
-        var det = String((c && c.detail) || '没拿到结果');
-        note(box, 'bad', '✗ ' + (isNetErr(det) ? netHint()
-          : (/Unauthorized|401|invalid|Not Found/i.test(det)
-            ? 'Token 不对：回 @BotFather 重新复制<b>整串</b>（冒号后面那半也要）。'
-            : esc(det) + (c && c.fix ? '<br><span class="wz-sub">' + esc(c.fix) + '</span>' : ''))));
-      }
-    } catch (e) {
-      note(box, 'bad', '✗ ' + esc((e && e.message) || e));
-    } finally { busy(false, btn); }
+    return verifyStep(btn, box, { tgBotToken: tok }, 'bot', function (c) {
+      W.S.ok.bot = true;
+      W.S.botName = pickAt(c.detail);
+      note(box, 'ok', '✓ ' + esc(W.S.botName || '已连通') + '　<span class="wz-sub">'
+        + esc(String(c.detail || '')) + '</span>');
+      W.rail();
+      setTimeout(function () { W.show('chan', 1); }, 420);
+    }, function (c, det) {
+      note(box, 'bad', '✗ ' + (isNetErr(det) ? netHint()
+        : (/Unauthorized|401|invalid|Not Found/i.test(det)
+          ? 'Token 不对：回 @BotFather 重新复制<b>整串</b>（冒号后面那半也要）。'
+          : esc(det) + (c && c.fix ? '<br><span class="wz-sub">' + esc(c.fix) + '</span>' : ''))));
+    });
   }
 
   /* ---------------------------- 第 3 步：频道 ---------------------------- */
@@ -162,32 +165,23 @@ window.MHWIZ_STEPS = function (W) {
     var box = W.$id('wzChanNote');
     if (!raw) return note(box, 'bad', '填个频道名。');
     var val = (/^-?\d+$/.test(raw) || raw.charAt(0) === '@') ? raw : '@' + raw;
-    busy(true, btn, '测试中…');
-    note(box, '', '');
-    try {
-      await cfgSet({ tgChannelId: val });
-      var c = await runCheck('chan');
-      if (c && c.state === 'ok') {
-        W.S.ok.chan = true;
-        W.S.chanTitle = String(c.detail || '');
-        note(box, 'ok', '✅ ' + esc(W.S.chanTitle));
-        W.rail();
-        setTimeout(function () { W.show('worker', 1); }, 420);
-      } else {
-        var det = String((c && c.detail) || '没拿到结果');
-        var why;
-        if (isNetErr(det)) why = netHint();
-        else if (/chat not found|找不到/i.test(det)) {
-          why = '找不到这个频道：<code>@名字</code> 打错了 / 它是私有频道（那种填 <code>-100</code> 数字）/ 机器人还没进频道。';
-        } else if (/rights|administrator|管理员|CHAT_ADMIN/i.test(det)) {
-          why = '机器人还不是管理员：频道 → 管理员 → 添加 → 选你的机器人 → 给「发送消息」。';
-        } else why = esc(det);
-        if (c && c.fix) why += '<br><span class="wz-sub">' + esc(c.fix) + '</span>';
-        note(box, 'bad', '✗ ' + why);
-      }
-    } catch (e) {
-      note(box, 'bad', '✗ ' + esc((e && e.message) || e));
-    } finally { busy(false, btn); }
+    return verifyStep(btn, box, { tgChannelId: val }, 'chan', function (c) {
+      W.S.ok.chan = true;
+      W.S.chanTitle = String(c.detail || '');
+      note(box, 'ok', '✅ ' + esc(W.S.chanTitle));
+      W.rail();
+      setTimeout(function () { W.show('worker', 1); }, 420);
+    }, function (c, det) {
+      var why;
+      if (isNetErr(det)) why = netHint();
+      else if (/chat not found|找不到/i.test(det)) {
+        why = '找不到这个频道：<code>@名字</code> 打错了 / 它是私有频道（那种填 <code>-100</code> 数字）/ 机器人还没进频道。';
+      } else if (/rights|administrator|管理员|CHAT_ADMIN/i.test(det)) {
+        why = '机器人还不是管理员：频道 → 管理员 → 添加 → 选你的机器人 → 给「发送消息」。';
+      } else why = esc(det);
+      if (c && c.fix) why += '<br><span class="wz-sub">' + esc(c.fix) + '</span>';
+      note(box, 'bad', '✗ ' + why);
+    });
   }
 
   /* ---------------------------- 第 3 步：转发 ---------------------------- */

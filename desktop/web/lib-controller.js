@@ -115,15 +115,21 @@ function libWatchArm() {
   if (_libWatch) clearTimeout(_libWatch);
   if (_libWatchSlow) clearTimeout(_libWatchSlow);
 
+  function stillEmpty() {
+    if (_libDone) return null;
+    var c = get('libContent');
+    if (!c) return null;
+    if (typeof LIB !== 'undefined' && LIB.books && LIB.books.length) return null;
+    return c;
+  }
+
   /* 第一段：3 秒还是一片空白 → 三点动画。**不碰已有内容**（哪怕已经画出了
      "拖漫画进来"的空书架，也不能被加载态盖掉）。 */
   _libWatch = setTimeout(function () {
     _libWatch = null;
-    if (_libDone) return;
-    var c = get('libContent');
+    var c = stillEmpty();
     if (!c) return;
     if (c.children.length && !c.querySelector('.libload')) return;
-    if (typeof LIB !== 'undefined' && LIB.books && LIB.books.length) return;
     c.innerHTML = '<div class="libload">' + dotsHtml() + '<em>正在读漫画…</em></div>';
   }, 3000);
 
@@ -131,10 +137,8 @@ function libWatchArm() {
      只在真的确认丢了的时候才配说）。 */
   _libWatchSlow = setTimeout(function () {
     _libWatchSlow = null;
-    if (_libDone) return;
-    var c = get('libContent');
+    var c = stillEmpty();
     if (!c) return;
-    if (typeof LIB !== 'undefined' && LIB.books && LIB.books.length) return;
     c.innerHTML = '<div class="libload bad">'
       + '<b>书架还没有回应</b>'
       + '<p>如果漫画主目录很大（几万张图），第一次读取本来就要一会儿；'
@@ -172,11 +176,25 @@ async function refreshLibrary() {
   var curTab = bodyEl ? (bodyEl.dataset ? bodyEl.dataset.tab : (bodyEl.getAttribute ? bodyEl.getAttribute('data-tab') : '')) : '';
   if (!curTab && bodyEl && bodyEl.getAttribute) curTab = bodyEl.getAttribute('data-tab') || '';
   var isAnime = curTab === 'anime';
+  function startBusy() {
+    if (btn && window.ANIM && ANIM.buttonLoading) ANIM.buttonLoading(btn, 'loading');
+    else if (btn) { btn.classList.add('spin'); setTimeout(function () { btn.classList.remove('spin'); }, 750); }
+  }
+  function flashBox(el) {
+    if (!el) return;
+    el.classList.remove('libflash');
+    void el.offsetWidth;
+    el.classList.add('libflash');
+    setTimeout(function () { el.classList.remove('libflash'); }, 380);
+  }
+  function finishBusy(ok) {
+    if (btn && window.ANIM && ANIM.buttonLoading) ANIM.buttonLoading(btn, ok ? 'done' : 'idle');
+    else if (btn) btn.classList.remove('spin');
+  }
   if (isAnime) {
     /* 动画页：重拉动画列表（force 绕过 BUSY，后台 scanning 的轮询照旧由 anime.js 自己接力） */
     var abox = document.getElementById('aniBody');
-    if (btn && window.ANIM && ANIM.buttonLoading) ANIM.buttonLoading(btn, 'loading');
-    else if (btn) { btn.classList.add('spin'); setTimeout(function () { btn.classList.remove('spin'); }, 750); }
+    startBusy();
     var aok = false;
     try {
       var reload = window.MHANIME && typeof window.MHANIME.reload === 'function' ? window.MHANIME.reload : null;
@@ -187,14 +205,8 @@ async function refreshLibrary() {
     } catch (e) {
       aok = false;
     } finally {
-      if (abox) {
-        abox.classList.remove('libflash');
-        void abox.offsetWidth;
-        abox.classList.add('libflash');
-        setTimeout(function () { abox.classList.remove('libflash'); }, 380);
-      }
-      if (btn && window.ANIM && ANIM.buttonLoading) ANIM.buttonLoading(btn, aok ? 'done' : 'idle');
-      else if (btn) btn.classList.remove('spin');
+      flashBox(abox);
+      finishBusy(aok);
     }
     var an = null;
     try {
@@ -206,8 +218,7 @@ async function refreshLibrary() {
     return;
   }
   var box = document.getElementById('libContent');
-  if (btn && window.ANIM && ANIM.buttonLoading) ANIM.buttonLoading(btn, 'loading');
-  else if (btn) { btn.classList.add('spin'); setTimeout(function () { btn.classList.remove('spin'); }, 750); }
+  startBusy();
   var okDone = false;
   try {
     if (LIB.cloudMode) {
@@ -218,14 +229,8 @@ async function refreshLibrary() {
     }
     okDone = true;
   } finally {
-    if (box) {
-      box.classList.remove('libflash');
-      void box.offsetWidth;
-      box.classList.add('libflash');
-      setTimeout(function () { box.classList.remove('libflash'); }, 380);
-    }
-    if (btn && window.ANIM && ANIM.buttonLoading) ANIM.buttonLoading(btn, okDone ? 'done' : 'idle');
-    else if (btn) btn.classList.remove('spin');
+    flashBox(box);
+    finishBusy(okDone);
   }
   var n = (LIB.books || []).length;
   toast('已刷新' + (LIB.cloudMode ? '' : ' · ' + n + ' 部'), 1400);

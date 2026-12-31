@@ -67,7 +67,10 @@ test('coverUrlFor adds default w=240 and accepts explicit width', async () => {
 function loadHome() {
   const s = loadOnlineFns();
   const sandbox = {
-    window: { ONLINE_UTILS: { esc0: (x) => String(x == null ? '' : x) } },
+    window: {
+      ONLINE_UTILS: { esc0: (x) => String(x == null ? '' : x) },
+      safeImgUrl: (() => { const sb = {}; sb.window = sb; vm.createContext(sb); const s = read('core.js'); vm.runInContext(s.slice(s.indexOf('window.safeImgUrl')), sb); return sb.window.safeImgUrl; })(),
+    },
   };
   vm.createContext(sandbox);
   vm.runInContext(read('online-src/home.js'), sandbox);
@@ -97,6 +100,7 @@ function loadFav() {
   const sandbox = {
     window: {
       ONLINE_UTILS: { esc0: (x) => String(x == null ? '' : x), flatChapters: () => [] },
+      safeImgUrl: (() => { const sb = {}; sb.window = sb; vm.createContext(sb); const s = read('core.js'); vm.runInContext(s.slice(s.indexOf('window.safeImgUrl')), sb); return sb.window.safeImgUrl; })(),
       ONLINE_FAV: () => ({
         all: () => list, pull: () => {}, save: () => {}, key: (sk, id) => sk + ':' + id,
         has: () => false, count: () => 1, list: () => list, saveCover: () => {},

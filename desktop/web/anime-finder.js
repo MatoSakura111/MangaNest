@@ -59,12 +59,6 @@ window.MHANIME_FINDER = function (ctx) {
   var openSite = ctx.openSite, copyText = ctx.copyText;
   var onsrcByName = ctx.onsrcByName, setLast = ctx.setLast;
 
-  /* 左页头部「默认进入时左页是否展开」开关图标：拨动开关（16px、1.75 描边）。 */
-  var PEEK_ICON = '<svg class="ico" viewBox="0 0 24 24" width="16" height="16" fill="none"'
-    + ' stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"'
-    + ' aria-hidden="true"><rect x="2.5" y="7" width="19" height="10" rx="5"/>'
-    + '<circle class="pd-tog-knob" cx="7.5" cy="12" r="2.6" fill="currentColor" stroke="none"/></svg>';
-
   /* 发现页数据服务只在工厂级创建一次：SEASON/SHELF/TOPIC_SUBS/WARMED/SHELF_TRIES
      与启动预取（DOMContentLoaded / mh:tabchange）跨次打开共享，不能放进 openFinder。
      每次打开只调用它的 mount(C)，取一份本次弹层的 API。 */
@@ -106,7 +100,7 @@ window.MHANIME_FINDER = function (ctx) {
         + '</div></div>'
         + '<span class="macts">'
         + '<button class="ghost small iconbtn pd-peek-tog" type="button" data-a="peektog" title="默认进入左页开关" aria-label="默认进入左页开关" aria-pressed="false">'
-        + PEEK_ICON + '</button>'
+        + window.ICON.peekTogHtml + '</button>'
         + '</span>'
         + '</div>'
         + '<div class="mbody">'

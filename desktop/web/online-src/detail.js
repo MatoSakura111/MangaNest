@@ -5,13 +5,14 @@ window.MHONLINE_DETAIL = function (O) {
   var detailWrap = null;
   var detailEsc = null;
 
-  function safeImgUrl(u) {
-    var s = String(u == null ? '' : u).trim();
-    return /^(?:https?:\/\/|data:image\/|\/(?!\/))/i.test(s) ? s : '';
-  }
-
   function comicIdOf(d) {
     return (d.id !== undefined) ? d.id : d.__id;
+  }
+
+  function wireClicks(root, sel, fn) {
+    root.querySelectorAll(sel).forEach(function (el) {
+      el.onclick = function () { fn(el); };
+    });
   }
 
   function closeDetail() {
@@ -24,8 +25,13 @@ window.MHONLINE_DETAIL = function (O) {
   }
 
   function isWebClient() {
-    return (typeof window.MHWEB === 'object' && !!window.MHWEB)
-      || !!(document.body && document.body.classList.contains('mh-web'));
+    return !!(window.DedupD2 && window.DedupD2.isWebClient());
+  }
+
+  function sourceErr(e) {
+    var info = O.enrichErr(e, O.S.inst);
+    O.setErr('这个源加载失败：' + info.message, info.reason);
+    O.renderHome();
   }
 
   function renderDetail() {
@@ -194,13 +200,11 @@ window.MHONLINE_DETAIL = function (O) {
     var one = wrap.querySelector('#onReadOne');
     if (one) one.onclick = function () { readChapter(null); };
 
-    wrap.querySelectorAll('[data-chsort]').forEach(function (btn) {
-      btn.onclick = function () {
-        var want = btn.getAttribute('data-chsort') === 'desc';
-        if (O.S.chSortDesc === want) return;
-        O.S.chSortDesc = want;
-        renderDetail();
-      };
+    wireClicks(wrap, '[data-chsort]', function (btn) {
+      var want = btn.getAttribute('data-chsort') === 'desc';
+      if (O.S.chSortDesc === want) return;
+      O.S.chSortDesc = want;
+      renderDetail();
     });
 
     var cf = wrap.querySelector('#onChFind');
@@ -212,28 +216,22 @@ window.MHONLINE_DETAIL = function (O) {
       if (ncf) { ncf.focus(); try { ncf.setSelectionRange(pos, pos); } catch (e) {} }
     };
 
-    wrap.querySelectorAll('.onch').forEach(function (el) {
-      el.onclick = function () { readChapter(el.getAttribute('data-e')); };
+    wireClicks(wrap, '.onch', function (el) { readChapter(el.getAttribute('data-e')); });
+
+    wireClicks(wrap, '.ostag[data-q]', function (el) {
+      var q = el.getAttribute('data-q');
+      if (!q) return;
+      O.backHome();
+      O.doSearch(q);
     });
 
-    wrap.querySelectorAll('.ostag[data-q]').forEach(function (el) {
-      el.onclick = function () {
-        var q = el.getAttribute('data-q');
-        if (!q) return;
-        O.backHome();
-        O.doSearch(q);
-      };
-    });
-
-    wrap.querySelectorAll('[data-tagmore]').forEach(function (el) {
-      el.onclick = function () {
-        var k = el.getAttribute('data-tagmore');
-        var d2 = O.S.detail || {};
-        d2.__tagOpen = d2.__tagOpen || {};
-        d2.__tagOpen[k] = 1;
-        O.S.detail = d2;
-        renderDetail();
-      };
+    wireClicks(wrap, '[data-tagmore]', function (el) {
+      var k = el.getAttribute('data-tagmore');
+      var d2 = O.S.detail || {};
+      d2.__tagOpen = d2.__tagOpen || {};
+      d2.__tagOpen[k] = 1;
+      O.S.detail = d2;
+      renderDetail();
     });
 
     paintDetailCover();
@@ -245,7 +243,7 @@ window.MHONLINE_DETAIL = function (O) {
     var img = detailWrap ? detailWrap.querySelector('#onDCover') : document.getElementById('onDCover');
     if (!img) return;
     if (d.coverUrl) {
-      var cached = safeImgUrl(d.coverUrl);
+      var cached = window.safeImgUrl(d.coverUrl);
       if (cached) { img.src = cached; return; }
       img.classList.remove('skel');
       return;
@@ -255,7 +253,7 @@ window.MHONLINE_DETAIL = function (O) {
       .then(function (u) {
         if (O.S.detail !== curDetail) return;
         var el = detailWrap ? detailWrap.querySelector('#onDCover') : document.getElementById('onDCover');
-        var safe = safeImgUrl(u);
+        var safe = window.safeImgUrl(u);
         if (!safe) { if (el) el.classList.remove('skel'); return; }
         d.coverUrl = safe;
         if (el) el.src = safe;
@@ -415,24 +413,10 @@ window.MHONLINE_DETAIL = function (O) {
     if (O.S.inst && String(O.S.cur) === String(key)) return Promise.resolve(O.S.inst);
     var meta = O.S.sources.filter(function (s) { return s.key === key; })[0];
     if (!meta) return Promise.reject(new Error('没有这个源'));
-    return Promise.all([
-      api('/api/online/src?key=' + encodeURIComponent(key)),
-      api('/api/online/data?key=' + encodeURIComponent(key)).catch(function () {
-        return { ok: false, data: {} };
-      })
-    ]).then(function (rs) {
-      var r = rs[0];
-      if (!r || r.ok === false) throw new Error((r && r.error) || '脚本取不回来');
-      return Promise.resolve(O.instantiate(key, r.js, meta, (rs[1] && rs[1].data) || {}));
-    }).then(function (inst) {
+    return window.DedupD2.instantiateKey(key, meta, O.instantiate, api).then(function (inst) {
       if (String(O.S.cur) !== String(key)) return inst;
       O.S.inst = inst;
-      var job = inst.__initJob;
-      if (!job) return inst;
-      return Promise.race([
-        job.then(function () { return O.S.inst; }),
-        new Promise(function (res) { setTimeout(function () { return res(O.S.inst); }, 12000); })
-      ]);
+      return window.DedupD2.waitInit(inst).then(function () { return O.S.inst; });
     });
   }
 
@@ -488,9 +472,7 @@ window.MHONLINE_DETAIL = function (O) {
     }).catch(function (e) {
       if ((O.S.flowGen || 0) !== gen || O.S.cur !== key) return;
       O.S.loading = false;
-      var info = O.enrichErr(e, O.S.inst);
-      O.setErr('这个源加载失败：' + info.message, info.reason);
-      O.renderHome();
+      sourceErr(e);
     });
   }
 
@@ -518,9 +500,7 @@ window.MHONLINE_DETAIL = function (O) {
           loadInst(O.S.cur).then(function () { return O.loadExplore(false); })
             .catch(function (e) {
               if (!O.S.on) return;
-              var info = O.enrichErr(e, O.S.inst);
-              O.setErr('这个源加载失败：' + info.message, info.reason);
-              O.renderHome();
+              sourceErr(e);
             });
         }
       })

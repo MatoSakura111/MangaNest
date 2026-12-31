@@ -3,6 +3,8 @@ window.MHPD_MENU_UI = function (C) {
   'use strict';
   var S = C.S, ICON = C.ICON, $ = C.$, ANIM_MS = C.ANIM_MS;
 
+  function el(tag, cls, text) { return window.DedupD1.el(tag, cls, text); }
+
   /* --------------------------------------------------------------- 抽屉 */
 
   /** 抽屉内容签名：这些字段没变就不用重画。 */
@@ -143,27 +145,19 @@ window.MHPD_MENU_UI = function (C) {
 
     var hm = drawerHeadMeta(kind);
     if (hm.title) {
-      var hd = document.createElement('div');
-      hd.className = 'pdmh';
-      var hi = document.createElement('span');
-      hi.className = 'pdmh-i';
+      var hd = el('div', 'pdmh');
+      var hi = el('span', 'pdmh-i');
       hi.innerHTML = hm.icon;
-      var ht = document.createElement('b');
-      ht.className = 'pdmh-t';
-      ht.textContent = hm.title;
-      hd.append(hi, ht);
+      hd.append(hi, el('b', 'pdmh-t', hm.title));
       if (hm.badge) {
-        var hb = document.createElement('span');
-        hb.className = 'pdmh-b' + (hm.on ? ' on' : '');
+        var hb = el('span', 'pdmh-b' + (hm.on ? ' on' : ''), hm.badge);
         hb.id = 'pdMenuBadge';
-        hb.textContent = hm.badge;
         hd.appendChild(hb);
       }
       box.appendChild(hd);
     }
 
-    var scroll = document.createElement('div');
-    scroll.className = 'pdmscroll';
+    var scroll = el('div', 'pdmscroll');
     box.appendChild(scroll);
 
     if (kind === 'enh') C.renderEnh(scroll);
@@ -198,23 +192,11 @@ window.MHPD_MENU_UI = function (C) {
   }
 
   function sec(parent, title, rightVal) {
-    var d = document.createElement('div');
-    d.className = 'pdsec';
+    var d = el('div', 'pdsec');
     if (title || rightVal) {
-      var h = document.createElement('div');
-      h.className = 'pdsec-h';
-      if (title) {
-        var t = document.createElement('div');
-        t.className = 'pdsec-t';
-        t.textContent = title;
-        h.appendChild(t);
-      }
-      if (rightVal) {
-        var rv = document.createElement('span');
-        rv.className = 'pdsec-v';
-        rv.textContent = rightVal;
-        h.appendChild(rv);
-      }
+      var h = el('div', 'pdsec-h');
+      if (title) h.appendChild(el('div', 'pdsec-t', title));
+      if (rightVal) h.appendChild(el('span', 'pdsec-v', rightVal));
       d.appendChild(h);
     }
     parent.appendChild(d);
@@ -223,66 +205,44 @@ window.MHPD_MENU_UI = function (C) {
 
   function card(parent, title, rightVal) {
     var s = sec(parent, title, rightVal);
-    var c = document.createElement('div');
-    c.className = 'pdcard';
+    var c = el('div', 'pdcard');
     s.appendChild(c);
     return c;
   }
 
   function opt(parent, label, hint, on, act, extra) {
     extra = extra || {};
-    var b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'pdopt' + (on ? ' on' : '') + (extra.risky ? ' risky' : '');
+    var b = window.DedupD1.btn('pdopt' + (on ? ' on' : '') + (extra.risky ? ' risky' : ''), label);
     if (extra.icon) {
-      var ic = document.createElement('span');
-      ic.className = 'pdopt-i';
+      var ic = el('span', 'pdopt-i');
       ic.innerHTML = extra.icon;
       b.appendChild(ic);
     }
-    var main = document.createElement('span');
-    main.className = 'pdopt-m';
-    var t = document.createElement('span');
-    t.className = 'pdopt-l';
-    t.textContent = label;
-    main.appendChild(t);
-    if (extra.sub) {
-      var sub = document.createElement('em');
-      sub.className = 'pdopt-s';
-      sub.textContent = extra.sub;
-      main.appendChild(sub);
-    }
+    var main = el('span', 'pdopt-m');
+    main.appendChild(el('span', 'pdopt-l', label));
+    if (extra.sub) main.appendChild(el('em', 'pdopt-s', extra.sub));
     b.appendChild(main);
     if (Array.isArray(extra.badges) && extra.badges.length) {
-      var bg = document.createElement('span');
-      bg.className = 'pdbadges';
+      var bg = el('span', 'pdbadges');
       extra.badges.forEach(function (txt) {
         if (!txt) return;
-        var chip = document.createElement('i');
-        chip.className = 'pdbadge';
-        chip.textContent = txt;
-        bg.appendChild(chip);
+        bg.appendChild(el('i', 'pdbadge', txt));
       });
       b.appendChild(bg);
     } else if (hint) {
-      var i = document.createElement('small');
-      i.textContent = hint;
-      b.appendChild(i);
+      b.appendChild(el('small', '', hint));
     }
     if (on) {
-      var ck = document.createElement('span');
-      ck.className = 'pdchk';
+      var ck = el('span', 'pdchk');
       ck.innerHTML = ICON.check;
       b.appendChild(ck);
     } else if (extra.nav) {
-      var ch = document.createElement('span');
-      ch.className = 'pdnav';
+      var ch = el('span', 'pdnav');
       ch.innerHTML = ICON.chev;
       b.appendChild(ch);
     } else {
       /* 选中态勾号占一个恒定尾槽（不可见占位），避免选中行把格式徽章向左挤偏。 */
-      var ph = document.createElement('span');
-      ph.className = 'pdchk pdchk-ph';
+      var ph = el('span', 'pdchk pdchk-ph');
       ph.setAttribute('aria-hidden', 'true');
       ph.innerHTML = ICON.check;
       b.appendChild(ph);
@@ -294,22 +254,15 @@ window.MHPD_MENU_UI = function (C) {
 
   function switchRow(parent, label, subText, checked, onChange, extra) {
     extra = extra || {};
-    var row = document.createElement('label');
-    row.className = 'pdsw-row';
-    var txt = document.createElement('span');
-    txt.className = 'pdsw-t';
-    var b = document.createElement('b');
-    b.textContent = label;
-    txt.appendChild(b);
+    var row = el('label', 'pdsw-row');
+    var txt = el('span', 'pdsw-t');
+    txt.appendChild(el('b', '', label));
     if (subText || extra.subId) {
-      var em = document.createElement('em');
+      var em = el('em', extra.subTone || '', subText || '');
       if (extra.subId) em.id = extra.subId;
-      em.textContent = subText || '';
-      if (extra.subTone) em.className = extra.subTone;
       txt.appendChild(em);
     }
-    var inp = document.createElement('sl-switch');
-    inp.className = 'pdsw';
+    var inp = el('sl-switch', 'pdsw');
     if (extra.inputId) inp.id = extra.inputId;
     inp.checked = !!checked;
     if (extra.disabled) inp.disabled = true;
@@ -323,22 +276,17 @@ window.MHPD_MENU_UI = function (C) {
 
   function sliderRow(parent, label, val, min, max, step, fmtVal, onChg, extra) {
     extra = extra || {};
-    var r = document.createElement('div');
-    r.className = 'pdg-row';
-    var lb = document.createElement('label');
-    lb.textContent = label;
+    var r = el('div', 'pdg-row');
+    var lb = el('label', '', label);
     if (extra.id) lb.setAttribute('for', extra.id);
-    var rg = document.createElement('input');
-    rg.className = 'pdrange pdrange-sm';
+    var rg = el('input', 'pdrange pdrange-sm');
     rg.type = 'range';
     if (extra.id) rg.id = extra.id;
     rg.min = String(min); rg.max = String(max); rg.step = String(step);
     rg.value = String(val);
     if (extra.aria) rg.setAttribute('aria-label', extra.aria);
-    var vv = document.createElement('span');
-    vv.className = 'pdg-v';
+    var vv = el('span', 'pdg-v', fmtVal(val));
     if (extra.valId) vv.id = extra.valId;
-    vv.textContent = fmtVal(val);
     C.fill(rg);
     rg.addEventListener('input', function () {
       var n = Number(rg.value);
@@ -361,27 +309,18 @@ window.MHPD_MENU_UI = function (C) {
     C.host('mh_player_media').then(function (d) {
       box.innerHTML = '';
       if (!d || d.ok === false) {
-        var e = document.createElement('div');
-        e.className = 'pdnote';
-        e.textContent = '读不到媒体信息';
-        box.appendChild(e);
+        box.appendChild(el('div', 'pdnote', '读不到媒体信息'));
         box.scrollTop = keep;
         return;
       }
       function makeGroup(title) {
         var c = card(box, title);
-        var g = document.createElement('div');
-        g.className = 'pdkv';
+        var g = el('div', 'pdkv');
         c.appendChild(g);
         return function kv(k, v) {
           if (v === undefined || v === null || v === '') return;
-          var r = document.createElement('div');
-          r.className = 'pdkv-r';
-          var a = document.createElement('i');
-          a.textContent = k;
-          var b = document.createElement('b');
-          b.textContent = String(v);
-          r.append(a, b);
+          var r = el('div', 'pdkv-r');
+          r.append(el('i', '', k), el('b', '', String(v)));
           g.appendChild(r);
         };
       }
@@ -425,11 +364,9 @@ window.MHPD_MENU_UI = function (C) {
       kvAud('字幕轨', tr.filter(function (t) { return t.type === 'sub'; }).length + ' 条');
       kvAud('音轨', tr.filter(function (t) { return t.type === 'audio'; }).length + ' 条');
 
-      var tip = document.createElement('div');
-      tip.className = 'pdnote';
-      tip.textContent = window.MHWEB
+      var tip = el('div', 'pdnote', window.MHWEB
         ? '实时媒体信息（浏览器原生解码）。'
-        : '每秒刷新 · 数值来自 mpv 实时属性。';
+        : '每秒刷新 · 数值来自 mpv 实时属性。');
       box.appendChild(tip);
       box.scrollTop = keep;
     }).catch(function () { });
@@ -437,42 +374,25 @@ window.MHPD_MENU_UI = function (C) {
 
   function renderQueue(box, keepScroll) {
     if (!S.queue || !S.queue.items.length) {
-      var n = document.createElement('div');
-      n.className = 'pdnote';
-      n.textContent = '这一集是单独打开的，没有剧集列表。';
-      box.appendChild(n);
+      box.appendChild(el('div', 'pdnote', '这一集是单独打开的，没有剧集列表。'));
       return;
     }
-    var list = document.createElement('div');
-    list.className = 'pdqlist';
+    var list = el('div', 'pdqlist');
     S.queue.items.forEach(function (it, i) {
       var isCur = i === S.queue.index;
-      var b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'pdq' + (isCur ? ' on' : '') + (it.seen ? ' seen' : '');
+      var b = window.DedupD1.btn('pdq' + (isCur ? ' on' : '') + (it.seen ? ' seen' : ''));
       /* 标签本身已经带集号（S03E06 / 第 6 集）就别再叠一个序号，
          否则抽屉里会显示成 "6S03E06"。 */
       var lab = String(it.label || '');
       var hasNo = /^S\d+E\d+$/i.test(lab) || /^第\s*\d+\s*集$/.test(lab);
-      if (!hasNo) {
-        var num = document.createElement('em');
-        num.textContent = String(i + 1);
-        b.appendChild(num);
-      }
-      var t = document.createElement('span');
-      t.textContent = lab || ('第 ' + (i + 1) + ' 集');
+      if (!hasNo) b.appendChild(el('em', '', String(i + 1)));
+      var t = el('span', '', lab || ('第 ' + (i + 1) + ' 集'));
       if (it.full) b.title = it.full;
       b.append(t);
       if (isCur) {
-        var now = document.createElement('i');
-        now.className = 'pdq-tag on';
-        now.textContent = '播放中';
-        b.appendChild(now);
+        b.appendChild(el('i', 'pdq-tag on', '播放中'));
       } else if (it.seen) {
-        var st = document.createElement('i');
-        st.className = 'pdq-tag';
-        st.textContent = '已看';
-        b.appendChild(st);
+        b.appendChild(el('i', 'pdq-tag', '已看'));
       }
       b.onclick = function () { C.goQueue(i); };
       list.appendChild(b);
@@ -495,11 +415,8 @@ window.MHPD_MENU_UI = function (C) {
 
     if (!list.length) {
       var emptyCard = card(box, isSub ? '内嵌字幕' : '音轨列表');
-      var e = document.createElement('div');
-      e.className = 'pdnote';
-      e.textContent = tracksLoading() ? '轨道加载中…'
-        : (isSub ? '当前视频没有内嵌字幕，可在下方加载外挂字幕。' : '当前视频只有一条默认音轨。');
-      emptyCard.appendChild(e);
+      emptyCard.appendChild(el('div', 'pdnote', tracksLoading() ? '轨道加载中…'
+        : (isSub ? '当前视频没有内嵌字幕，可在下方加载外挂字幕。' : '当前视频只有一条默认音轨。')));
     } else {
       var c1 = card(box, isSub ? '字幕轨' : '音轨', list.length + ' 轨');
       list.forEach(function (t, i) {

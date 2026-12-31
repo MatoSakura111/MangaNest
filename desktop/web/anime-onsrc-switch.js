@@ -112,8 +112,10 @@ window.MHANIME_ONSRC_SWITCH = function (deps) {
         return opts.probe(r.lines || [], r);
       }) : Promise.resolve(null);
       return pickP.then(function (win) {
+        var label = r.label || srcLabelOf(r.source);
+        var openCur = function () { return openToken(r, o, ep, label); };
         if (!win || win.line == null || Number(win.line) === Number(r.cur) || !r.sid) {
-          return openToken(r, o, ep, r.label || srcLabelOf(r.source));
+          return openCur();
         }
         /* 选优线路不是后端 cur：先用正式 /play（probeOnly:false、带 gen）解析 winner 拿 token 再 open；
            失败则退回后端 cur 的 token，至少保证可看。 */
@@ -126,12 +128,10 @@ window.MHANIME_ONSRC_SWITCH = function (deps) {
               token: pr.token, url: pr.url || r.url, ads: pr.ads || null,
               cur: win.line, line: win.line
             });
-            return openToken(merged, o, ep, r.label || srcLabelOf(r.source));
+            return openToken(merged, o, ep, label);
           }
-          return openToken(r, o, ep, r.label || srcLabelOf(r.source));
-        }, function () {
-          return openToken(r, o, ep, r.label || srcLabelOf(r.source));
-        });
+          return openCur();
+        }, openCur);
       }).catch(function (e) {
         if (e && !e.source && r && r.source) e.source = r.source;
         throw e;

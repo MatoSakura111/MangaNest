@@ -7,41 +7,12 @@ window.MHANIME_DETAIL_CARD = function (D) {
       removeLocalAnime = D.removeLocalAnime;
   var onsrcSrcLabel = D.onsrcSrcLabel || function () { return '在线'; };
 
-  /* 左页头部「默认进入时左页是否展开」开关图标：拨动开关（16px、1.75 描边）。 */
-  var PEEK_ICON = '<svg class="ico" viewBox="0 0 24 24" width="16" height="16" fill="none"'
-    + ' stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"'
-    + ' aria-hidden="true"><rect x="2.5" y="7" width="19" height="10" rx="5"/>'
-    + '<circle class="pd-tog-knob" cx="7.5" cy="12" r="2.6" fill="currentColor" stroke="none"/></svg>';
-
   function onlineSrcName(s) {
     var n = onsrcSrcLabel((s && s.source) || '');
     return (n && n !== '在线') ? n : '在线源';
   }
 
-  /* 只把真正活动下载中的任务显示成「正在下载」：已完成 / 近满 / 挂起 / 排队 /
-     停住 / 出错都不算（librqbit 重启自动恢复的旧冗余任务常卡在 paused）。
-     seeding 因 done 已先排除；initializing / live 算活动。与 detail/fill.js 同口径。 */
-  function isActiveDl(t) {
-    if (!t) return false;
-    if (t.done === true) return false;
-    if ((Number(t.progress) || 0) >= 0.999) return false;
-    var st = String(t.state || '').toLowerCase();
-    if (st === 'error' || st === 'stopped') return false;
-    if (st.indexOf('paused') === 0) return false;
-    if (st === 'queued' || st === 'stalled') return false;
-    return true;
-  }
-  /* 本地是否已齐：放送数据优先，没有就按本地无缺集判。齐了就不再渲染「正在下载」。 */
-  function localComplete(s, haveEps, missing) {
-    var localN = haveEps.length;
-    if (localN <= 0) return false;
-    var aired = Math.max(0, Number(s && s.bgmAired) || 0);
-    var epTotal = Math.max(0, Number(s && s.bgmEps) || 0);
-    if (aired > 0) return localN >= aired;
-    if (epTotal > 0 && s && s.bgmFinished) return localN >= epTotal;
-    var count = Math.max(0, Number(s && s.count) || 0);
-    return (!missing || missing.length === 0) && count > 0 && localN >= count;
-  }
+  /* 活动下载/本地已齐判据与补集面板共用，见 dedup-d3.js。 */
 
   /** 详情卡片 DOM（K = { s, stacked, inLib }）；返回主文件还要用的值。 */
   function build(K) {
@@ -91,15 +62,12 @@ window.MHANIME_DETAIL_CARD = function (D) {
     }).join('');
 
     var pend = s.pending || null;
-    var pendShow = !!(pend && isActiveDl(pend) && !localComplete(s, haveEps, missing));
+    var pendShow = !!(pend && window.DedupD3.isActiveDl(pend)
+      && !window.DedupD3.localComplete(s, haveEps, missing));
     var pendHash = pend ? esc(String(pend.hash || '')) : '';
     var pendHtml = pendShow
       ? '<div class="andepending" data-pendrow="1" data-hash="' + pendHash + '">'
-        + '<b>正在下载</b><span>' + esc(pendLine(pend)) + '</span>'
-        + '<span class="sp"></span>'
-        + '<button class="ghost small" type="button" data-a="research">换源</button>'
-        + '<button class="ghost small" type="button" data-a="dlcancel" data-hash="'
-        + pendHash + '">取消</button>'
+        + window.DedupD3.pendRowInner(pendHash, esc(pendLine(pend)))
         + '</div>'
       : '';
     var wrap = document.createElement('div');
@@ -123,7 +91,7 @@ window.MHANIME_DETAIL_CARD = function (D) {
       + '<div class="pd-hero-row">'
       + '<b class="pd-hero-title" title="' + esc(s.name) + '">' + esc(s.name) + '</b>'
       + '<button class="ghost small iconbtn pd-peek-tog" type="button" data-a="peektog" title="默认进入左页开关" aria-label="默认进入左页开关" aria-pressed="false">'
-      + PEEK_ICON + '</button>'
+      + window.ICON.peekTogHtml + '</button>'
       + '</div>'
       + '<div class="cardosrc" data-slot-src></div>'
       /* 放送状态徽章：数据来自列表里的 bgmEps / bgmAired / bgmFinished，
@@ -310,10 +278,11 @@ window.MHANIME_DETAIL_CARD = function (D) {
       return '<div><dt>' + esc(r[0]) + '</dt><dd>' + esc(r[1]) + '</dd></div>';
     }).join('') + '</dl>';
   }
+  function tagBtn(t) {
+    return '<button class="ostag" type="button" data-ostag="' + esc(t) + '">' + esc(t) + '</button>';
+  }
   function tagsDropHtml(tags) {
-    return '<div class="andet-drop-tags">' + tags.map(function (t) {
-      return '<button class="ostag" type="button" data-ostag="' + esc(t) + '">' + esc(t) + '</button>';
-    }).join('') + '</div>';
+    return '<div class="andet-drop-tags">' + tags.map(tagBtn).join('') + '</div>';
   }
   function toggleFactsDrawer(K) {
     var wrap = K && K.wrap;
@@ -392,10 +361,7 @@ window.MHANIME_DETAIL_CARD = function (D) {
       var open = false, MAX = 10;
       var draw = function () {
         var show = open ? tags : tags.slice(0, MAX);
-        listEl.innerHTML = show.map(function (t) {
-          return '<button class="ostag" type="button" data-ostag="' + esc(t) + '">'
-            + esc(t) + '</button>';
-        }).join('');
+        listEl.innerHTML = show.map(tagBtn).join('');
         box.classList.toggle('is-open', open);
         var rest = tags.length - MAX;
         more.hidden = rest <= 0;

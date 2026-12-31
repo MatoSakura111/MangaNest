@@ -28,17 +28,15 @@ window.MHROUTER = (function () {
     } catch (e) { return false; }
   }
 
-  function isMini() {
+  function playerCall(name) {
     try {
-      return !!(window.MHPLAYER && typeof window.MHPLAYER.isMini === 'function' && window.MHPLAYER.isMini());
+      return !!(window.MHPLAYER && typeof window.MHPLAYER[name] === 'function' && window.MHPLAYER[name]());
     } catch (e) { return false; }
   }
 
-  function hasPlayer() {
-    try {
-      return !!(window.MHPLAYER && typeof window.MHPLAYER.isOpen === 'function' && window.MHPLAYER.isOpen());
-    } catch (e) { return false; }
-  }
+  function isMini() { return playerCall('isMini'); }
+
+  function hasPlayer() { return playerCall('isOpen'); }
 
   function shouldShow(tab) {
     tab = tab || curTab();
@@ -51,14 +49,12 @@ window.MHROUTER = (function () {
     var body = document.body;
     if (body && body.classList) body.classList.toggle('rail-back-on', show);
     if (!show && cancelHold) cancelHold();
-    var ids = ['railBack', 'railHome'];
-    for (var i = 0; i < ids.length; i++) {
-      var btn = document.getElementById(ids[i]);
-      if (btn) {
-        btn.setAttribute('aria-hidden', show ? 'false' : 'true');
-        btn.tabIndex = show ? 0 : -1;
-      }
-    }
+    ['railBack', 'railHome'].forEach(function (id) {
+      var btn = document.getElementById(id);
+      if (!btn) return;
+      btn.setAttribute('aria-hidden', show ? 'false' : 'true');
+      btn.tabIndex = show ? 0 : -1;
+    });
     return show;
   }
 
@@ -183,12 +179,7 @@ window.MHROUTER = (function () {
     if (cancelHold) cancelHold();
     dismissTransients();
     closeReaderIfOpen();
-    var pl = window.MHPLAYER;
-    var closingP = null;
-    if (pl && typeof pl.isOpen === 'function' && pl.isOpen()
-        && !(typeof pl.isMini === 'function' && pl.isMini())) {
-      closingP = closePlayerIfOpen();
-    }
+    var closingP = (hasPlayer() && !isMini()) ? closePlayerIfOpen() : null;
     if (closingP && typeof closingP.then === 'function') {
       closingP.then(function () { finishHome(tab); }, function () { finishHome(tab); });
       return true;
@@ -205,6 +196,7 @@ window.MHROUTER = (function () {
     var suppressClick = false;
     var winAttached = false;
     var docAttached = false;
+    var winEvts = [['pointermove', onMove], ['pointerup', onUp], ['pointercancel', onCancelEvt], ['blur', onCancelEvt]];
 
     function clearTimer() {
       if (timer) {
@@ -214,10 +206,7 @@ window.MHROUTER = (function () {
     }
     function detach() {
       if (winAttached && typeof window.removeEventListener === 'function') {
-        window.removeEventListener('pointermove', onMove);
-        window.removeEventListener('pointerup', onUp);
-        window.removeEventListener('pointercancel', onCancelEvt);
-        window.removeEventListener('blur', onCancelEvt);
+        winEvts.forEach(function (e) { window.removeEventListener(e[0], e[1]); });
         winAttached = false;
       }
       if (docAttached && typeof document.removeEventListener === 'function') {
@@ -250,10 +239,7 @@ window.MHROUTER = (function () {
     }
     function attach() {
       if (!winAttached && typeof window.addEventListener === 'function' && typeof window.removeEventListener === 'function') {
-        window.addEventListener('pointermove', onMove);
-        window.addEventListener('pointerup', onUp);
-        window.addEventListener('pointercancel', onCancelEvt);
-        window.addEventListener('blur', onCancelEvt);
+        winEvts.forEach(function (e) { window.addEventListener(e[0], e[1]); });
         winAttached = true;
       }
       if (!docAttached && typeof document.addEventListener === 'function' && typeof document.removeEventListener === 'function') {

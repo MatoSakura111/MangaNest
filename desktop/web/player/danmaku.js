@@ -59,13 +59,13 @@
   }
 
   function loadCfg() {
+    var fallback = Object.assign({}, DEF_CFG);
     try {
-      if (typeof localStorage === 'undefined') return Object.assign({}, DEF_CFG);
+      if (typeof localStorage === 'undefined') return fallback;
       var raw = localStorage.getItem(CFG_KEY);
-      if (!raw) return Object.assign({}, DEF_CFG);
-      return normalizeCfg(JSON.parse(raw));
+      return raw ? normalizeCfg(JSON.parse(raw)) : fallback;
     } catch (e) {
-      return Object.assign({}, DEF_CFG);
+      return fallback;
     }
   }
 
@@ -155,22 +155,14 @@
     }
   };
 
-  Engine.prototype._startScrollAnim = function (d, startProgress) {
+  Engine.prototype._startAnim = function (d, frames, rate, startProgress) {
     if (!d.node || typeof d.node.animate !== 'function') return;
     if (d.anim) {
       try { d.anim.onfinish = null; d.anim.cancel(); } catch (e) { }
       d.anim = null;
     }
-    var fromX = Math.round(this.w);
-    var toX = -Math.ceil(d.tw + 16);
-    var anim = d.node.animate(
-      [
-        { transform: 'translate3d(' + fromX + 'px, 0, 0)' },
-        { transform: 'translate3d(' + toX + 'px, 0, 0)' }
-      ],
-      { duration: d.durMs, easing: 'linear', fill: 'forwards' }
-    );
-    anim.playbackRate = this._effectiveRate();
+    var anim = d.node.animate(frames, { duration: d.durMs, easing: 'linear', fill: 'forwards' });
+    anim.playbackRate = rate;
     if (startProgress > 0 && startProgress < 1) {
       anim.currentTime = startProgress * d.durMs;
     }
@@ -180,29 +172,22 @@
     d.anim = anim;
   };
 
+  Engine.prototype._startScrollAnim = function (d, startProgress) {
+    var fromX = Math.round(this.w);
+    var toX = -Math.ceil(d.tw + 16);
+    this._startAnim(d, [
+      { transform: 'translate3d(' + fromX + 'px, 0, 0)' },
+      { transform: 'translate3d(' + toX + 'px, 0, 0)' }
+    ], this._effectiveRate(), startProgress);
+  };
+
   Engine.prototype._startFixedAnim = function (d, startProgress) {
-    if (!d.node || typeof d.node.animate !== 'function') return;
-    if (d.anim) {
-      try { d.anim.onfinish = null; d.anim.cancel(); } catch (e) { }
-      d.anim = null;
-    }
-    var anim = d.node.animate(
-      [
-        { opacity: 0, offset: 0 },
-        { opacity: 1, offset: 0.04 },
-        { opacity: 1, offset: 0.94 },
-        { opacity: 0, offset: 1 }
-      ],
-      { duration: d.durMs, easing: 'linear', fill: 'forwards' }
-    );
-    anim.playbackRate = Math.max(0.25, Number(this.playSpeed) || 1);
-    if (startProgress > 0 && startProgress < 1) {
-      anim.currentTime = startProgress * d.durMs;
-    }
-    if (this.paused) anim.pause();
-    var self = this;
-    anim.onfinish = function () { self._recycle(d); };
-    d.anim = anim;
+    this._startAnim(d, [
+      { opacity: 0, offset: 0 },
+      { opacity: 1, offset: 0.04 },
+      { opacity: 1, offset: 0.94 },
+      { opacity: 0, offset: 1 }
+    ], Math.max(0.25, Number(this.playSpeed) || 1), startProgress);
   };
 
   Engine.prototype._acquireNode = function () {
@@ -218,6 +203,19 @@
     return node;
   };
 
+  Engine.prototype._clearLane = function (d) {
+    if (d.mode === 1 && this.scrollLanes[d.lane] === d) this.scrollLanes[d.lane] = null;
+    if (d.mode === 5 && this.topLanes[d.lane] === d) this.topLanes[d.lane] = null;
+    if (d.mode === 4 && this.botLanes[d.lane] === d) this.botLanes[d.lane] = null;
+  };
+
+  Engine.prototype._unfade = function (d) {
+    if (!d.fading) return;
+    d.fading = false;
+    if (d.fadeTimer) { clearTimeout(d.fadeTimer); d.fadeTimer = 0; }
+    if (d.node) d.node.classList.remove('pddm-fade');
+  };
+
   Engine.prototype._recycle = function (d) {
     if (!d || d.dead) return;
     d.dead = true;
@@ -226,9 +224,7 @@
       try { d.anim.onfinish = null; d.anim.cancel(); } catch (e) { }
       d.anim = null;
     }
-    if (d.mode === 1 && this.scrollLanes[d.lane] === d) this.scrollLanes[d.lane] = null;
-    if (d.mode === 5 && this.topLanes[d.lane] === d) this.topLanes[d.lane] = null;
-    if (d.mode === 4 && this.botLanes[d.lane] === d) this.botLanes[d.lane] = null;
+    this._clearLane(d);
     var idx = this.active.indexOf(d);
     if (idx >= 0) this.active.splice(idx, 1);
     if (d.node) {
@@ -249,9 +245,7 @@
   Engine.prototype._fadeOutItem = function (d) {
     if (!d || d.dead || d.fading) return;
     d.fading = true;
-    if (d.mode === 1 && this.scrollLanes[d.lane] === d) this.scrollLanes[d.lane] = null;
-    if (d.mode === 5 && this.topLanes[d.lane] === d) this.topLanes[d.lane] = null;
-    if (d.mode === 4 && this.botLanes[d.lane] === d) this.botLanes[d.lane] = null;
+    this._clearLane(d);
     if (d.node) {
       var self = this;
       if (d.mode !== 1 && d.anim && typeof d.node.animate === 'function') {
@@ -262,6 +256,28 @@
         d.node.classList.add('pddm-fade');
         d.fadeTimer = setTimeout(function () { self._recycle(d); }, 250);
       }
+    }
+  };
+
+  /** 按当前轨道布局落位：越界淡出，正常项按 opts 恢复淡入/重启滚动。 */
+  Engine.prototype._layoutActive = function (d, m, opts) {
+    if (d.dead) return;
+    if (d.mode === 1) {
+      if (d.lane >= m.maxLanes) { this._fadeOutItem(d); return; }
+      if (opts.unfade) this._unfade(d);
+      this._setNodeY(d, m.padTop + d.lane * m.lineH);
+      if (opts.restartScroll) {
+        d.durMs = Math.round(calcScrollDurSec(this.w, d.tw) * 1000);
+        this._startScrollAnim(d, opts.progress);
+      }
+    } else if (d.mode === 5) {
+      if (d.lane >= m.maxFixed) { this._fadeOutItem(d); return; }
+      if (opts.unfade) this._unfade(d);
+      this._setNodeY(d, m.padTop + d.lane * m.lineH);
+    } else if (d.mode === 4) {
+      if (this.cfg.shieldBottom || d.lane >= m.maxFixed) { this._fadeOutItem(d); return; }
+      if (opts.unfade) this._unfade(d);
+      this._setNodeY(d, m.padTop + m.usableH - (d.lane + 1) * m.lineH);
     }
   };
 
@@ -286,23 +302,7 @@
         if (d.dead) continue;
         var prog = this._itemProgress(d, nowPos);
         if (fontChanged) d.tw = measureTextPx(d.text, this.fontPx);
-        if (d.mode === 1) {
-          if (d.lane >= m.maxLanes) {
-            this._fadeOutItem(d);
-            continue;
-          }
-          this._setNodeY(d, m.padTop + d.lane * m.lineH);
-          if (sizeChanged || fontChanged) {
-            d.durMs = Math.round(calcScrollDurSec(this.w, d.tw) * 1000);
-            this._startScrollAnim(d, prog);
-          }
-        } else if (d.mode === 5) {
-          if (d.lane >= m.maxFixed) this._fadeOutItem(d);
-          else this._setNodeY(d, m.padTop + d.lane * m.lineH);
-        } else if (d.mode === 4) {
-          if (this.cfg.shieldBottom || d.lane >= m.maxFixed) this._fadeOutItem(d);
-          else this._setNodeY(d, m.padTop + m.usableH - (d.lane + 1) * m.lineH);
-        }
+        this._layoutActive(d, m, { unfade: false, restartScroll: sizeChanged || fontChanged, progress: prog });
       }
     }
   };
@@ -324,43 +324,8 @@
       var d = snapshot[i];
       if (d.dead) continue;
       if (fontChanged) d.tw = measureTextPx(d.text, this.fontPx);
-
-      if (d.mode === 1) {
-        if (rateChanged && d.anim) {
-          d.anim.playbackRate = newRate;
-        }
-        if (d.lane >= m.maxLanes) {
-          this._fadeOutItem(d);
-        } else {
-          if (d.fading) {
-            d.fading = false;
-            if (d.fadeTimer) { clearTimeout(d.fadeTimer); d.fadeTimer = 0; }
-            if (d.node) d.node.classList.remove('pddm-fade');
-          }
-          this._setNodeY(d, m.padTop + d.lane * m.lineH);
-        }
-      } else if (d.mode === 5) {
-        if (d.lane >= m.maxFixed) this._fadeOutItem(d);
-        else {
-          if (d.fading) {
-            d.fading = false;
-            if (d.fadeTimer) { clearTimeout(d.fadeTimer); d.fadeTimer = 0; }
-            if (d.node) d.node.classList.remove('pddm-fade');
-          }
-          this._setNodeY(d, m.padTop + d.lane * m.lineH);
-        }
-      } else if (d.mode === 4) {
-        if (this.cfg.shieldBottom || d.lane >= m.maxFixed) {
-          this._fadeOutItem(d);
-        } else {
-          if (d.fading) {
-            d.fading = false;
-            if (d.fadeTimer) { clearTimeout(d.fadeTimer); d.fadeTimer = 0; }
-            if (d.node) d.node.classList.remove('pddm-fade');
-          }
-          this._setNodeY(d, m.padTop + m.usableH - (d.lane + 1) * m.lineH);
-        }
-      }
+      if (d.mode === 1 && rateChanged && d.anim) d.anim.playbackRate = newRate;
+      this._layoutActive(d, m, { unfade: true, restartScroll: false });
     }
   };
 

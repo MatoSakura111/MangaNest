@@ -2,10 +2,6 @@
 window.MHANIME_CARDS = function (AC) {
   'use strict';
   var body = AC.body, sum = AC.sum;
-  function safeImgUrl(u) {
-    var s = String(u || '').trim();
-    return /^(?:https?:\/\/|data:image\/|\/(?!\/))/i.test(s) ? s : '';
-  }
 
   /* 封面：本地内嵌/同目录 → Bangumi（后端按需去取，取到落盘）。
      拿不到 = 灰底闪烁骨架，不再摆番名首字（「动画开头的字摆在那贼难看」）。 */
@@ -92,7 +88,7 @@ window.MHANIME_CARDS = function (AC) {
     var dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
     var gW = animeGridCoverWidth(_gridCardW, dpr);
     var localUrl = localCoverUrlOf(s, gW);
-    var src = safeImgUrl(hasLocal
+    var src = window.safeImgUrl(hasLocal
       ? localUrl
       : (s.cover ? mhAnimeCoverSrc(s.cover, gW) : localUrl));
     if (!src) return '<div class="anicov">' + badge + '</div>';
@@ -104,8 +100,8 @@ window.MHANIME_CARDS = function (AC) {
       + '<img src="' + escAttr(src) + '" data-src="' + escAttr(src) + '" width="300" height="400"'
       + ' data-w="' + gW + '"' + (fbDir ? ' data-fbdir="' + escAttr(fbDir) + '"' : '')
       + ' alt="" loading="lazy" decoding="async"'
-      + ' onload="this.parentNode.classList.add(\'ok\')"'
-      + ' onerror="aniCoverRetry(this)">'
+      + ' onload="this.parentNode.classList.remove(\'fail\');this.parentNode.classList.add(\'ok\')"'
+      + ' onerror="this.parentNode.classList.add(\'fail\');aniCoverRetry(this)">'
 
       + badge
       + '</div>';
@@ -215,7 +211,7 @@ window.MHANIME_CARDS = function (AC) {
   function rowOf(s) {
     var localUrl = localCoverUrlOf(s, 108);
     var hasLocal = !s.online && ((s.eps && s.eps.length > 0) || s.dir);
-    var thumbSrc = safeImgUrl(hasLocal
+    var thumbSrc = window.safeImgUrl(hasLocal
       ? localUrl
       : (s.cover ? mhAnimeCoverSrc(s.cover, 108) : localUrl));
     var fallbackDir = (!hasLocal && s.dir) ? s.dir : '';
@@ -223,8 +219,8 @@ window.MHANIME_CARDS = function (AC) {
       ? '<img class="skel" src="' + escAttr(thumbSrc) + '" data-src="' + escAttr(thumbSrc) + '"'
         + (fallbackDir ? ' data-fbdir="' + escAttr(fallbackDir) + '"' : '')
         + ' width="300" height="400" loading="lazy" decoding="async"'
-        + ' onload="this.classList.add(\'skeldone\');this.parentNode.classList.add(\'ok\')"'
-        + ' onerror="aniCoverRetry(this)" alt="">'
+        + ' onload="this.classList.add(\'skeldone\');this.parentNode.classList.remove(\'fail\');this.parentNode.classList.add(\'ok\')"'
+        + ' onerror="aniCoverRetry(this);this.classList.add(\'skeldone\')" alt="">'
       : '<span class="thumbph"></span>';
     var tag = s.tag ? '<span class="tag" title="来源：' + escAttr(s.tag) + '">' + esc(s.tag) + '</span>' : '';
     var pend = pendOf(s);

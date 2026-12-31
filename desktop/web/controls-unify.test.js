@@ -356,29 +356,56 @@ test('7) 审计补充：状态栏路径框/mfoot提示条/onsrc/详情开态环�
   const pb = findRules(chrome, '.statusbar .sbpathbox')
     .find((r) => declValue(r.body, 'border-radius') !== null);
   assert.ok(pb, '05d 缺少 .statusbar .sbpathbox 外观规则');
-  assert.ok(/^(?:transparent|rgba\(\s*128\s*,\s*140\s*,\s*155\s*,\s*\.12\s*\))$/.test(
-    declValue(pb.body, 'background') || ''), '状态栏路径框应为弱底或透明');
+  noForce(pb);
+  /* 新 UI：一体化分段路径控件——外框走 token 底色 + 1px hair 边线 + 紧凑宽度档位（禁硬编码色值/长条旧宽度） */
+  assertDecl(pb, 'background', 'var(--surface-2)');
+  assertDecl(pb, 'border', '1px solid var(--hair)');
   assertDecl(pb, 'box-shadow', 'none');
   assertDecl(pb, 'border-radius', 'var(--radius-sm)');
   assertDecl(pb, 'corner-shape', 'squircle');
+  assert.equal((declValue(pb.body, 'width') || '').replace(/\s+/g, ''), 'clamp(260px,28vw,360px)',
+    '状态栏路径框应收敛到紧凑宽度档位 clamp(260px,28vw,360px)');
+  const pbWidths = chrome.filter((r) => normSel(r.selector) === '.statusbar .sbpathbox' &&
+    declValue(r.body, 'width') !== null).map((r) => declValue(r.body, 'width').replace(/\s+/g, ''));
+  assert.ok(pbWidths.length >= 2, '05d 应保留窄屏宽度降档（≤1100px 第二档位）');
+  assert.ok(chrome.some((r) => normSel(r.selector) === '.statusbar .sbpathbox' &&
+    declValue(r.body, 'display') === 'none'), '05d 应保留 ≤880px 隐藏策略');
+  const focusWithin = findRules(chrome, '.statusbar .sbpathbox:focus-within');
+  assert.equal(focusWithin.length, 1, '05d 应恰好有 1 条 .statusbar .sbpathbox:focus-within 规则');
+  assert.match(declValue(focusWithin[0].body, 'border-color') || '', /var\(--accent\)/,
+    'focus-within 外框应以 accent token 淡描边');
+  const divSep = findRules(chrome, '.statusbar .sbp-main .sbp-div');
+  assert.equal(divSep.length, 1, '05d 应有 1 条 .sbp-main .sbp-div 分隔线规则');
+  assertDecl(divSep[0], 'background', 'var(--hair)');
+  assertDecl(divSep[0], 'width', '1px');
   for (const sel of ['.statusbar .sbpathbox .sbp-pick', '.statusbar .sbpathbox .sbp-go']) {
     const matched = findRules(chrome, sel);
     assert.equal(matched.length, 1, '05d 应恰好有 1 条 ' + sel);
     assertDecl(matched[0], 'border-radius', 'var(--radius-sm)', sel);
     assertDecl(matched[0], 'corner-shape', 'squircle', sel);
     assert.equal(/\b999px\b/.test(matched[0].body), false, sel + ' 不得残留 999px');
+    assertDecl(matched[0], 'background', 'transparent', sel);
+    assertDecl(matched[0], 'box-shadow', 'none', sel);
   }
-  const go = findRules(chrome, '.statusbar .sbpathbox .sbp-go')[0];
-  assertDecl(go, 'background', 'transparent');
-  assertDecl(go, 'box-shadow', 'none');
-  const pathRelated = chrome.filter((r) => anySel(r, /^\.statusbar \.sbpathbox(?:\s|$)/));
+  const pathRelated = chrome.filter((r) => anySel(r, /^(?:\.statusbar \.sbpathbox|\.statusbar \.sbp-main|body\.dark \.statusbar \.sbpathbox)(?:\s|:|\[|$)/));
+  assert.ok(pathRelated.length >= 8, '05d 路径控件规则解析异常');
   for (const r of pathRelated) {
     noForce(r);
     assert.equal(/\b999px\b/.test(r.body), false, '状态栏路径框规则不得残留 999px：' + r.selector);
+    assert.equal(/#[0-9a-fA-F]{3,8}\b/.test(r.body), false, '路径框规则不得写死 hex 色值：' + r.selector);
+    assert.equal(/\brgba?\(/.test(r.body), false, '路径框规则不得写死 rgba/rgb 色值：' + r.selector);
+    const sel = normSel(r.selector);
+    if (/:active/.test(sel) && !/disabled/.test(sel)) {
+      assert.equal(/\btransform\s*:/.test(r.body), false, ':active 不得写 transform：' + r.selector);
+      assertDecl(r, 'background', 'var(--press-bg)', r.selector);
+      assertDecl(r, 'transition-duration', '0s', r.selector);
+    }
   }
   const darkBox = findRules(chrome, 'body.dark .statusbar .sbpathbox');
   assert.equal(darkBox.length, 1, '05d 应保留暗色 .sbpathbox 覆盖');
   assertDecl(darkBox[0], 'box-shadow', 'none');
+  assert.equal(declValue(darkBox[0].body, 'background'), 'var(--surface-2)',
+    '暗色状态栏路径框应走 token 底色而非实色');
   assert.equal((declValue(darkBox[0].body, 'background') || '').startsWith('#'), false,
     '暗色状态栏路径框不得为实白底');
 

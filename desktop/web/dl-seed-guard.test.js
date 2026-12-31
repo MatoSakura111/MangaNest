@@ -32,6 +32,7 @@ function bootDl(responses) {
     body: { querySelector: () => null },
   };
   sandbox.window = {};
+  sandbox.window.normPath = function (p) { return String(p == null ? '' : p).replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase(); };
   vm.createContext(sandbox);
   vm.runInContext(SRC, sandbox);
   const C = {

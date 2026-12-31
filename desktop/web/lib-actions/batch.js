@@ -53,23 +53,21 @@ var RECATGUIDE = (function () {
     if (clearSel && typeof SEL !== 'undefined') SEL.clear();
   }
 
+  function openRecat(picked) {
+    if (typeof mhRecategorize !== 'function') return toast('「更改分类」没加载出来，刷新一下试试');
+    return mhRecategorize(picked);
+  }
   async function continueFlow() {
     var picked = (typeof SEL !== 'undefined' && SEL.selectedBooks) ? SEL.selectedBooks() : [];
     if (!picked.length) return;        // 按钮本来是灰的，这只是兜底
     exit(false);                       // 先收条；勾选留着，分类对话框要用
-    if (typeof mhRecategorize !== 'function') {
-      return toast('「更改分类」没加载出来，刷新一下试试');
-    }
-    return mhRecategorize(picked);
+    return openRecat(picked);
   }
 
   function enter() {
     if (typeof SEL !== 'undefined' && SEL.size) {
       exit(false);
-      if (typeof mhRecategorize !== 'function') {
-        return toast('「更改分类」没加载出来，刷新一下试试');
-      }
-      return mhRecategorize(SEL.selectedBooks());
+      return openRecat(SEL.selectedBooks());
     }
     /* 云端清单里勾不到本机书 → 先切回本机库。走同一个收口（点那颗按钮），
        别自己改 LIB.cloudMode：那个函数还要重画分类条和列表。 */
@@ -114,6 +112,46 @@ function batchQueuePaths() {
     take(b);
   });
   return { paths: paths, done: done, nofile: nofile };
+}
+
+/** 批量入队执行：storeKey 目标库 key，label 非空时用「到指定库」文案。 */
+async function batchEnqueue(storeKey, label) {
+  var col = batchQueuePaths();
+  var paths = col.paths;
+  var done = col.done;
+  if (!paths.length) {
+    if (done) return toast('选中的 ' + done + ' 本都传完了，没什么可传的', 5000);
+    return toast('选中的书没有本地文件，无法加入队列', 5000);
+  }
+  try {
+    var r = await post('/api/queue/add', { store: storeKey, paths: paths });
+    var added = (r && r.added) || 0, already = (r && r.already) || 0;
+    var skipped = (r && r.skippedContainers) || [];
+    await callDep('queueStartRun');
+    queueShowRunning();
+    var msg;
+    if (added) {
+      msg = label ? ('已加入 ' + added + ' 本，传到 ' + label)
+        : ('已加入队列 ' + added + ' 本，已开始跑'
+          + (already ? ('（另有 ' + already + ' 本本来就在队列里）') : ''));
+    } else if (already) {
+      msg = label ? ('这 ' + already + ' 本本来就在队列里，已把队列跑起来（原目标：' + label + '）')
+        : ('这 ' + already + ' 本本来就在队列里，已把队列跑起来');
+    } else if (skipped.length) msg = '没能加入：' + skipped.length + ' 个是分类目录而不是单本（请点进去选具体那本）';
+    else msg = '没能加入队列（选中的目录里没有图片？）';
+    if (label) {
+      if (added && already) msg += '；另有 ' + already + ' 本本来就在队列里';
+      if (added && skipped.length) msg += '；跳过 ' + skipped.length + ' 个分类目录';
+    } else if (added && skipped.length) {
+      msg += '，跳过 ' + skipped.length + ' 个分类目录';
+    }
+    if (done) msg += (added ? '；' : '') + done + ' 本已经传完，跳过';
+    toast(msg, 6000);
+    SEL.clear();
+    setTimeout(loadLibrary, 1500);
+  } catch (e) {
+    toast((label ? ('加入队列到「' + label + '」') : '加入队列') + '失败：' + ((e && e.message) || e));
+  }
 }
 
 var BATCH = {
@@ -265,35 +303,8 @@ var BATCH = {
     var ok = await copyText(lines.join('\n'));
     toast(ok ? ('已复制 ' + lines.length + ' 条（每条都带分类话题）') : '复制失败，请手动选择');
   },
-  batchQueue: async function () {
-    var col = batchQueuePaths();
-    var paths = col.paths;
-    var done = col.done;
-    if (!paths.length) {
-      if (done) return toast('选中的 ' + done + ' 本都传完了，没什么可传的', 5000);
-      return toast('选中的书没有本地文件，无法加入队列', 5000);
-    }
-    try {
-      var r = await post('/api/queue/add', {
-        store: (window.RUNSTORE ? ((typeof RUNSTORE.defaultKey === 'function' ? RUNSTORE.defaultKey() : RUNSTORE.key()) || '') : ''),
-        paths: paths
-      });
-      var added = (r && r.added) || 0, already = (r && r.already) || 0;
-      var skipped = (r && r.skippedContainers) || [];
-      await callDep('queueStartRun');
-      queueShowRunning();
-      var msg;
-      if (added) msg = '已加入队列 ' + added + ' 本，已开始跑'
-        + (already ? ('（另有 ' + already + ' 本本来就在队列里）') : '');
-      else if (already) msg = '这 ' + already + ' 本本来就在队列里，已把队列跑起来';
-      else if (skipped.length) msg = '没能加入：' + skipped.length + ' 个是分类目录而不是单本（请点进去选具体那本）';
-      else msg = '没能加入队列（选中的目录里没有图片？）';
-      if (added && skipped.length) msg += '，跳过 ' + skipped.length + ' 个分类目录';
-      if (done) msg += (added ? '；' : '') + done + ' 本已经传完，跳过';
-      toast(msg, 6000);
-      SEL.clear();
-      setTimeout(loadLibrary, 1500);
-    } catch (e) { toast('加入队列失败：' + ((e && e.message) || e)); }
+  batchQueue: function () {
+    return batchEnqueue((window.RUNSTORE ? ((typeof RUNSTORE.defaultKey === 'function' ? RUNSTORE.defaultKey() : RUNSTORE.key()) || '') : ''), '');
   },
   /** 批量「加入队列到…」：先让用户选目标库；取消不发 add、不启动。 */
   batchQueueTo: async function () {
@@ -305,31 +316,7 @@ var BATCH = {
     if (!stores.length) return toast('还没有可选的云端库，先去设置页添加一个', 5000);
     var got = await RUNSTORE.pick({ title: '加入队列到哪个库' });
     if (!got || !got.key) return;          // 用户取消：什么都不发
-    var col = batchQueuePaths();
-    var paths = col.paths;
-    var done = col.done;
-    if (!paths.length) {
-      if (done) return toast('选中的 ' + done + ' 本都传完了，没什么可传的', 5000);
-      return toast('选中的书没有本地文件，无法加入队列', 5000);
-    }
-    try {
-      var r = await post('/api/queue/add', { store: got.key, paths: paths });
-      var added = (r && r.added) || 0, already = (r && r.already) || 0;
-      var skipped = (r && r.skippedContainers) || [];
-      await callDep('queueStartRun');
-      queueShowRunning();
-      var msg;
-      if (added) msg = '已加入 ' + added + ' 本，传到 ' + got.label;
-      else if (already) msg = '这 ' + already + ' 本本来就在队列里，已把队列跑起来（原目标：' + got.label + '）';
-      else if (skipped.length) msg = '没能加入：' + skipped.length + ' 个是分类目录而不是单本（请点进去选具体那本）';
-      else msg = '没能加入队列（选中的目录里没有图片？）';
-      if (added && already) msg += '；另有 ' + already + ' 本本来就在队列里';
-      if (added && skipped.length) msg += '；跳过 ' + skipped.length + ' 个分类目录';
-      if (done) msg += (added ? '；' : '') + done + ' 本已经传完，跳过';
-      toast(msg, 6000);
-      SEL.clear();
-      setTimeout(loadLibrary, 1500);
-    } catch (e) { toast('加入队列到「' + got.label + '」失败：' + ((e && e.message) || e)); }
+    return batchEnqueue(got.key, got.label);
   },
  /*：整本搬到另一个云端库（入口在「更多」抽屉里，用户指定）。
      跨库没有"改个指向"的捷径 —— 账本里存的是 file_id / 对象键，换库就作废。

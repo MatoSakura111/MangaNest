@@ -83,21 +83,11 @@
     function done(ok) {
       say(ok ? ('已复制' + label) : ('复制' + label + '失败，请检查剪贴板权限'), 3200);
     }
-    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-      navigator.clipboard.writeText(text).then(function () { done(true); }, function () {
-        if (typeof window.copyText === 'function') {
-          window.copyText(text).then(done, function () { done(false); });
-        } else {
-          done(false);
-        }
-      });
-      return;
-    }
     if (typeof window.copyText === 'function') {
       window.copyText(text).then(done, function () { done(false); });
-      return;
+    } else {
+      done(false);
     }
-    done(false);
   }
 
   _.say = say;

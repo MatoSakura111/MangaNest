@@ -304,6 +304,7 @@ fn make_window(
 
     let url: tauri::Url = format!("http://127.0.0.1:{port}/").parse()?;
     let win = WebviewWindowBuilder::new(app, host_impl::MAIN, WebviewUrl::External(url))
+        .additional_browser_args(&browser_args())
         .title("MangaNest")
         .inner_size(ww, hh)
         .min_inner_size(min_w, min_h)
@@ -387,23 +388,27 @@ fn make_window(
     Ok(())
 }
 
-/// WebView2 内存收敛：保持硬件合成不卡顿；收敛光栅线程数、限制 JS 堆上限（256MB 防失控且避免小堆频繁 GC），
-/// 关掉无用的后台服务特性（MediaRouter 投屏发现、硬件媒体键 SMTC、网页翻译），同时保留 Tauri 默认禁用的 3 项。
-fn configure_webview_args() {
+/// WebView2 浏览器参数：保持硬件合成不卡顿；收敛光栅线程数、限制 JS 堆上限（256MB 防失控且避免小堆频繁 GC），
+/// 关掉无用的后台服务特性（MediaRouter 投屏发现、硬件媒体键 SMTC、网页翻译），同时保留 wry 默认禁用的 3 项。
+/// 必须经 `WebviewWindowBuilder::additional_browser_args` 显式传给每个窗口：wry 总会写入
+/// `AdditionalBrowserArguments`（默认串），环境变量 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` 只在这里作为外部覆盖拼在最前。
+pub(crate) fn browser_args() -> String {
     const EXTRA: &str = "--num-raster-threads=2 --js-flags=--max-old-space-size=256 --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,MediaRouter,HardwareMediaKeyHandling,Translate";
-    let merged = match std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS") {
+    match std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS") {
         Ok(cur) if !cur.trim().is_empty() => format!("{cur} {EXTRA}"),
         _ => EXTRA.to_string(),
-    };
-    std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", merged);
-    /* Tauri 默认 tokio 池按 CPU 核数起 worker，桌面壳 4 个足够，省空转线程栈与调度开销。 */
+    }
+}
+
+/// Tauri 默认 tokio 池按 CPU 核数起 worker，桌面壳 4 个足够，省空转线程栈与调度开销。
+fn configure_runtime() {
     if std::env::var_os("TOKIO_WORKER_THREADS").is_none() {
         std::env::set_var("TOKIO_WORKER_THREADS", "4");
     }
 }
 
 fn main() {
-    configure_webview_args();
+    configure_runtime();
     init_log();
     let cli = Cli::parse();
     let base = exe_dir();
@@ -460,12 +465,9 @@ fn main() {
             /* 小窗页面加载同源 `/mini.html`，建窗时要用实际端口。 */
             crate::mini_window::set_port(port);
             make_window(app, port, win_w, win_h, win_max, store, app_state)?;
-            /* 小窗预建（隐藏）：WebviewWindowBuilder::build 在 run_on_main_thread
-               回调里会自等死锁，只能在 setup 的 UI 主线程建一次。失败只记日志，
-               小窗不可用不影响主界面。 */
-            if let Err(e) = crate::mini_window::precreate(app.handle()) {
-                tracing::error!(error = %e, "小窗预建失败");
-            }
+            /* 小窗按需创建（首次进小窗才建 WebView2），启动时只登记 AppHandle，
+               冷启动不再常驻第二个隐藏 renderer 进程。 */
+            crate::mini_window::init(app.handle());
             /* 起播状态迁移要立刻到页面，不能等 300ms 的进度轮询。
                libmpv 不在开机预载：它静态依赖整套 FFmpeg/Vulkan/GL（38 个 DLL），
                首次播放 load_backend 惰性加载并缓存即可，避免不播视频也常驻内存。 */

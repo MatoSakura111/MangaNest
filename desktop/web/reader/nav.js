@@ -498,7 +498,7 @@ var READER_PREFETCH_REMOTE_CONC = 8;    /* READERLOAD_217：实测 conc8 最快�
 var READER_PREFETCH_ONLINE_AHEAD = 6;
 var READER_PREFETCH_ONLINE_CONC = 2;
 var READER_ORDER_GAP_MS = 120;
-var READER_VERT_EAGER = 20;
+var READER_VERT_EAGER = 4;
 
 var readerPF2 = { token: 0, timer: 0, queue: [], at: 0, active: 0,
                   total: 0, done: 0, fail: 0, startAt: 0, stop: false };

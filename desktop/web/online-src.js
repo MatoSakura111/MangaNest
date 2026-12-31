@@ -56,17 +56,13 @@ var ONLINE = (function () {
         done = true;
         reject(new Error((why || '请求') + '等了 ' + Math.round(ms / 1000) + ' 秒还没回来'));
       }, ms);
-      p.then(function (v) {
+      function settle(fn, val) {
         if (done) return;
         done = true;
         clearTimeout(t);
-        resolve(v);
-      }, function (e) {
-        if (done) return;
-        done = true;
-        clearTimeout(t);
-        reject(e);
-      });
+        fn(val);
+      }
+      p.then(function (v) { settle(resolve, v); }, function (e) { settle(reject, e); });
     });
   }
 
@@ -86,34 +82,32 @@ var ONLINE = (function () {
     };
   }
 
-  /** 加载态：顶栏固定展示统一的「库」切换入口，三点复用 core.js 的 dotsHtml()。 */
-  function renderLoading(text) {
+  /** 顶栏固定展示统一的「库」切换入口，正文由调用方给（加载态 / 失败态共用）。 */
+  function paintShell(bodyHtml) {
     var h = headEl();
     var b = bodyEl();
     if (h) { h.innerHTML = storeBtnHtml() + '<span class="sp"></span>'; h.__onWired = 0; }
     if (b) {
       b.innerHTML = (h ? '' : '<div class="onbar onloadbar">' + storeBtnHtml() + '<span class="sp"></span></div>')
-        + '<div class="on-load">' + dotsHtml()
-        + '<em>' + esc0(text || '正在读取源列表…') + '</em></div>';
+        + bodyHtml;
     }
     wireStoreBtn();
   }
 
+  /** 加载态：顶栏固定展示统一的「库」切换入口，三点复用 core.js 的 dotsHtml()。 */
+  function renderLoading(text) {
+    paintShell('<div class="on-load">' + dotsHtml()
+      + '<em>' + esc0(text || '正在读取源列表…') + '</em></div>');
+  }
+
   /** 失败态：原因 + 重试，顶栏复用统一的「库」切换入口。 */
   function renderFail(title, detail, retry) {
-    var h = headEl();
-    var b = bodyEl();
-    if (h) { h.innerHTML = storeBtnHtml() + '<span class="sp"></span>'; h.__onWired = 0; }
-    if (b) {
-      b.innerHTML = (h ? '' : '<div class="onbar onloadbar">' + storeBtnHtml() + '<span class="sp"></span></div>')
-        + '<div class="on-fail">'
-        + '<b>' + esc0(title || '没读出来') + '</b>'
-        + (detail ? '<p>' + esc0(detail) + '</p>' : '')
-        + '<div class="on-failacts">'
-        + '<button class="primary small" type="button" id="onRetry">重试</button>'
-        + '</div></div>';
-    }
-    wireStoreBtn();
+    paintShell('<div class="on-fail">'
+      + '<b>' + esc0(title || '没读出来') + '</b>'
+      + (detail ? '<p>' + esc0(detail) + '</p>' : '')
+      + '<div class="on-failacts">'
+      + '<button class="primary small" type="button" id="onRetry">重试</button>'
+      + '</div></div>');
     var r = document.getElementById('onRetry');
     if (r) r.onclick = function () { (typeof retry === 'function' ? retry : enter)(); };
   }
@@ -154,6 +148,10 @@ var ONLINE = (function () {
     return '';
   }
 
+  function errAct(act, label) {
+    return '<button class="ghost small" type="button" data-err-act="' + act + '">' + label + '</button>';
+  }
+
   function setErr(msg, reason) {
     S.errReason = msg ? detectErrReason(msg, reason) : '';
     S.err = msg ? humanErr(msg, S.errReason) : '';
@@ -166,15 +164,11 @@ var ONLINE = (function () {
     }
     var acts = '';
     if (S.errReason === 'login') {
-      acts = '<button class="ghost small" type="button" data-err-act="login">去登录</button>'
-        + '<button class="ghost small" type="button" data-err-act="switch">切换源</button>';
+      acts = errAct('login', '去登录') + errAct('switch', '切换源');
     } else if (S.errReason === 'cf' || S.errReason === 'deny') {
-      acts = '<button class="ghost small" type="button" data-err-act="settings">源设置 / 换分流</button>'
-        + '<button class="ghost small" type="button" data-err-act="switch">切换源</button>';
+      acts = errAct('settings', '源设置 / 换分流') + errAct('switch', '切换源');
     } else if (S.errReason === 'net' || S.errReason === 'limit') {
-      acts = '<button class="ghost small" type="button" data-err-act="retry">重试</button>'
-        + '<button class="ghost small" type="button" data-err-act="settings">源设置</button>'
-        + '<button class="ghost small" type="button" data-err-act="switch">切换源</button>';
+      acts = errAct('retry', '重试') + errAct('settings', '源设置') + errAct('switch', '切换源');
     }
     box.innerHTML = '<span>' + esc0(S.err) + '</span>' + (acts ? '<div class="onerr-acts">' + acts + '</div>' : '');
     box.querySelectorAll('[data-err-act]').forEach(function (btn) {

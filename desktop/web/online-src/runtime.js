@@ -6,6 +6,7 @@ window.MHONLINE_RUNTIME = function (O) {
   'use strict';
 
   var LOGIN_CREDS = ['token', 'refreshToken', 'uid', 'apiKey', 'account_token_0'];
+  var MHUI = window.MHUI;
   var sandboxPromise = null;
   var sbPort = null;
   var hostRpcSeq = 1;
@@ -77,20 +78,18 @@ window.MHONLINE_RUNTIME = function (O) {
 
   function makeUI() {
     function openModalInput(title, validator, image) {
-      return new Promise(function (resolve) {
-        var wrap = document.createElement('div');
-        wrap.className = 'modal onhub';
-        var imgUrlObj = '';
-        if (image) {
-          try {
-            var bytes = O.toBytes(image);
-            imgUrlObj = URL.createObjectURL(new Blob([bytes]));
-          } catch (e) { imgUrlObj = ''; }
-        }
-        wrap.innerHTML = '<div class="modalbox onhub-box onhub-sm">'
-          + '<div class="mhead"><b>' + O.esc0(String(title || '输入')) + '</b>'
+      var imgUrlObj = '';
+      if (image) {
+        try {
+          var bytes = O.toBytes(image);
+          imgUrlObj = URL.createObjectURL(new Blob([bytes]));
+        } catch (e) { imgUrlObj = ''; }
+      }
+      var shell = MHUI.modalShell({
+        className: 'onhub', boxClass: 'onhub-box onhub-sm', backdrop: true,
+        html: '<div class="mhead"><b>' + O.esc0(String(title || '输入')) + '</b>'
           + '<button class="ghost iconbtn" type="button" data-v="no" aria-label="取消">'
-          + '<svg class="ico" width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div>'
+          + window.ICON.close15Html + '</button></div>'
           + '<div class="mbody">'
           + (imgUrlObj ? '<div class="on-captcha"><img src="' + imgUrlObj + '" alt="验证码"></div>' : '')
           + '<input class="onhub-input" type="text" id="onPromptVal" autocomplete="off">'
@@ -98,78 +97,55 @@ window.MHONLINE_RUNTIME = function (O) {
           + '<div class="onhub-acts">'
           + '<button class="ghost small" type="button" data-v="no">取消</button>'
           + '<button class="primary small" type="button" id="onPromptOk">确定</button>'
-          + '</div></div></div>';
-        document.body.appendChild(wrap);
-        var done = false;
-        var escPop = null;
-        function close(val) {
-          if (done) return;
-          done = true;
-          if (escPop) { escPop(); escPop = null; }
-          if (imgUrlObj) { try { URL.revokeObjectURL(imgUrlObj); } catch (e) {} }
-          if (window.MHMOTION && window.MHMOTION.leave) window.MHMOTION.leave(wrap);
-          else if (wrap.parentNode) wrap.parentNode.removeChild(wrap);
-          resolve(val);
-        }
-        escPop = window.MHESC ? window.MHESC.push(function () { close(null); }, { modal: true }) : null;
-        var inp = wrap.querySelector('#onPromptVal');
-        var errEl = wrap.querySelector('#onPromptErr');
-        function showErr(msg) {
-          if (errEl) { errEl.textContent = String(msg); errEl.hidden = false; }
-        }
-        function submit() {
-          var v = inp ? inp.value : '';
-          if (typeof validator !== 'function') { close(v); return; }
-          Promise.resolve().then(function () { return validator(v); }).then(function (msg) {
-            if (done) return;
-            if (msg) { showErr(msg); return; }
-            close(v);
-          }).catch(function (e) {
-            if (!done) showErr(String((e && e.message) || e));
-          });
-        }
-        wrap.querySelectorAll('[data-v="no"]').forEach(function (b) { b.onclick = function () { close(null); }; });
-        wrap.querySelector('#onPromptOk').onclick = submit;
-        if (inp) {
-          inp.onkeydown = function (e) { if (e.key === 'Enter' && !e.isComposing) submit(); };
-          setTimeout(function () { if (wrap.parentNode) inp.focus(); }, 20);
-        }
-        wrap.onclick = function (ev) { if (ev.target === wrap) close(null); };
+          + '</div></div>',
       });
+      var wrap = shell.wrap;
+      if (imgUrlObj) {
+        shell.promise.then(function () { try { URL.revokeObjectURL(imgUrlObj); } catch (e) {} });
+      }
+      var inp = wrap.querySelector('#onPromptVal');
+      var errEl = wrap.querySelector('#onPromptErr');
+      function showErr(msg) {
+        if (errEl) { errEl.textContent = String(msg); errEl.hidden = false; }
+      }
+      function submit() {
+        var v = inp ? inp.value : '';
+        if (typeof validator !== 'function') { shell.close(v); return; }
+        Promise.resolve().then(function () { return validator(v); }).then(function (msg) {
+          if (msg) { showErr(msg); return; }
+          shell.close(v);
+        }).catch(function (e) {
+          showErr(String((e && e.message) || e));
+        });
+      }
+      wrap.querySelectorAll('[data-v="no"]').forEach(function (b) { b.onclick = function () { shell.close(null); }; });
+      wrap.querySelector('#onPromptOk').onclick = submit;
+      if (inp) {
+        inp.onkeydown = function (e) { if (e.key === 'Enter' && !e.isComposing) submit(); };
+        setTimeout(function () { if (wrap.parentNode) inp.focus(); }, 20);
+      }
+      return shell.promise;
     }
 
     function openModalSelect(title, opts) {
       var list = Array.isArray(opts) ? opts : [];
-      return new Promise(function (resolve) {
-        var wrap = document.createElement('div');
-        wrap.className = 'modal onhub';
-        wrap.innerHTML = '<div class="modalbox onhub-box onhub-sm">'
-          + '<div class="mhead"><b>' + O.esc0(String(title || '选择')) + '</b>'
+      var shell = MHUI.modalShell({
+        className: 'onhub', boxClass: 'onhub-box onhub-sm', backdrop: true,
+        html: '<div class="mhead"><b>' + O.esc0(String(title || '选择')) + '</b>'
           + '<button class="ghost iconbtn" type="button" data-v="no" aria-label="取消">'
-          + '<svg class="ico" width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div>'
+          + window.ICON.close15Html + '</button></div>'
           + '<div class="mbody">'
           + '<div class="onhub-list">' + list.map(function (o, i) {
             return '<button class="onhub-row" type="button" data-idx="' + i + '">'
               + '<span class="onhub-name">' + O.esc0(String(o)) + '</span></button>';
-          }).join('') + '</div></div></div>';
-        document.body.appendChild(wrap);
-        var done = false;
-        var escPop = null;
-        function close(val) {
-          if (done) return;
-          done = true;
-          if (escPop) { escPop(); escPop = null; }
-          if (window.MHMOTION && window.MHMOTION.leave) window.MHMOTION.leave(wrap);
-          else if (wrap.parentNode) wrap.parentNode.removeChild(wrap);
-          resolve(val);
-        }
-        escPop = window.MHESC ? window.MHESC.push(function () { close(null); }, { modal: true }) : null;
-        wrap.querySelector('[data-v="no"]').onclick = function () { close(null); };
-        wrap.querySelectorAll('[data-idx]').forEach(function (b) {
-          b.onclick = function () { close(Number(b.getAttribute('data-idx'))); };
-        });
-        wrap.onclick = function (ev) { if (ev.target === wrap) close(null); };
+          }).join('') + '</div></div>',
       });
+      var wrap = shell.wrap;
+      wrap.querySelector('[data-v="no"]').onclick = function () { shell.close(null); };
+      wrap.querySelectorAll('[data-idx]').forEach(function (b) {
+        b.onclick = function () { shell.close(Number(b.getAttribute('data-idx'))); };
+      });
+      return shell.promise;
     }
 
     return {

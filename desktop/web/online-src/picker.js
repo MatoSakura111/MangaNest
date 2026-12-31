@@ -9,6 +9,7 @@ window.MHONLINE_PICKER = function (O) {
 
   function nameOf(k) {
     var row = O.S.sources.filter(function (x) { return x.key === k; })[0];
+  var MHUI = window.MHUI;
     return row ? row.name : k;
   }
 
@@ -40,12 +41,16 @@ window.MHONLINE_PICKER = function (O) {
       installing: {}
     };
 
-    var wrap = document.createElement('div');
-    wrap.className = 'modal onhub';
-    var escPop = null, sortable = null, dragY = null, rafScroll = 0, dragEndAt = 0;
+    var shell = MHUI.modalShell({ className: 'onhub', html: '' });
+    var wrap = shell.wrap;
+    var sortable = null, dragY = null, rafScroll = 0, dragEndAt = 0;
     var sortableGen = 0;
     var scrollHost = null, changedSources = false;
-    document.body.appendChild(wrap);
+    shell.promise.then(function () {
+      destroySortable();
+      if (changedSources && !O.S.cur && O.S.sources.length) O.pickSource(O.S.sources[0].key);
+      else if (changedSources) O.renderHome();
+    });
 
     function stopAutoScroll() {
       dragY = null;
@@ -72,15 +77,7 @@ window.MHONLINE_PICKER = function (O) {
       sortable = null;
     }
 
-    function close() {
-      destroySortable();
-      if (escPop) { escPop(); escPop = null; }
-      if (window.MHMOTION && MHMOTION.leave) MHMOTION.leave(wrap);
-      else if (wrap.parentNode) wrap.parentNode.removeChild(wrap);
-      if (changedSources && !O.S.cur && O.S.sources.length) O.pickSource(O.S.sources[0].key);
-      else if (changedSources) O.renderHome();
-    }
-    escPop = window.MHESC ? window.MHESC.push(close, { modal: true }) : null;
+    function close() { shell.close(); }
 
     function runProbe() {
       if (st.probing) return;
@@ -441,22 +438,20 @@ window.MHONLINE_PICKER = function (O) {
         b.onclick = function () { var u = b.getAttribute('data-rinst'); installSingle({ url: u }, u); };
       });
 
+      function submitImportUrl(raw) {
+        var u = String(raw || '').trim();
+        if (!u) { st.impErr = '先粘贴一个地址'; paint(); return; }
+        installSingle({ url: u }, 'url');
+      }
       var impInp = wrap.querySelector('#onImpUrl');
       if (impInp) {
         impInp.oninput = function () { st.impUrl = impInp.value; };
         impInp.onkeydown = function (e) {
-          if (e.key !== 'Enter' || e.isComposing) return;
-          var u = impInp.value.trim();
-          if (!u) { st.impErr = '先粘贴一个地址'; paint(); return; }
-          installSingle({ url: u }, 'url');
+          if (e.key === 'Enter' && !e.isComposing) submitImportUrl(impInp.value);
         };
       }
       var impGo = wrap.querySelector('#onImpGo');
-      if (impGo) impGo.onclick = function () {
-        var u = (st.impUrl || '').trim();
-        if (!u) { st.impErr = '先粘贴一个地址'; paint(); return; }
-        installSingle({ url: u }, 'url');
-      };
+      if (impGo) impGo.onclick = function () { submitImportUrl(st.impUrl); };
       var impFile = wrap.querySelector('#onImpFile');
       if (impFile) impFile.onchange = function () {
         var f = impFile.files && impFile.files[0];

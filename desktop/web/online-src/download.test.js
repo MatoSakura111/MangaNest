@@ -17,6 +17,7 @@ const DOWNLOAD_FILES = [
   'download.js',
 ];
 function loadDownloadInto(ctx) {
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'dedup-d2.js'), 'utf8'), ctx);
   for (const f of DOWNLOAD_FILES) {
     vm.runInNewContext(fs.readFileSync(path.join(__dirname, f), 'utf8'), ctx);
   }

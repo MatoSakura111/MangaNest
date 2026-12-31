@@ -675,6 +675,7 @@ test('Appearance applyLook always uses backgroundSize cover and never shrinks be
   vm.createContext(sandbox);
   const coreCode = fs.readFileSync(path.resolve(__dirname, '../../desktop/web/look-core.js'), 'utf8');
   vm.runInContext(coreCode, sandbox, { filename: 'look-core.js' });
+  vm.runInContext(fs.readFileSync(path.resolve(__dirname, '../../desktop/web/dedup-d3.js'), 'utf8'), sandbox, { filename: 'dedup-d3.js' });
   const code = fs.readFileSync(path.resolve(__dirname, '../../desktop/web/ui-appearance.js'), 'utf8');
   vm.runInContext(code, sandbox, { filename: 'ui-appearance.js' });
 

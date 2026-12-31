@@ -3,7 +3,12 @@ use super::*;
 /// 把 `data/anime.json` 的 `onlineWatch` 合并进「继续观看」。
 /// 合并卡内**每个源各出一个 target**（同源同桶、异源独立，02 §D）：不同源的 `ep/pos` 绝不互算，
 /// 各自 `onlineEp` 保持该源自己的集号；代表源由 `merge_resume_item` 按 `at` 选，不跨源比集号。
-pub(super) fn append_online_resume(data_dir: &Path, doc: &Value, by_key: &mut HashMap<String, Value>) {
+pub(super) fn append_online_resume(
+    data_dir: &Path,
+    doc: &Value,
+    scores: &Map<String, Value>,
+    by_key: &mut HashMap<String, Value>,
+) {
     let Some(ow) = doc.get("onlineWatch").and_then(Value::as_object) else {
         return;
     };
@@ -56,7 +61,7 @@ pub(super) fn append_online_resume(data_dir: &Path, doc: &Value, by_key: &mut Ha
                 .or_else(|| rec_obj.get("bgmSid").and_then(Value::as_u64))
                 .or_else(|| keep_rec.and_then(|kr| kr.get("bgmSid")).and_then(Value::as_u64))
                 .unwrap_or(0)
-                .max(cached_bgm_sid(data_dir, disp));
+                .max(cached_bgm_sid_in(scores, disp));
             let kind = anime::title::parse_title(disp).kind;
             let key = if !disp.is_empty() {
                 anime::identity::card_key(disp, &dir_v, bgm_sid, kind)
@@ -246,9 +251,9 @@ pub(super) fn apply_finished_many_action(
     json!({"ok": true, "updated": updated, "at": at})
 }
 
-pub(super) fn series_done_map(data_dir: &Path) -> Value {
-    read_anime_doc(data_dir)
-        .get("seriesDone")
+/// 从已读出的 `anime.json` 文档派生 `seriesDone` 视图（非 object 当 `{}`）。
+pub(super) fn series_done_from_doc(doc: &Value) -> Value {
+    doc.get("seriesDone")
         .filter(|v| v.is_object())
         .cloned()
         .unwrap_or_else(|| json!({}))

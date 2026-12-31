@@ -113,15 +113,17 @@ function isArchEntry(b) {
  *       数据来自 /api/library；索引里 13/75 但阅读页 75/75 的书，就属于这一层。
  *    ② 归档书（PDF/ZIP 整包）：索引里 uploaded >= 1 即整包入库，**不再拿 1/progressTotal 去画 1%**。
  *    ③ 图集：uploaded >= count（原有 bookDone 口径）。 */
+function libCoverage(b) {
+  var lb = r6LibBook(b);
+  var pg = (lb && (lb.pages || [])[0]) || {};
+  var tot = Number((lb && lb.totalImages) || 0);
+  var cov = Number(pg.images || 0);
+  return { lb: lb, tot: tot, cov: cov, all: tot > 0 && cov >= tot };
+}
+
 function libComplete(b) {
   if (!b) return false;
-  var lb = r6LibBook(b);
-  if (lb) {
-    var pg = (lb.pages || [])[0] || {};
-    var tot = Number(lb.totalImages || 0);
-    var cov = Number(pg.images || 0);
-    if (tot > 0 && cov >= tot) return true;
-  }
+  if (libCoverage(b).all) return true;
   if (b.archiveFile) return Number(b.uploaded || 0) >= 1 || !!b.full;
   if (typeof bookDone === 'function' && bookDone(b)) return true;
   return false;
@@ -129,11 +131,8 @@ function libComplete(b) {
 
 /** 「已上线」环的 tooltip：写阅读页真实覆盖数，而不是索引里那个可能缺行的数。 */
 function libCompleteTip(b) {
-  var lb = r6LibBook(b);
-  var pg = (lb && (lb.pages || [])[0]) || {};
-  var tot = Number((lb && lb.totalImages) || 0);
-  var cov = Number(pg.images || 0);
-  if (tot > 0 && cov >= tot) return '已上线 ' + cov + '/' + tot + ' 张（阅读页已覆盖全书）';
+  var cov = libCoverage(b);
+  if (cov.all) return '已上线 ' + cov.cov + '/' + cov.tot + ' 张（阅读页已覆盖全书）';
   if (b.archiveFile) return '已入库 ' + Number(b.uploaded || 0) + '/' + archTotalOf(b) + ' 个文件';
   return '已上传 ' + Number(b.uploaded || 0) + '/' + Number(b.count || 0) + ' 张';
 }

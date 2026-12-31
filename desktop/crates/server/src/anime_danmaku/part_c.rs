@@ -467,8 +467,8 @@ pub async fn get_danmaku(
     // 使用统一代理探路（自动识别 Clash 7890 / v2ray / 设置页 httpProxy），绝不踩 Windows 死注册表端口。
     let route = crate::cloud::proxy::resolve(&configured_proxy).await;
     let direct = DIRECT_HTTP.clone();
-    let proxy_cli = build_client(&route.proxy, true);
-    let no_redir_cli = build_client(&route.proxy, false);
+    let proxy_cli = cached_client(&route.proxy, true);
+    let no_redir_cli = cached_client(&route.proxy, false);
 
     let bgm_entries = ensure_bgm_index(&state.data_dir, &proxy_cli, &direct).await;
     let matched = match_bgm_entry(&bgm_entries, &title);

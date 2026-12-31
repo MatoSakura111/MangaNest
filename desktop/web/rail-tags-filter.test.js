@@ -23,6 +23,7 @@ function load(books) {
     }
   };
   vm.createContext(sandbox);
+  sandbox.window.normPath = function (p) { return String(p == null ? '' : p).replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase(); };
   vm.runInContext(STATE_SRC, sandbox);
   sandbox.LIB.setBooks(books);
   return sandbox;

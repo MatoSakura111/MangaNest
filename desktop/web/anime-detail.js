@@ -71,18 +71,18 @@
     var sid = isSeriesObj(opts) ? bgmIdOf(opts) : normSid(opts.sid);
     return { q: q, dir: dir, sid: sid };
   }
-  /* 共享 URL 纯函数：原 ?q=&dir= 基础上，sid 为正整数时追加 &sid=。fill.js 复用同一份。 */
-  function buildAiredUrl(q, dir, sid) {
-    var url = '/api/anime/aired?q=' + encodeURIComponent(q || '')
-      + '&dir=' + encodeURIComponent(dir || '');
+  function buildMetaUrl(path, q, dir, sid) {
+    var url = path + '?q=' + encodeURIComponent(q || '') + '&dir=' + encodeURIComponent(dir || '');
     var n = normSid(sid);
-    if (n > 0) url += '&sid=' + encodeURIComponent(n);
-    return url;
+    return n > 0 ? (url + '&sid=' + encodeURIComponent(n)) : url;
   }
-  function airedKey(q, dir, sid) {
-    return 'aired|q:' + q + '|dir:' + String(dir || '').toLowerCase()
+  function metaKeyStr(kind, q, dir, sid) {
+    return kind + '|q:' + q + '|dir:' + String(dir || '').toLowerCase()
       + '|sid:' + (normSid(sid) || 0);
   }
+  /* 共享 URL 纯函数：原 ?q=&dir= 基础上，sid 为正整数时追加 &sid=。fill.js 复用同一份。 */
+  function buildAiredUrl(q, dir, sid) { return buildMetaUrl('/api/anime/aired', q, dir, sid); }
+  function airedKey(q, dir, sid) { return metaKeyStr('aired', q, dir, sid); }
   /* 兼容旧 D.airedUrl(s)：输入系列对象，输出其 aired GET URL。 */
   function airedUrl(s) {
     s = s || {};
@@ -126,29 +126,24 @@
     return sidN > 0 ? ('subject|sid:' + sidN) : ('subject|name:' + String(q || '').trim());
   }
   function bundleKeyOf(o) {
-    return 'bundle|q:' + o.q + '|dir:' + String(o.dir || '').toLowerCase()
-      + '|sid:' + (normSid(o.sid) || 0);
+    return metaKeyStr('bundle', o.q, o.dir, o.sid);
   }
   /* 与 buildAiredUrl 同一套 q/dir/sid 编码规则，换成 detail-bundle 端点。 */
-  function buildBundleUrl(q, dir, sid) {
-    var url = '/api/anime/detail-bundle?q=' + encodeURIComponent(q || '')
-      + '&dir=' + encodeURIComponent(dir || '');
-    var n = normSid(sid);
-    if (n > 0) url += '&sid=' + encodeURIComponent(n);
-    return url;
+  function buildBundleUrl(q, dir, sid) { return buildMetaUrl('/api/anime/detail-bundle', q, dir, sid); }
+  /* Bangumi 条目别名：拿到数字 r.sid 后额外写一份 subject|sid 缓存。 */
+  function aliasSubject(r) {
+    var rsid = normSid(r.sid);
+    if (rsid > 0) {
+      var ak = 'subject|sid:' + rsid;
+      if (metaGet(ak) === null) metaSet(ak, r);
+    }
   }
   /* 把 bundle 的 subject 子对象写进与 loadSubject 完全相同的缓存 key（含 r.sid 别名）。 */
   function cacheSubject(q, sid, subj) {
     if (!subj || !subj.ok) return;
     metaSet(subjectKeyOf(q, sid), subj);
-    var rsid = normSid(subj.sid);
-    if (rsid > 0) {
-      var ak = 'subject|sid:' + rsid;
-      if (metaGet(ak) === null) metaSet(ak, subj);
-    }
+    aliasSubject(subj);
   }
-  function inflightBundleForAired(key) { return BUNDLE_WAIT.get('A|' + key) || null; }
-  function inflightBundleForSubject(key) { return BUNDLE_WAIT.get('S|' + key) || null; }
   /* aired 统一入口：带缓存 + 单飞；fill.js / 预热 / openDetail 共用同一 URL / key。
      入参兼容系列对象（D.loadAired(s) 旧签名）与 {name,q,dir,sid}。
      若同 key 的 bundle 已在途，优先挂到该 bundle 上取 aired，不再单独出网。 */
@@ -160,7 +155,7 @@
     var fetchOwn = function () {
       return metaFetch(key, function () { return mhApi()(buildAiredUrl(o.q, o.dir, o.sid)); });
     };
-    var bp = inflightBundleForAired(key);
+    var bp = BUNDLE_WAIT.get('A|' + key) || null;
     if (bp) {
       return bp.then(function (b) {
         if (b && b.aired && b.aired.ok) return b.aired;   /* bundle 已带回 aired */
@@ -183,13 +178,7 @@
     var sidN = normSid(sid);
     var key = subjectKeyOf(name, sidN);
     var finish = function (r) {
-      if (r && r.ok) {
-        var rsid = normSid(r.sid);
-        if (rsid > 0) {
-          var ak = 'subject|sid:' + rsid;
-          if (metaGet(ak) === null) metaSet(ak, r);
-        }
-      }
+      if (r && r.ok) aliasSubject(r);
       return r;
     };
     var cached = metaGet(key);
@@ -199,7 +188,7 @@
       return metaFetch(key, function () { return mhPost()('/api/anime/subject', body); })
         .then(finish);
     };
-    var bp = inflightBundleForSubject(key);
+    var bp = BUNDLE_WAIT.get('S|' + key) || null;
     if (bp) {
       return bp.then(function (b) {
         if (b && b.subject && b.subject.ok) return finish(b.subject);
@@ -1025,6 +1014,7 @@
 
       fill.liveTick();
       liveT = setInterval(function () {
+        if (document.hidden) return;
         if (isStale()) { if (liveT) { clearInterval(liveT); liveT = 0; } return; }
         fill.liveTick();
       }, 1800);

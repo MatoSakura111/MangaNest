@@ -235,10 +235,11 @@ test('ANIM.floatIn({ lift: 0 }) 逐帧零纵向位移并在收尾清空内联样
   const tweenSrc = animJs.match(/function tween\(ms, step, done, easeFn\) \{[\s\S]*?\n  \}/)[0];
   const floatSrc = animJs.match(/ANIM\.floatIn = function \(el, opts\) \{[\s\S]*?\n  \};/)[0];
   const easeOutCubicSrc = animJs.match(/function easeOutCubic\(p\) \{[^\n]+\}/)[0];
+  const easeOutQuintSrc = animJs.match(/function easeOutQuint\(p\) \{[^\n]+\}/)[0];
   const sandbox = vm.createContext(Object.assign({}, ctx, { ANIM: {}, __win: ctx.window }));
   vm.runInContext(
     'var window = this.__win;\nfunction reduced(){ return false; }\n' + tweenSrc + '\n'
-    + easeOutCubicSrc + '\nANIM.tween = tween; ANIM.easeOutCubic = easeOutCubic;\n'
+    + easeOutCubicSrc + '\n' + easeOutQuintSrc + '\nANIM.tween = tween; ANIM.easeOutCubic = easeOutCubic;\n'
     + floatSrc,
     sandbox,
   );

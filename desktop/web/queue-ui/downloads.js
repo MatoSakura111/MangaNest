@@ -8,47 +8,9 @@ window.MHQ_DOWNLOADS = function (C) {
     try { return (typeof C.$ === 'function') ? C.$(id) : null; } catch (e) { return null; }
   }
 
-  function escH(s) {
-    var v = (s == null) ? '' : String(s);
-    if (typeof esc === 'function') return esc(v);
-    if (typeof window !== 'undefined' && typeof window.esc === 'function') return window.esc(v);
-    return v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-  }
-
-  function fmtB(n) {
-    if (typeof fmtBytes === 'function') return fmtBytes(n);
-    if (typeof window !== 'undefined' && typeof window.fmtBytes === 'function') return window.fmtBytes(n);
-    var v = Number(n) || 0;
-    if (v < 1024) return v + ' B';
-    var units = ['KB', 'MB', 'GB', 'TB'];
-    var i = -1;
-    do { v = v / 1024; i++; } while (v >= 1024 && i < units.length - 1);
-    return v.toFixed(1) + ' ' + units[i];
-  }
-
-  function showToast(msg, ms) {
-    try {
-      if (typeof toast === 'function') { toast(msg, ms); return; }
-      if (typeof window !== 'undefined' && typeof window.toast === 'function') window.toast(msg, ms);
-    } catch (e) { /* 忽略提示失败 */ }
-  }
-
-  function askConfirm(msg) {
-    try {
-      if (typeof appConfirm === 'function') return appConfirm(msg);
-      if (typeof window !== 'undefined' && typeof window.appConfirm === 'function') return window.appConfirm(msg);
-    } catch (e) { /* 忽略确认失败 */ }
-    return Promise.resolve(false);
-  }
-
-  function postApi(url, body) {
-    try {
-      if (typeof post === 'function') return Promise.resolve(post(url, body));
-      if (typeof window !== 'undefined' && typeof window.post === 'function') return Promise.resolve(window.post(url, body));
-    } catch (e) { return Promise.reject(e); }
-    return Promise.reject(new Error('post 不可用'));
-  }
+  /* 直接调用项目唯一入口：转义 esc / 体积 fmtBytes / 提示 toast / 确认 appConfirm / 请求 post。
+     此前这里自造了 escH/fmtB/showToast/askConfirm/postApi 五个平行 fallback 包装层，
+     撞「禁平行包装层 / 五个唯一入口」红线，已删除，改直调核心入口（参数与返回/Promise 契约不变）。 */
 
   function setText(el, val) {
     if (el && el.textContent !== val) el.textContent = val;
@@ -60,10 +22,13 @@ window.MHQ_DOWNLOADS = function (C) {
   }
 
   var pendingBtDel = {};         // 已点删除、尚未到期的 BT 任务 hash：先隐藏，撤回即恢复
-  var lastManga = '';
-  var lastMangaActs = '';
-  var lastOnline = '';
-  var lastAnime = '';
+  var lastHtml = { manga: '', acts: '', online: '', anime: '' };
+  function paintBlock(name, id, html) {
+    if (lastHtml[name] === html) return;
+    lastHtml[name] = html;
+    var el = getEl(id);
+    if (el) el.innerHTML = html;
+  }
 
   var DL_TEXT = { pending: '排队中', running: '正在下载', done: '已完成',
     error: '失败', cancelled: '已取消' };
@@ -79,18 +44,36 @@ window.MHQ_DOWNLOADS = function (C) {
     return [];
   }
 
-  function mangaAll() {
+  function dlItems(globalName) {
     try {
-      var a = (window.MHDL && window.MHDL.items) || [];
+      var a = (window[globalName] && window[globalName].items) || [];
       return (a && typeof a.filter === 'function') ? a : [];
     } catch (e) { return []; }
   }
+  function mangaAll() { return dlItems('MHDL'); }
+  function rawAni() { return dlItems('ANIDL'); }
 
-  function rawAni() {
-    try {
-      var a = (window.ANIDL && window.ANIDL.items) || [];
-      return (a && typeof a.filter === 'function') ? a : [];
-    } catch (e) { return []; }
+  function progHtml(pct) {
+    return '<div class="dlh-prog"><div class="dlh-bar"><i style="width:' + pct + '%"></i></div>'
+      + '<span class="dlh-pct">' + pct + '%</span></div>';
+  }
+
+  function dlRow(cls, bucket, titleHtml, badgeText, acts, showProg, pct, subTitle, subText) {
+    var html = '<div class="' + cls + '">'
+      + '<div class="dlh-row-t">' + titleHtml
+      + '<span class="dlh-badge ' + bucket + '">' + esc(badgeText) + '</span>'
+      + '<div class="dlh-row-acts">' + acts + '</div></div>';
+    if (showProg) html += progHtml(pct);
+    html += '<div class="dlh-sub2"' + (subTitle ? ' title="' + esc(subTitle) + '"' : '') + '>' + subText + '</div></div>';
+    return html;
+  }
+
+  function revealPath(p) {
+    post('/api/reveal', { path: p }).then(function (r) {
+      if (r && r.ok === false) toast('打开失败：' + (r.error || ''), 3600);
+    }).catch(function (e) {
+      toast('打开失败：' + ((e && e.message) || e), 3600);
+    });
   }
 
   function onlineRun() {
@@ -158,25 +141,17 @@ window.MHQ_DOWNLOADS = function (C) {
     var out = it.out || '';
     var titleRaw = it.title || '';
     var btn = out
-      ? '<button type="button" class="ghost small" data-dl-act="open-path" data-path="' + escH(out) + '">打开位置</button>'
+      ? '<button type="button" class="ghost small" data-dl-act="open-path" data-path="' + esc(out) + '">打开位置</button>'
       : '';
-    var html = '<div class="dlh-row' + (bucket === 'error' ? ' is-error' : '') + '">'
-      + '<div class="dlh-row-t"><b title="' + escH(titleRaw) + '">' + escH(it.title || '未命名') + '</b>'
-      + '<span class="dlh-badge ' + bucket + '">' + escH(statusText) + '</span>'
-      + '<div class="dlh-row-acts">' + btn + '</div></div>';
-    if (bucket !== 'done') {
-      html += '<div class="dlh-prog"><div class="dlh-bar"><i style="width:' + pct + '%"></i></div>'
-        + '<span class="dlh-pct">' + pct + '%</span></div>';
-    }
-    html += '<div class="dlh-sub2"' + (out ? ' title="' + escH(out) + '"' : '') + '>'
-      + escH(meta) + '</div></div>';
-    return html;
+    return dlRow('dlh-row' + (bucket === 'error' ? ' is-error' : ''), bucket,
+      '<b title="' + esc(titleRaw) + '">' + esc(it.title || '未命名') + '</b>',
+      statusText, btn, bucket !== 'done', pct, out, esc(meta));
   }
 
   function btLine(t) {
-    if (t.done) return '已完成 · ' + fmtB(t.size);
+    if (t.done) return '已完成 · ' + fmtBytes(t.size);
     var bits = [];
-    if (t.speed) bits.push(fmtB(t.speed) + '/s');
+    if (t.speed) bits.push(fmtBytes(t.speed) + '/s');
     else bits.push(BT_STATE[t.state] || '等引擎调度');
     if ((t.engine || '') !== 'librqbit') {
       bits.push('做种 ' + (Number(t.seeds) || 0) + '/' + (Number(t.swarm) || 0));
@@ -184,7 +159,7 @@ window.MHQ_DOWNLOADS = function (C) {
         bits.push('可用性 ' + Number(t.availability).toFixed(2));
       }
     }
-    if (Number(t.left) > 0) bits.push('剩余 ' + fmtB(t.left));
+    if (Number(t.left) > 0) bits.push('剩余 ' + fmtBytes(t.left));
     return bits.join(' · ');
   }
 
@@ -202,27 +177,20 @@ window.MHQ_DOWNLOADS = function (C) {
     var acts = '';
     if (path) {
       acts += '<button type="button" class="ghost small" data-dl-act="open-path" data-path="'
-        + escH(path) + '">打开目录</button>';
+        + esc(path) + '">打开目录</button>';
     }
     if (!t.done) {
       var paused = t.state === 'paused';
-      acts += '<button type="button" class="ghost small btps" data-btps="' + escH(t.hash || '')
+      acts += '<button type="button" class="ghost small btps" data-btps="' + esc(t.hash || '')
         + '" data-paused="' + (paused ? '1' : '0') + '" title="暂停或继续（已下字节保留）">'
         + (paused ? '继续' : '暂停') + '</button>';
     }
     acts += '<button type="button" class="ghost small danger-act btdel" data-btdel="'
-      + escH(t.hash || '') + '" title="删除任务（含已下载文件）">删除</button>';
+      + esc(t.hash || '') + '" title="删除任务（含已下载文件）">删除</button>';
     var cls = 'dlh-row dl-bt' + (stuck ? ' is-stall' : '') + (bucket === 'error' ? ' is-error' : '');
-    var html = '<div class="' + cls + '">'
-      + '<div class="dlh-row-t"><b title="' + escH(t.name || '') + '">' + escH(t.name || '') + '</b>'
-      + '<span class="dlh-badge ' + bucket + '">' + escH(badgeText) + '</span>'
-      + '<div class="dlh-row-acts">' + acts + '</div></div>';
-    if (!t.done) {
-      html += '<div class="dlh-prog"><div class="dlh-bar"><i style="width:' + pct + '%"></i></div>'
-        + '<span class="dlh-pct">' + pct + '%</span></div>';
-    }
-    html += '<div class="dlh-sub2" title="' + escH(path) + '">' + escH(btLine(t)) + '</div></div>';
-    return html;
+    return dlRow(cls, bucket,
+      '<b title="' + esc(t.name || '') + '">' + esc(t.name || '') + '</b>',
+      badgeText, acts, !t.done, pct, path, esc(btLine(t)));
   }
 
   function onlinePct(run) {
@@ -237,8 +205,8 @@ window.MHQ_DOWNLOADS = function (C) {
   }
 
   function onlineCard(run, bucket) {
-    var title = escH(run.comicTitle || run.title || '在线漫画下载');
-    var statusText = escH(RUN_TEXT[run.status] || run.status || '');
+    var title = esc(run.comicTitle || run.title || '在线漫画下载');
+    var statusText = esc(RUN_TEXT[run.status] || run.status || '');
     var pct = onlinePct(run);
     var bits = [];
     if (run.curChapter) bits.push(String(run.curChapter));
@@ -249,7 +217,7 @@ window.MHQ_DOWNLOADS = function (C) {
       bits.push('本话 ' + (Number(run.pageDone) || 0) + '/' + Number(run.pageTotal) + ' 页');
     }
     if (run.lastMsg) bits.push(String(run.lastMsg));
-    var detail = escH(bits.join(' · '));
+    var detail = esc(bits.join(' · '));
     var btns = '';
     if (bucket === 'live') {
       if (run.status === 'paused') {
@@ -260,10 +228,7 @@ window.MHQ_DOWNLOADS = function (C) {
     var html = '<div class="dlh-onl-h"><b>' + title + '</b>'
       + '<span class="dlh-badge ' + bucket + '">' + statusText + '</span>'
       + '<div class="dlh-row-acts">' + btns + '</div></div>';
-    if (bucket !== 'done') {
-      html += '<div class="dlh-prog"><div class="dlh-bar"><i style="width:' + pct + '%"></i></div>'
-        + '<span class="dlh-pct">' + pct + '%</span></div>';
-    }
+    if (bucket !== 'done') html += progHtml(pct);
     html += '<div class="dlh-sub2">' + detail + '</div>';
     return html;
   }
@@ -291,11 +256,7 @@ window.MHQ_DOWNLOADS = function (C) {
     var mangaHtml = mangaOrder.map(function (row) {
       return mangaRow(row.item, row.b);
     }).join('');
-    if (mangaHtml !== lastManga) {
-      lastManga = mangaHtml;
-      var listEl = getEl('dlMangaList');
-      if (listEl) listEl.innerHTML = mangaHtml;
-    }
+    paintBlock('manga', 'dlMangaList', mangaHtml);
 
     var actsHtml = '';
     if (mhdlRunning) {
@@ -309,11 +270,7 @@ window.MHQ_DOWNLOADS = function (C) {
     if (canClear) {
       actsHtml += '<button type="button" class="ghost small" data-dl-act="manga-clear">清除</button>';
     }
-    if (actsHtml !== lastMangaActs) {
-      lastMangaActs = actsHtml;
-      var actsEl = getEl('dlMangaActs');
-      if (actsEl) actsEl.innerHTML = actsHtml;
-    }
+    paintBlock('acts', 'dlMangaActs', actsHtml);
 
     var destEl = getEl('dlMangaDest');
     var destPathEl = getEl('dlMangaDestPath');
@@ -334,29 +291,14 @@ window.MHQ_DOWNLOADS = function (C) {
     var onlineShow = runActive && (filterVal === 'all' || filterVal === rBucket);
     var onlineBox = getEl('dlOnlineBox');
     setHidden(onlineBox, !onlineShow);
-    if (!onlineShow) {
-      if (lastOnline !== '') {
-        lastOnline = '';
-        if (onlineBox) onlineBox.innerHTML = '';
-      }
-    } else {
-      var onlineHtml = onlineCard(run, rBucket);
-      if (onlineHtml !== lastOnline) {
-        lastOnline = onlineHtml;
-        if (onlineBox) onlineBox.innerHTML = onlineHtml;
-      }
-    }
+    paintBlock('online', 'dlOnlineBox', onlineShow ? onlineCard(run, rBucket) : '');
 
     /* ---------- 动画 BT 下载 ---------- */
     var animeOrder = orderRows(aniVisible, btBucket, filterVal);
     var animeHtml = animeOrder.map(function (row) {
       return animeRow(row.item);
     }).join('');
-    if (animeHtml !== lastAnime) {
-      lastAnime = animeHtml;
-      var alistEl = getEl('dlAnimeList');
-      if (alistEl) alistEl.innerHTML = animeHtml;
-    }
+    paintBlock('anime', 'dlAnimeList', animeHtml);
 
     /* ---------- 计数、空态、目的地 ---------- */
     setText(getEl('dlMangaCount'), String(rawManga.length));
@@ -373,20 +315,15 @@ window.MHQ_DOWNLOADS = function (C) {
     /* ---------- 全局汇总 ---------- */
     if (typeof C.onSummary === 'function') {
       var live = 0, done = 0, error = 0;
-      var j, b;
-      for (j = 0; j < rawManga.length; j++) {
-        b = bucketOf(rawManga[j] && rawManga[j].status);
-        if (b === 'live') live++; else if (b === 'done') done++; else error++;
+      function tally(list, bucketFn) {
+        for (var j = 0; j < list.length; j++) {
+          var b = bucketFn(list[j]);
+          if (b === 'live') live++; else if (b === 'done') done++; else error++;
+        }
       }
-      for (j = 0; j < aniVisible.length; j++) {
-        b = btBucket(aniVisible[j]);
-        if (b === 'live') live++; else if (b === 'done') done++; else error++;
-      }
-      var ups = readUploads();
-      for (j = 0; j < ups.length; j++) {
-        b = bucketOf(ups[j] && ups[j].status);
-        if (b === 'live') live++; else if (b === 'done') done++; else error++;
-      }
+      tally(rawManga, function (it) { return bucketOf(it && it.status); });
+      tally(aniVisible, btBucket);
+      tally(readUploads(), function (it) { return bucketOf(it && it.status); });
       try { C.onSummary({ live: live, done: done, error: error }); } catch (e) { /* 忽略汇总失败 */ }
     }
   }
@@ -407,13 +344,13 @@ window.MHQ_DOWNLOADS = function (C) {
       var ph = ps.getAttribute('data-btps') || '';
       if (!ph) return;
       var to = ps.getAttribute('data-paused') !== '1';
+      var failPause = function (msg) {
+        ps.disabled = false;
+        toast('没切过来：' + msg, 4200);
+      };
       ps.disabled = true;
-      postApi('/api/anime/task/pause', { hash: ph, paused: to }).then(function (r) {
-        if (!r || r.ok === false) {
-          ps.disabled = false;
-          showToast('没切过来：' + ((r && r.error) || '未知原因'), 4200);
-          return;
-        }
+      post('/api/anime/task/pause', { hash: ph, paused: to }).then(function (r) {
+        if (!r || r.ok === false) { failPause((r && r.error) || '未知原因'); return; }
         ps.disabled = false;
         try {
           var arr = (window.ANIDL && window.ANIDL.items) || [];
@@ -428,11 +365,10 @@ window.MHQ_DOWNLOADS = function (C) {
             if (typeof window.ANIDL.poll === 'function') window.ANIDL.poll();
           }
         } catch (e) { }
-        showToast(to ? '已暂停（已下的字节都留着）' : '已继续', 2400);
+        toast(to ? '已暂停（已下的字节都留着）' : '已继续', 2400);
         render();
       }).catch(function (e) {
-        ps.disabled = false;
-        showToast('没切过来：' + ((e && e.message) || e), 4200);
+        failPause((e && e.message) || e);
       });
       return;
     }
@@ -448,18 +384,18 @@ window.MHQ_DOWNLOADS = function (C) {
         return t && String(t.hash) === String(h);
       })[0] || {};
       var taskName = task.name || h;
+      var btDelFail = function (msg) {
+        b.disabled = false;
+        delete pendingBtDel[h];
+        render();
+        toast('任务没删掉：' + msg, 4800);
+      };
       var runRemove = function () {
         b.disabled = true;
-        postApi('/api/anime/task/remove', { hash: h, files: true }).then(function (r) {
-          if (!r || r.ok === false) {
-            b.disabled = false;
-            delete pendingBtDel[h];
-            render();
-            showToast('任务没删掉：' + ((r && r.error) || '未知原因'), 4800);
-            return;
-          }
+        post('/api/anime/task/remove', { hash: h, files: true }).then(function (r) {
+          if (!r || r.ok === false) { btDelFail((r && r.error) || '未知原因'); return; }
           delete pendingBtDel[h];
-          showToast('任务已删除（含已下载文件）', 3600);
+          toast('任务已删除（含已下载文件）', 3600);
           render();
           try {
             if (window.ANIDL && typeof window.ANIDL.poll === 'function') window.ANIDL.poll();
@@ -467,12 +403,7 @@ window.MHQ_DOWNLOADS = function (C) {
           try {
             if (typeof window.ANI_RELOAD === 'function') window.ANI_RELOAD();
           } catch (e) { /* 未加载 */ }
-        }).catch(function (e) {
-          b.disabled = false;
-          delete pendingBtDel[h];
-          render();
-          showToast('任务没删掉：' + ((e && e.message) || e), 4800);
-        });
+        }).catch(function (e) { btDelFail((e && e.message) || e); });
       };
       if (window.MHUNDO && typeof window.MHUNDO.defer === 'function') {
         pendingBtDel[h] = 1;
@@ -487,7 +418,7 @@ window.MHQ_DOWNLOADS = function (C) {
         });
         return;
       }
-      Promise.resolve(askConfirm('删除这个下载任务？\n'
+      Promise.resolve(appConfirm('删除这个下载任务？\n'
         + '· 停止并从下载引擎移除任务\n'
         + '· **已经下到一半的文件也一起删掉**（不进回收站）')).then(function (yes) {
         if (!yes) return;
@@ -503,70 +434,44 @@ window.MHQ_DOWNLOADS = function (C) {
     if (!el) return;
     var act = el.getAttribute('data-dl-act') || '';
 
-    if (act === 'open-path') {
-      var p = el.getAttribute('data-path') || '';
-      if (!p) return;
-      postApi('/api/reveal', { path: p }).then(function (r) {
-        if (r && r.ok === false) showToast('打开失败：' + (r.error || ''), 3600);
-      }).catch(function (e) {
-        showToast('打开失败：' + ((e && e.message) || e), 3600);
-      });
-      return;
-    }
-
-    if (act === 'open-dest') {
-      var dp = '';
-      try { dp = (window.MHDL && window.MHDL.dest) || ''; } catch (e) { dp = ''; }
-      if (!dp) return;
-      postApi('/api/reveal', { path: dp }).then(function (r) {
-        if (r && r.ok === false) showToast('打开失败：' + (r.error || ''), 3600);
-      }).catch(function (e) {
-        showToast('打开失败：' + ((e && e.message) || e), 3600);
-      });
+    if (act === 'open-path' || act === 'open-dest') {
+      var rp = '';
+      if (act === 'open-path') rp = el.getAttribute('data-path') || '';
+      else { try { rp = (window.MHDL && window.MHDL.dest) || ''; } catch (e) { rp = ''; } }
+      if (rp) revealPath(rp);
       return;
     }
 
     if (act === 'manga-stop') {
-      postApi('/api/download/cancel', {}).then(function (r) {
-        showToast((r && r.message) || '正在停止…', 4000);
+      post('/api/download/cancel', {}).then(function (r) {
+        toast((r && r.message) || '正在停止…', 4000);
       }).catch(function () {
-        showToast('停止失败：后端没响应', 4000);
+        toast('停止失败：后端没响应', 4000);
       });
       return;
     }
 
     if (act === 'manga-clear') {
-      postApi('/api/download/clear', {}).then(function (r) {
+      post('/api/download/clear', {}).then(function (r) {
         if (r && r.download) {
           window.MHDL = window.MHDL || {};
           window.MHDL.items = r.download.items || [];
           window.MHDL.running = !!r.download.running;
         }
-        lastManga = '';
-        lastMangaActs = '';
+        lastHtml.manga = '';
+        lastHtml.acts = '';
         render();
         if (typeof C.ensureTick === 'function') C.ensureTick();
       }).catch(function (e) {
-        showToast('清除失败：' + ((e && e.message) || e), 4000);
+        toast('清除失败：' + ((e && e.message) || e), 4000);
       });
       return;
     }
 
-    if (act === 'online-cancel') {
+    if (act === 'online-cancel' || act === 'online-resume') {
+      var ofn = act === 'online-cancel' ? 'cancelDownload' : 'resumeDownload';
       try {
-        if (window.ONLINE && typeof window.ONLINE.cancelDownload === 'function') {
-          window.ONLINE.cancelDownload();
-        }
-      } catch (e) { /* 在线模块未就绪 */ }
-      render();
-      return;
-    }
-
-    if (act === 'online-resume') {
-      try {
-        if (window.ONLINE && typeof window.ONLINE.resumeDownload === 'function') {
-          window.ONLINE.resumeDownload();
-        }
+        if (window.ONLINE && typeof window.ONLINE[ofn] === 'function') window.ONLINE[ofn]();
       } catch (e) { /* 在线模块未就绪 */ }
       render();
       return;

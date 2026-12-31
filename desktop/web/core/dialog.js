@@ -285,6 +285,40 @@ MHUI.askText = function (opts) {
   });
 };
 
+/* 通用模态壳：创建并挂载 `.modal` 壳，统一走 MHMOTION 入场/退场、MHFOCUS 焦点与
+   MHESC 注册；`close(val)` 幂等，只清理一次（注销 Esc、释放焦点、退场摘节点）并 resolve。
+   返回 `{ wrap, box, close, promise }`；opts: { className, boxClass, boxStyle, html, focus, escValue, backdrop }。 */
+MHUI.modalShell = function (opts) {
+  opts = opts || {};
+  var wrap = document.createElement('div');
+  wrap.className = 'modal' + (opts.className ? (' ' + opts.className) : '');
+  wrap.innerHTML = '<div class="modalbox' + (opts.boxClass ? (' ' + opts.boxClass) : '') + '"'
+    + (opts.boxStyle ? ' style="' + opts.boxStyle + '"' : '') + '>'
+    + (opts.html || '') + '</div>';
+  var box = wrap.querySelector('.modalbox');
+  var closed = false;
+  var escPop = null;
+  var resolveFn = null;
+  var promise = new Promise(function (resolve) { resolveFn = resolve; });
+  var escVal = opts.escValue === undefined ? null : opts.escValue;
+  function close(v) {
+    if (closed) return;
+    closed = true;
+    if (escPop) { escPop(); escPop = null; }
+    if (window.MHFOCUS) window.MHFOCUS.leave(wrap);
+    MHMOTION.leave(wrap);
+    resolveFn(v);
+  }
+  document.body.appendChild(wrap);
+  MHMOTION.enter(wrap);
+  if (opts.backdrop) {
+    wrap.onclick = function (ev) { if (ev.target === wrap) close(escVal); };
+  }
+  escPop = window.MHESC ? window.MHESC.push(function () { close(escVal); }, { modal: true }) : null;
+  if (window.MHFOCUS) window.MHFOCUS.enter(wrap, opts.focus || null);
+  return { wrap: wrap, box: box, close: close, promise: promise };
+};
+
 /* ---------------- 选择器：视图四档 + 新建文件夹----------------
    用户：「四颗视图键此处不要直接放，做个抽屉放新建文件夹功能键的左边」。
    所以工具行只剩「面包屑 · 视图 ▾ · 新建文件夹」，四档收进 #dirPickDrawer，

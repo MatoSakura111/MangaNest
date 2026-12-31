@@ -191,10 +191,11 @@ function readerRenderBody() {
 
   if (readerIsVertical()) {
     var frag = document.createDocumentFragment();
+    var curV = Number(readerState.cur) || 0;
     for (var i = 0; i < readerState.pages.length; i++) {
       var im = document.createElement("img");
       im.className = "rpage";
-      im.setAttribute("loading", i < READER_VERT_EAGER ? "eager" : "lazy");
+      im.setAttribute("loading", (i >= curV && i < curV + READER_VERT_EAGER) ? "eager" : "lazy");
       im.setAttribute("decoding", "async");
       im.dataset.idx = String(i);
       var pg = readerState.pages[i];
@@ -292,6 +293,9 @@ function readerTrackSize(im, p) {
       }
     }
     readerInvalidateFrame();
+    /* 新解码页立刻按驻留上限回收离当前页最远的页，不等下一次滚动 IO 回调 */
+    var rb = (typeof readerEl === "function") ? readerEl("readerBody") : null;
+    if (rb && typeof readerEvictSweep === "function") readerEvictSweep(rb);
   });
   im.addEventListener("error", function () {
     im.classList.remove("rpending");
@@ -347,7 +351,7 @@ function readerPageDeferred(p) {
    这里把**离开视口上下各 5 屏**的页从 DOM 上摘掉 src：位图释放，锁住原高度让版式
    1px 不动；滚回来由 readerEvictRestore 补回（blob 还在缓存就同步赋，0 网络）。
    跟 readerLazyIO 分工不同：那个只管「从没喂过的 deferred 页」，本观察器管所有页。 */
-var READER_EVICT_LIVE_MAX = 40;      /* 已加载页数量软上限：超过才按「离当前页最远」补卸 */
+var READER_EVICT_LIVE_MAX = 8;      /* 已加载页数量软上限：超过才按「离当前页最远」补卸 */
 var readerEvictIO = null;
 var readerEvictSweepAt = 0;
 
@@ -495,7 +499,15 @@ function readerLazyFill(body) {
   readerEvictWatch(body, tok);
   if (!imgs.length) return;
   /* 首屏几张不等观察器：IntersectionObserver 要等一帧才回调，先看到一排空框很傻 */
-  for (var s = 0; s < Math.min(6, imgs.length); s++) fire(imgs[s]);
+  /* 首帧预热从当前页起取 3 张（续读跳页时不再把第 1 页起 6 张全拉一遍白占位图） */
+  var curIdx = Number(readerState && readerState.cur) || 0;
+  var startAt = 0;
+  for (var f = 0; f < imgs.length; f++) {
+    if (Number(imgs[f].dataset.idx) >= curIdx) { startAt = f; break; }
+    if (f === imgs.length - 1) startAt = imgs.length;
+  }
+  if (startAt >= imgs.length) startAt = Math.max(0, imgs.length - 3);
+  for (var s = startAt; s < Math.min(imgs.length, startAt + 3); s++) fire(imgs[s]);
   if (typeof IntersectionObserver !== "function") {
     for (var j = 0; j < imgs.length; j++) fire(imgs[j]);
     return;

@@ -385,7 +385,7 @@ window.MH_ONSRC_PLAY = function (OS) {
           lastErr = new Error('换源没有打开播放器');
           return pauseAndRetry();
         }, function (e) {
-          if (stale() || isStale(e) || isStaleGenErr(e)) { bail(); return null; }
+          if (stale() || isStale(e)) { bail(); return null; }
           lastErr = e || lastErr;
           var triedSrcList = (e && e.exclude) || [];
           if (Array.isArray(triedSrcList)) triedSrcList.forEach(function (s) {
@@ -406,7 +406,6 @@ window.MH_ONSRC_PLAY = function (OS) {
           return pauseAndRetry(wait);
         });
       }
-      function isStaleGenErr(e) { return !!(e && (e.stale === true || e.code === 'stale_gen')); }
       function pauseAndRetry(wait) {
         if (stale()) { bail(); return null; }
         var remain = TIMING.relayBudgetMs - (Date.now() - tStart);
@@ -416,6 +415,16 @@ window.MH_ONSRC_PLAY = function (OS) {
         return sleep(Math.min(w, remain)).then(step);
       }
       return step();
+    }
+
+    /* 同源还有没试过的候选线路就隔一小拍补下一条；返回是否已安排补线。 */
+    function retryIfRemain() {
+      if (!candidates(tried).length) return false;
+      setTimeout(function () {
+        if (stale()) { bail(); return; }
+        onsrcPlayEp(ui, o, st, ep, btn, '', tried, start);
+      }, TIMING.retryGapMs);
+      return true;
     }
 
     /* 打开某一条已选定线路；失败则同源补下一条，全部试完转跨源接力。 */
@@ -428,14 +437,7 @@ window.MH_ONSRC_PLAY = function (OS) {
         if (stale()) { bail(); return; }
         st.probe[L.line] = { state: 'bad', reason: (e && e.message) || String(e) };
         tried[L.line] = 1;
-        var remain = candidates(tried);
-        if (remain.length) {
-          setTimeout(function () {
-            if (stale()) { bail(); return; }
-            onsrcPlayEp(ui, o, st, ep, btn, '', tried, start);
-          }, TIMING.retryGapMs);
-          return;
-        }
+        if (retryIfRemain()) return;
         /* 同源候选全灭：起播期走五源自动接力；已起播则沿用原有播放中 autoSwitch。 */
         if (st && st.started) {
           SWITCH.autoSwitch(ui, o, ep, st, e).catch(failAll);
@@ -480,14 +482,7 @@ window.MH_ONSRC_PLAY = function (OS) {
             if (st.probe) st.probe[r.line] = { state: 'bad', reason: r.error || '解析失败' };
           }
         });
-        var remain = candidates(tried);
-        if (remain.length) {
-          setTimeout(function () {
-            if (stale()) { bail(); return; }
-            onsrcPlayEp(ui, o, st, ep, btn, '', tried, start);
-          }, TIMING.retryGapMs);
-          return;
-        }
+        if (retryIfRemain()) return;
         relayStartup(new Error((results[0] && results[0].error) || '这一集的线路都不通')).catch(failAll);
       });
     }

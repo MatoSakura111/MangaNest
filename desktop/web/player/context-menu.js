@@ -96,15 +96,7 @@ window.MHPD_CTX = function (C) {
     }
 
     el.appendChild(ctxItem('媒体信息', '', function () { C.openMenu('info'); }));
-    el.appendChild(ctxItem('跳过片头 (+85s)', 'S', function () {
-      if (!window.MHPlayerExtras || !S.st) return;
-      var hasNextEp = C.queueHas() && S.queue.index < S.queue.items.length - 1;
-      var pref = window.MHPlayerExtras.getSeriesPref(C.currentSeriesKey());
-      var skipA = window.MHPlayerExtras.manualSkipAction(
-        C.currentSeekBase(), Number(S.st.duration) || 0, S.st.chapters, pref, hasNextEp
-      );
-      if (skipA) C.runSkipAction(skipA);
-    }));
+    el.appendChild(ctxItem('跳过片头 (+85s)', 'S', function () { C.manualSkip(); }));
     var chaps = Array.isArray(st.chapters) ? st.chapters : [];
     if (chaps.length > 1) {
       el.appendChild(ctxSub('章节跳转', chaps.map(function (c, ci) {

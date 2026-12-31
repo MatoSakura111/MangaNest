@@ -45,11 +45,7 @@ window.ONLINE_FAV = function (deps) {
       try { localStorage.setItem(FAV_LS, JSON.stringify(got)); } catch (e) { /* 写不进就算了，后端才是真源 */ }
  /*：老收藏存的是源站地址，早就过期了。先记下来，**等用户真的打开
          收藏页**再去问详情 —— 在首页就朝源站打一堆 loadInfo，等于白花流量。 */
-      favNeedFix = Object.keys(got).filter(function (k) {
-        var f = got[k];
-        return f && f.s === S.cur && f.id != null
-          && !(f.cover && String(f.cover).indexOf('/api/online/favcover') === 0);
-      });
+      favNeedFix = Object.keys(got).filter(function (k) { return favNeedsFix(got[k], true); });
       if (S.favOpen) { favFixAll(); renderHome(); }
     }).catch(function () {
       favLoaded = false;            // 下一次渲染再试；不把"拉失败"当成"没有收藏"
@@ -68,29 +64,30 @@ window.ONLINE_FAV = function (deps) {
   }
 
   function favKey(src, id) { return String(src) + '#' + String(id); }
+  function favNeedsFix(f, sameSrc) {
+    return !!(f && f.id != null && f.s && (!sameSrc || f.s === S.cur)
+      && !(f.cover && String(f.cover).indexOf('/api/online/favcover') === 0));
+  }
 
   function favHas(id) { return !!favAll()[favKey(S.cur, id)]; }
 
  /*：收藏**按源独立**（「收藏居然是所有漫画源的，我要求每个源独立收藏」）。
      工具条上的数字、收藏页的列表都只算当前源；换源就换一套收藏。
      ⚠ 存储仍是同一份 kv（key 里带源），别按源拆文件 —— 换源不该丢数据。 */
-  function favCount(allSources) {
-    var all = favAll();
-    return Object.keys(all).filter(function (k) {
-      var f = all[k];
-      if (!f || f.id == null) return false;
-      return allSources ? true : (String(f.s) === String(S.cur));
-    }).length;
-  }
-
-  function favList(allSources) {
+  function favFiltered(allSources) {
     var all = favAll();
     return Object.keys(all).map(function (k) { return all[k]; })
       .filter(function (f) {
         if (!f || f.id == null) return false;
         return allSources ? true : (String(f.s) === String(S.cur));
-      })
-      .sort(function (a, b) { return (b.at || 0) - (a.at || 0); });
+      });
+  }
+  function favCount(allSources) {
+    return favFiltered(allSources).length;
+  }
+
+  function favList(allSources) {
+    return favFiltered(allSources).sort(function (a, b) { return (b.at || 0) - (a.at || 0); });
   }
 
  /* 收藏封面：**后端取图、存成本机文件**，前端只存一个稳定地址。
@@ -126,14 +123,18 @@ window.ONLINE_FAV = function (deps) {
     });
   }
 
+  function favInfoOf(inst, id) {
+    if (!inst || !inst.comic || typeof inst.comic.loadInfo !== 'function') {
+      throw new Error('这个源没有详情接口');
+    }
+    return Promise.resolve(inst.comic.loadInfo(id));
+  }
+
   function favRefreshCover(srcKey, id, key) {
     if (favFixBusy[key]) return;
     favFixBusy[key] = 1;
     favInst(srcKey).then(function (inst) {
-      if (!inst || !inst.comic || typeof inst.comic.loadInfo !== 'function') {
-        throw new Error('这个源没有详情接口');
-      }
-      return Promise.resolve(inst.comic.loadInfo(id)).then(function (info) {
+      return favInfoOf(inst, id).then(function (info) {
         return coverSpec(inst, info || {}, id);
       }).then(function (spec) {
         if (!spec || !spec.url) throw new Error('详情里没有封面');
@@ -152,9 +153,7 @@ window.ONLINE_FAV = function (deps) {
     var fix = 0;
     favNeedFix.forEach(function (k) {
       var f = got[k];
-      if (!f || !f.s || f.id == null) return;
-      if (f.cover && String(f.cover).indexOf('/api/online/favcover') === 0) return;
-      if (fix >= 6) return;
+      if (!favNeedsFix(f, false) || fix >= 6) return;
       fix++;
       favRefreshCover(f.s, f.id, k);
     });
@@ -209,10 +208,7 @@ window.ONLINE_FAV = function (deps) {
       var f = todo[i++];
       if (btn) btn.textContent = '检查中 ' + i + '/' + todo.length;
       loadInst(f.s).then(function (inst) {
-        if (!inst || !inst.comic || typeof inst.comic.loadInfo !== 'function') {
-          throw new Error('这个源没有详情接口');
-        }
-        return Promise.resolve(inst.comic.loadInfo(f.id)).then(function (info) {
+        return favInfoOf(inst, f.id).then(function (info) {
           var n = flatChapters(info && info.chapters).length;
           if (!n) return;                 // 单卷本没有章节：别拿 0 当"更新"
           var had = Number(f.n) || 0;

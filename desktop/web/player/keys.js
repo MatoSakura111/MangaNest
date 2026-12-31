@@ -188,6 +188,17 @@ window.MHPD_KEYS = function (C) {
     if (INPUT) fireInput(INPUT.reset());
   }
 
+  /** 手动跳过片头/片尾（S 键与右键菜单共用同一判据）。 */
+  function manualSkip() {
+    if (!window.MHPlayerExtras || !S.st) return;
+    var hasNextEp = C.queueHas() && S.queue.index < S.queue.items.length - 1;
+    var pref = window.MHPlayerExtras.getSeriesPref(C.currentSeriesKey());
+    var skipA = window.MHPlayerExtras.manualSkipAction(
+      currentSeekBase(), Number(S.st.duration) || 0, S.st.chapters, pref, hasNextEp
+    );
+    if (skipA) C.runSkipAction(skipA);
+  }
+
   /* 焦点守卫：只有「正在打字/可编辑」的控件、输入法组字、拖拽进度/音量、
      抽屉菜单/右键菜单打开时才放行浏览器自身处理。普通弹窗 / 动画详情页 /
      源搜索页**不再屏蔽**播放器快捷键 —— 用户要求空格等快捷键不管焦点落在
@@ -321,14 +332,7 @@ window.MHPD_KEYS = function (C) {
           C.setFull(!S.full, true);
         }
       } else if (k === 's' || k === 'S') {
-        if (!e.repeat && window.MHPlayerExtras && S.st) {
-          var hasNextEp = C.queueHas() && S.queue.index < S.queue.items.length - 1;
-          var pref = window.MHPlayerExtras.getSeriesPref(C.currentSeriesKey());
-          var skipA = window.MHPlayerExtras.manualSkipAction(
-            currentSeekBase(), Number(S.st.duration) || 0, S.st.chapters, pref, hasNextEp
-          );
-          if (skipA) C.runSkipAction(skipA);
-        }
+        if (!e.repeat) manualSkip();
       } else if (k === 'd' || k === 'D') {
         if (!e.repeat) C.toggleDanmaku();
       } else {
@@ -431,6 +435,7 @@ window.MHPD_KEYS = function (C) {
     optimisticSeek: optimisticSeek,
     currentSeekBase: currentSeekBase,
     fireInput: fireInput,
+    manualSkip: manualSkip,
     bindKeys: bindKeys,
     unbindKeys: unbindKeys,
     bindStageClicks: bindStageClicks

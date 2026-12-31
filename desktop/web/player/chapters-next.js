@@ -3,6 +3,8 @@ window.MHPD_CHAPTERS = function (C) {
   'use strict';
   var S = C.S, ICON = C.ICON, $ = C.$;
 
+  function el(tag, cls, text) { return window.DedupD1.el(tag, cls, text); }
+
   function currentSeriesKey() {
     return window.MHPlayerExtras ? window.MHPlayerExtras.seriesKeyOf(S.st, S.onsrc) : '';
   }
@@ -49,23 +51,12 @@ window.MHPD_CHAPTERS = function (C) {
     var s = C.card(box, '字幕微调', '自动记忆');
 
     function addStepRow(label, valText, modified, buttons) {
-      var r = document.createElement('div');
-      r.className = 'pdtune-row';
-      var lb = document.createElement('label');
-      lb.textContent = label;
-      var seg = document.createElement('div');
-      seg.className = 'pdseg pdseg3';
+      var r = el('div', 'pdtune-row');
+      var seg = el('div', 'pdseg pdseg3');
       buttons.forEach(function (it) {
-        var b = document.createElement('button');
-        b.type = 'button';
-        b.textContent = it[0];
-        b.onclick = it[1];
-        seg.appendChild(b);
+        seg.appendChild(window.DedupD1.btn('', it[0], it[1]));
       });
-      var v = document.createElement('span');
-      v.className = 'pdtune-v' + (modified ? ' on' : '');
-      v.textContent = valText;
-      r.append(lb, seg, v);
+      r.append(el('label', '', label), seg, el('span', 'pdtune-v' + (modified ? ' on' : ''), valText));
       s.appendChild(r);
     }
 
@@ -86,6 +77,14 @@ window.MHPD_CHAPTERS = function (C) {
     ]);
   }
 
+  function restoreTrack(kind, cmd, pref, curId, onErr) {
+    if (!pref) return;
+    var m = window.MHPlayerExtras.matchTrack(C.tracks(kind), pref);
+    if (m && String(m.id) !== String(curId || '')) {
+      C.host('mh_player_cmd', cmd, m.id).catch(onErr);
+    }
+  }
+
   function maybeRestoreSeriesPrefs(s) {
     if (!window.MHPlayerExtras || !s) return;
     var mediaKey = String(s.media || s.path || s.title || '');
@@ -98,22 +97,12 @@ window.MHPD_CHAPTERS = function (C) {
     var pref = key ? window.MHPlayerExtras.getSeriesPref(key) : {};
     var gpref = window.MHPlayerExtras.getGlobalPref();
 
-    if (pref.sub) {
-      var mSub = window.MHPlayerExtras.matchTrack(C.tracks('sub'), pref.sub);
-      if (mSub && String(mSub.id) !== String(s.sid || '')) {
-        C.host('mh_player_cmd', 'sid', mSub.id).catch(function (e) {
-          C.say('恢复播放设置失败：' + ((e && e.message) || e), 3600);
-        });
-      }
-    }
-    if (pref.audio) {
-      var mAud = window.MHPlayerExtras.matchTrack(C.tracks('audio'), pref.audio);
-      if (mAud && String(mAud.id) !== String(s.aid || '')) {
-        C.host('mh_player_cmd', 'aid', mAud.id).catch(function (e) {
-          if (window.console && console.warn) console.warn('[player] 恢复音轨失败：' + ((e && e.message) || e));
-        });
-      }
-    }
+    restoreTrack('sub', 'sid', pref.sub, s.sid, function (e) {
+      C.say('恢复播放设置失败：' + ((e && e.message) || e), 3600);
+    });
+    restoreTrack('audio', 'aid', pref.audio, s.aid, function (e) {
+      if (window.console && console.warn) console.warn('[player] 恢复音轨失败：' + ((e && e.message) || e));
+    });
     if (typeof pref.subDelay === 'number' && Math.abs(pref.subDelay) > 0.01) {
       C.host('mh_player_cmd', 'sub_delay', pref.subDelay).catch(function () { });
     }
@@ -137,9 +126,8 @@ window.MHPD_CHAPTERS = function (C) {
           chaps.forEach(function (c) {
             var t = Number(c.time) || 0;
             if (t <= 1 || t >= dur - 1) return;
-            var tickEl = document.createElement('i');
             var kind = window.MHPlayerExtras ? window.MHPlayerExtras.classifyChapter(c.title) : '';
-            tickEl.className = 'pdchap-tick' + (kind ? ' oped' : '');
+            var tickEl = el('i', 'pdchap-tick' + (kind ? ' oped' : ''));
             tickEl.style.left = ((t / dur) * 100).toFixed(3) + '%';
             box.appendChild(tickEl);
           });
@@ -296,6 +284,11 @@ window.MHPD_CHAPTERS = function (C) {
 
     var img = $('pdPrevImg');
     var isLocal = S.st.kind !== 'url';
+    function setPrevImg(show) {
+      img.hidden = !show;
+      pop.classList.toggle('has-img', !!show);
+      clampSeekPop(pop, seek.getBoundingClientRect(), ratio);
+    }
     if (!isLocal && img) {
       img.hidden = true;
       pop.classList.remove('has-img');
@@ -316,9 +309,7 @@ window.MHPD_CHAPTERS = function (C) {
           if (seq !== S.prevReqSeq || !S.open) return;
           if (dataUrl) {
             img.src = dataUrl;
-            img.hidden = false;
-            pop.classList.add('has-img');
-            clampSeekPop(pop, seek.getBoundingClientRect(), ratio);
+            setPrevImg(true);
           }
         }).catch(function () { });
         return;
@@ -328,15 +319,11 @@ window.MHPD_CHAPTERS = function (C) {
       var src = '/api/anime/frame?path=' + encodeURIComponent(mediaPath) + '&t=' + qSec;
       img.onload = function () {
         if (seq !== S.prevReqSeq) return;
-        img.hidden = false;
-        pop.classList.add('has-img');
-        clampSeekPop(pop, seek.getBoundingClientRect(), ratio);
+        setPrevImg(true);
       };
       img.onerror = function () {
         if (seq !== S.prevReqSeq) return;
-        img.hidden = true;
-        pop.classList.remove('has-img');
-        clampSeekPop(pop, seek.getBoundingClientRect(), ratio);
+        setPrevImg(false);
       };
       img.src = src;
     }, 80);

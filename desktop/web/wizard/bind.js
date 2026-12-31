@@ -2,20 +2,20 @@
 window.MHWIZ_BIND = function (W) {
   'use strict';
 
-  function copy(text, okMsg) {
-    var done = false;
-    try {
-      if (typeof window.copyText === 'function') { window.copyText(text); done = true; }
-    } catch (e) { }
-    if (!done) {
-      try {
-        var ta = document.createElement('textarea');
-        ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
-        document.body.appendChild(ta); ta.select();
-        document.execCommand('copy'); ta.remove(); done = true;
-      } catch (e) { }
+  function copy(btn, text, okMsg) {
+    if (typeof window.copyText !== 'function') {
+      toast('复制失败，请手动选择', 2600);
+      return;
     }
-    toast(done ? (okMsg || '已复制') : '复制失败，请手动选择', 2600);
+    window.copyText(text).then(function (ok) {
+      if (ok && btn && window.ANIM && window.ANIM.copyFeedback) {
+        window.ANIM.copyFeedback(btn, true);
+        return;
+      }
+      toast(ok ? (okMsg || '已复制') : '复制失败，请手动选择', 2600);
+    }, function () {
+      toast('复制失败，请手动选择', 2600);
+    });
   }
 
   /** 选完存储后去哪儿：目录还没设就去目录，设过了直接进分支的下一步。 */
@@ -26,11 +26,10 @@ window.MHWIZ_BIND = function (W) {
   /** 不用再配任何东西的分支（本地 / 在线）：直接收尾。 */
   async function quickFinish(msg, guide) {
     try { await W.cfgSet({ wizardDone: 'yes', wizardStep: 'done' }); } catch (e) { }
-    if (W.S.cfg) { W.S.cfg.wizardDone = 'yes'; W.S.cfg.wizardStep = 'done'; }
-    W.hide();
-    try { gotoTab('lib', { animate: true }); } catch (e) { }
-    toast(msg, 5200);
-    if (guide) setTimeout(guideOnline, 700);
+    finishTo('lib', {
+      noSave: true, msg: msg, ms: 5200,
+      after: guide ? guideOnline : null, afterMs: 700
+    });
   }
 
   /** 闪一下某个元素（只闪几秒，不是常驻动画；样式在 css/08-interactions.css 的 .mh-flash）。 */
@@ -75,6 +74,19 @@ window.MHWIZ_BIND = function (W) {
       try { el.focus(); } catch (e) { }
       toast('代理填在这里，改完点「保存设置」再回来', 5200);
     }, 260);
+  }
+
+  /** 向导收尾分支：写完成标记、隐藏向导并落到目标主标签。 */
+  function finishTo(tab, opts) {
+    opts = opts || {};
+    if (!opts.noSave) {
+      try { W.cfgSet({ wizardDone: 'yes', wizardStep: 'done' }); } catch (e) { }
+    }
+    if (W.S.cfg) { W.S.cfg.wizardDone = 'yes'; W.S.cfg.wizardStep = 'done'; }
+    W.hide();
+    try { gotoTab(tab, { animate: true }); } catch (e) { }
+    if (opts.msg) toast(opts.msg, opts.ms || 5200);
+    if (opts.after) setTimeout(opts.after, opts.afterMs || 150);
   }
 
   function bind() {
@@ -169,37 +181,31 @@ window.MHWIZ_BIND = function (W) {
       }, 120);
     });
     on('wzPickAnime', function () {
-      try { W.cfgSet({ wizardDone: 'yes', wizardStep: 'done' }); } catch (e) { }
-      if (W.S.cfg) { W.S.cfg.wizardDone = 'yes'; W.S.cfg.wizardStep = 'done'; }
-      W.hide();
-      try { gotoTab('anime', { animate: true }); } catch (e) { }
-      toast('选择动画文件夹即可扫描番剧。', 4200);
-      setTimeout(function () {
-        if (typeof browseFolder === 'function') browseFolder();
-      }, 150);
+      finishTo('anime', {
+        msg: '选择动画文件夹即可扫描番剧。', ms: 4200,
+        after: function () { if (typeof browseFolder === 'function') browseFolder(); }
+      });
     });
     on('wzPickWebdav', function () {
-      try { W.cfgSet({ wizardDone: 'yes', wizardStep: 'done' }); } catch (e) { }
-      if (W.S.cfg) { W.S.cfg.wizardDone = 'yes'; W.S.cfg.wizardStep = 'done'; }
-      W.hide();
-      try { gotoTab('set', { animate: true }); } catch (e) { }
-      setTimeout(function () {
-        var rTab = document.querySelector('.ws-tab[data-ws-tab="remote"]');
-        if (rTab) rTab.click();
-        var urlInp = W.$id('dtWdUrl');
-        if (urlInp) try { urlInp.focus(); } catch (e) { }
-      }, 100);
+      finishTo('set', {
+        afterMs: 100,
+        after: function () {
+          var rTab = document.querySelector('.ws-tab[data-ws-tab="remote"]');
+          if (rTab) rTab.click();
+          var urlInp = W.$id('dtWdUrl');
+          if (urlInp) try { urlInp.focus(); } catch (e) { }
+        }
+      });
     });
     on('wzPickOnline', function () {
-      try { W.cfgSet({ wizardDone: 'yes', wizardStep: 'done' }); } catch (e) { }
-      if (W.S.cfg) { W.S.cfg.wizardDone = 'yes'; W.S.cfg.wizardStep = 'done'; }
-      W.hide();
-      try { gotoTab('anime', { animate: true }); } catch (e) { }
-      setTimeout(function () {
-        var findBtn = W.$id('aniFind');
-        if (findBtn) findBtn.click();
-        else guideOnline();
-      }, 160);
+      finishTo('anime', {
+        afterMs: 160,
+        after: function () {
+          var findBtn = W.$id('aniFind');
+          if (findBtn) findBtn.click();
+          else guideOnline();
+        }
+      });
     });
     on('wzSkipBtn', W.dismissFromUser);
 
@@ -223,7 +229,7 @@ window.MHWIZ_BIND = function (W) {
       var t = ev.target;
       if (!t || !t.closest) return;
       var cp = t.closest('[data-copy]');
-      if (cp) { copy(cp.dataset.copy, '已复制：' + cp.dataset.copy); return; }
+      if (cp) { copy(cp, cp.dataset.copy, '已复制：' + cp.dataset.copy); return; }
       var gp = t.closest('[data-goto-proxy]');
       if (gp) { jumpProxy(); return; }
       var ot = t.closest('[data-open-tool]');

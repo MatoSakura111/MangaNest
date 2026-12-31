@@ -71,6 +71,7 @@ function makeHarness(tabInit = 'lib') {
   };
   ctx.window = ctx;
   vm.createContext(ctx);
+  vm.runInContext(read('lib-dom.js'), ctx);
   vm.runInContext(read('queue-ui/downloads.js'), ctx);
   vm.runInContext(read('queue-ui.js'), ctx);
   const runIntervals = () => { for (const it of [...intervals.values()]) it.fn(); };

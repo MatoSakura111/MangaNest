@@ -5,10 +5,7 @@ window.MHANIME_DETAIL_TAGPICK = function (D) {
       pageIn = D.pageIn, openDetail = D.openDetail;
 
   /* 左页头部「默认进入时左页是否展开」开关图标：拨动开关（16px、1.75 描边）。 */
-  var PEEK_ICON = '<svg class="ico" viewBox="0 0 24 24" width="16" height="16" fill="none"'
-    + ' stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"'
-    + ' aria-hidden="true"><rect x="2.5" y="7" width="19" height="10" rx="5"/>'
-    + '<circle class="pd-tog-knob" cx="7.5" cy="12" r="2.6" fill="currentColor" stroke="none"/></svg>';
+  var PEEK_ICON = window.ICON.peekTogHtml;
 
   function openTagPick(tag) {
     buildTagPick(tag);
@@ -33,14 +30,9 @@ window.MHANIME_DETAIL_TAGPICK = function (D) {
        本地详情，外观和别的一模一样 —— 所以也不再标「本地」。
        匹配用归一化标题：本地目录名与 Bangumi 标题经常只差标点。 */
     var dataNow = (typeof ctx.data === 'function' ? ctx.data() : null) || {};
-    function normTitle(s) {
-      return String(s || '').replace(/[\s\u3000]/g, '')
-        .replace(/[!！?？·・:：;；,，.。'"“”‘’~～\-—_/\\|（）()\[\]【】]/g, '')
-        .toLowerCase();
-    }
     var libByTitle = {};
     (dataNow.series || []).forEach(function (s) {
-      var k = normTitle(s.name);
+      var k = window.normTitle(s.name);
       if (k && !libByTitle[k]) libByTitle[k] = s;
     });
 
@@ -168,8 +160,11 @@ window.MHANIME_DETAIL_TAGPICK = function (D) {
     }
 
     function attachLocal(it) {
-      it.local = libByTitle[normTitle(it.title)] || libByTitle[normTitle(it.name)] || null;
+      it.local = libByTitle[window.normTitle(it.title)] || libByTitle[window.normTitle(it.name)] || null;
       return it;
+    }
+    function animCards() {
+      if (window.ANIM && ANIM.armList && ANIM.listIn) { ANIM.armList(); ANIM.listIn(rows, '.osrowcard'); }
     }
 
     rows.onclick = function (ev) {
@@ -305,10 +300,7 @@ window.MHANIME_DETAIL_TAGPICK = function (D) {
         if (!items.length && !shown.length) { loader(false); fail('这个标签下没有找到番'); return; }
         var wasEmpty = shown.length === 0;
         if (!keepScrolled) append(items);
-        if (wasEmpty && !keepScrolled && items.length && window.ANIM && ANIM.armList && ANIM.listIn) {
-          ANIM.armList();
-          ANIM.listIn(rows, '.osrowcard');
-        }
+        if (wasEmpty && !keepScrolled && items.length) animCards();
         var next = keepScrolled ? shown.length : ((Number(r.offset) || offset) + items.length);
         nextOffset = next;
         hasMore = !!(r.hasMore && items.length && next < CAP && next < (Number(r.total) || 0));
@@ -351,10 +343,7 @@ window.MHANIME_DETAIL_TAGPICK = function (D) {
       if (cached) {
         /* 有本地缓存先同帧上屏，后台静默刷新，不显示整页三点加载。 */
         append(cached.items.map(attachLocal));
-        if (window.ANIM && ANIM.armList && ANIM.listIn) {
-          ANIM.armList();
-          ANIM.listIn(rows, '.osrowcard');
-        }
+        animCards();
         load(0, mine, true);
         return;
       }

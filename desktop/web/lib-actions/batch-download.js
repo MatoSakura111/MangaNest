@@ -61,60 +61,52 @@ function libOpenDownloadModal(all, mergeName) {
   /* 落点：弹层里明写出来，随时能换；「下次还用这个目录」决定是否写入设置。 */
   var cfgDest = ((get('downloadRoot') && get('downloadRoot').value) || '').trim();
 
-  var wrap = document.createElement('div');
-  wrap.className = 'modal dlm';
-  wrap.innerHTML = '<div class="modalbox dlm-box" role="dialog" aria-modal="true" aria-label="下载">'
-    + '<div class="mhead dlm-head">'
-    + '<div class="dlm-title"><b>下载</b><span class="dlm-badge" id="dlmBadge"></span></div>'
-    + '<button type="button" class="dlm-x" data-a="close" aria-label="关闭">'
-    + '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>'
-    + '</button></div>'
-    + '<div class="mbody dlm-body">'
-    + (all.length > 1
-      ? '<div class="dlm-sectop"><span class="spgt">要下载哪几卷</span>'
-        + '<span class="dlm-tools"><button type="button" data-a="all">全选</button>'
-        + '<button type="button" data-a="none">清空</button></span></div>'
-        + '<div class="dlm-vols" id="dlmVols">' + all.map(rowFor).join('') + '</div>'
-      : '')
-    + '<div class="dlm-destbox">'
-    + '<div class="dlm-destrow"><span class="spgt dlm-lb">保存到</span>'
-    + '<span class="dlm-path" id="dlDestPath"' + (cfgDest ? '' : ' class="unset"')
-    + ' title="' + escAttr(cfgDest) + '">'
-    + (cfgDest ? escAttr(cfgDest) : '还没选目录') + '</span>'
-    + '<button type="button" class="ghost small dlm-mini" id="dlDestPick">更改…</button></div>'
-    + '<label class="check dlm-rem"><sl-switch id="dlRemember" checked></sl-switch>'
-    + '<span>下次还用这个目录</span></label>'
-    + '</div>'
-    + '<div class="dlm-modebox" id="dlModeBox">'
-    + '<span class="spgt dlm-lb">多本怎么放</span>'
-    + '<div class="seg" id="dlModeSeg"><span class="seg-thumb" aria-hidden="true"></span>'
-    + '<button type="button" data-mode="split" class="on">每本单独</button>'
-    + '<button type="button" data-mode="merge">合并成一个文件</button>'
-    + '</div></div>'
-    + '<div class="spgt dlm-fmt-label">下载方式</div>'
-    + '<div class="dlm-fmts">'
-    + fmtCard('folder', '图集目录', '每本一个文件夹')
-    + fmtCard('zip', 'ZIP 压缩包', '每本一个 zip')
-    + fmtCard('pdf', 'PDF 文档', '每本一个 PDF')
-    + '</div>'
-    + '<div class="dlm-hint" id="dlmHint"></div>'
-    + '</div></div>';
-
-  var done = false;
-  var escPop = null;
-  function closeModal() {
-    if (done) return;
-    done = true;
-    if (escPop) { escPop(); escPop = null; }
-    if (window.MHFOCUS) window.MHFOCUS.leave(wrap);
-    if (typeof MHMOTION !== 'undefined' && MHMOTION.leave) MHMOTION.leave(wrap, function () { if (wrap.parentNode) wrap.parentNode.removeChild(wrap); });
-    else if (wrap.parentNode) wrap.parentNode.removeChild(wrap);
-  }
-  wrap.onclick = function (ev) { if (ev.target === wrap) closeModal(); };
-  document.body.appendChild(wrap);
-  if (typeof MHMOTION !== 'undefined' && MHMOTION.enter) MHMOTION.enter(wrap);
-  if (window.MHFOCUS) window.MHFOCUS.enter(wrap);
-  escPop = window.MHESC ? window.MHESC.push(closeModal, { modal: true }) : null;
+  /* 弹层壳统一走 MHUI.modalShell（Esc/遮罩/焦点/退场与其余模态同源）。 */
+  var shell = window.MHUI.modalShell({
+    className: 'dlm',
+    boxClass: 'dlm-box',
+    backdrop: true,
+    html: '<div class="mhead dlm-head">'
+      + '<div class="dlm-title"><b>下载</b><span class="dlm-badge" id="dlmBadge"></span></div>'
+      + '<button type="button" class="dlm-x" data-a="close" aria-label="关闭">'
+      + '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>'
+      + '</button></div>'
+      + '<div class="mbody dlm-body">'
+      + (all.length > 1
+        ? '<div class="dlm-sectop"><span class="spgt">要下载哪几卷</span>'
+          + '<span class="dlm-tools"><button type="button" data-a="all">全选</button>'
+          + '<button type="button" data-a="none">清空</button></span></div>'
+          + '<div class="dlm-vols" id="dlmVols">' + all.map(rowFor).join('') + '</div>'
+        : '')
+      + '<div class="dlm-destbox">'
+      + '<div class="dlm-destrow"><span class="spgt dlm-lb">保存到</span>'
+      + '<span class="dlm-path" id="dlDestPath"' + (cfgDest ? '' : ' class="unset"')
+      + ' title="' + escAttr(cfgDest) + '">'
+      + (cfgDest ? escAttr(cfgDest) : '还没选目录') + '</span>'
+      + '<button type="button" class="ghost small dlm-mini" id="dlDestPick">更改…</button></div>'
+      + '<label class="check dlm-rem"><sl-switch id="dlRemember" checked></sl-switch>'
+      + '<span>下次还用这个目录</span></label>'
+      + '</div>'
+      + '<div class="dlm-modebox" id="dlModeBox">'
+      + '<span class="spgt dlm-lb">多本怎么放</span>'
+      + '<div class="seg" id="dlModeSeg"><span class="seg-thumb" aria-hidden="true"></span>'
+      + '<button type="button" data-mode="split" class="on">每本单独</button>'
+      + '<button type="button" data-mode="merge">合并成一个文件</button>'
+      + '</div></div>'
+      + '<div class="spgt dlm-fmt-label">下载方式</div>'
+      + '<div class="dlm-fmts">'
+      + fmtCard('folder', '图集目录', '每本一个文件夹')
+      + fmtCard('zip', 'ZIP 压缩包', '每本一个 zip')
+      + fmtCard('pdf', 'PDF 文档', '每本一个 PDF')
+      + '</div>'
+      + '<div class="dlm-hint" id="dlmHint"></div>'
+      + '</div>'
+  });
+  var wrap = shell.wrap;
+  var closeModal = shell.close;
+  shell.box.setAttribute('role', 'dialog');
+  shell.box.setAttribute('aria-modal', 'true');
+  shell.box.setAttribute('aria-label', '下载');
   wrap.querySelector('[data-a="close"]').onclick = closeModal;
 
   /* 勾选状态用弹层内的局部对象，不碰 SEL。 */

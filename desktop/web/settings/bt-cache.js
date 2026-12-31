@@ -11,17 +11,13 @@
      里，设置页保存时会按这个 id 取值；弹层里的输入框另用 `btCapGB`，
      保存走单独的一次 POST。 */
 (function () {
-  function gb(n) { return (Number(n || 0) / 1073741824).toFixed(2); }
-  function kb(n) { return (Number(n || 0) / 1024).toFixed(0) + ' KB'; }
-  var box = null, onKey = null, LIMIT_KEY = 'animeBtCacheGB';
-  var enhVendor = 0;
-
-  function mark(el, txt) { if (el) el.textContent = txt; }
+  var box = null, LIMIT_KEY = 'animeBtCacheGB', shellClose = null;
 
   function paint(r) {
-    mark(box.querySelector('[data-bt-total]'), gb(r.totalBytes) + ' GB');
-    mark(box.querySelector('[data-bt-bt]'), (Number(r.tasks) || 0) + ' 个');
-    mark(box.querySelector('[data-bt-media]'), gb(r.partialBytes) + ' GB');
+    var D = window.DedupD4;
+    D.mark(box.querySelector('[data-bt-total]'), D.fmtGB(r.totalBytes));
+    D.mark(box.querySelector('[data-bt-bt]'), (Number(r.tasks) || 0) + ' 个');
+    D.mark(box.querySelector('[data-bt-media]'), D.fmtGB(r.partialBytes));
     var note = box.querySelector('[data-bt-note]');
     if (note) {
       note.textContent = '上限 ' + r.limitGB + ' GB（仅作提示，不会自动删除；清理需你手动确认）';
@@ -32,18 +28,9 @@
 
   /** UL 档提示：i 卡走 UL·i，N/A 只在 4K 源标红；这里没有片源，只给方向。 */
   function tierNote(t, vendor) {
-    if (!box) return;
-    var sel = box.querySelector('#btTier');
-    var el = box.querySelector('[data-bt-tiernote]');
-    var ul = String(t || '').toLowerCase() === 'ul';
-    var risky = ul && (!window.MHUL || MHUL.risky(vendor, 0));
-    if (sel) sel.classList.toggle('risky', risky);
-    if (!el) return;
-    el.classList.toggle('bad', risky);
-    el.textContent = ul
-      ? (window.MHUL ? MHUL.hint(vendor, 0)
-        : 'UL 最吃 GPU；4K 片源上容易出现明显错时和卡顿，1080p 源可先试 L/VL。')
-      : '档位越高越吃 GPU；改完点「安装」只装该档三件套（S/M/L/VL/UL 随发布包自带，不联网）。';
+    var D = window.DedupD4;
+    D.tierNote(box && box.querySelector('#btTier'), box && box.querySelector('[data-bt-tiernote]'),
+      t, vendor, '档位越高越吃 GPU；改完点「安装」只装该档三件套（S/M/L/VL/UL 随发布包自带，不联网）。');
   }
 
   function load() {
@@ -51,152 +38,77 @@
     api('/api/anime/bt/cache').then(function (r) {
       if (r && r.ok) paint(r);
     }).catch(function () {
-      mark(box.querySelector('[data-bt-note]'), '读不到缓存信息（后端没响应）');
+      window.DedupD4.mark(box.querySelector('[data-bt-note]'), '读不到缓存信息（后端没响应）');
     });
   }
 
   function paintOsList() {
-    if (!box) return;
-    var host = box.querySelector('[data-oslist]');
-    if (!host) return;
-    Promise.all([
-      api('/api/anime/onsrc/sources'),
-      (window.MHCFG ? MHCFG.get() : api('/api/config'))
-    ]).then(function (rs) {
-      if (!box || !host.isConnected) return;
-      var list = ((rs[0] && rs[0].sources) || []).slice();
-      var cfg = (rs[1] && rs[1].config) || {};
-      var os = cfg.animeOnsrcSources || {};
-      list.sort(function (a, b) { return (a.order || 0) - (b.order || 0); });
-      host.innerHTML = '';
-      list.forEach(function (s) {
-        var lab = document.createElement('label');
-        var cb = document.createElement('sl-switch');
-        cb.setAttribute('data-os', s.id);
-        cb.checked = os[s.id] !== false;
-        lab.appendChild(cb);
-        lab.appendChild(document.createTextNode(s.label || s.id));
-        host.appendChild(lab);
-      });
-      if (!list.length) host.textContent = '源清单读取失败';
-    }).catch(function () {
-      if (host) host.textContent = '源清单读取失败';
+    var host = box && box.querySelector('[data-oslist]');
+    window.DedupD4.paintOsList(host, {
+      attr: 'data-os',
+      alive: function () { return host.isConnected; }
     });
   }
 
   function paintSubStatus() {
-    if (!box) return;
-    var el = box.querySelector('[data-bt-substate]');
-    if (!el) return;
-    api('/api/anime/onsrc/subscription/status').then(function (s) {
-      if (!box || !s) return;
-      var when = s.at ? new Date(s.at * 1000).toLocaleString() : '';
-      if (s.ok === true) {
-        el.textContent = '上次更新：成功（' + (s.applied || 0) + ' 源）' + (when ? ' · ' + when : '');
-      } else if (s.ok === false) {
-        el.textContent = '上次更新：失败 · ' + (s.error || s.code || '未知原因') + (when ? ' · ' + when : '');
-      } else {
-        el.textContent = '上次更新：还没拉取过';
-      }
-    }).catch(function () {
-      el.textContent = '上次更新：读不到状态';
+    window.DedupD4.paintSubStatus(box && box.querySelector('[data-bt-substate]'), {
+      alive: function () { return !!box; },
+      catchText: '上次更新：读不到状态'
     });
   }
 
   /** 插帧包状态：已装版本 / 模型数 / 下载进度。 */
   function paintEnhance() {
-    if (window.MHWEB || !box) return;
-    var el = box.querySelector('[data-bt-enhstate]');
-    api('/api/anime/enhance').then(function (r) {
-      if (!r || !r.ok || !box) return;
-      var j = r.job || {};
-      var txt;
-      if (j.running) {
-        txt = '下载中 ' + mb(j.done) + ' / ' + (j.total ? mb(j.total) : '?');
-      } else if (r.installed) {
-        txt = '已装 ' + r.version + ' · ' + (r.models || []).length + ' 套模型 · ' + mb(r.bytes)
-          + ((r.backends || []).length ? ' · ' + r.backends.join(' / ') : '');
-      } else if (j.error) {
-        txt = '上次失败：' + j.error;
-      } else {
-        txt = '未安装（插帧会显示为不可用）';
-      }
-      mark(el, txt);
-      var inp = box.querySelector('#btEnhBase');
-      if (inp && !inp.value && r.base) inp.value = r.base;
-      var btn = box.querySelector('[data-bt="enhinstall"]');
-      if (btn) btn.disabled = !!j.running;
-      /* Rust 轻量包只给 i 卡可选装；装过就收掉入口，后端下拉里自然出现 Rust。 */
-      var rsBtn = box.querySelector('[data-bt="rsinstall"]');
-      if (rsBtn) {
-        var gv = Number((r.gpu && r.gpu.vendor_id) || 0);
-        var hasRs = (r.backends || []).indexOf('rs') >= 0;
-        rsBtn.hidden = gv !== 0x8086 || hasRs;
-        rsBtn.disabled = !!j.running;
-      }
-      var remBtn = box.querySelector('[data-bt="enhremove"]');
-      if (remBtn) {
-        remBtn.disabled = !!j.running || !r.installed;
-        remBtn.textContent = (r.installed && r.bytes > 0)
-          ? ('卸载（' + mb(r.bytes) + '）')
-          : '卸载';
-      }
-      if (j.running) setTimeout(paintEnhance, 1000);
-    }).catch(function () {
-      mark(el, '读不到插帧包状态（后端没响应）');
+    window.DedupD4.paintEnhance({
+      alive: function () { return !!box; },
+      el: function () { return box && box.querySelector('[data-bt-enhstate]'); },
+      base: function () { return box && box.querySelector('#btEnhBase'); },
+      install: function (r, j) {
+        var btn = box.querySelector('[data-bt="enhinstall"]');
+        if (btn) btn.disabled = !!j.running;
+      },
+      rs: function () { return box && box.querySelector('[data-bt="rsinstall"]'); },
+      remove: function () { return box && box.querySelector('[data-bt="enhremove"]'); },
+      catchText: '读不到插帧包状态（后端没响应）'
     });
-  }
-
-  function mb(n) {
-    n = Number(n) || 0;
-    return (n / 1048576).toFixed(1) + ' MB';
   }
 
   function closeBt() {
     if (!box) return;
-    var el = box;
     box = null;
-    if (onKey) { document.removeEventListener('keydown', onKey, true); onKey = null; }
-    MHMOTION.leave(el, function () {
-      if (el.parentNode) el.parentNode.removeChild(el);
-    });
+    if (shellClose) shellClose();
   }
 
   function openBt() {
     if (box) return;
-    var wrap = document.createElement('div');
-    wrap.className = 'modal btcachebox';
-    wrap.innerHTML = '<div class="modalbox">'
-      + '<div class="mhead"><b>动画播放与 BT</b>'
-      + ICON.btn('close', '关闭（Esc）', 'data-bt="close"') + '</div>'
-      + '<div class="mbody">'
-      + '<div class="btstat">'
-      + '<div class="btcell"><b data-bt-total>统计中…</b><span>缓存总量</span></div>'
-      + '<div class="btcell"><b data-bt-bt>统计中…</b><span>未完成任务</span></div>'
-      + '<div class="btcell"><b data-bt-media>统计中…</b><span>未完成残片</span></div>'
-      + '</div>'
-      + '<div class="field"><label>缓存上限<span class="tagpill">GB</span></label>'
-      + '<input type="text" id="btCapGB" spellcheck="false" autocomplete="off" placeholder="20">'
-      + '<p class="hint">现在 BT 直接下到番剧目录、不做边下边播。这里统计和清理的是'
-      + '<b>还没下完的未完成种子分片</b>（清理会移除对应未完成任务并删除这些残缺文件，'
-      + '不影响已下完的正片与动画库）。</p></div>'
-      + '<div class="btacts">'
-      + '<button class="primary small" type="button" data-bt="save">保存</button>'
-      + '<button class="ghost small" type="button" data-bt="clear">清空缓存</button>'
-      + '<span class="hint" data-bt-note></span></div>'
-      + '</div></div>';
-    document.body.appendChild(wrap);
+    var shell = window.MHUI.modalShell({
+      className: 'btcachebox',
+      backdrop: true,
+      html: '<div class="mhead"><b>动画播放与 BT</b>'
+        + ICON.btn('close', '关闭（Esc）', 'data-bt="close"') + '</div>'
+        + '<div class="mbody">'
+        + '<div class="btstat">'
+        + '<div class="btcell"><b data-bt-total>统计中…</b><span>缓存总量</span></div>'
+        + '<div class="btcell"><b data-bt-bt>统计中…</b><span>未完成任务</span></div>'
+        + '<div class="btcell"><b data-bt-media>统计中…</b><span>未完成残片</span></div>'
+        + '</div>'
+        + '<div class="field"><label>缓存上限<span class="tagpill">GB</span></label>'
+        + '<input type="text" id="btCapGB" spellcheck="false" autocomplete="off" placeholder="20">'
+        + '<p class="hint">现在 BT 直接下到番剧目录、不做边下边播。这里统计和清理的是'
+        + '<b>还没下完的未完成种子分片</b>（清理会移除对应未完成任务并删除这些残缺文件，'
+        + '不影响已下完的正片与动画库）。</p></div>'
+        + '<div class="btacts">'
+        + '<button class="primary small" type="button" data-bt="save">保存</button>'
+        + '<button class="ghost small" type="button" data-bt="clear">清空缓存</button>'
+        + '<span class="hint" data-bt-note></span></div>'
+        + '</div>'
+    });
+    var wrap = shell.wrap;
     box = wrap;
-
+    shellClose = shell.close;
+    shell.promise.then(function () { if (box === wrap) box = null; });
+    if (window.MHFOCUS) window.MHFOCUS.enter(wrap, wrap.querySelector('#btCapGB'));
     wrap.querySelector('[data-bt="close"]').onclick = closeBt;
-    wrap.addEventListener('click', function (ev) { if (ev.target === wrap) closeBt(); });
-    onKey = function (ev) {
-      if (ev.key !== 'Escape' && ev.key !== 'Esc') return;
-      ev.preventDefault();
-      ev.stopPropagation();
-      closeBt();
-    };
-    document.addEventListener('keydown', onKey, true);
 
     wrap.querySelector('[data-bt="save"]').onclick = function (ev) {
       var btn = ev.currentTarget;

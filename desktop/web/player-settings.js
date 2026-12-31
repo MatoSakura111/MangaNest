@@ -21,16 +21,9 @@
      （2026-12-01 用户：「悬浮条默认不透明度为 0%」）。 */
   var GLASS_DEF = { a: 0, tone: 'auto' };
 
-  function clampNum(v, lo, hi, def) {
-    var n = Number(v);
-    if (!isFinite(n)) n = def;
-    return Math.min(hi, Math.max(lo, n));
-  }
+  function clampNum(v, lo, hi, def) { return window.DedupD1.clampNum(v, lo, hi, def); }
 
-  function toneOf(v) {
-    v = String(v || '').toLowerCase();
-    return (v === 'dark' || v === 'light') ? v : 'auto';
-  }
+  function toneOf(v) { return window.DedupD1.glassTone(v); }
 
   /* ------------------------------------------------------ 一、栏外观（播放器栏）
      2026-11-25 第三版：滑块 0–100%，0 = 栏底整层不画（没有上下栏背景）。
@@ -95,101 +88,73 @@
       });
   })();
 
-  /* ------------------------------------------------------ 三、片尾连播卡
-     关掉后播放器保持现有「ended 自动下一集」，不再浮连播卡。
-     和栏外观同一套写法：谁改谁写盘，播放器那边只跟随事件。 */
-  (function nextCard() {
-    var sw = document.getElementById('pdNextCard');
-    if (!sw) return;
-    function push(save) {
-      document.dispatchEvent(new CustomEvent('mh-pd-nextcard', { detail: { on: !!sw.checked } }));
-      if (!save) return;
-      post('/api/config', { pdNextCard: !!sw.checked }).catch(function (e) {
-        if (window.toast) toast('保存连播卡设置失败：' + ((e && e.message) || e));
-      });
-    }
-    sw.addEventListener('change', function () { push(true); });
-    (window.MHCFG ? MHCFG.get() : api('/api/config', { cache: 'no-store' }))
-      .then(function (r) {
-        var c = (r && r.config) || {};
-        sw.checked = c.pdNextCard !== false;
-        push(false);
-      })
-      .catch(function (e) {
-        if (window.console && console.warn) console.warn('[player-settings] load pdNextCard failed:', e);
-        sw.checked = true;
-      });
-  })();
-
-  /* ------------------------------------------------------ 四、切标签小窗
-     默认开；播放器切标签时自动缩成 320×180 画中画。小窗上的开关图标与小窗/设置页共用
-     pdMini 配置和 mh-pd-mini 事件，谁改谁写盘，另一边只跟随。 */
-  (function mini() {
-    var sw = document.getElementById('pdMiniSw');
-    if (!sw) return;
-    function push(save) {
-      document.dispatchEvent(new CustomEvent('mh-pd-mini', { detail: { on: !!sw.checked } }));
-      if (!save) return;
-      post('/api/config', { pdMini: !!sw.checked }).catch(function (e) {
-        if (window.toast) toast('保存小窗设置失败：' + ((e && e.message) || e));
-      });
-    }
-    sw.addEventListener('change', function () { push(true); });
-    document.addEventListener('mh-pd-mini', function (ev) {
-      var on = !(ev && ev.detail && ev.detail.on === false);
-      if (sw.checked !== on) sw.checked = on;
-    });
-    (window.MHCFG ? MHCFG.get() : api('/api/config', { cache: 'no-store' }))
-      .then(function (r) {
-        var c = (r && r.config) || {};
-        sw.checked = c.pdMini !== false;
-        push(false);
-      })
-      .catch(function (e) {
-        if (window.console && console.warn) console.warn('[player-settings] load pdMini failed:', e);
-        sw.checked = true;
-      });
-  })();
-
-  /* ------------------------------------------------------ 五、停靠时左页默认收起
-     默认开（收起）；播放器首次打开停靠时按它决定是否加 pd-peek。
-     只读写 config，下次打开播放器生效。 */
-  (function peekDefault() {
-    var sw = document.getElementById('pdPeekSw');
+  /* 配置开关统一绑定：读写 /api/config + 派发同步事件 + 落盘失败提示。 */
+  function cfgSw(sw, opts) {
     if (!sw) return;
     var touched = false;
     function emit(on) {
-      try {
+      var fire = function () {
         if (document.dispatchEvent && typeof CustomEvent === 'function') {
-          document.dispatchEvent(new CustomEvent('mh-pd-peek', { detail: { on: on } }));
+          document.dispatchEvent(new CustomEvent(opts.event, { detail: { on: on } }));
         }
-      } catch (e) { }
+      };
+      if (opts.emitTry) { try { fire(); } catch (e) { } } else fire();
     }
     function push(save) {
       var on = !!sw.checked;
       emit(on);
       if (!save) return;
-      post('/api/config', { pdPeekDefault: on }).catch(function (e) {
-        if (window.toast) toast('保存左页默认态设置失败：' + ((e && e.message) || e));
+      post('/api/config', opts.body(on)).catch(function (e) {
+        if (window.toast) toast(opts.toast + ((e && e.message) || e));
       });
     }
     sw.addEventListener('change', function () { touched = true; push(true); });
-    document.addEventListener('mh-pd-peek', function (ev) {
-      var on = !(ev && ev.detail && ev.detail.on === false);
-      touched = true;
-      if (sw.checked !== on) sw.checked = on;
-    });
+    if (opts.syncEvent) {
+      document.addEventListener(opts.event, function (ev) {
+        var on = !(ev && ev.detail && ev.detail.on === false);
+        if (opts.guardTouched) touched = true;
+        if (sw.checked !== on) sw.checked = on;
+      });
+    }
     (window.MHCFG ? MHCFG.get() : api('/api/config', { cache: 'no-store' }))
       .then(function (r) {
-        if (touched) return;
+        if (opts.guardTouched && touched) return;
         var c = (r && r.config) || {};
-        sw.checked = c.pdPeekDefault !== false;
+        sw.checked = opts.def(c);
+        if (opts.emitOnLoad) push(false);
       })
       .catch(function (e) {
-        if (window.console && console.warn) console.warn('[player-settings] load pdPeekDefault failed:', e);
-        if (!touched) sw.checked = true;
+        if (window.console && console.warn) console.warn('[player-settings] load ' + opts.key + ' failed:', e);
+        if (!(opts.guardTouched && touched)) sw.checked = true;
       });
-  })();
+  }
+
+  /* ------------------------------------------------------ 三、片尾连播卡
+     关掉后播放器保持现有「ended 自动下一集」，不再浮连播卡。
+     和栏外观同一套写法：谁改谁写盘，播放器那边只跟随事件。 */
+  cfgSw(document.getElementById('pdNextCard'), {
+    key: 'pdNextCard', event: 'mh-pd-nextcard', emitOnLoad: true,
+    body: function (on) { return { pdNextCard: on }; }, toast: '保存连播卡设置失败：',
+    def: function (c) { return c.pdNextCard !== false; }
+  });
+
+  /* ------------------------------------------------------ 四、切标签小窗
+     默认开；播放器切标签时自动缩成 320×180 画中画。小窗上的开关图标与小窗/设置页共用
+     pdMini 配置和 mh-pd-mini 事件，谁改谁写盘，另一边只跟随。 */
+  cfgSw(document.getElementById('pdMiniSw'), {
+    key: 'pdMini', event: 'mh-pd-mini', emitOnLoad: true, syncEvent: true,
+    body: function (on) { return { pdMini: on }; }, toast: '保存小窗设置失败：',
+    def: function (c) { return c.pdMini !== false; }
+  });
+
+  /* ------------------------------------------------------ 五、停靠时左页默认收起
+     默认开（收起）；播放器首次打开停靠时按它决定是否加 pd-peek。
+     只读写 config，下次打开播放器生效。 */
+  cfgSw(document.getElementById('pdPeekSw'), {
+    key: 'pdPeekDefault', event: 'mh-pd-peek', syncEvent: true, guardTouched: true,
+    emitTry: true, body: function (on) { return { pdPeekDefault: on }; },
+    toast: '保存左页默认态设置失败：', def: function (c) { return c.pdPeekDefault !== false; }
+  });
 
   /* -------------------------------------------------------- 二、动画画质 */
   (function enhance() {
@@ -267,6 +232,12 @@
       return { frameMode: cfg.frameMode, superRes: cfg.superRes, tier: cfg.tier, rifeBackend: cfg.rifeBackend };
     }
 
+    function enhFail(e, then) {
+      if (window.console && console.warn) console.warn('[player-settings] enhance failed:', e);
+      if (window.toast) toast('切换动画画质失败：' + ((e && e.message) || e), 4500);
+      if (then) then();
+    }
+
     function write(then) {
       if (window.MHPLAYER && window.MHPLAYER.isOpen && window.MHPLAYER.isOpen()) {
         var enhanceApi = window.manganest && window.manganest.api;
@@ -277,23 +248,12 @@
         try {
           enhanceApi.mh_player_enhance(pdEnhancePayload(cfg)).then(function () {
             if (then) then();
-          }).catch(function (e) {
-            if (window.console && console.warn) console.warn('[player-settings] enhance failed:', e);
-            if (window.toast) toast('切换动画画质失败：' + ((e && e.message) || e), 4500);
-            if (then) then();
-          });
-        } catch (e) {
-          if (window.console && console.warn) console.warn('[player-settings] enhance failed:', e);
-          if (window.toast) toast('切换动画画质失败：' + ((e && e.message) || e), 4500);
-          if (then) then();
-        }
+          }).catch(function (e) { enhFail(e, then); });
+        } catch (e) { enhFail(e, then); }
       } else {
         post('/api/anime/plugins/toggle', pdTogglePayload(cfg))
           .then(function () { if (then) then(); })
-          .catch(function (e) {
-            if (window.toast) toast('切换动画画质失败：' + ((e && e.message) || e), 4500);
-            if (then) then();
-          });
+          .catch(function (e) { enhFail(e, then); });
       }
     }
 

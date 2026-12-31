@@ -40,6 +40,11 @@ function loadAnimeCards(dpr) {
     mhAnimeCoverSrc: (u, w) => String(u || '') + (w ? '?w=' + w : ''),
   };
   vm.createContext(sandbox);
+  sandbox.window.safeImgUrl = (function () {
+    const sb = {}; sb.window = sb; vm.createContext(sb);
+    vm.runInContext(read('core.js').slice(read('core.js').indexOf('window.safeImgUrl')), sb);
+    return sb.window.safeImgUrl;
+  })();
   vm.runInContext(read(path.join('anime', 'cards.js')), sandbox);
   const AC = {
     SELSET: {}, body: null, sum: null,

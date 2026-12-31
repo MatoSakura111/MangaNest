@@ -6,53 +6,33 @@ window.MHONLINE_DL_PANEL = function (O, D) {
   var RUN, chapterLabel, chapterListOf, cloneChap, defaultCheckedIndexes, findSub, isBatchRunning, isChapterDownloaded, isWebClient, loadSubsDoc, pickChapters, realDeps, recordManualDownload, reduceRemainingChapters, refreshShelf, requestCancel, runChapters, setStatusBar, syncDownloadedSets;
 
   var SESSION_PENDING_KEY = 'mhOnlineDlPending';
-  /* FE-14: single visibilitychange handler + timer owned at module level, cleaned on close. */
-  var panelTimer = null;
-  var visHandler = null;
-  function stopPanelTimer() {
-    if (panelTimer) { clearInterval(panelTimer); panelTimer = null; }
-  }
+  /* FE-14: 弹层同步轮询统一交给 MHSCOPE（隐藏页自动暂停，关闭 dispose 清理）。 */
+  var panelScope = null;
   function unbindPanelVis() {
-    if (visHandler) {
-      try { document.removeEventListener('visibilitychange', visHandler); } catch (e) { console.warn('[download-panel] remove visibilitychange failed', e); }
-      visHandler = null;
-    }
-    stopPanelTimer();
+    if (panelScope) { panelScope.dispose(); panelScope = null; }
   }
 
   /* ---------------- 待续任务会话持久化 ---------------- */
   function savePendingSession(batch) {
     if (!batch) return;
-    try {
-      if (typeof window !== 'undefined' && window.sessionStorage) {
-        window.sessionStorage.setItem(SESSION_PENDING_KEY, JSON.stringify({
-          source: batch.source,
-          comicId: batch.comicId,
-          comicTitle: batch.comicTitle,
-          destDir: batch.destDir || '',
-          total: batch.total || 0,
-          picked: (batch.picked || []).map(cloneChap),
-        }));
-      }
-    } catch (e) { }
+    window.DedupD2.ssJsonSet(SESSION_PENDING_KEY, {
+      source: batch.source,
+      comicId: batch.comicId,
+      comicTitle: batch.comicTitle,
+      destDir: batch.destDir || '',
+      total: batch.total || 0,
+      picked: (batch.picked || []).map(cloneChap),
+    });
   }
 
   function loadPendingSession() {
-    try {
-      if (typeof window === 'undefined' || !window.sessionStorage) return null;
-      var raw = window.sessionStorage.getItem(SESSION_PENDING_KEY);
-      if (!raw) return null;
-      var b = JSON.parse(raw);
-      if (b && Array.isArray(b.picked) && b.picked.length) return b;
-    } catch (e) { }
-    return null;
+    var b = window.DedupD2.ssJsonGet(SESSION_PENDING_KEY, null);
+    return (b && Array.isArray(b.picked) && b.picked.length) ? b : null;
   }
 
   function clearPendingSession() {
     unbindPanelVis();
-    try {
-      if (typeof window !== 'undefined' && window.sessionStorage) window.sessionStorage.removeItem(SESSION_PENDING_KEY);
-    } catch (e) { }
+    window.DedupD2.ssRemove(SESSION_PENDING_KEY);
   }
 
   /* ---------------- 弹层 ---------------- */
@@ -242,9 +222,7 @@ window.MHONLINE_DL_PANEL = function (O, D) {
       var body = {
         source: O.S.cur,
         comicTitle: comicTitle,
-        chapters: list.map(function (c) {
-          return { id: c.id == null ? '' : c.id, title: c.title, index: c.index, chapterNo: c.no != null ? c.no : '' };
-        }),
+        chapters: window.DedupD2.chapterPayload(list),
       };
       if (destDir) body.destDir = destDir;
       var res = await post('/api/online/dl/check', body);
@@ -333,15 +311,8 @@ window.MHONLINE_DL_PANEL = function (O, D) {
 
         /* 页面隐藏即暂停弹层同步轮询；恢复可见即续上，弹层已关仍由 syncFromRun 内部收口 */
         unbindPanelVis();
-        visHandler = function () {
-          if (document.hidden) { stopPanelTimer(); }
-          else if (!panelTimer) panelTimer = setInterval(syncFromRun, 300);
-        };
-        try {
-          document.addEventListener('visibilitychange', visHandler);
-        } catch (e) {
-          console.warn('[download-panel] bind visibilitychange failed', e);
-        }
+        panelScope = MHSCOPE.create('download-panel');
+        panelScope.interval(syncFromRun, 300, { pauseWhenHidden: true });
 
         function setCheckedFn(fn) {
           list.forEach(function (c) {
@@ -402,8 +373,6 @@ window.MHONLINE_DL_PANEL = function (O, D) {
           if (t0) setProg(t0);
           if (isBatchRunning()) syncButtons(true);
         }
-        stopPanelTimer();
-        panelTimer = setInterval(syncFromRun, 300);
       },
     });
   }

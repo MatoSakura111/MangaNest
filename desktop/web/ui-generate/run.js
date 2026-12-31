@@ -9,11 +9,10 @@ async function pickArchiveFiles() {
     await rememberFolder(paths[paths.length - 1]);
     await preflightArchive(paths);
  // 重传保护（.8）
-    if (typeof reupGuard === 'function') { paths = await reupGuard(paths); if (!paths || !paths.length) return; }
-    const res = await post('/api/queue/add', {
-      store: (window.RUNSTORE ? RUNSTORE.key() : ''),
-      paths,
-    });
+    const added = await window.DedupD1.queueAdd(paths);
+    if (!added) return;
+    paths = added.list;
+    const res = added.res;
     toast(res.added ? ('已加入 ' + res.added + ' 个压缩包/PDF，开始处理…')
                     : '这些压缩包/PDF 已经在队列里了，这就把队列跑起来…');
     await queueStartRun(paths);
@@ -86,6 +85,7 @@ async function runSelfTest() {
 function startClock(t0) {
   stopClock();
   clockTimer = setInterval(() => {
+    if (document.hidden) return;
     const s = Math.round((Date.now() - t0) / 1000);
     $('timer').textContent = '已用 ' + (s < 60 ? s + ' 秒' : Math.floor(s / 60) + ' 分 ' + (s % 60) + ' 秒');
   }, 1000);

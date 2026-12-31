@@ -45,11 +45,7 @@
     r.wrap.classList.toggle('is-empty', sel.selectedIndex < 0);
     var o = sel.options[sel.selectedIndex];
     if (o && o.title) r.face.title = o.title; else r.face.removeAttribute('title');
-    if (sel.disabled) {
-      r.face.setAttribute('tabindex', '-1');
-    } else {
-      r.face.setAttribute('tabindex', '0');
-    }
+    r.face.setAttribute('tabindex', sel.disabled ? '-1' : '0');
   }
 
   function enhance(sel) {
@@ -91,11 +87,14 @@
       }
     } catch (e) { /* 劫持失败不影响功能，只是脸可能刷不及时 */ }
 
-    face.addEventListener('mousedown', function (e) {
-      e.preventDefault();          // 保住焦点，键盘才能接着用
+    function toggleFace() {
       if (sel.disabled) return;
       try { face.focus({ preventScroll: true }); } catch (err) { face.focus(); }
       if (openSel === sel) closePop(); else openPop(sel);
+    }
+    face.addEventListener('mousedown', function (e) {
+      e.preventDefault();          // 保住焦点，键盘才能接着用
+      toggleFace();
     });
     /* 自绘脸点击的默认行为必须吃掉：在线源设置/首页筛选等 <select> 包在 <label> 里，
        click 冒泡到 label 会触发 label 的默认激活，把原生 select 的系统下拉也弹出来，
@@ -119,9 +118,7 @@
         lb.addEventListener('click', function (e) {
           if (e.target && e.target.closest && e.target.closest('.csel-face')) return;
           e.preventDefault();
-          if (sel.disabled) return;
-          try { face.focus({ preventScroll: true }); } catch (err) { face.focus(); }
-          if (openSel === sel) closePop(); else openPop(sel);
+          toggleFace();
         });
       });
     }

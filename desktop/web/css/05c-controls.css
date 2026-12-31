@@ -476,6 +476,7 @@ input.dirty{border-color:var(--warn);box-shadow:0 0 0 3px var(--warn-soft)}
   display:block;height:20px;
   padding:0 0 0 2px;margin:0 0 0 2px;
   flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  align-items:center;
   font-size:12px;font-weight:500;line-height:20px;
   color:var(--sub);
   background:none;border:0;border-radius:0;
@@ -530,6 +531,7 @@ input.dirty{border-color:var(--warn);box-shadow:0 0 0 3px var(--warn-soft)}
 .thumbcell {max-width:var(--thumb-max, none);}
 .thumbcell {
   display:flex;flex-direction:column;position:relative;
+  aspect-ratio:3/4;
   border:0;border-radius:22px;corner-shape:squircle;overflow:hidden;
   background:transparent;box-shadow:none;
   transition:border-color var(--t-fast) var(--ease-out), box-shadow var(--t-mid) var(--ease-out), background var(--t-fast) var(--ease-out);

@@ -28,20 +28,12 @@ window.MHONLINE_DL_SETS = function (O, D) {
       .replace(/[\s\-_:：·.。!！?？()（）\[\]【】]/g, '');
   }
 
+  function isArchivePath(b, p) {
+    return !!b.archiveFile || /\.(?:zip|cbz|pdf|rar|7z|tar|gz|cbr)$/i.test(p);
+  }
+
   function bookKeyOf(b) {
-    if (!b) return '';
-    try {
-      if (typeof window !== 'undefined' && window.SETVIEW && typeof window.SETVIEW.keyOf === 'function') {
-        var sk = window.SETVIEW.keyOf(b);
-        if (sk) return String(sk);
-      }
-    } catch (e) { }
-    if (b.key) return String(b.key);
-    var p = b.path || b.folder || '';
-    if (!p) return '';
-    var norm = normPathKey(p);
-    var isFile = !!b.archiveFile || /\.(?:zip|cbz|pdf|rar|7z|tar|gz|cbr)$/i.test(norm);
-    return (isFile ? 'p:' : 'f:') + norm;
+    return window.DedupD2.bookKeyOf(b, normPathKey, isArchivePath);
   }
 
   function collectKeysFromBooks(books) {
@@ -74,8 +66,7 @@ window.MHONLINE_DL_SETS = function (O, D) {
     var scoped = (books || []).filter(function (b) {
       var p = String(b.path || b.folder || '');
       if (!p) return false;
-      var isFile = !!b.archiveFile || /\.(?:zip|cbz|pdf|rar|7z|tar|gz|cbr)$/i.test(p);
-      if (!isFile) return false;
+      if (!isArchivePath(b, p)) return false;
       return pathDirOf(p) === nd;
     });
     return collectKeysFromBooks(scoped);

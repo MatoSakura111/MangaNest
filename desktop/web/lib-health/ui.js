@@ -5,8 +5,7 @@
   var LH = window.LIBHEALTH = window.LIBHEALTH || {};
   var _ = LH._ = LH._ || {};
   var PAGE_SIZE = 80;
-  var activeModal = null;
-  var activeEscPop = null;
+  var activeShell = null;
 
   var FILTERS = [
     { id: 'all', label: '全部问题' },
@@ -24,10 +23,8 @@
     return node;
   }
 
-  function say(msg, ms) {
-    if (typeof _.say === 'function') _.say(msg, ms);
-    else if (typeof window.toast === 'function') window.toast(msg, ms);
-  }
+  var say = (typeof _.say === 'function') ? _.say
+    : function (msg, ms) { if (typeof window.toast === 'function') window.toast(msg, ms); };
 
   function openBookDetail(book) {
     if (!book) return;
@@ -141,24 +138,11 @@
   }
 
   function closeLibHealth() {
-    var wrap = activeModal;
-    if (!wrap) return;
-    activeModal = null;
-    if (activeEscPop) {
-      try { activeEscPop(); } catch (e) { }
-      activeEscPop = null;
-    }
-    if (window.MHMOTION && typeof window.MHMOTION.leave === 'function') {
-      window.MHMOTION.leave(wrap, function () {
-        if (wrap.parentNode) wrap.parentNode.removeChild(wrap);
-      });
-    } else if (wrap.parentNode) {
-      wrap.parentNode.removeChild(wrap);
-    }
+    if (activeShell) activeShell.close();
   }
 
   function openLibHealth() {
-    if (activeModal) closeLibHealth();
+    if (activeShell) closeLibHealth();
 
     var rawBooks = (typeof window.LIB !== 'undefined' && Array.isArray(window.LIB.books))
       ? window.LIB.books : [];
@@ -169,8 +153,11 @@
       limit: PAGE_SIZE
     };
 
-    var wrap = el('div', 'modal libhealth');
-    var box = el('div', 'modalbox');
+    var shell = MHUI.modalShell({ className: 'libhealth', html: '', backdrop: true });
+    activeShell = shell;
+    shell.promise.then(function () { if (activeShell === shell) activeShell = null; });
+    var wrap = shell.wrap;
+    var box = shell.box;
 
     /* Header */
     var mhead = el('div', 'mhead');
@@ -275,8 +262,6 @@
     mfoot.appendChild(footActs);
     box.appendChild(mfoot);
 
-    wrap.appendChild(box);
-
     function clearEl(node) {
       while (node.firstChild) node.removeChild(node.firstChild);
     }
@@ -348,18 +333,7 @@
           gList.appendChild(buildGroupNode(groups[gi]));
         }
         body.appendChild(gList);
-
-        if (groups.length > gShow) {
-          var gMoreWrap = el('div', 'lh-more-wrap');
-          var gMoreBtn = el('button', 'ghost small', '加载更多（剩余 ' + (groups.length - gShow) + ' 组）');
-          gMoreBtn.type = 'button';
-          gMoreBtn.addEventListener('click', function () {
-            state.limit += PAGE_SIZE;
-            renderBody();
-          });
-          gMoreWrap.appendChild(gMoreBtn);
-          body.appendChild(gMoreWrap);
-        }
+        appendMore(groups.length - gShow, '组');
         return;
       }
 
@@ -388,18 +362,20 @@
         list.appendChild(buildIssueNode(filtered[ii]));
       }
       body.appendChild(list);
+      appendMore(filtered.length - show, '部');
+    }
 
-      if (filtered.length > show) {
-        var moreWrap = el('div', 'lh-more-wrap');
-        var moreBtn = el('button', 'ghost small', '加载更多（剩余 ' + (filtered.length - show) + ' 部）');
-        moreBtn.type = 'button';
-        moreBtn.addEventListener('click', function () {
-          state.limit += PAGE_SIZE;
-          renderBody();
-        });
-        moreWrap.appendChild(moreBtn);
-        body.appendChild(moreWrap);
-      }
+    function appendMore(remain, unit) {
+      if (remain <= 0) return;
+      var moreWrap = el('div', 'lh-more-wrap');
+      var moreBtn = el('button', 'ghost small', '加载更多（剩余 ' + remain + ' ' + unit + '）');
+      moreBtn.type = 'button';
+      moreBtn.addEventListener('click', function () {
+        state.limit += PAGE_SIZE;
+        renderBody();
+      });
+      moreWrap.appendChild(moreBtn);
+      body.appendChild(moreWrap);
     }
 
     rescanBtn.addEventListener('click', function () {
@@ -415,18 +391,10 @@
 
     closeBtn.addEventListener('click', closeLibHealth);
     doneBtn.addEventListener('click', closeLibHealth);
-    wrap.addEventListener('click', function (ev) {
-      if (ev.target === wrap) closeLibHealth();
-    });
 
     syncSummary();
     syncChips();
     renderBody();
-
-    activeModal = wrap;
-    activeEscPop = (window.MHESC && typeof window.MHESC.push === 'function')
-      ? window.MHESC.push(closeLibHealth, { modal: true }) : null;
-    document.body.appendChild(wrap);
   }
 
   function bindTrigger() {

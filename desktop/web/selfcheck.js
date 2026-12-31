@@ -100,17 +100,21 @@ var SELFCHECK = (function () {
     if (b) { b.disabled = false; b.textContent = '重新自检'; }
   }
 
-  function poll() {
-    timer = 0;
-    api('/api/selfcheck').then(function (snap) {
+  function watchSnap(req, delay, failLabel) {
+    req.then(function (snap) {
       draw(snap);
-      if (snap && snap.running) timer = setTimeout(poll, 700);
+      if (snap && snap.running) timer = setTimeout(poll, delay);
       else stop();
     }).catch(function (e) {
       stop();
       var note = $id('selfCheckNote');
-      if (note) note.textContent = '检查失败：' + ((e && e.message) || e);
+      if (note) note.textContent = failLabel + ((e && e.message) || e);
     });
+  }
+
+  function poll() {
+    timer = 0;
+    watchSnap(api('/api/selfcheck'), 700, '检查失败：');
   }
 
   function start() {
@@ -120,14 +124,7 @@ var SELFCHECK = (function () {
     var note = $id('selfCheckNote');
     if (b) { b.disabled = true; b.textContent = '正在检查…'; }
     if (note) note.textContent = '正在检查：0 / 5 项…';
-    post('/api/selfcheck', { store: curStore() }).then(function (snap) {
-      draw(snap);
-      if (snap && snap.running) timer = setTimeout(poll, 500);
-      else stop();
-    }).catch(function (e) {
-      stop();
-      if (note) note.textContent = '无法启动检查：' + ((e && e.message) || e);
-    });
+    watchSnap(post('/api/selfcheck', { store: curStore() }), 500, '无法启动检查：');
   }
 
   /* 抽屉内容。id 和原来那张卡片**完全一样**（selfCheckGo / selfCheckNote /

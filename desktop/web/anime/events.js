@@ -212,33 +212,22 @@ window.MHANIME_EVENTS = function (AC) {
 
   /** 「删除」：先从界面拿掉（人要的是即时反馈），再落盘。
       失败就重新拉一次让它回来 —— 不能让它安静地消失又下次冒出来。 */
-  var viewSw = document.getElementById('aniViewSw');
-  if (viewSw) {
-    viewSw.addEventListener('click', function (ev) {
-      var b = ev.target.closest && ev.target.closest('button[data-aview]');
+  function bindSegPref(sw, attr, key, setter, getter) {
+    if (!sw) return;
+    sw.addEventListener('click', function (ev) {
+      var b = ev.target.closest && ev.target.closest('button[' + attr + ']');
       if (!b) return;
-      AC.setView(b.getAttribute('data-aview') === 'card' ? 'card' : 'thumb');
-      try { localStorage.setItem('aniView', AC.view()); } catch (e) { /* 存不上不影响 */ }
-      /* 和书库 `#viewSw` 走同一个过场（淡出 → 换内容 → 淡回）。
-         「这部分能用但是动画根本没有作用」——以前是直接 AC.render，
-         同一帧里换掉 DOM，看着就是"啪"地变了。 */
+      setter(b.getAttribute(attr));
+      try { localStorage.setItem(key, getter()); } catch (e) { /* 存不上不影响 */ }
+      /* 和书库 `#viewSw` 走同一个过场（淡出 → 换内容 → 淡回）。 */
       if (window.ANIM && ANIM.viewSwap) ANIM.viewSwap(body, AC.render);
       else AC.render();
     });
   }
-
-  var sortSw = document.getElementById('aniSortSw');
-  if (sortSw) {
-    sortSw.addEventListener('click', function (ev) {
-      var b = ev.target.closest && ev.target.closest('button[data-asort]');
-      if (!b) return;
-      var v = b.getAttribute('data-asort');
-      AC.setSort((v === 'name' || v === 'count') ? v : 'recent');
-      try { localStorage.setItem('aniSort', AC.sort()); } catch (e) { /* 同上 */ }
-      if (window.ANIM && ANIM.viewSwap) ANIM.viewSwap(body, AC.render);
-      else AC.render();
-    });
-  }
+  bindSegPref(document.getElementById('aniViewSw'), 'data-aview', 'aniView',
+    function (v) { AC.setView(v === 'card' ? 'card' : 'thumb'); }, AC.view);
+  bindSegPref(document.getElementById('aniSortSw'), 'data-asort', 'aniSort',
+    function (v) { AC.setSort((v === 'name' || v === 'count') ? v : 'recent'); }, AC.sort);
 
   /** 把两个 `.seg` 的选中态摆到存下来的偏好上（`SEG` 会在点击时自己移 thumb，
       但首次渲染时节点是静态的，得手动对一次）。 */
@@ -498,6 +487,11 @@ window.MHANIME_EVENTS = function (AC) {
     return ser;
   }
 
+  function findIn(list, pred) {
+    for (var i = 0; i < list.length; i++) { if (pred(list[i])) return list[i]; }
+    return null;
+  }
+
   /* 本地系列只按精确身份命中：后端合并 key / bgmSid / dir / path；绝不用标题匹配
      在线项。旧数据（本地且无任何身份字段）才保留标题兜底。 */
   function findLocalSeriesForResume(item, tgt) {
@@ -509,41 +503,19 @@ window.MHANIME_EVENTS = function (AC) {
     if (!bgm && m) bgm = Number(m[1]) || 0;
     var dir = normResumePath(src.dir || item.dir || '');
     var path = normResumePath(src.path || item.path || '');
-    var i, x, xd, xp;
-    if (key) {
-      for (i = 0; i < list.length; i++) {
-        x = list[i];
-        if (x.key && String(x.key) === key) return x;
-      }
-    }
-    if (bgm) {
-      for (i = 0; i < list.length; i++) {
-        x = list[i];
-        if (Number(x.bgmSid) === bgm) return x;
-      }
-    }
-    if (dir) {
-      for (i = 0; i < list.length; i++) {
-        x = list[i];
-        xd = normResumePath(x.dir || '');
-        if (xd && xd === dir) return x;
-      }
-    }
-    if (path) {
-      for (i = 0; i < list.length; i++) {
-        x = list[i];
-        xp = normResumePath(x.path || '');
-        xd = normResumePath(x.dir || '');
-        if ((xp && xp === path) || (xd && path.indexOf(xd + '/') === 0)) return x;
-      }
-    }
+    var hit;
+    if (key && (hit = findIn(list, function (x) { return x.key && String(x.key) === key; }))) return hit;
+    if (bgm && (hit = findIn(list, function (x) { return Number(x.bgmSid) === bgm; }))) return hit;
+    if (dir && (hit = findIn(list, function (x) { var xd = normResumePath(x.dir || ''); return xd && xd === dir; }))) return hit;
+    if (path && (hit = findIn(list, function (x) {
+      var xp = normResumePath(x.path || ''), xd = normResumePath(x.dir || '');
+      return (xp && xp === path) || (xd && path.indexOf(xd + '/') === 0);
+    }))) return hit;
     if (!key && !bgm && !dir && !path && item.name && AC.onlineKeyOf) {
       var nk = AC.onlineKeyOf(item.name);
       if (nk) {
-        for (i = 0; i < list.length; i++) {
-          x = list[i];
-          if (AC.onlineKeyOf(x.name) === nk) return x;
-        }
+        hit = findIn(list, function (x) { return AC.onlineKeyOf(x.name) === nk; });
+        if (hit) return hit;
       }
     }
     return null;

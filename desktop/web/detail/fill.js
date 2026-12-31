@@ -213,7 +213,9 @@ window.MHANIME_DETAIL_FILL = function (D) {
       if (dlTick.step < 0) {
         /* 下载完成后：fresh 列表回来后看本地是否还缺集，只判一次 */
         if (!dlTick.seen) { if (el < 1200) return; dlTick.seen = 1; }
-        if (hasMissingNow(freshSeries())) setFillMsg('已刷新，仍有缺集，可稍后重试补齐');
+        var ns = freshSeries();
+        var airedN = Math.max(0, Number(ns.bgmAired) || 0);
+        if ((airedN > 0 && haveEps.length < airedN) || missing.length > 0) setFillMsg('已刷新，仍有缺集，可稍后重试补齐');
         else setFillMsg('已刷新，本地剧集已更新');
         dlTick = { at: Date.now(), step: 2 };
         return;
@@ -237,31 +239,13 @@ window.MHANIME_DETAIL_FILL = function (D) {
       }
       /* 老的 error 批已过 3s 静默期：清回默认提示 */
     }
-    function hasMissingNow(ns) {
-      var aired = Math.max(0, Number(ns.bgmAired) || 0);
-      var localN = haveEps.length;
-      return (aired > 0 && localN < aired) || missing.length > 0;
-    }
     function pendRow() { return wrap.querySelector('[data-pendrow]'); }
-    /** 本地是否已齐（无缺集可下）：只有确认齐了才隐藏「正在下载」那一行，
-     *  避免「齐了还显示正在下载」的误导。放送数据优先，没有就按本地无缺集判。 */
-    function localCompleteNow() {
-      var ns = freshSeries();
-      var localN = haveEps.length;
-      if (localN <= 0) return false;
-      var aired = Math.max(0, Number(ns && ns.bgmAired) || 0);
-      var epTotal = Math.max(0, Number(ns && ns.bgmEps) || 0);
-      if (aired > 0) return localN >= aired;
-      if (epTotal > 0 && ns && ns.bgmFinished) return localN >= epTotal;
-      var count = Math.max(0, Number(ns && ns.count) || 0);
-      return (!missing || missing.length === 0) && count > 0 && localN >= count;
-    }
     function paintPending(p, full) {
       if (!s || !wrap || K.isClosed()) return;
       var row = pendRow();
       /* 本地已齐：冗余旧任务还在跑也不能显示成「正在下载」。有旧行就撤掉，
          只做 UI 隐藏（真正的带宽停止由后端清理冗余任务负责）。 */
-      if (localCompleteNow()) {
+      if (window.DedupD3.localComplete(freshSeries(), haveEps, missing)) {
         if (row) { row.remove(); pendLast = ''; }
         return;
       }
@@ -289,11 +273,7 @@ window.MHANIME_DETAIL_FILL = function (D) {
       row.setAttribute('data-pendrow', '1');
       var phash = String(p.hash || '');
       row.setAttribute('data-hash', phash);
-      row.innerHTML = '<b>正在下载</b><span></span><span class="sp"></span>'
-        + '<button class="ghost small" type="button" data-a="research">换源</button>'
-        + '<button class="ghost small" type="button" data-a="dlcancel" data-hash="'
-        + esc(phash) + '">取消</button>';
-      row.querySelector('span').textContent = txt;
+      row.innerHTML = window.DedupD3.pendRowInner(esc(phash), esc(txt));
       K.bindResearch(row);
       if (K.bindCancelDl) K.bindCancelDl(row);
       /* 位置和首屏渲染时一致：补齐面板下面、剧集列表上面 */
@@ -310,16 +290,8 @@ window.MHANIME_DETAIL_FILL = function (D) {
     /* 只把「真正活动下载中」的任务算进那一行：已完成 / 近满 / 挂起 / 排队 /
        停住 / 出错 的都不算（librqbit 重启自动恢复的旧冗余任务常卡在 paused 等）。
        seeding 因 done 已先排除；initializing / live 算活动。 */
-    function isActiveDl(t) {
-      if (!t) return false;
-      if (t.done === true) return false;
-      if (float(t.progress) >= 0.999) return false;
-      var st = String(t.state || '').toLowerCase();
-      if (st === 'error' || st === 'stopped') return false;
-      if (st.indexOf('paused') === 0) return false;
-      if (st === 'queued' || st === 'stalled') return false;
-      return true;
-    }
+    /* 与 detail/card.js 同口径，见 dedup-d3.js。 */
+    function isActiveDl(t) { return window.DedupD3.isActiveDl(t); }
     /* 这个番目录下的下载任务（最新的那条）。路径比较不分大小写 ——
        任务的落点和索引里的 dir 大小写不一定一样。 */
     function pendOfDir(items) {
@@ -337,7 +309,6 @@ window.MHANIME_DETAIL_FILL = function (D) {
       });
       return hit;
     }
-    function float(v) { return Number(v) || 0; }
     /* 遮罩不接点击：详情铺开时它就是工作区，空白处误触不该等于 Esc
        （播放器停靠着的时候，一点就把卡片收走、播放器被迫换版式）。
        关门只认标题栏 ×、Esc、播放器自己的 ×。 */

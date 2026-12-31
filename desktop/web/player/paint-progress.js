@@ -62,10 +62,7 @@ window.MHPD_PAINT_PROGRESS = function (C) {
   var resetProgressState = resetProgress;
 
   function epIdentity(s) {
-    if (s && s.sessionSeq !== undefined && s.sessionSeq !== null) return String(s.sessionSeq);
-    var media = String((s && (s.media || s.path || s.url || s.title)) || '');
-    var idx = (S.queue && S.queue.index !== undefined) ? S.queue.index : 0;
-    return media + '#' + idx;
+    return window.DedupD1.epIdentity(s, (S.queue && S.queue.index !== undefined) ? S.queue.index : 0, true);
   }
 
   /** 合并宿主位置与未落地的乐观 seek 目标（前进/后退 seek 都生效）。 */
@@ -177,21 +174,28 @@ window.MHPD_PAINT_PROGRESS = function (C) {
     return makeRawSnap(S.st, opts.reason || 'snapshot', doneOverride, opts.gen);
   }
 
-  function makeSnapshot(force, doneOverride, reason) {
-    if (!S.st) return null;
-    var snap = makeRawSnap(S.st, reason, doneOverride, S.mediaGen || 0);
-    if (!snap) return null;
+  function snapFresh(snap, force) {
+    if (force) return false;
     var sameGen = (lastProgGen === snap.gen && lastProgSession === snap.sessionSeq);
-    if (!force) {
-      if (snap.dur <= 0 && snap.pos <= 0) return null;
-      if (sameGen && snap.key === lastProgKey && Math.abs(snap.pos - lastProgPos) < 5
-        && (snap.ts - lastProgAt) < 10000) return null;
-    }
+    if (snap.dur <= 0 && snap.pos <= 0) return true;
+    return !!(sameGen && snap.key === lastProgKey && Math.abs(snap.pos - lastProgPos) < 5
+      && (snap.ts - lastProgAt) < 10000);
+  }
+
+  function rememberSnap(snap) {
     lastProgKey = snap.key;
     lastProgPos = snap.pos;
     lastProgAt = snap.ts;
     lastProgGen = snap.gen;
     lastProgSession = snap.sessionSeq;
+  }
+
+  function makeSnapshot(force, doneOverride, reason) {
+    if (!S.st) return null;
+    var snap = makeRawSnap(S.st, reason, doneOverride, S.mediaGen || 0);
+    if (!snap) return null;
+    if (snapFresh(snap, force)) return null;
+    rememberSnap(snap);
     return snap;
   }
 
@@ -305,17 +309,8 @@ window.MHPD_PAINT_PROGRESS = function (C) {
     var snap = presetSnap || makeRawSnap(S.st, reason, doneOverride, S.mediaGen || 0);
     if (!snap) return Promise.resolve(false);
     S.lastSnap = snap;
-    if (!force) {
-      var sameGen = (lastProgGen === snap.gen && lastProgSession === snap.sessionSeq);
-      if (snap.dur <= 0 && snap.pos <= 0) return Promise.resolve(false);
-      if (sameGen && snap.key === lastProgKey && Math.abs(snap.pos - lastProgPos) < 5
-        && (snap.ts - lastProgAt) < 10000) return Promise.resolve(false);
-    }
-    lastProgKey = snap.key;
-    lastProgPos = snap.pos;
-    lastProgAt = snap.ts;
-    lastProgGen = snap.gen;
-    lastProgSession = snap.sessionSeq;
+    if (snapFresh(snap, force)) return Promise.resolve(false);
+    rememberSnap(snap);
     return enqueue(snap);
   }
 

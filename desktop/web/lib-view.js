@@ -292,7 +292,7 @@ function slidePool(box) {
   }
   while (imgs.length < SLIDE_POOL) {
     var im = document.createElement('img');
-    im.className = 'skel';
+    im.className = 'skel skeldone';
     im.setAttribute('data-act', 'img');
     /* 老逻辑新增的图就是 eager：池化不许把轮播加载变慢。 */
     im.setAttribute('loading', 'eager');
@@ -302,6 +302,10 @@ function slidePool(box) {
     imgs.push(im);
   }
   box._slideImgs = imgs;
+  /* 池里新建的 img 不在初次渲染的释放观察名单里，补登一次（离屏/隐藏页摘 src） */
+  if (window.LIBTHUMB && typeof window.LIBTHUMB.wireRelease === 'function') {
+    try { window.LIBTHUMB.wireRelease(box); } catch (e) { }
+  }
   return imgs;
 }
 
@@ -318,6 +322,8 @@ function slideSpare(imgs, cur, prev) {
    「同一张图」判断，或者带着已失败标记被提前换成占位图）。 */
 function slideSetSrc(im, url) {
   if (im.getAttribute('src') === url) return false;
+  /* 换图后要重新加载，骨架 shimmer 恢复；load / error 由 document 捕获回调补 skeldone */
+  if (im.classList) im.classList.remove('skeldone');
   im.src = url;
   /* 轮播复用同一个 img 换封面：data-src / data-rel-src 也必须跟着指向当前这张，
      否则离屏释放回填、失败重试和 sweep 救回都会拿回过期封面或第一卷封面。 */
@@ -471,6 +477,8 @@ window.addEventListener('mh:tabchange', function (ev) {
 function thumbCell(b) {
   var gridW = (typeof libCoverThumbWidth === 'function') ? libCoverThumbWidth() : 0;
   var m = libMeta(b, gridW || undefined);
+  var linkDotSvg = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.2 13.8a3.6 3.6 0 0 0 5.1 0l2.7-2.7a3.6 3.6 0 0 0-5.1-5.1l-1.5 1.5"/>'
+    + '<path d="M13.8 10.2a3.6 3.6 0 0 0-5.1 0l-2.7 2.7a3.6 3.6 0 0 0 5.1 5.1l1.5-1.5"/></svg>';
  /*：**合集卡的封面轮播删了**。
       第二次说明：「这种模样而没右边那个悬浮的图片才是我要的」——
  那团会盖到隔壁格子的"看不同封面"的图就是它。他 说的"古老已淘汰的悬浮…
@@ -556,8 +564,7 @@ function thumbCell(b) {
           ? '<a class="tclinkdot" href="' + escAttr(m.url) + '" target="_blank"'
             + ' rel="noopener noreferrer" data-link="1" data-notip="1"'
             + ' title="' + escAttr('打开阅读页\n' + m.url) + '" aria-label="打开阅读页">'
-            + '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.2 13.8a3.6 3.6 0 0 0 5.1 0l2.7-2.7a3.6 3.6 0 0 0-5.1-5.1l-1.5 1.5"/>'
-            + '<path d="M13.8 10.2a3.6 3.6 0 0 0-5.1 0l-2.7 2.7a3.6 3.6 0 0 0 5.1 5.1l1.5-1.5"/></svg>'
+            + linkDotSvg
             + '</a>'
           : '')
         /* 没上传过的书（pages 为空）以前写成「0 页 · 4 张」—— 截图里
@@ -577,8 +584,7 @@ function thumbCell(b) {
             + ' rel="noopener noreferrer" data-link="1" data-notip="1"'
             + ' title="' + escAttr('打开阅读页\n' + m.url) + '"'
             + ' aria-label="打开阅读页">'
-            + '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.2 13.8a3.6 3.6 0 0 0 5.1 0l2.7-2.7a3.6 3.6 0 0 0-5.1-5.1l-1.5 1.5"/>'
-            + '<path d="M13.8 10.2a3.6 3.6 0 0 0-5.1 0l-2.7 2.7a3.6 3.6 0 0 0 5.1 5.1l1.5-1.5"/></svg>'
+            + linkDotSvg
             + '</a>'
           : '')
         + '</span>'))

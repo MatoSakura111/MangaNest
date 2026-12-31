@@ -88,8 +88,7 @@ window.MHONLINE_UI = function (O) {
         + '<rect x="9.2" y="9.2" width="4.6" height="4.6" rx="1"/></svg>';
     }
     if (kind === 'gear') {
-      return '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/>'
-        + '<path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1.02 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>';
+      return window.ICON.gearCogHtml;
     }
     if (kind === 'reload') {
       return '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M12.6 8A4.6 4.6 0 1 1 11 4.5"/>'
@@ -97,6 +96,19 @@ window.MHONLINE_UI = function (O) {
     }
     if (kind === 'close') {
       return '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
+    }
+    if (kind === 'search') {
+      return '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7.1" cy="7.1" r="4.5"/>'
+        + '<path d="M10.5 10.5 14 14"/></svg>';
+    }
+    if (kind === 'star') {
+      return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.4l2.36 4.8 5.29.77-3.83 3.73.9 5.27L12 16.48l-4.72 2.49.9-5.27L4.35 9.97l5.29-.77z"/></svg>';
+    }
+    if (kind === 'grip') {
+      return '<svg viewBox="0 0 16 16" aria-hidden="true">'
+        + '<circle cx="5.5" cy="3.5" r="1.2"/><circle cx="10.5" cy="3.5" r="1.2"/>'
+        + '<circle cx="5.5" cy="8" r="1.2"/><circle cx="10.5" cy="8" r="1.2"/>'
+        + '<circle cx="5.5" cy="12.5" r="1.2"/><circle cx="10.5" cy="12.5" r="1.2"/></svg>';
     }
     return '';
   }
@@ -112,8 +124,7 @@ window.MHONLINE_UI = function (O) {
       + iconSvg('globe')
       + '<b>' + esc0(cur ? cur.name : '选择源') + '</b>'
       + iconSvg('chev') + '</button>'
-      + '<div class="rtsearch onsearch">'
-      + '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7.1" cy="7.1" r="4.5"/><path d="M10.5 10.5 14 14"/></svg>'
+      + '<div class="rtsearch onsearch">' + iconSvg('search')
       + '<input id="onQ" type="search" placeholder="搜漫画名 / 作者" value="' + esc0(O.S.q) + '" autocomplete="off">'
       + '<button class="rtclear" type="button" id="onQClear" title="清空" aria-label="清空"' + (O.S.q ? '' : ' hidden') + '>×</button>'
       + '</div>'

@@ -39,10 +39,11 @@
   var tabCur = null;
   var tabTok = 0;
 
-  ANIM.tabPageIn = function (el, opts) {
-    if (!el || !el.style) return false;
-    var o = opts || {};
-    var instant = reduced() || !!o.instant;
+  function slideIn(el, opts) {
+    var dir = opts.dir < 0 ? -1 : 1;
+    var hasBg = !!opts.hasBg;
+    var dist = hasBg ? TAB_NEXT_X : PLAIN_X;
+    var ms = hasBg ? TAB_MS : PLAIN_IN_MS;
     var ftok = (el.__floatTok = (el.__floatTok || 0) + 1);
     var cleanPage = function () {
       el.style.opacity = "";
@@ -50,14 +51,6 @@
       el.style.transition = "";
       el.style.willChange = "";
     };
-    if (instant) {
-      cleanPage();
-      return true;
-    }
-    var dir = o.dir < 0 ? -1 : 1;
-    var hasBg = !!(document.body && document.body.classList && document.body.classList.contains("has-bg"));
-    var dist = hasBg ? TAB_NEXT_X : PLAIN_X;
-    var ms = hasBg ? TAB_MS : PLAIN_IN_MS;
     el.style.transition = "none";
     el.style.transform = "translateX(" + (dir * dist) + "px)";
     if (hasBg) {
@@ -67,15 +60,33 @@
       el.style.opacity = String(PLAIN_FROM_OP);
       el.style.willChange = "opacity, transform";
     }
-    if (!ANIM.tween) { cleanPage(); return true; }
+    if (opts.pointerNone) el.style.pointerEvents = "none";
+    if (!ANIM.tween) { (opts.onDone || cleanPage)(); return; }
     ANIM.tween(ms, function (e) {
+      if (opts.tok !== undefined && opts.tok !== tabTok) return;
       if (ftok !== el.__floatTok) return;
       if (!hasBg) el.style.opacity = (PLAIN_FROM_OP + (1 - PLAIN_FROM_OP) * e).toFixed(4);
       el.style.transform = "translateX(" + (dir * dist * (1 - e)).toFixed(2) + "px)";
     }, function () {
+      if (opts.tok !== undefined && opts.tok !== tabTok) return;
       if (ftok !== el.__floatTok) return;
-      cleanPage();
+      (opts.onDone || cleanPage)();
     }, easeOutQuint);
+  }
+
+  ANIM.tabPageIn = function (el, opts) {
+    if (!el || !el.style) return false;
+    var o = opts || {};
+    if (reduced() || !!o.instant) {
+      el.__floatTok = (el.__floatTok || 0) + 1;
+      el.style.opacity = "";
+      el.style.transform = "";
+      el.style.transition = "";
+      el.style.willChange = "";
+      return true;
+    }
+    var hasBg = !!(document.body && document.body.classList && document.body.classList.contains("has-bg"));
+    slideIn(el, { dir: o.dir, hasBg: hasBg });
     return true;
   };
 
@@ -119,32 +130,11 @@
       main.scrollTop = targetScroll;
       tabCur = next;
 
-      var ftok = (next.__floatTok = (next.__floatTok || 0) + 1);
-      var dist = hasBg ? TAB_NEXT_X : PLAIN_X;
-      var ms = hasBg ? TAB_MS : PLAIN_IN_MS;
       var cleanupPlain = function () {
         strip(next);
         try { window.dispatchEvent(new Event("anim:tab")); } catch (e) { }
       };
-      next.style.transition = "none";
-      if (!hasBg) {
-        next.style.opacity = String(PLAIN_FROM_OP);
-        next.style.willChange = "opacity, transform";
-      } else {
-        next.style.willChange = "transform";
-      }
-      next.style.transform = "translateX(" + (dir * dist) + "px)";
-      next.style.pointerEvents = "none";
-
-      if (!ANIM.tween) { cleanupPlain(); return true; }
-      ANIM.tween(ms, function (e) {
-        if (tok !== tabTok || ftok !== next.__floatTok) return;
-        if (!hasBg) next.style.opacity = (PLAIN_FROM_OP + (1 - PLAIN_FROM_OP) * e).toFixed(4);
-        next.style.transform = "translateX(" + (dir * dist * (1 - e)).toFixed(2) + "px)";
-      }, function () {
-        if (tok !== tabTok || ftok !== next.__floatTok) return;
-        cleanupPlain();
-      }, easeOutQuint);
+      slideIn(next, { dir: dir, hasBg: hasBg, tok: tok, pointerNone: true, onDone: cleanupPlain });
       return true;
     }
 

@@ -70,12 +70,15 @@ function libShowInfo(b) {
     if (v === '' || v === null || v === undefined) return;
     rows.push('<dt>' + escText(k) + '</dt><dd>' + escText(v) + '</dd>');
   }
+  function shapeText(m) {
+    return m.isArchive
+      ? ((m.archExt || m.archKind || '归档').toUpperCase()
+        + (m.archImages ? (' · ' + m.archImages + ' 页') : ''))
+      : ('图片目录 · ' + (Number(m.images) || 0) + ' 张');
+  }
   row('书名', m.title || '（未命名）');
   row('分类', m.category || '（未分类）');
-  row('形态', m.isArchive
-    ? ((m.archExt || m.archKind || '归档').toUpperCase()
-      + (m.archImages ? (' · ' + m.archImages + ' 页') : ''))
-    : ('图片目录 · ' + (Number(m.images) || 0) + ' 张'));
+  row('形态', shapeText(m));
   row('本地文件', m.localGone ? ('不在了：' + (m.path || m.folder)) : (m.path || m.folder));
   if (b.bytes) row('体积', fmtBytes(b.bytes));
   /* 同名的其它形态（图集 + 同名压缩包会被并成一格，卡片只显示代表条目）。
@@ -88,10 +91,7 @@ function libShowInfo(b) {
   var dupes = (typeof LIBMERGE !== 'undefined' && LIBMERGE.others) ? (LIBMERGE.others(b) || []) : [];
   dupes.forEach(function (d, i) {
     var dm = libMeta(d);
-    var bits = [dm.isArchive
-      ? ((dm.archExt || dm.archKind || '归档').toUpperCase()
-        + (dm.archImages ? (' · ' + dm.archImages + ' 页') : ''))
-      : ('图片目录 · ' + (Number(dm.images) || 0) + ' 张')];
+    var bits = [shapeText(dm)];
     bits.push(d.bytes ? fmtBytes(d.bytes) : '体积不知道');
     bits.push(dm.localGone ? '本地已不在' : (dm.diskOnly ? '未上传'
       : ((Number(dm.uploaded) || 0) + ' 张已传')));
@@ -116,26 +116,18 @@ function libShowInfo(b) {
   }
   row('标识', String(b.id || ''));
 
-  var wrap = document.createElement('div');
-  wrap.className = 'modal infobox';
-  wrap.innerHTML = '<div class="modalbox">'
-    + '<div class="mhead"><b>详情 / 属性</b></div>'
-    + '<div class="mbody"><dl class="infolist">' + rows.join('') + '</dl></div>'
-    + '<div class="mfoot">'
-    + '<button class="ghost" type="button" data-a="copy">复制路径</button>'
-    + '<button class="ghost" type="button" data-a="reveal">打开本地文件</button>'
-    + '<button class="ghost" type="button" data-a="meta">编辑元数据</button>'
-    + '<button class="ghost" type="button" data-a="ok">关闭</button></div></div>';
-  var done = false;
-  var escPop = null;
-  function close() {
-    if (done) return;
-    done = true;
-    if (escPop) { escPop(); escPop = null; }
-    MHMOTION.leave(wrap, function () {
-      if (wrap.parentNode) wrap.parentNode.removeChild(wrap);
-    });
-  }
+  var shell = window.MHUI.modalShell({
+    className: 'infobox',
+    html: '<div class="mhead"><b>详情 / 属性</b></div>'
+      + '<div class="mbody"><dl class="infolist">' + rows.join('') + '</dl></div>'
+      + '<div class="mfoot">'
+      + '<button class="ghost" type="button" data-a="copy">复制路径</button>'
+      + '<button class="ghost" type="button" data-a="reveal">打开本地文件</button>'
+      + '<button class="ghost" type="button" data-a="meta">编辑元数据</button>'
+      + '<button class="ghost" type="button" data-a="ok">关闭</button></div>',
+    backdrop: true
+  });
+  var wrap = shell.wrap, close = shell.close;
   /* 打开本地文件：和右键走**同一个动作**（不在这里另写一份 explorer 调用）。 */
   wrap.querySelector('[data-a="reveal"]').onclick = function () {
     runAction('reveal', b);
@@ -143,7 +135,7 @@ function libShowInfo(b) {
   };
   /* 元数据交给 lib-meta.js：这一段有 90 行，塞在这里会把本文件顶过 2000 行。 */
   if (typeof LIBMETA !== 'undefined') LIBMETA.attach(wrap, m.path || '', close);
-  wrap.querySelector('[data-a="ok"]').onclick = close;
+  wrap.querySelector('[data-a="ok"]').onclick = function () { close(); };
   wrap.querySelector('[data-a="copy"]').onclick = async function () {
     var b = this;
     var ok = await copyText(m.path || m.folder || '');
@@ -163,9 +155,6 @@ function libShowInfo(b) {
       readerOpen(d.id, libMeta(d));
     };
   });
-  wrap.onclick = function (ev) { if (ev.target === wrap) close(); };
-  escPop = window.MHESC ? window.MHESC.push(close, { modal: true }) : null;
-  document.body.appendChild(wrap);
 }
 
 /** 某本书可用的动作（已按显示条件过滤、带上 disabled）。
@@ -240,6 +229,20 @@ function anyLinkOf(m, b) {
   return !!(mem && mem.some(function (x) { return libMeta(x).url; }));
 }
 
+/** 合集选择器共用的模态壳：标题 + 取消 + linkpick 行 + 尾部提示。 */
+function linkPickShell(titleHtml, rows, tailHtml, opts) {
+  var o = {
+    html: '<div class="mhead"><b>' + titleHtml + '</b>'
+      + '<button class="ghost small" type="button" data-v="no">取消</button></div>'
+      + '<div class="mbody"><div class="linkpick">' + rows + '</div>' + tailHtml + '</div>',
+    backdrop: true
+  };
+  if (opts) Object.keys(opts).forEach(function (k) { o[k] = opts[k]; });
+  var shell = window.MHUI.modalShell(o);
+  shell.wrap.querySelector('[data-v="no"]').onclick = function () { shell.close(null); };
+  return shell;
+}
+
 /** 合集成员选择器：勾选要从这一套里移出哪几卷。
  *
  *  「这个移出合集的功能能不能自选啊？就像选择复制链接那样，
@@ -251,76 +254,56 @@ function anyLinkOf(m, b) {
  */
 function pickSetMembers(set) {
   var keys = (set && set.keys) || [];
-  return new Promise(function (resolve) {
-    var rows = keys.map(function (k, i) {
-      var b = bookOfSetKey(k);
-      var m = b ? libMeta(b) : null;
-      /* 盘上找不到这一卷也照样列出来 —— 那种"残留 key"正是最该被清掉的。
-         名字从 key 尾巴上取（`p:<路径>` / `f:<路径>`）。 */
-      var name = m ? m.title : (k.split(/[\\/]/).pop() || k);
-      var sub = m
-        ? ((Number(m.pages) ? (m.pages + ' 页') : (Number(m.images) ? (m.images + ' 张') : ''))
-          + (m.localGone ? ' · 本地已不在' : ''))
-        : '本地找不到这一卷（残留条目）';
-      return '<label class="linkrow setrow" data-k="' + escAttr(k) + '">'
-        + '<input type="checkbox" data-pick="' + i + '">'
-        + '<span class="lrtext"><b>' + escText(name) + '</b>'
-        + '<em>' + escText(sub || '没有页面信息') + '</em></span></label>';
-    }).join('');
-    var wrap = document.createElement('div');
-    wrap.className = 'modal setpick';
-    wrap.innerHTML = '<div class="modalbox">'
-      + '<div class="mhead"><b>从《' + escText(set.name) + '》里移出哪几卷？</b>'
-      + '<button class="ghost small" type="button" data-v="no">取消</button></div>'
-      + '<div class="mbody"><div class="linkpick">' + rows + '</div>'
-      + '<p class="hint" data-note>只删分组，书本身、上传记录、阅读页都不动。</p>'
-      + '<div class="linkfoot"><button class="primary" type="button" data-ok disabled>'
-      + '移出选中的 0 卷</button></div>'
-      + '</div></div>';
-    document.body.appendChild(wrap);
+  var rows = keys.map(function (k, i) {
+    var b = bookOfSetKey(k);
+    var m = b ? libMeta(b) : null;
+    /* 盘上找不到这一卷也照样列出来 —— 那种"残留 key"正是最该被清掉的。
+       名字从 key 尾巴上取（`p:<路径>` / `f:<路径>`）。 */
+    var name = m ? m.title : (k.split(/[\\/]/).pop() || k);
+    var sub = m
+      ? ((Number(m.pages) ? (m.pages + ' 页') : (Number(m.images) ? (m.images + ' 张') : ''))
+        + (m.localGone ? ' · 本地已不在' : ''))
+      : '本地找不到这一卷（残留条目）';
+    return '<label class="linkrow setrow" data-k="' + escAttr(k) + '">'
+      + '<input type="checkbox" data-pick="' + i + '">'
+      + '<span class="lrtext"><b>' + escText(name) + '</b>'
+      + '<em>' + escText(sub || '没有页面信息') + '</em></span></label>';
+  }).join('');
+  var shell = linkPickShell('从《' + escText(set.name) + '》里移出哪几卷？', rows,
+    '<p class="hint" data-note>只删分组，书本身、上传记录、阅读页都不动。</p>'
+    + '<div class="linkfoot"><button class="primary" type="button" data-ok disabled>'
+    + '移出选中的 0 卷</button></div>', { className: 'setpick' });
+  var wrap = shell.wrap, done = shell.close;
+  var boxes = Array.prototype.slice.call(wrap.querySelectorAll('input[data-pick]'));
+  var okBtn = wrap.querySelector('[data-ok]');
+  var note = wrap.querySelector('[data-note]');
 
-    var closed = false;
-    var boxes = Array.prototype.slice.call(wrap.querySelectorAll('input[data-pick]'));
-    var okBtn = wrap.querySelector('[data-ok]');
-    var note = wrap.querySelector('[data-note]');
-
-    function chosen() {
-      return boxes.filter(function (x) { return x.checked; })
-        .map(function (x) { return keys[Number(x.getAttribute('data-pick'))]; });
+  function chosen() {
+    return boxes.filter(function (x) { return x.checked; })
+      .map(function (x) { return keys[Number(x.getAttribute('data-pick'))]; });
+  }
+  function sync() {
+    var n = chosen().length;
+    okBtn.disabled = !n;
+    okBtn.textContent = n ? ('移出选中的 ' + n + ' 卷') : '移出选中的 0 卷';
+    var left = keys.length - n;
+    if (!n) {
+      note.textContent = '只删分组，书本身、上传记录、阅读页都不动。';
+    } else if (left >= 2) {
+      note.textContent = '移出后这套还剩 ' + left + ' 卷。';
+    } else if (left === 1) {
+      note.textContent = '移出后只剩 1 卷 —— 不足两卷的合集会自动解散（书一本都不动）。';
+    } else {
+      note.textContent = '全部卷都勾上了 —— 这套会直接解散（书一本都不动）。';
     }
-    function sync() {
-      var n = chosen().length;
-      okBtn.disabled = !n;
-      okBtn.textContent = n ? ('移出选中的 ' + n + ' 卷') : '移出选中的 0 卷';
-      var left = keys.length - n;
-      if (!n) {
-        note.textContent = '只删分组，书本身、上传记录、阅读页都不动。';
-      } else if (left >= 2) {
-        note.textContent = '移出后这套还剩 ' + left + ' 卷。';
-      } else if (left === 1) {
-        note.textContent = '移出后只剩 1 卷 —— 不足两卷的合集会自动解散（书一本都不动）。';
-      } else {
-        note.textContent = '全部卷都勾上了 —— 这套会直接解散（书一本都不动）。';
-      }
-    }
-    var escPop = null;
-    function done(v) {
-      if (closed) return;
-      closed = true;
-      if (escPop) { escPop(); escPop = null; }
-      MHMOTION.leave(wrap);
-      resolve(v);
-    }
-    escPop = window.MHESC ? window.MHESC.push(function () { done(null); }, { modal: true }) : null;
-    wrap.querySelector('[data-v="no"]').onclick = function () { done(null); };
-    wrap.onclick = function (ev) { if (ev.target === wrap) done(null); };
-    boxes.forEach(function (x) { x.onchange = sync; });
-    okBtn.onclick = function () {
-      var ks = chosen();
-      if (ks.length) done(ks);
-    };
-    sync();
-  });
+  }
+  boxes.forEach(function (x) { x.onchange = sync; });
+  okBtn.onclick = function () {
+    var ks = chosen();
+    if (ks.length) done(ks);
+  };
+  sync();
+  return shell.promise;
 }
 
 /** 合集的链接面板：一条一卷，各带「打开 / 复制」。
@@ -331,55 +314,35 @@ function pickSetMembers(set) {
  *           取消 / Esc / 点外面都回 null（和 RUNSTORE.pick 一个口径）。
  */
 function pickSetLink(members, mode) {
-  return new Promise(function (resolve) {
-    var rows = (members || []).map(function (b, i) {
-      var m = libMeta(b);
-      var url = m.url || '';
-      return '<div class="linkrow' + (url ? '' : ' off') + '">'
-        + '<div class="lrtext"><b>' + escText(m.title) + '</b>'
-        + '<em>' + escText(url || '（这一卷还没有阅读页）') + '</em></div>'
-        + (url
-          ? '<button type="button" class="ghost small" data-o="' + i + '">打开</button>'
-            + '<button type="button" class="ghost small" data-c="' + i + '">复制</button>'
-          : '')
-        + '</div>';
-    }).join('');
-    var wrap = document.createElement('div');
-    wrap.className = 'modal';
-    wrap.innerHTML = '<div class="modalbox" style="width:min(600px,94vw)">'
-      + '<div class="mhead"><b>这套有 ' + members.length + ' 个链接</b>'
-      + '<button class="ghost small" type="button" data-v="no">取消</button></div>'
-      + '<div class="mbody"><div class="linkpick">' + rows + '</div>'
-      + '<p class="hint">每卷各有一个 telegra.ph 页面 —— 选哪一卷，'
-      + (mode === 'copy' ? '复制的就是哪一卷的链接' : '打开的就是哪一卷') + '。</p>'
-      + '</div></div>';
-    document.body.appendChild(wrap);
+  var rows = (members || []).map(function (b, i) {
+    var m = libMeta(b);
+    var url = m.url || '';
+    return '<div class="linkrow' + (url ? '' : ' off') + '">'
+      + '<div class="lrtext"><b>' + escText(m.title) + '</b>'
+      + '<em>' + escText(url || '（这一卷还没有阅读页）') + '</em></div>'
+      + (url
+        ? '<button type="button" class="ghost small" data-o="' + i + '">打开</button>'
+          + '<button type="button" class="ghost small" data-c="' + i + '">复制</button>'
+        : '')
+      + '</div>';
+  }).join('');
+  var shell = linkPickShell('这套有 ' + members.length + ' 个链接', rows,
+    '<p class="hint">每卷各有一个 telegra.ph 页面 —— 选哪一卷，'
+    + (mode === 'copy' ? '复制的就是哪一卷的链接' : '打开的就是哪一卷') + '。</p>',
+    { boxStyle: 'width:min(600px,94vw)' });
+  var wrap = shell.wrap, done = shell.close;
 
-    var closed = false;
-    var escPop = null;
-    function done(v) {
-      if (closed) return;
-      closed = true;
-      if (escPop) { escPop(); escPop = null; }
-      MHMOTION.leave(wrap);
-      resolve(v);
-    }
-    escPop = window.MHESC ? window.MHESC.push(function () { done(null); }, { modal: true }) : null;
-    wrap.querySelector('[data-v="no"]').onclick = function () { done(null); };
-    wrap.onclick = function (ev) { if (ev.target === wrap) done(null); };
-
-    function take(i, act) {
-      var b = members[i];
-      var m = libMeta(b);
-      done({ url: m.url, act: act, meta: m });
-    }
-    wrap.querySelectorAll('[data-o]').forEach(function (x) {
-      x.onclick = function () { take(Number(x.getAttribute('data-o')), 'open'); };
-    });
-    wrap.querySelectorAll('[data-c]').forEach(function (x) {
-      x.onclick = function () { take(Number(x.getAttribute('data-c')), 'copy'); };
+  function take(i, act) {
+    var b = members[i];
+    var m = libMeta(b);
+    done({ url: m.url, act: act, meta: m });
+  }
+  [['data-o', 'open'], ['data-c', 'copy']].forEach(function (p) {
+    wrap.querySelectorAll('[' + p[0] + ']').forEach(function (x) {
+      x.onclick = function () { take(Number(x.getAttribute(p[0])), p[1]); };
     });
   });
+  return shell.promise;
 }
 
 /** 合集卡在悬停层里那一行字：不摆"某一卷的链接"当全集的链接。 */
@@ -438,25 +401,23 @@ function openLibMore() {
      没藏过任何书时这一项不出现，别让人去找一个永远是 0 的入口。 */
   /* 旧版这里读 MHIDDEN.count() 给「回收站（N）」；入口搬到左栏且角标已移除 */
   var ic = function (name) { return (window.ICON ? ICON.svg(name, 17) : ''); };
+  var row = function (a, icon, label) {
+    return '<button class="anmrow" data-a="' + a + '" type="button">'
+      + '<span class="anmicobox">' + ic(icon) + '</span><b>' + label + '</b><span class="anmarr">›</span></button>';
+  };
   PANEL.open('libmore', {
     title: '更多',
     badge: n ? ('已选 ' + n + ' 部') : '',
  /* 库操作按用途分组为带箭头的紧凑行；只留标题，不挂长说明浮签以免遮挡相邻项。 */
     html: '<div class="anmlist">'
       + '<div class="anmgt">入库</div>'
-      + '<button class="anmrow" data-a="addsrc" type="button">'
-      + '<span class="anmicobox">' + ic('plus') + '</span><b>添加本地漫画</b><span class="anmarr">›</span></button>'
-      + '<button class="anmrow" data-a="recat" type="button">'
-      + '<span class="anmicobox">' + ic('folder') + '</span><b>更改分类</b><span class="anmarr">›</span></button>'
-      + '<button class="anmrow" data-a="align" type="button">'
-      + '<span class="anmicobox">' + ic('link') + '</span><b>对齐目录</b><span class="anmarr">›</span></button>'
+      + row('addsrc', 'plus', '添加本地漫画')
+      + row('recat', 'folder', '更改分类')
+      + row('align', 'link', '对齐目录')
       + '<div class="anmgt" style="margin-top:14px">上传</div>'
-      + '<button class="anmrow" data-a="retry" type="button">'
-      + '<span class="anmicobox">' + ic('upload') + '</span><b>重新传送失败文件</b><span class="anmarr">›</span></button>'
-      + '<button class="anmrow" data-a="queue" type="button">'
-      + '<span class="anmicobox">' + ic('queue') + '</span><b>选择漫画加入队列</b><span class="anmarr">›</span></button>'
-      + '<button class="anmrow" data-a="movestore" type="button">'
-      + '<span class="anmicobox">' + ic('move') + '</span><b>选择漫画转移仓库</b><span class="anmarr">›</span></button>'
+      + row('retry', 'upload', '重新传送失败文件')
+      + row('queue', 'queue', '选择漫画加入队列')
+      + row('movestore', 'move', '选择漫画转移仓库')
       + '</div>',
  /* .3：原来这里还有一组「清理 → 回收站（N）」。回收站已经**置顶到左栏最上面**了
        （「置顶在侧边栏的上面，换位置懂吗」），抽屉里不再留第二条入口 ——

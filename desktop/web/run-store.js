@@ -45,6 +45,12 @@ var RUNSTORE = (function () {
     if (!row || row.provider !== 's3') return 'Bot 上传';
     return row.cfToken ? '账号 Token · 免密钥' : 'S3 密钥';
   }
+  function storeCard(key, on, cls, title, sub, em, titleAttr) {
+    return '<button type="button" class="storecard' + (cls ? ' ' + cls : '') + (on ? ' on' : '')
+      + '" data-k="' + esc(key) + '"' + (titleAttr ? ' title="' + esc(titleAttr) + '"' : '') + '>'
+      + '<b>' + esc(title) + '</b><span>' + esc(sub) + '</span>'
+      + '<em>' + esc(em) + '</em></button>';
+  }
 
   function effKey() {
     if (defKey && rowOf(defKey)) return defKey;
@@ -136,74 +142,45 @@ var RUNSTORE = (function () {
     var cat = opts.rememberFor || '';
     // 'current' in opts：'' 是**合法值**（= 全部库），不能当成"没传"再退回上传目标
     var eff = ('current' in opts) ? opts.current : effKey();
-    return new Promise(function (resolve) {
-      var wrap = document.createElement('div');
-      wrap.className = 'modal';
-      wrap.innerHTML = '<div class="modalbox storebox" style="width:min(560px,94vw)">'
-        + '<div class="mhead"><b>' + esc(opts.title || '传到哪个库') + '</b>'
+    var shell = window.MHUI.modalShell({
+      boxClass: 'storebox',
+      boxStyle: 'width:min(560px,94vw)',
+      backdrop: true,
+      html: '<div class="mhead"><b>' + esc(opts.title || '传到哪个库') + '</b>'
         + '<button class="ghost small" type="button" data-v="no">取消</button></div>'
         + '<div class="mbody">'
         + '<div class="storepick' + (opts.cloud ? ' fiveup' : '') + '">'
-        + (opts.allowAll ? ('<button type="button" class="storecard allstore' + (!eff ? ' on' : '')
-          + '" data-k=""><b>全部藏书</b><span>不筛</span>'
-          + '<em>所有书都显示</em></button>') : '')
+        + (opts.allowAll ? storeCard('', !eff, 'allstore', '全部藏书', '不筛', '所有书都显示') : '')
         + list.map(function (r) {
-          return '<button type="button" class="storecard' + (r.key === eff ? ' on' : '')
-            + '" data-k="' + esc(r.key) + '">'
-            + '<b>' + esc(r.label) + '</b>'
-            + '<span>' + esc(r.provider === 's3' ? '云存储' : '频道') + '</span>'
-            + '<em>' + esc(authOf(r)) + '</em></button>';
+          return storeCard(r.key, r.key === eff, '', r.label, r.provider === 's3' ? '云存储' : '频道', authOf(r));
         }).join('')
         /* 在线源也摆在这一格里：它和「书存在哪个云」不是一回事，但对用户来说
            同一个问题（"我这一屏看的是哪儿的内容"），所以不往一级菜单借位置。
            它**不进 stores**，只是这张网格里多出来的一条路。 */
-        + (opts.online ? ('<button type="button" class="storecard onlinetile'
-          + (eff === ONLINE_KEY ? ' on' : '') + '" data-k="' + ONLINE_KEY + '"'
-          + ' title="在线源：联网看，不占存储">'
-          + '<b>在线源</b><span>网络</span>'
-          + '<em>联网看，不占存储</em></button>') : '')
-        + (opts.cloud ? ('<button type="button" class="storecard cloudtile'
-          + (eff === CLOUD_KEY ? ' on' : '') + '" data-k="' + CLOUD_KEY + '"'
-          + ' title="云端清单：看云端库里有什么，能取回本机">'
-          + '<b>云端</b><span>云端清单</span>'
-          + '<em>看云端库有什么，能取回本机</em></button>') : '') + '</div>'
+        + (opts.online ? storeCard(ONLINE_KEY, eff === ONLINE_KEY, 'onlinetile', '在线源', '网络', '联网看，不占存储', '在线源：联网看，不占存储') : '')
+        + (opts.cloud ? storeCard(CLOUD_KEY, eff === CLOUD_KEY, 'cloudtile', '云端', '云端清单', '看云端库有什么，能取回本机', '云端清单：看云端库里有什么，能取回本机') : '') + '</div>'
         + (cat
           ? '<label class="storechk"><sl-switch id="storeRemember"></sl-switch>'
             + '<span>以后「' + esc(cat) + '」这个分类都用它</span></label>'
           : (opts.hint ? '<p class="hint">' + esc(opts.hint) + '</p>'
             : '<p class="hint">选中的库会作为默认上传库，新加入队列的书都传到它。</p>'))
-        + '</div></div>';
-      document.body.appendChild(wrap);
-
-      var closed = false;
-      function done(k) {
-        if (closed) return;
-        closed = true;
-        picking = false;
-        document.removeEventListener('keydown', onKey, true);
-        MHMOTION.leave(wrap);
-        resolve(k);
-      }
-      function onKey(e) {
-        if (e.key === 'Escape' || e.key === 'Esc') { e.stopPropagation(); done(null); }
-      }
-      document.addEventListener('keydown', onKey, true);
-      wrap.querySelector('[data-v="no"]').onclick = function () { done(null); };
-      wrap.onclick = function (ev) { if (ev.target === wrap) done(null); };
-
-      wrap.querySelectorAll('[data-k]').forEach(function (b) {
-        b.onclick = function () {
-          var k = b.getAttribute('data-k');
-          var rmEl = $('storeRemember');
-          var rememberIt = !!(rmEl && rmEl.checked);
-          done(k === '' ? { key: '', label: '全部藏书' }
-            : (k === ONLINE_KEY ? { key: ONLINE_KEY, label: '在线源', online: true }
-              : (k === CLOUD_KEY ? { key: CLOUD_KEY, label: '云端', cloud: true }
-                : rowOf(k))));
-          if (rememberIt && cat && k !== ONLINE_KEY && k !== CLOUD_KEY) remember(cat, k);
-        };
-      });
+        + '</div></div>'
     });
+    var wrap = shell.wrap;
+    wrap.querySelector('[data-v="no"]').onclick = function () { shell.close(null); };
+    wrap.querySelectorAll('[data-k]').forEach(function (b) {
+      b.onclick = function () {
+        var k = b.getAttribute('data-k');
+        var rmEl = $('storeRemember');
+        var rememberIt = !!(rmEl && rmEl.checked);
+        shell.close(k === '' ? { key: '', label: '全部藏书' }
+          : (k === ONLINE_KEY ? { key: ONLINE_KEY, label: '在线源', online: true }
+            : (k === CLOUD_KEY ? { key: CLOUD_KEY, label: '云端', cloud: true }
+              : rowOf(k))));
+        if (rememberIt && cat && k !== ONLINE_KEY && k !== CLOUD_KEY) remember(cat, k);
+      };
+    });
+    return shell.promise.then(function (v) { picking = false; return v; });
   }
 
   /** 漫画库顶栏的默认上传库按钮：选完立即调 POST /api/channels/default 持久化并刷新。 */

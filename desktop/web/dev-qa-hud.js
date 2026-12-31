@@ -66,15 +66,19 @@
       hasBg: body.classList.contains('has-bg'),
       htmlVars: htmlVars,
       bodyVars: bodyVars,
-      bgLayer: bgLayer ? {
-        backgroundImage: bgLayer.style.backgroundImage,
-        backgroundColor: bgLayer.style.backgroundColor,
-        backgroundSize: bgLayer.style.backgroundSize,
-        backgroundPosition: bgLayer.style.backgroundPosition,
-        transform: bgLayer.style.transform,
-        transformOrigin: bgLayer.style.transformOrigin
-      } : null
+      bgLayer: bgLayer ? readBg(bgLayer.style) : null
     };
+  }
+
+  var BG_PROPS = ['backgroundImage', 'backgroundColor', 'backgroundSize', 'backgroundPosition', 'transform', 'transformOrigin'];
+  function readBg(st) {
+    var o = {};
+    BG_PROPS.forEach(function (k) { o[k] = st[k]; });
+    return o;
+  }
+  function writeBg(el, o) {
+    if (!el || !o) return;
+    BG_PROPS.forEach(function (k) { el.style[k] = o[k]; });
   }
 
   function restoreVar(style, key, val) {
@@ -100,15 +104,7 @@
       restoreVar(htmlStyle, k, state.snap.htmlVars[k]);
       restoreVar(bodyStyle, k, state.snap.bodyVars[k]);
     }
-    var bgLayer = document.getElementById('bgLayer');
-    if (bgLayer && state.snap.bgLayer) {
-      bgLayer.style.backgroundImage = state.snap.bgLayer.backgroundImage;
-      bgLayer.style.backgroundColor = state.snap.bgLayer.backgroundColor;
-      bgLayer.style.backgroundSize = state.snap.bgLayer.backgroundSize;
-      bgLayer.style.backgroundPosition = state.snap.bgLayer.backgroundPosition;
-      bgLayer.style.transform = state.snap.bgLayer.transform;
-      bgLayer.style.transformOrigin = state.snap.bgLayer.transformOrigin;
-    }
+    writeBg(document.getElementById('bgLayer'), state.snap.bgLayer);
     if (state.simBg && state.simBg.parentNode) state.simBg.parentNode.removeChild(state.simBg);
     state.simBg = null;
   }
@@ -290,6 +286,13 @@
     if (state.guides) scheduleGuideDraw();
   }
 
+  function makeEl(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+
   function makeBtn(label, cls, attrs, onClick) {
     var b = document.createElement('button');
     b.type = 'button';
@@ -300,6 +303,20 @@
     }
     b.addEventListener('click', onClick);
     return b;
+  }
+
+  function makeSegRow(labelText, items, dataKey, onPick) {
+    var row = makeEl('div', 'qa-row');
+    row.appendChild(makeEl('div', 'qa-label', labelText));
+    var seg = makeEl('div', 'qa-seg');
+    var btns = items.map(function (item) {
+      var attrs = {};
+      attrs[dataKey] = item[1];
+      return makeBtn(item[0], 'qa-btn', attrs, function () { onPick(item[1]); });
+    });
+    btns.forEach(function (b) { seg.appendChild(b); });
+    row.appendChild(seg);
+    return { row: row, btns: btns };
   }
 
   function bindDrag(handle, box) {
@@ -342,13 +359,8 @@
   }
 
   function addReadoutRow(parent, label) {
-    var k = document.createElement('span');
-    k.className = 'qa-rk';
-    k.textContent = label;
-    var v = document.createElement('span');
-    v.className = 'qa-rv';
-    v.textContent = '—';
-    parent.appendChild(k);
+    parent.appendChild(makeEl('span', 'qa-rk', label));
+    var v = makeEl('span', 'qa-rv', '—');
     parent.appendChild(v);
     return v;
   }
@@ -375,24 +387,16 @@
     state.snap = snapshotState();
     state.mounted = true;
 
-    var hud = document.createElement('aside');
+    var hud = makeEl('aside', '', null);
     hud.id = 'qaHud';
     hud.setAttribute('aria-label', 'Visual QA HUD');
 
-    var head = document.createElement('div');
-    head.className = 'qa-head';
+    var head = makeEl('div', 'qa-head');
+    var title = makeEl('span', 'qa-title');
+    title.appendChild(makeEl('span', 'qa-dot'));
+    title.appendChild(makeEl('span', '', 'Visual QA'));
 
-    var title = document.createElement('span');
-    title.className = 'qa-title';
-    var dot = document.createElement('span');
-    dot.className = 'qa-dot';
-    var titleText = document.createElement('span');
-    titleText.textContent = 'Visual QA';
-    title.appendChild(dot);
-    title.appendChild(titleText);
-
-    var headActs = document.createElement('div');
-    headActs.className = 'qa-head-acts';
+    var headActs = makeEl('div', 'qa-head-acts');
     var collapseBtn = makeBtn('−', 'qa-icon-btn', null, function () {
       state.collapsed = !state.collapsed;
       syncButtons();
@@ -404,54 +408,17 @@
     head.appendChild(title);
     head.appendChild(headActs);
 
-    var body = document.createElement('div');
-    body.className = 'qa-body';
+    var body = makeEl('div', 'qa-body');
+    var themeSegRow = makeSegRow('Theme',
+      [['Real', 'real'], ['Light', 'light'], ['Dark', 'dark']], 'qaTheme',
+      function (v) { state.theme = v; applySimulation(); });
+    var bgSegRow = makeSegRow('Background',
+      [['Real', 'real'], ['No-WP', 'none'], ['0%', 'sim-0'], ['35%', 'sim-35']], 'qaBg',
+      function (v) { state.bg = v; applySimulation(); });
+    var themeBtns = themeSegRow.btns;
+    var bgBtns = bgSegRow.btns;
 
-    var themeRow = document.createElement('div');
-    themeRow.className = 'qa-row';
-    var themeLbl = document.createElement('div');
-    themeLbl.className = 'qa-label';
-    themeLbl.textContent = 'Theme';
-    var themeSeg = document.createElement('div');
-    themeSeg.className = 'qa-seg';
-    var themeBtns = [
-      ['Real', 'real'],
-      ['Light', 'light'],
-      ['Dark', 'dark']
-    ].map(function (item) {
-      return makeBtn(item[0], 'qa-btn', { qaTheme: item[1] }, function () {
-        state.theme = item[1];
-        applySimulation();
-      });
-    });
-    themeBtns.forEach(function (b) { themeSeg.appendChild(b); });
-    themeRow.appendChild(themeLbl);
-    themeRow.appendChild(themeSeg);
-
-    var bgRow = document.createElement('div');
-    bgRow.className = 'qa-row';
-    var bgLbl = document.createElement('div');
-    bgLbl.className = 'qa-label';
-    bgLbl.textContent = 'Background';
-    var bgSeg = document.createElement('div');
-    bgSeg.className = 'qa-seg';
-    var bgBtns = [
-      ['Real', 'real'],
-      ['No-WP', 'none'],
-      ['0%', 'sim-0'],
-      ['35%', 'sim-35']
-    ].map(function (item) {
-      return makeBtn(item[0], 'qa-btn', { qaBg: item[1] }, function () {
-        state.bg = item[1];
-        applySimulation();
-      });
-    });
-    bgBtns.forEach(function (b) { bgSeg.appendChild(b); });
-    bgRow.appendChild(bgLbl);
-    bgRow.appendChild(bgSeg);
-
-    var acts = document.createElement('div');
-    acts.className = 'qa-actions';
+    var acts = makeEl('div', 'qa-actions');
     var guideBtn = makeBtn('Guides: Off', 'qa-btn', null, function () {
       state.guides = !state.guides;
       applySimulation();
@@ -460,16 +427,15 @@
     acts.appendChild(guideBtn);
     acts.appendChild(resetBtn);
 
-    var readout = document.createElement('div');
-    readout.className = 'qa-readout';
+    var readout = makeEl('div', 'qa-readout');
     var vSize = addReadoutRow(readout, 'Viewport');
     var vDpr = addReadoutRow(readout, 'DPR');
     var vTheme = addReadoutRow(readout, 'Theme');
     var vBg = addReadoutRow(readout, 'BG Mode');
     var vCont = addReadoutRow(readout, 'Container');
 
-    body.appendChild(themeRow);
-    body.appendChild(bgRow);
+    body.appendChild(themeSegRow.row);
+    body.appendChild(bgSegRow.row);
     body.appendChild(acts);
     body.appendChild(readout);
     hud.appendChild(head);

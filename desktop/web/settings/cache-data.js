@@ -9,11 +9,7 @@ var CACHE_ROWS = [];
 var CACHE_MQ = null;
 
 function cacheSizeText(n) {
-  var b = Number(n) || 0;
-  if (b >= 1024 * 1024 * 1024) return (b / 1073741824).toFixed(2) + ' GB';
-  if (b >= 1024 * 1024) return (b / 1048576).toFixed(1) + ' MB';
-  if (b >= 1024) return Math.round(b / 1024) + ' KB';
-  return b + ' B';
+  return fmtBytes(n);
 }
 
 function cacheBoxes() {
@@ -36,8 +32,7 @@ function syncCacheAll() {
 }
 
 function cacheMsg(text) {
-  var m = $('cacheMsg');
-  if (m) m.textContent = text || '';
+  window.DedupD4.mark($('cacheMsg'), text || '');
 }
 
 async function loadCaches() {
@@ -139,8 +134,7 @@ async function purgeCaches() {
 var DATA_HEALTH = null;
 
 function dataMsg(text) {
-  var el = $('dataMsg');
-  if (el) el.textContent = text || '';
+  window.DedupD4.mark($('dataMsg'), text || '');
 }
 
 function dataFileState(f) {
@@ -267,15 +261,11 @@ async function copyDiagnostics() {
    之所以不写进 init.js：设置页的这套 UI 归这个文件管，挪出去就会分叉。 */
 (function chanBindUI() {
   /* 缓存：同一页的 UI 归同一个文件管（和下面的频道绑定在一起） */
-  const cacheRefresh = $('cacheRefresh'), cachePurge = $('cachePurge');
-  if (cacheRefresh) cacheRefresh.onclick = loadCaches;
-  if (cachePurge) cachePurge.onclick = purgeCaches;
-  const mangaSrcBtn = $('mangaSrcBtn');
-  if (mangaSrcBtn) mangaSrcBtn.onclick = function () { return mangaSourcesPanel(); };
-  const animeRootPick = $('animeRootPick');
-  if (animeRootPick) animeRootPick.onclick = function () { return pickAnimeRoot(animeRootPick); };
-  const animeSrcBtn = $('animeSrcBtn');
-  if (animeSrcBtn) animeSrcBtn.onclick = function () { return animeSourcesPanel(); };
+  on('cacheRefresh', loadCaches);
+  on('cachePurge', purgeCaches);
+  on('mangaSrcBtn', function () { return mangaSourcesPanel(); });
+  on('animeRootPick', function () { return pickAnimeRoot(this); });
+  on('animeSrcBtn', function () { return animeSourcesPanel(); });
   const cacheRootInput = $('cacheRoot');
   if (cacheRootInput) cacheRootInput.addEventListener('input', cacheRootNote);
   const cacheAll = $('cacheAll'), cacheListBox = $('cacheList');
@@ -300,13 +290,11 @@ async function copyDiagnostics() {
   });
   window.MHCACHE = { reload: function () { loadCaches(); } };
   /* 维护 · 数据安全：首次展开才算，和缓存面板一样不在启动时扫盘。 */
-  const dataRefresh = $('dataHealthRefresh'), dataBackup = $('dataBackupNow');
-  const dataDiag = $('dataDiagCopy'), dataBackupRefresh = $('dataBackupRefresh');
+  on('dataHealthRefresh', loadDataHealth);
+  on('dataBackupRefresh', loadDataHealth);
+  on('dataBackupNow', dataBackupNow);
+  on('dataDiagCopy', copyDiagnostics);
   const dataSec = $('dataSec'), dataBackupList = $('dataBackups');
-  if (dataRefresh) dataRefresh.onclick = loadDataHealth;
-  if (dataBackupRefresh) dataBackupRefresh.onclick = loadDataHealth;
-  if (dataBackup) dataBackup.onclick = dataBackupNow;
-  if (dataDiag) dataDiag.onclick = copyDiagnostics;
   if (dataBackupList) {
     dataBackupList.addEventListener('click', function (ev) {
       var b = ev.target && ev.target.closest ? ev.target.closest('[data-restore]') : null;
@@ -316,25 +304,18 @@ async function copyDiagnostics() {
   if (dataSec) dataSec.addEventListener('toggle', function () {
     if (dataSec.open && !DATA_HEALTH) loadDataHealth();
   });
-  const add = $('chanAdd'), save = $('chanSave'), radd = $('chanRuleAdd');
   const list = $('chanList'), rlist = $('chanRules');
-  if (add) add.onclick = chanAddChannel;
-  const addR2 = $('chanAddR2'), addB2 = $('chanAddB2');
-  if (addR2) addR2.onclick = function () { return chanAddPreset('r2'); };
-  if (addB2) addB2.onclick = function () { return chanAddPreset('b2'); };
-  if (save) save.onclick = chanSaveChannels;
-  if (radd) radd.onclick = chanAddRule;
-  const use = $('chanUsage');
-  if (use) use.onclick = chanLoadUsage;
-  const auditBtn = $('chanAudit');
-  if (auditBtn) auditBtn.onclick = chanAudit;
-  const tidyBtn = $('chanTidy');
-  if (tidyBtn) tidyBtn.onclick = chanTidyOpen;
+  on('chanAdd', chanAddChannel);
+  on('chanAddR2', function () { return chanAddPreset('r2'); });
+  on('chanAddB2', function () { return chanAddPreset('b2'); });
+  on('chanSave', chanSaveChannels);
+  on('chanRuleAdd', chanAddRule);
+  on('chanUsage', chanLoadUsage);
+  on('chanAudit', chanAudit);
+  on('chanTidy', chanTidyOpen);
  /* 右键菜单：只有「全部显示」一颗（默认就是全显示，恢复默认 = 同一件事） */
-  const ctxAll = $('ctxPickAll');
-  if (ctxAll) ctxAll.onclick = function () { return setCtxAll(true); };
-  const aniCtxAll = $('aniCtxPickAll');
-  if (aniCtxAll) aniCtxAll.onclick = function () { return setAniCtxAll(true); };
+  on('ctxPickAll', function () { return setCtxAll(true); });
+  on('aniCtxPickAll', function () { return setAniCtxAll(true); });
   if (list) list.addEventListener('click', chanListClick);
   if (list) list.addEventListener('change', chanProvChange);
   if (rlist) rlist.addEventListener('click', chanRuleClick);
@@ -353,8 +334,7 @@ async function copyDiagnostics() {
    -------------------------------------------------------------------------- */
 function auditMB(n) {
   n = Number(n) || 0;
-  if (n >= 1024 * 1024 * 1024) return (n / 1073741824).toFixed(2) + ' GB';
-  return (n / 1048576).toFixed(1) + ' MB';
+  return n >= 1073741824 ? window.DedupD4.fmtGB(n) : window.DedupD4.fmtMB(n);
 }
 
 function auditHtml(d) {
@@ -413,9 +393,7 @@ async function chanAudit() {
   const btn = $('chanAudit');
   const box = $('chanAuditBox');
   if (!btn || !box) return;
-  const old = btn.textContent;
-  btn.disabled = true;
-  btn.textContent = '正在列桶…';
+  const restore = window.DedupD4.busyBtn(btn, '正在列桶…');
   box.hidden = false;
   box.innerHTML = '<p class="afload">' + dotsHtml()
     + '<em>正在列一遍桶… 几千个对象要十几秒，别关窗口。</em></p>';
@@ -426,8 +404,7 @@ async function chanAudit() {
   } catch (e) {
     box.innerHTML = '<p class="hint bad">体检失败：' + esc((e && e.message) || e) + '</p>';
   } finally {
-    btn.disabled = false;
-    btn.textContent = old;
+    restore();
   }
 }
 

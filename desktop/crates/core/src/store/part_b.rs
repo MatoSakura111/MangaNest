@@ -154,6 +154,26 @@ impl Store {
         let mut g = self.inner.write().unwrap_or_else(|e| e.into_inner());
         self.ensure_cfg(&mut g)
     }
+    /// 只读热路径用：返回配置 `Arc`，命中缓存时零深拷贝（内容与 `config()` 等价）。
+    pub fn config_arc(&self) -> Arc<Map<String, Value>> {
+        {
+            let g = self.inner.read().unwrap_or_else(|e| e.into_inner());
+            if let Some(c) = &g.cfg {
+                return Arc::clone(c);
+            }
+        }
+        let mut g = self.inner.write().unwrap_or_else(|e| e.into_inner());
+        if let Some(c) = &g.cfg {
+            return Arc::clone(c);
+        }
+        // 未命中走与 config() 完全相同的加载/迁移分支；ensure_cfg 总会把结果写回 inner.cfg，
+        // 这里直接共享同一份 Arc，避免冷路径再复制一份配置表。
+        let _ = self.ensure_cfg(&mut g);
+        match g.cfg.as_ref() {
+            Some(c) => Arc::clone(c),
+            None => Arc::new(Map::new()),
+        }
+    }
     /// 合并保存。**故意没有键白名单**（见本文件头第 1 条）。
     pub fn save_config(&self, patch: &Map<String, Value>) -> Map<String, Value> {
         if self.is_restored_pending_restart() {

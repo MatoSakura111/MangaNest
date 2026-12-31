@@ -163,6 +163,7 @@ function makeEnv({ tab = 'lib', apiItems = [], mangaItems = [] } = {}) {
     addEventListener() {},
   };
   vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync(path.join(repoRoot, 'desktop/web/dedup-d1.js'), 'utf8'), sandbox, { filename: 'dedup-d1.js' });
   vm.runInContext(railResumeSrc, sandbox, { filename: 'rail-resume.js' });
 
   const flush = async () => {

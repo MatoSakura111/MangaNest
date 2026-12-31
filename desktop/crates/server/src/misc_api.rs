@@ -93,14 +93,24 @@ pub async fn get_bg(State(state): State<Arc<AppState>>) -> Response {
         return axum::Json(json!({"dataUrl": ""})).into_response();
     }
     let mime = crate::mime::sniff(&raw).unwrap_or("image/jpeg");
-    let b64 = base64::engine::general_purpose::STANDARD.encode(&raw);
-    axum::Json(json!({"dataUrl": format!("data:{mime};base64,{b64}")})).into_response()
+    /* 直接拼 JSON 字节串：避免 b64 String + format! + json! Value + 序列化 的多份整图拷贝。 */
+    let mut out = String::with_capacity(24 + mime.len() + ((raw.len() + 2) / 3) * 4);
+    out.push_str("{\"dataUrl\":\"data:");
+    out.push_str(mime);
+    out.push_str(";base64,");
+    base64::engine::general_purpose::STANDARD.encode_string(&raw, &mut out);
+    out.push_str("\"}");
+    (
+        [(axum::http::header::CONTENT_TYPE, "application/json")],
+        out,
+    )
+        .into_response()
 }
 
 /// `POST /api/bg {dataUrl}` —— 存 / 清背景图（空串 = 恢复出厂）。
 pub async fn post_bg(
     State(state): State<Arc<AppState>>,
-    axum::Json(body): axum::Json<Map<String, Value>>,
+    axum::Json(mut body): axum::Json<Map<String, Value>>,
 ) -> Response {
     let data_url = s(body.get("dataUrl"));
     let p = bg_path(&state);
@@ -135,18 +145,22 @@ pub async fn post_bg(
         return axum::Json(json!({"ok": false, "error": "背景图太大（上限 20MB）"}))
             .into_response();
     }
-    let body = match crate::mime::sniff(&raw) {
+    let img = match crate::mime::sniff(&raw) {
         Some(_) => raw,
         None => {
             return axum::Json(json!({"ok": false, "error": "这不是图片"}))
                 .into_response()
         }
     };
-    if let Err(e) = mh_core::atomic::atomic_bytes(&p, &body) {
+    if let Err(e) = mh_core::atomic::atomic_bytes(&p, &img) {
         return axum::Json(json!({"ok": false, "error": format!("写盘失败：{e}")}))
             .into_response();
     }
-    axum::Json(json!({"ok": true, "bytes": body.len(), "dataUrl": data_url})).into_response()
+    /* 复用请求里已解析的 Map 回包：不再把整段 dataUrl 字符串克隆进新的 JSON 树。 */
+    let bytes = img.len();
+    body.insert("ok".into(), json!(true));
+    body.insert("bytes".into(), json!(bytes));
+    axum::Json(Value::Object(body)).into_response()
 }
 
 /// `GET /api/manga?root=&merge=` —— 扫目录列书（生成页用）。

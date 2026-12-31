@@ -111,35 +111,26 @@ window.MHRAILTAGS_CATS = function (RC) {
   ];
 
   function rtMoreModal(name, n) {
-    var wrap = document.createElement('div');
-    wrap.className = 'modal';
-    wrap.innerHTML = '<div class="modalbox rtmorebox" style="width:min(520px,94vw)">'
-      + '<div class="mhead"><b>' + escText(RC.shortName(name)) + ' · 更多操作</b>'
-      + '<button class="ghost small" type="button" data-v="no">取消</button></div>'
-      + '<div class="mbody rtmore">'
-      + RT_MORE.map(function (it) {
-        return '<div class="dirrow"><i class="rtmorei">'
-          + (window.ICON ? ICON.svg(it.icon, 16) : '') + '</i>'
-          + '<span><b>' + escText(it.label) + '</b>'
-          + '<i>' + escText(it.sub) + '</i></span>'
-          + '<button class="ghost small" type="button"'
-          + ' data-a="' + it.a + '">' + escText(it.btn) + '</button></div>';
-      }).join('')
-      + '<p class="hint">以后想到新的分类操作，都加在这里。</p>'
-      + '</div></div>';
-    document.body.appendChild(wrap);
-
-    var closed = false;
-    var escPop = null;
-    function close() {
-      if (closed) return;
-      closed = true;
-      if (escPop) { escPop(); escPop = null; }
-      MHMOTION.leave(wrap);
-    }
-    escPop = window.MHESC ? window.MHESC.push(close, { modal: true }) : null;
-    wrap.querySelector('[data-v="no"]').onclick = close;
-    wrap.onclick = function (ev) { if (ev.target === wrap) close(); };
+    var shell = window.MHUI.modalShell({
+      boxClass: 'rtmorebox',
+      boxStyle: 'width:min(520px,94vw)',
+      html: '<div class="mhead"><b>' + escText(RC.shortName(name)) + ' · 更多操作</b>'
+        + '<button class="ghost small" type="button" data-v="no">取消</button></div>'
+        + '<div class="mbody rtmore">'
+        + RT_MORE.map(function (it) {
+          return '<div class="dirrow"><i class="rtmorei">'
+            + (window.ICON ? ICON.svg(it.icon, 16) : '') + '</i>'
+            + '<span><b>' + escText(it.label) + '</b>'
+            + '<i>' + escText(it.sub) + '</i></span>'
+            + '<button class="ghost small" type="button"'
+            + ' data-a="' + it.a + '">' + escText(it.btn) + '</button></div>';
+        }).join('')
+        + '<p class="hint">以后想到新的分类操作，都加在这里。</p>'
+        + '</div>',
+      backdrop: true
+    });
+    var wrap = shell.wrap, close = shell.close;
+    wrap.querySelector('[data-v="no"]').onclick = function () { close(); };
     wrap.querySelectorAll('[data-a]').forEach(function (b) {
       b.onclick = async function () {
         var a = b.dataset.a;
@@ -271,31 +262,29 @@ window.MHRAILTAGS_CATS = function (RC) {
    *    不是不要这些书，所以默认路径永远是"搬"，"连书一起删"单独一条红的。 */
   function rtCatDialog(name, n, mode) {
     var del = mode === 'delete';
-    return new Promise(function (resolve) {
-      var st = catStats(name, n);
-      var counts = {};
-      catBooks().forEach(function (b) {
-        var c = b.category || '';
-        counts[c] = (counts[c] || 0) + 1;
-      });
-      var ic = function (k, s) { return window.ICON ? ICON.svg(k, s || 15) : ''; };
-      var tiles = moveTargets(name).map(function (t) {
-        return '<button class="rtgt" type="button" data-to="' + escAttr(t) + '">'
-          + '<i class="rtgti">' + ic('folder') + '</i>'
-          + '<span class="rtgtn">' + escText(RC.shortName(t)) + '</span>'
-          + '<span class="rtgtc">' + (counts[t] ? counts[t] + ' 本' : '空') + '</span></button>';
-      }).join('');
-      tiles += '<button class="rtgt" type="button" data-to="">'
-        + '<i class="rtgti">' + ic('root') + '</i>'
-        + '<span class="rtgtn">库根</span><span class="rtgtc">不分类</span></button>'
-        + '<button class="rtgt rtgtnew" type="button" data-new="1">'
-        + '<i class="rtgti">' + ic('plus') + '</i>'
-        + '<span class="rtgtn">新建分类</span><span class="rtgtc">建完就搬</span></button>';
+    var st = catStats(name, n);
+    var counts = {};
+    catBooks().forEach(function (b) {
+      var c = b.category || '';
+      counts[c] = (counts[c] || 0) + 1;
+    });
+    var ic = function (k, s) { return window.ICON ? ICON.svg(k, s || 15) : ''; };
+    var tiles = moveTargets(name).map(function (t) {
+      return '<button class="rtgt" type="button" data-to="' + escAttr(t) + '">'
+        + '<i class="rtgti">' + ic('folder') + '</i>'
+        + '<span class="rtgtn">' + escText(RC.shortName(t)) + '</span>'
+        + '<span class="rtgtc">' + (counts[t] ? counts[t] + ' 本' : '空') + '</span></button>';
+    }).join('');
+    tiles += '<button class="rtgt" type="button" data-to="">'
+      + '<i class="rtgti">' + ic('root') + '</i>'
+      + '<span class="rtgtn">库根</span><span class="rtgtc">不分类</span></button>'
+      + '<button class="rtgt rtgtnew" type="button" data-new="1">'
+      + '<i class="rtgti">' + ic('plus') + '</i>'
+      + '<span class="rtgtn">新建分类</span><span class="rtgtc">建完就搬</span></button>';
 
-      var wrap = document.createElement('div');
-      wrap.className = 'modal rtcatdlg';
-      wrap.innerHTML = '<div class="modalbox">'
-        + '<div class="mhead"><b>' + (del ? '删除「' : '搬走「') + escText(RC.shortName(name))
+    var shell = window.MHUI.modalShell({
+      className: 'rtcatdlg',
+      html: '<div class="mhead"><b>' + (del ? '删除「' : '搬走「') + escText(RC.shortName(name))
         + '」</b>' + (window.ICON ? ICON.btn('close', '关闭（Esc）', 'data-v="no"') : '<button class="ghost small" type="button" data-v="no">关闭</button>') + '</div>'
         + '<div class="mbody rtdel">'
         + '<p class="rtdelsum"><b>' + st.n + '</b> 本漫画'
@@ -308,49 +297,39 @@ window.MHRAILTAGS_CATS = function (RC) {
         + '<button class="primary small" type="button" id="rtNewGo">建好并搬过去</button></div>'
         + (del ? '<button class="rtpurge" type="button" data-purge="1">' + ic('trash', 16)
           + '<span><b>连书一起删</b><i>整个分类进系统回收站，能还原</i></span></button>' : '')
-        + '</div></div>';
-      document.body.appendChild(wrap);
-
-      var box = wrap.querySelector('.rtnewbox');
-      var inp = wrap.querySelector('#rtNewCat');
-      var closed = false;
-      var escPop = null;
-      function close(v) {
-        if (closed) return;
-        closed = true;
-        if (escPop) { escPop(); escPop = null; }
-        MHMOTION.leave(wrap);
-        resolve(v);
-      }
-      if (inp) {
-        inp.addEventListener('keydown', function (e) {
-          if (e.isComposing) return;
-          if (e.key === 'Enter') {
-            e.stopPropagation();
-            wrap.querySelector('#rtNewGo').click();
-          }
-        });
-      }
-      wrap.querySelectorAll('[data-v="no"]').forEach(function (b) {
-        b.onclick = function () { close(null); };
-      });
-      wrap.onclick = function (ev) { if (ev.target === wrap) close(null); };
-      wrap.querySelectorAll('[data-to]').forEach(function (b) {
-        b.onclick = function () { close({ to: b.dataset.to }); };
-      });
-      wrap.querySelector('[data-new]').onclick = function () {
-        box.hidden = false;
-        inp.focus();
-      };
-      wrap.querySelector('#rtNewGo').onclick = function () {
-        var v = (inp.value || '').trim();
-        if (!v) { inp.focus(); return; }
-        close({ to: v });
-      };
-      var pg = wrap.querySelector('[data-purge]');
-      if (pg) pg.onclick = function () { close({ purge: true }); };
-      escPop = window.MHESC ? window.MHESC.push(function () { close(null); }, { modal: true }) : null;
+        + '</div>',
+      backdrop: true
     });
+    var wrap = shell.wrap, close = shell.close;
+    var box = wrap.querySelector('.rtnewbox');
+    var inp = wrap.querySelector('#rtNewCat');
+    if (inp) {
+      inp.addEventListener('keydown', function (e) {
+        if (e.isComposing) return;
+        if (e.key === 'Enter') {
+          e.stopPropagation();
+          wrap.querySelector('#rtNewGo').click();
+        }
+      });
+    }
+    wrap.querySelectorAll('[data-v="no"]').forEach(function (b) {
+      b.onclick = function () { close(null); };
+    });
+    wrap.querySelectorAll('[data-to]').forEach(function (b) {
+      b.onclick = function () { close({ to: b.dataset.to }); };
+    });
+    wrap.querySelector('[data-new]').onclick = function () {
+      box.hidden = false;
+      inp.focus();
+    };
+    wrap.querySelector('#rtNewGo').onclick = function () {
+      var v = (inp.value || '').trim();
+      if (!v) { inp.focus(); return; }
+      close({ to: v });
+    };
+    var pg = wrap.querySelector('[data-purge]');
+    if (pg) pg.onclick = function () { close({ purge: true }); };
+    return shell.promise;
   }
 
   /** 真发请求。needConfirm 是兜底：书单没数到但盘上有东西（比如一堆散图）。 */
@@ -393,13 +372,10 @@ window.MHRAILTAGS_CATS = function (RC) {
   /** 删除分类：界面先移除，倒计时结束才真发请求；撤回则恢复标签。 */
   function rtDeleteSend(name, body) {
     if (body && !body.keep && !body.withBooks
-        && window.MHUNDO && typeof window.MHUNDO.defer === 'function') {
+        && window.DedupD4.undoDefer('已删除分类「' + RC.shortName(name) + '」',
+          function () { return rtDeleteSendNow(name, body); },
+          function () { try { RC.render(); } catch (e) { } })) {
       hideCatChip(name);
-      window.MHUNDO.defer({
-        msg: '已删除分类「' + RC.shortName(name) + '」',
-        run: function () { return rtDeleteSendNow(name, body); },
-        cancel: function () { try { RC.render(); } catch (e) { } }
-      });
       return Promise.resolve();
     }
     return rtDeleteSendNow(name, body);

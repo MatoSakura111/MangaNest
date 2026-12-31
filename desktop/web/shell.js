@@ -172,8 +172,6 @@ var SHELL = (function () {
     S.on = on;
     layout(on);
 
-    var bar = $id('shell');
-    if (bar) { bar.hidden = true; bar.setAttribute('hidden', ''); }
     document.body.classList.toggle('shell-degraded', !!(info && info.degraded));
     if (!on) { S.ready = true; return false; }
 
@@ -279,16 +277,20 @@ var SHELL = (function () {
     window.addEventListener('blur', function () { setCur(''); });
   }
 
+  function addOverlay(id, cssText, host) {
+    if ($id(id)) return;
+    var d = document.createElement('div');
+    d.id = id;
+    d.setAttribute('aria-hidden', 'true');
+    d.style.cssText = cssText;
+    (host || document.body).appendChild(d);
+  }
+
   /** 栏顶 6px 抠成 no-drag，让"上边缘 / 上面两个角"也能缩放。
       没这一条的话整条栏都是拖动区，上边缘永远被系统当成标题栏。 */
   function topEdge() {
     var host = document.querySelector('.rail') || document.body;
-    if (!host || $id('shTopEdge')) return;
-    var e = document.createElement('div');
-    e.id = 'shTopEdge';
-    e.setAttribute('aria-hidden', 'true');
-    e.style.cssText = 'position:fixed;top:0;left:0;right:0;height:3px';
-    host.appendChild(e);
+    if (host) addOverlay('shTopEdge', 'position:fixed;top:0;left:0;right:0;height:3px', host);
   }
 
   /* ------------------------------------------------------------ 边缘命中条 */
@@ -320,14 +322,7 @@ var SHELL = (function () {
  ⚠ 别为了"盖住滑动条"把它加宽（试过 12px，用户当场否掉：
        「光标都远离一小部分距离了还能拉伸」）。 */
   function edgeStrips() {
-    EDGE_STRIP.forEach(function (it) {
-      if ($id(it[0])) return;
-      var d = document.createElement('div');
-      d.id = it[0];
-      d.setAttribute('aria-hidden', 'true');
-      d.style.cssText = it[1];
-      document.body.appendChild(d);
-    });
+    EDGE_STRIP.forEach(function (it) { addOverlay(it[0], it[1]); });
     syncEdges();
   }
 

@@ -407,6 +407,8 @@ impl CoverService {
     /// 60px 小图；CPU/写盘走 blocking。
     pub(super) async fn ensure_thumb(&self, state: &AppState, key: &str, blob: &[u8]) {
         let p = Self::cache_dir(state).join(format!("thumb_{key}_60.img"));
+        /* 缩略图已存在就直接返回：不复制整块 blob、不 spawn blocking。 */
+        if nonempty_file(&p) { return; }
         let blob = blob.to_vec();
         let _ = tokio::task::spawn_blocking(move || {
             if nonempty_file(&p) { return; }

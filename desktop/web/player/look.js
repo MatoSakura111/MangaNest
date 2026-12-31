@@ -3,6 +3,8 @@ window.MHPD_LOOK = function (C) {
   'use strict';
   var S = C.S, $ = C.$;
 
+  function el(tag, cls, text) { return window.DedupD1.el(tag, cls, text); }
+
   /* ------------------------------------------------------- 栏外观（栏的底色）
      2026-11-25 第三版：
        · 「我明确要求了没有上下栏背景，都要保证其中的字与 UI 的可读性」——
@@ -31,14 +33,11 @@ window.MHPD_LOOK = function (C) {
   var GLASS_SYNC = false;
 
   function glassNum(v, def, lo, hi) {
-    var n = Number(v);
-    if (!isFinite(n)) n = def;
-    return Math.min(hi, Math.max(lo, n));
+    return window.DedupD1.clampNum(v, lo, hi, def);
   }
 
   function glassTone(v) {
-    v = String(v || '').toLowerCase();
-    return (v === 'dark' || v === 'light') ? v : 'auto';
+    return window.DedupD1.glassTone(v);
   }
 
   /* 2026-11-25 第三版：按档位夹下限那套整条删掉了 —— 约定
@@ -101,24 +100,16 @@ window.MHPD_LOOK = function (C) {
       },
       { id: 'pdGa', valId: 'pdGaV', aria: '栏不透明度' });
 
-    var sub = document.createElement('div');
-    sub.className = 'pdsub-t';
-    sub.textContent = '底色';
-    c.appendChild(sub);
-
-    var modes = document.createElement('div');
-    modes.className = 'pdg-modes';
+    var modes = el('div', 'pdg-modes');
     modes.id = 'pdTone';
     modes.setAttribute('role', 'group');
     modes.setAttribute('aria-label', '栏底色');
     [['auto', '跟随主题'], ['dark', '深色'], ['light', '浅色']].forEach(function (o) {
-      var b = document.createElement('button');
-      b.type = 'button';
+      var b = window.DedupD1.btn('', o[1]);
       b.setAttribute('data-tone', o[0]);
-      b.textContent = o[1];
       modes.appendChild(b);
     });
-    c.appendChild(modes);
+    c.append(el('div', 'pdsub-t', '底色'), modes);
     modes.addEventListener('click', function (ev) {
       var b = ev.target.closest ? ev.target.closest('[data-tone]') : null;
       if (!b) return;

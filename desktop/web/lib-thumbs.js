@@ -112,6 +112,8 @@ var LIBTHUMB = (function () {
     if (img.removeAttribute) img.removeAttribute('src');
     else if (img.setAttribute) img.setAttribute('src', '');
     else img.src = '';
+    /* 释放后位图已摘，骨架 shimmer 必须停（否则无 src 永远等不到 load，动画常驻刷帧） */
+    if (img.classList && img.classList.contains('skel')) img.classList.add('skeldone');
     return true;
   }
 
@@ -129,6 +131,8 @@ var LIBTHUMB = (function () {
     if (hasSrcAttr(img)) return false;
     var saved = img.getAttribute('data-rel-src') || img.getAttribute('data-src');
     if (!saved) return false;
+    /* 恢复加载期间重新启用骨架 shimmer；load / error 后由 document 捕获回调补 skeldone */
+    if (img.classList) img.classList.remove('skeldone');
     img.loading = 'eager';
     if (img.setAttribute) img.setAttribute('src', saved);
     img.src = saved;
@@ -150,11 +154,12 @@ var LIBTHUMB = (function () {
   function wireRelease(box) {
     if (typeof IntersectionObserver !== 'function' || !box || !box.querySelectorAll) return;
     var imgs = box.querySelectorAll('img[data-act="img"], .anicell img, .librow .librthumb img');
+    var covers = box.querySelectorAll('img.rrcov');
     if (!releaseIO) {
       releaseIO = new IntersectionObserver(function (entries) {
         for (var i = 0; i < entries.length; i++) {
           var e = entries[i], img = e && e.target;
-          if (!img) continue;
+          if (!img || img.isConnected === false) continue;
           if (e.isIntersecting) restoreOne(img);
           else releaseOne(img);
         }
@@ -165,6 +170,17 @@ var LIBTHUMB = (function () {
       if (releaseBoxes[r].box === box) { rec = releaseBoxes[r]; break; }
     }
     if (!rec) { rec = { box: box, imgs: [] }; releaseBoxes.push(rec); }
+    /* 重渲会换掉卡片节点：清掉已脱离 DOM 的旧引用，避免数组把 detached 子树留住 */
+    if (rec.imgs.length) {
+      var kept = [];
+      for (var k = 0; k < rec.imgs.length; k++) {
+        var old = rec.imgs[k];
+        if (!old) continue;
+        if (old.isConnected === false) { if (old.__mhRelObs === releaseIO) old.__mhRelObs = null; continue; }
+        kept.push(old);
+      }
+      rec.imgs = kept;
+    }
     for (var j = 0; j < imgs.length; j++) {
       var im = imgs[j];
       if (!im || !releaseIO.observe) continue;
@@ -172,6 +188,14 @@ var LIBTHUMB = (function () {
       im.__mhRelObs = releaseIO;
       rec.imgs.push(im);
       releaseIO.observe(im);
+    }
+    for (var c = 0; c < covers.length; c++) {
+      var cv = covers[c];
+      if (!cv || !releaseIO.observe) continue;
+      if (cv.__mhRelObs === releaseIO) continue;
+      cv.__mhRelObs = releaseIO;
+      rec.imgs.push(cv);
+      releaseIO.observe(cv);
     }
   }
 

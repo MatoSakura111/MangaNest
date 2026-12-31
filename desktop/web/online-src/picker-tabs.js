@@ -2,28 +2,11 @@
 window.MHONLINE_PICKER_TABS = function (O) {
   'use strict';
 
-  var CLOSE_SVG = '<svg class="ico" width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">'
-    + '<path d="M4 4l8 8M12 4l-8 8"/></svg>';
-
-  function svgIcon(kind) {
-    if (kind === 'star') {
-      return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.4l2.36 4.8 5.29.77-3.83 3.73.9 5.27L12 16.48l-4.72 2.49.9-5.27L4.35 9.97l5.29-.77z"/></svg>';
-    }
-    if (kind === 'gear') {
-      return '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/>'
-        + '<path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1.02 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>';
-    }
-    if (kind === 'grip') {
-      return '<svg viewBox="0 0 16 16" aria-hidden="true">'
-        + '<circle cx="5.5" cy="3.5" r="1.2"/><circle cx="10.5" cy="3.5" r="1.2"/>'
-        + '<circle cx="5.5" cy="8" r="1.2"/><circle cx="10.5" cy="8" r="1.2"/>'
-        + '<circle cx="5.5" cy="12.5" r="1.2"/><circle cx="10.5" cy="12.5" r="1.2"/></svg>';
-    }
-    if (kind === 'search') {
-      return '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7.1" cy="7.1" r="4.5"/>'
-        + '<path d="M10.5 10.5 14 14"/></svg>';
-    }
-    return '';
+  function staticCard(name, act, desc, meta) {
+    return '<div class="storecard onhub-card static">'
+      + '<div class="onhub-ctop"><b class="onhub-cname">' + O.esc0(name) + '</b>' + act + '</div>'
+      + (desc ? '<p class="onhub-desc">' + O.esc0(desc) + '</p>' : '')
+      + (meta != null ? '<div class="onhub-cmeta"><span>' + meta + '</span></div>' : '') + '</div>';
   }
 
   function probeBadgeHtml(key, cat) {
@@ -54,7 +37,7 @@ window.MHONLINE_PICKER_TABS = function (O) {
       + '<button type="button" data-tab="store">源库</button>'
       + '<button type="button" data-tab="import">导入</button>'
       + '</div>'
-      + '<button class="ghost iconbtn" type="button" data-v="no" aria-label="关闭">' + CLOSE_SVG + '</button></div>'
+      + '<button class="ghost iconbtn" type="button" data-v="no" aria-label="关闭">' + window.ICON.close15Html + '</button></div>'
       + '<div class="mbody onhub-body" id="onHubBody"></div></div>';
   }
 
@@ -104,7 +87,7 @@ window.MHONLINE_PICKER_TABS = function (O) {
         + '<button class="primary small" type="button" data-go-tab="store">浏览内置源库</button></div>';
     }
     var top = '<div class="onhub-tools">'
-      + '<div class="rtsearch onhub-search">' + svgIcon('search')
+      + '<div class="rtsearch onhub-search">' + O.iconSvg('search')
       + '<input id="onHubQ" type="search" placeholder="筛选已装源"'
       + ' value="' + O.esc0(st.q) + '" autocomplete="off"></div>'
       + (!st.manage
@@ -123,7 +106,7 @@ window.MHONLINE_PICKER_TABS = function (O) {
       var mrows = list.map(function (s) {
         var meta = O.metaForSource(s);
         return '<div class="onhub-mrow" data-k="' + O.esc0(s.key) + '">'
-          + '<span class="onhub-grip" title="按住拖动排序">' + svgIcon('grip') + '</span>'
+          + '<span class="onhub-grip" title="按住拖动排序">' + O.iconSvg('grip') + '</span>'
           + '<div class="onhub-info"><div class="onhub-line"><b>' + O.esc0(s.name) + '</b>'
           + '<span class="onhub-ver">' + O.esc0(meta.catLabel) + (s.version ? (' · v' + O.esc0(s.version)) : '') + '</span></div>'
           + (meta.desc ? '<p class="onhub-desc">' + O.esc0(meta.desc) + '</p>' : '') + '</div>'
@@ -145,9 +128,9 @@ window.MHONLINE_PICKER_TABS = function (O) {
         + '<div class="onhub-cacts">'
         + '<button class="onhub-ico' + (isDef ? ' on' : '') + '" type="button" data-def="' + O.esc0(s.key) + '"'
         + ' title="' + (isDef ? '默认源' : '设为默认源') + '" aria-label="设为默认源"'
-        + ' aria-pressed="' + (isDef ? 'true' : 'false') + '">' + svgIcon('star') + '</button>'
+        + ' aria-pressed="' + (isDef ? 'true' : 'false') + '">' + O.iconSvg('star') + '</button>'
         + '<button class="onhub-ico" type="button" data-set-k="' + O.esc0(s.key) + '"'
-        + ' title="该源的账号与设置" aria-label="账号与设置">' + svgIcon('gear') + '</button>'
+        + ' title="该源的账号与设置" aria-label="账号与设置">' + O.iconSvg('gear') + '</button>'
         + '</div></div>'
         + (meta.desc ? '<p class="onhub-desc">' + O.esc0(meta.desc) + '</p>' : '')
         + '<div class="onhub-cmeta">'
@@ -169,19 +152,16 @@ window.MHONLINE_PICKER_TABS = function (O) {
           || (it.description || '').toLowerCase().indexOf(rq) >= 0;
       }) : rItems;
       return '<div class="onhub-tools"><button class="ghost small" type="button" id="onRepoBack">← 返回源库</button>'
-        + '<div class="rtsearch onhub-search">' + svgIcon('search')
+        + '<div class="rtsearch onhub-search">' + O.iconSvg('search')
         + '<input id="onRepoQ" type="search" placeholder="筛选仓库中的 ' + rItems.length + ' 个源…"'
         + ' value="' + O.esc0(st.repoQ) + '" autocomplete="off"></div></div>'
         + '<div class="onhub-scroll"><div class="onhub-grid">' + rShown.map(function (it) {
           var has = O.S.sources.some(function (s) { return s.key === it.key; });
           var busy = !!st.installing[it.url];
-          return '<div class="storecard onhub-card static">'
-            + '<div class="onhub-ctop"><b class="onhub-cname">' + O.esc0(it.name) + '</b>'
-            + (has ? '<span class="onhub-done">已装</span>'
-              : '<button class="ghost small" type="button" data-rinst="' + O.esc0(it.url) + '"' + (busy ? ' disabled' : '') + '>'
-                + (busy ? '安装中…' : '安装') + '</button>') + '</div>'
-            + (it.description ? '<p class="onhub-desc">' + O.esc0(it.description) + '</p>' : '')
-            + '<div class="onhub-cmeta"><span>' + (it.version ? ('v' + O.esc0(it.version)) : '社区源') + '</span></div></div>';
+          var act = has ? '<span class="onhub-done">已装</span>'
+            : '<button class="ghost small" type="button" data-rinst="' + O.esc0(it.url) + '"' + (busy ? ' disabled' : '') + '>'
+              + (busy ? '安装中…' : '安装') + '</button>';
+          return staticCard(it.name, act, it.description, it.version ? ('v' + O.esc0(it.version)) : '社区源');
         }).join('') + '</div></div>';
     }
 
@@ -202,7 +182,7 @@ window.MHONLINE_PICKER_TABS = function (O) {
     var anyMissing = items.some(function (it) { return !it.installed; });
     var head = '<p class="onhub-note">内置源库随软件自带，离线也能安装；下方可从社区仓库拉取更多源。</p>'
       + '<div class="onhub-tools">'
-      + '<div class="rtsearch onhub-search">' + svgIcon('search')
+      + '<div class="rtsearch onhub-search">' + O.iconSvg('search')
       + '<input id="onSeedQ" type="search" placeholder="筛选内置源…" value="' + O.esc0(st.seedQ) + '" autocomplete="off"></div>'
       + (recMissing.length
         ? '<button class="primary small" type="button" id="onSeedRecBtn">启用常用 (' + recMissing.length + ')</button>'
@@ -229,11 +209,8 @@ window.MHONLINE_PICKER_TABS = function (O) {
           : (it.installed ? '<span class="onhub-done">已装</span>'
             : '<button class="ghost small" type="button" data-sinst="' + O.esc0(it.key) + '"' + (busy ? ' disabled' : '') + '>'
               + (busy ? '安装中…' : '安装') + '</button>');
-        return '<div class="storecard onhub-card static">'
-          + '<div class="onhub-ctop"><b class="onhub-cname">' + O.esc0(it.name) + '</b>' + act + '</div>'
-          + (meta.desc ? '<p class="onhub-desc">' + O.esc0(meta.desc) + '</p>' : '')
-          + '<div class="onhub-cmeta"><span>' + O.esc0(meta.catLabel)
-          + (it.version ? (' · v' + O.esc0(it.version)) : '') + '</span></div></div>';
+        return staticCard(it.name, act, meta.desc,
+          O.esc0(meta.catLabel) + (it.version ? (' · v' + O.esc0(it.version)) : ''));
       }).join('') + '</div>';
     }
 
@@ -246,11 +223,9 @@ window.MHONLINE_PICKER_TABS = function (O) {
     var repoSec = '<div class="shelfcap onhub-sep"><b>社区仓库</b><i></i></div>'
       + (st.repoErr ? '<p class="on-tip onhub-err">' + O.esc0(st.repoErr) + '</p>' : '')
       + '<div class="onhub-grid">' + allRepos.map(function (rp) {
-        return '<div class="storecard onhub-card static">'
-          + '<div class="onhub-ctop"><b class="onhub-cname">' + O.esc0(rp.name) + '</b>'
-          + '<button class="ghost small" type="button" data-rpull="' + O.esc0(rp.url) + '"'
-          + (st.repoBusy ? ' disabled' : '') + '>' + (st.repoBusy ? '拉取中…' : '浏览源') + '</button></div>'
-          + '<p class="onhub-desc">' + O.esc0(rp.desc || rp.url) + '</p></div>';
+        var act = '<button class="ghost small" type="button" data-rpull="' + O.esc0(rp.url) + '"'
+          + (st.repoBusy ? ' disabled' : '') + '>' + (st.repoBusy ? '拉取中…' : '浏览源') + '</button>';
+        return staticCard(rp.name, act, rp.desc || rp.url, null);
       }).join('') + '</div>';
 
     return head + '<div class="onhub-scroll">' + seedBody + repoSec + '</div>';

@@ -338,13 +338,15 @@
       };
     }
 
-    var loadedMaint = false;
-    var loadedBackup = false;
-    var loadedRemote = false;
-    var loadedAnime = false;
+    var loadedWs = {};
     var dataHealthRefresh = byId('dataHealthRefresh');
     var lastWsTab = '';
     var wsOrder = tabBtns.map(function (b) { return b.getAttribute('data-ws-tab'); });
+    function loadOnce(key, fn) {
+      if (loadedWs[key]) return;
+      loadedWs[key] = true;
+      try { fn(); } catch (e) { }
+    }
     function activateTab(key) {
       var prevTab = lastWsTab;
       lastWsTab = key;
@@ -366,22 +368,10 @@
         var a = wsOrder.indexOf(prevTab), b2 = wsOrder.indexOf(key);
         root.ANIM.paneIn(shownPane, { axis: 'x', dir: b2 >= a ? 1 : -1 });
       }
-      if (key === 'anime' && !loadedAnime) {
-        loadedAnime = true;
-        try { if (root.MHANIME_SETTINGS && root.MHANIME_SETTINGS.load) root.MHANIME_SETTINGS.load(); } catch (e) { }
-      }
-      if (key === 'remote' && !loadedRemote) {
-        loadedRemote = true;
-        try { if (typeof root.MH_PAINT_WEBDAV === 'function') root.MH_PAINT_WEBDAV(); } catch (e) { }
-      }
-      if (key === 'maint' && !loadedMaint) {
-        loadedMaint = true;
-        try { if (root.MHCACHE && root.MHCACHE.reload) root.MHCACHE.reload(); } catch (e) { }
-      }
-      if (key === 'backup' && !loadedBackup) {
-        loadedBackup = true;
-        try { if (dataHealthRefresh && typeof dataHealthRefresh.onclick === 'function') dataHealthRefresh.onclick(); } catch (e) { }
-      }
+      if (key === 'anime') loadOnce('anime', function () { if (root.MHANIME_SETTINGS && root.MHANIME_SETTINGS.load) root.MHANIME_SETTINGS.load(); });
+      if (key === 'remote') loadOnce('remote', function () { if (typeof root.MH_PAINT_WEBDAV === 'function') root.MH_PAINT_WEBDAV(); });
+      if (key === 'maint') loadOnce('maint', function () { if (root.MHCACHE && root.MHCACHE.reload) root.MHCACHE.reload(); });
+      if (key === 'backup') loadOnce('backup', function () { if (dataHealthRefresh && typeof dataHealthRefresh.onclick === 'function') dataHealthRefresh.onclick(); });
     }
 
     tabBtns.forEach(function (b) {

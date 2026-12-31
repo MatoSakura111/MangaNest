@@ -96,18 +96,16 @@ window.MHANIME_DL = function (C) {
     });
     lsSet(WATCH_KEY, JSON.stringify(out));
   }
-  window.__ANIDL_LOAD_WATCH = loadWatch;
   function watchDir(it) {
     return String((it && it.dir) || (it && it.sdir) || '').trim();
   }
-  function normPath(p) {
-    return String(p || '').replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase();
-  }
+  /* 路径归一统一走全站唯一实现 window.normPath（lib-dom.js），不再本地留副本。 */
+  var normPath = window.normPath;
   function pathMatches(t, dir) {
     var d = normPath(dir), p = normPath(t && t.path), c = normPath(t && t.content_path);
     if (!d) return false;
-    return p === d || p.indexOf(d + '\\') === 0
-      || c === d || c.indexOf(d + '\\') === 0;
+    return p === d || p.indexOf(d + '/') === 0
+      || c === d || c.indexOf(d + '/') === 0;
   }
   function taskDone(t) {
     if (t.done === true) return true;
@@ -192,26 +190,21 @@ window.MHANIME_DL = function (C) {
       }
     }).catch(function (e) { cb({ ok: false, got: 0, no: [], existing: [], hashes: [], dir: dir, eps: miss || [], error: (e && e.message) || String(e) }); });
   }
-  function hhashes_has(a) { return !!(a && a.length); }
 
   /** 一键追当季：本周在播 ∩ 本地已有番，老番不在内。 */
   function openUpdates() {
     /* 单实例：追更层已经开着就不再叠一层（连点也只会有一个）。 */
     if (document.querySelector('.modal.updpick')) return;
-    var wrap = document.createElement('div');
-    wrap.className = 'modal updpick';
-    wrap.innerHTML = '<div class="modalbox"><div class="mhead"><b>追更 · 当季新番</b>'
-      + ICON.btn('close', '关闭（Esc）', 'data-x="close"') + '</div>'
-      + '<div class="mbody"><div class="afload">' + dotsHtml() + '<em>正在对放送表…</em></div></div></div>';
-    document.body.appendChild(wrap);
+    var shell = MHUI.modalShell({
+      className: 'updpick', backdrop: true,
+      html: '<div class="mhead"><b>追更 · 当季新番</b>'
+        + ICON.btn('close', '关闭（Esc）', 'data-x="close"') + '</div>'
+        + '<div class="mbody"><div class="afload">' + dotsHtml() + '<em>正在对放送表…</em></div></div>',
+    });
+    var wrap = shell.wrap;
     var body = wrap.querySelector('.mbody');
-    var escPop = C.escPush(function () { close(); });
-    function close() {
-      escPop();
-      if (wrap.parentNode) wrap.parentNode.removeChild(wrap);
-    }
+    var close = function () { shell.close(); };
     wrap.querySelector('[data-x="close"]').onclick = close;
-    wrap.addEventListener('click', function (ev) { if (ev.target === wrap) close(); });
 
     function paint(r) {
       var list = (r && r.items) || [];
@@ -321,13 +314,15 @@ window.MHANIME_DL = function (C) {
     pull(10);
   }
 
+  function kickPoll() {
+    try { if (window.ANIDL) { window.ANIDL._at = 0; window.ANIDL.poll(); } } catch (e) { /* 未加载 */ }
+  }
+
   /** 下载入队成功后立刻打开下载整页并拉一次任务。 */
   function afterDl(r, tail) {
     toast('已交给下载引擎' + (tail || '') + (r && r.autoFolder ? '，放进 ' + r.dir : ''), 4200);
     try { if (window.MHDLPAGE) window.MHDLPAGE.open(); } catch (e) { /* 未加载 */ }
-    try {
-      if (window.ANIDL) { window.ANIDL._at = 0; window.ANIDL.poll(); }
-    } catch (e) { /* 未加载 */ }
+    kickPoll();
   }
 
   /** ★ 种子内选集（「bt 是能自己在里面选的懂吗…整列表让我选择」）。
@@ -345,34 +340,30 @@ window.MHANIME_DL = function (C) {
       return;
     }
     var src = it.torrent || it.magnet || '';
-    var wrap = document.createElement('div');
-    wrap.className = 'modal torpick';
-    wrap.innerHTML = '<div class="modalbox"><div class="mhead"><b>选择要下载的集'
-      + (C.lastSearch() ? '<span class="tpsub"> · ' + esc(C.lastSearch()) + '</span>' : '')
-      + '</b>'
-      + ICON.btn('close', '关闭（Esc）', 'data-x="close"') + '</div>'
-      + '<div class="mbody"><div class="afload">' + dotsHtml() + '<em>'
-      + (it.torrent ? '正在读种子…' : '正在用磁力取文件列表（要等 DHT 回话）…')
-      + '</em><i class="tpskip">不想等可以点右下角「先整包下」</i></div></div>'
-      + '<div class="mfoot"><span class="tpstat"></span><span class="andfootacts">'
-      /* 读文件列表要等 DHT（冷门种能等 45 秒）。以前只能干等；现在给一条
-         「不选集、立刻下整包」的出口 —— 想先下起来的用户不用被选集卡住。 */
-      + '<button class="ghost small" type="button" data-x="raw">先整包下</button>'
-      + '<button class="ghost small" type="button" data-x="none">全不选</button>'
-      + '<button class="ghost small" type="button" data-x="all">全选</button>'
-      + '<button class="primary small" type="button" data-x="go">下载选中</button>'
-      + '</span></div></div>';
-    document.body.appendChild(wrap);
+    var shell = MHUI.modalShell({
+      className: 'torpick', backdrop: true,
+      html: '<div class="mhead"><b>选择要下载的集'
+        + (C.lastSearch() ? '<span class="tpsub"> · ' + esc(C.lastSearch()) + '</span>' : '')
+        + '</b>'
+        + ICON.btn('close', '关闭（Esc）', 'data-x="close"') + '</div>'
+        + '<div class="mbody"><div class="afload">' + dotsHtml() + '<em>'
+        + (it.torrent ? '正在读种子…' : '正在用磁力取文件列表（要等 DHT 回话）…')
+        + '</em><i class="tpskip">不想等可以点右下角「先整包下」</i></div></div>'
+        + '<div class="mfoot"><span class="tpstat"></span><span class="andfootacts">'
+        /* 读文件列表要等 DHT（冷门种能等 45 秒）。以前只能干等；现在给一条
+           「不选集、立刻下整包」的出口 —— 想先下起来的用户不用被选集卡住。 */
+        + '<button class="ghost small" type="button" data-x="raw">先整包下</button>'
+        + '<button class="ghost small" type="button" data-x="none">全不选</button>'
+        + '<button class="ghost small" type="button" data-x="all">全选</button>'
+        + '<button class="primary small" type="button" data-x="go">下载选中</button>'
+        + '</span></div>',
+    });
+    var wrap = shell.wrap;
     var body = wrap.querySelector('.mbody'), stat = wrap.querySelector('.tpstat'), doc = null;
     var goBtn = wrap.querySelector('[data-x="go"]');
     var rawBtn = wrap.querySelector('.mfoot [data-x="raw"]');
-    var escPop = C.escPush(function () { close(); });
-    function close() {
-      escPop();
-      if (wrap.parentNode) wrap.parentNode.removeChild(wrap);
-    }
+    var close = function () { shell.close(); };
     wrap.querySelector('[data-x="close"]').onclick = close;
-    wrap.addEventListener('click', function (ev) { if (ev.target === wrap) close(); });
 
     /** 按下「真正开始下载」之后**先给反馈**：开抽屉 + 拉两次任务，再去等后端。
      *
@@ -382,13 +373,8 @@ window.MHANIME_DL = function (C) {
      */
     function dlBegin() {
       try { if (window.MHDLPAGE) window.MHDLPAGE.open(); } catch (e) { /* 未加载 */ }
-      function kick() {
-        try {
-          if (window.ANIDL) { window.ANIDL._at = 0; window.ANIDL.poll(); }
-        } catch (e) { /* 未加载 */ }
-      }
-      kick();
-      setTimeout(kick, 900);           // 加种通常在 1 秒内完成，补一次就能看到
+      kickPoll();
+      setTimeout(kickPoll, 900);       // 加种通常在 1 秒内完成，补一次就能看到
     }
 
     /** 读不到文件列表时的唯一退路：整包下。写清楚了才不算骗人。 */
@@ -475,22 +461,12 @@ window.MHANIME_DL = function (C) {
   window.ANI_RELOAD = C.load;
   var WATCH = null;
   /* 对外暴露 watch 状态与启动恢复（队列球/测试用） */
-  function watchApi() {
-    return {
-      hashes: function (dir) {
-        var w = (window.ANIDL && window.ANIDL._watched) || {};
-        return Object.keys(w).filter(function (h) {
-          return w[h] && !w[h].done && (!dir || normPath(watchDir(w[h])) === normPath(dir));
-        });
-      },
-      active: hasActiveWatch,
-      dirs: function () {
-        var w = (window.ANIDL && window.ANIDL._watched) || {};
-        return Object.keys(w).map(function (h) { return watchDir(w[h]); }).filter(Boolean);
-      }
-    };
+  function watchHashes(dir) {
+    var w = (window.ANIDL && window.ANIDL._watched) || {};
+    return Object.keys(w).filter(function (h) {
+      return w[h] && !w[h].done && (!dir || normPath(watchDir(w[h])) === normPath(dir));
+    });
   }
-  window.ANIDL_WATCH = watchApi;
   function hasActiveWatch() {
     var w = (window.ANIDL && window.ANIDL._watched) || {};
     return Object.keys(w).some(function (h) { return w[h] && !w[h].done; });
@@ -508,14 +484,16 @@ window.MHANIME_DL = function (C) {
   }
   /* 启动恢复：从 localStorage 取回未完成的 fill watch（老事故：关软件后 _watched 丢失、
      下载卡 99% 永不收尾）。超过 6 小时的陈旧项已由 loadWatch 清理。 */
-  function restoreWatch() {
-    var saved = loadWatch();
+  function mergeSavedWatch(saved) {
     var w = window.ANIDL._watched = window.ANIDL._watched || {};
     var any = false;
-    Object.keys(saved).forEach(function (h) {
+    Object.keys(saved || {}).forEach(function (h) {
       if (!w[h]) { w[h] = saved[h]; any = true; }
     });
-    if (any) startWatch();
+    return any;
+  }
+  function restoreWatch() {
+    if (mergeSavedWatch(loadWatch())) startWatch();
   }
   window.ANIDL_RESTORE = restoreWatch;
   /** 对一个 watched 目录收尾：节流 scan + 清掉关联 watch + 刷新详情。 */
@@ -591,7 +569,7 @@ window.MHANIME_DL = function (C) {
       });
       /* 补的集落在**本番目录**里 → 下完直接并进剧集（老在线播放那套缓存/入库已删：
  在线看只走 AGE 源站，下载引擎只负责补缺集下载）。 */
-      var watched = window.ANIDL._watched = window.ANIDL._watched || {};
+      var watched = watchedNow;
       var now2 = Date.now();
       var byHash = {};
       items.forEach(function (t) { if (t && t.hash) byHash[t.hash] = t; });
@@ -653,26 +631,18 @@ window.MHANIME_DL = function (C) {
       if (d) __seenDirKeys[d] = 1;
     });
   }
-  function loadWatchDirs() { return __seenDirKeys; }
 
   /* boot：在任何第一次 pollDl 之前恢复持久化 watch，并保证 startWatch 跑起来 */
   function restoreAtBoot() {
     window.ANIDL = window.ANIDL || {};
-    window.ANIDL._watched = window.ANIDL._watched || {};
     var saved = {};
     try { saved = loadWatch(); } catch (e) { saved = {}; }
-    var w = window.ANIDL._watched;
-    var any = false;
-    Object.keys(saved).forEach(function (h) {
-      if (!w[h]) { w[h] = saved[h]; any = true; }
-    });
+    if (mergeSavedWatch(saved)) startWatch();
     /* 首次 poll 之前要保证 hash 对应的 dir 已记录（持久化项自带 dir） */
-    syncDirKeys(w);
-    if (any) startWatch();
+    syncDirKeys(window.ANIDL._watched);
     return saved;
   }
-  var restored = restoreAtBoot();
-  if (restored && window.ANIDL && !window.ANIDL._watched) window.ANIDL._watched = restored;
+  restoreAtBoot();
   window.ANIDL_RESTORE_BOOT = restoreAtBoot;
 
   return {
@@ -689,12 +659,7 @@ window.MHANIME_DL = function (C) {
     _watch: {
       load: loadWatch,
       save: saveWatch,
-      hashes: function (dir) {
-        var w = (window.ANIDL && window.ANIDL._watched) || {};
-        return Object.keys(w).filter(function (h) {
-          return w[h] && !w[h].done && (!dir || normPath(watchDir(w[h])) === normPath(dir));
-        });
-      },
+      hashes: watchHashes,
       active: function () { return hasActiveWatch(); },
       restore: restoreAtBoot
     }

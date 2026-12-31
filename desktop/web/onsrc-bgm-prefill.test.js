@@ -122,6 +122,11 @@ function makeHarness(opts) {
     mhAnimeCoverSrc: (x) => x,
   };
   sandbox.window = sandbox;
+  sandbox.safeImgUrl = (function () {
+    const sb = {}; sb.window = sb; vm.createContext(sb);
+    const s = read('core.js'); vm.runInContext(s.slice(s.indexOf('window.safeImgUrl')), sb);
+    return sb.window.safeImgUrl;
+  })();
   if (opts.useMeta !== false) {
     sandbox.MHANIMEMETA = {
       loadSubject(name, sid) { subjectCalls.push([name, sid]); return subjectDef.p; },

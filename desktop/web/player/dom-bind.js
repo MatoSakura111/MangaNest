@@ -8,14 +8,7 @@ window.MHPD_DOM = function (C) {
   /* 宿主桥调用唯一出口（全仓唯一实现，导出为 C.pdHostCall / C.host）：
      宿主桥没有该方法、或宿主回 ok:false，一律 reject，绝不静默成功。 */
   function pdHostCall(name) {
-    if (!A || typeof A[name] !== 'function') {
-      return Promise.reject(new Error('宿主桥没有 ' + name));
-    }
-    var args = Array.prototype.slice.call(arguments, 1);
-    return Promise.resolve(A[name].apply(A, args)).then(function (r) {
-      if (r && r.ok === false) throw new Error(r.error || '宿主调用失败');
-      return r;
-    });
+    return window.DedupD1.hostCall(A, name, Array.prototype.slice.call(arguments, 1));
   }
 
   function getJSON(path) {
@@ -100,9 +93,7 @@ window.MHPD_DOM = function (C) {
 
   /** 集身份：sessionSeq 优先，否则媒体键 + 队列下标（04A）。 */
   function epIdentity(s) {
-    if (!s) return '';
-    if (s.sessionSeq !== undefined && s.sessionSeq !== null) return String(s.sessionSeq);
-    return String(s.media || s.path || s.url || '') + '#' + (S.queue ? S.queue.index : 0);
+    return window.DedupD1.epIdentity(s, S.queue ? S.queue.index : 0, false);
   }
 
   function stepQueue(dir) {

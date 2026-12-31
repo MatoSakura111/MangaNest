@@ -56,6 +56,13 @@ var PREF = (function () {
     return [];
   }
 
+  /** 偏好落盘：优先 /api/config，老宿主失败再退 /api/ui_pref。 */
+  function savePref(patch) {
+    try { post('/api/config', patch); } catch (e) {
+      try { post('/api/ui_pref', patch); } catch (e2) { /* 忽略 */ }
+    }
+  }
+
   return {
     /** 从 /api/config 的返回值灌入（loadConfig 里调用一次）。 */
     load: function (cfg) {
@@ -122,9 +129,7 @@ var PREF = (function () {
          结果就是"切了列表下次打开还是网格"或者反过来（
          「为什么漫画默认是详细列表」）。/api/config 是合并保存、
          没有键白名单，hiddenBooks / libSets 都靠它落盘，样样都验过。 */
-      try { post('/api/config', { libView: v }); } catch (e) {
-        try { post('/api/ui_pref', { libView: v }); } catch (e2) { /* 忽略 */ }
-      }
+      savePref({ libView: v });
     },
     get thumbSize() { return _thumb; },
     setThumbSize: function (v) {
@@ -133,9 +138,7 @@ var PREF = (function () {
       if (n === _thumb) return;
       _thumb = n;
       /* 同上：读的是 config.json 的 thumbSize，就别往 ui_pref 写（两条口存不到一块儿） */
-      try { post('/api/config', { thumbSize: n }); } catch (e) {
-        try { post('/api/ui_pref', { thumbSize: n }); } catch (e2) { /* 忽略 */ }
-      }
+      savePref({ thumbSize: n });
     },
     get pins() { return _pins.slice(); },
     /** 记住分类条的内容（「⇅ 互换」的结果）—— **纯显示偏好**。

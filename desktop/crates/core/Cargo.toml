@@ -33,6 +33,8 @@ windows = { version = "0.58", features = [
   "Win32_System_SystemInformation",
   "Win32_System_ProcessStatus",
   "Win32_System_Threading",
+  # 进程树 Private 汇总（宿主 + WebView2 子进程）用于内存目标档水位判定
+  "Win32_System_Diagnostics_ToolHelp",
   "Win32_UI_Shell",
   # 插帧后端推荐：DXGI 枚举物理适配器（VendorId / 显存），不碰窗口
   "Win32_Graphics_Dxgi",

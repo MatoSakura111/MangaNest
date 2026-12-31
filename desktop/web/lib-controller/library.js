@@ -197,7 +197,7 @@ async function genMissing() {
 function watchGen() {
   if (_genTimer) clearInterval(_genTimer);
   var n = 0;
-  _genTimer = setInterval(async function () {
+  _genTimer = mhVisibleEvery(async function () {
     n++;
     try {
       await loadLibrary();
@@ -212,9 +212,6 @@ function watchGen() {
 }
 
 /* ---------------- Tail投梯导入 ---------------- */
-var _importRows = [];
-var _importSummaryFn = (typeof importSummary === 'function') ? importSummary : null;
-
 /* ---- 从 telegra.ph 链接导入----
  旧版这里调 /api/telegraph/pages（列账号里的页面），那个接口 从没移植过，
    弹层只剩死 DOM、也没有任何按钮能打开它。现在改成"粘链接"：

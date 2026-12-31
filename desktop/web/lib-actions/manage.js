@@ -29,20 +29,45 @@ function libDeleteFlow(books, opts) {
   if (_libDelBusy) return;
   if (typeof PANEL === 'undefined') return toast('面板没加载出来，刷新一下试试');
 
+  /* 上传页勾选与列表刷新：两页共用同一份忽略名单，删完还留着勾选/卡片，人以为没生效。 */
+  function refreshUpload() {
+    if (!fromUpload) return;
+    try { if (typeof selected !== 'undefined' && selected) selected.clear(); } catch (e) { }
+    try { if (typeof renderBookList === 'function') renderBookList(); } catch (e) { }
+  }
+
+  /** 一句话 + 两颗按钮的小弹层：统一走 appConfirm（保留旧 ask 兜底）。 */
+  async function askOk(msg, opts) {
+    try {
+      if (typeof ask === 'function') return await ask(msg, opts);
+      if (typeof appConfirm === 'function') return await appConfirm(msg, opts);
+    } catch (e) { }
+    return false;
+  }
+
   var bridge = (window.manganest && window.manganest.api) ? window.manganest.api : null;
   var canRecycle = !!(bridge && typeof bridge.mh_recycle_path === 'function');
+
+  function pathsOf(list) {
+    var out = [];
+    (list || []).forEach(function (b) {
+      var m = libMeta(b);
+      var p = m.path || m.folder;
+      if (p && out.indexOf(p) < 0) out.push(p);
+    });
+    return out;
+  }
+  function shortName(b) {
+    var m = libMeta(b);
+    return m.title || String(m.path || m.folder || '').split(/[\\/]/).filter(Boolean).pop() || '';
+  }
 
   /** 公共前半段：把书从书架移出 = 统一记入本机忽略名单 hiddenBooks。
       不删本地文件、不删上传账本、不动云端：以前对有上传记录的书只调
       /api/library/delete 删账本却不加忽略名单，结果扫描器把盘上的原文件夹
       当「未上传新书」扫回来，云同步又把账本以 cloud:/ 虚拟路径拉回书架。 */
   async function removeOnly(list) {
-    var paths = [], fail = 0, addedHidden = [];
-    list.forEach(function (b) {
-      var m = libMeta(b);
-      var p = m.path || m.folder;
-      if (p && paths.indexOf(p) < 0) paths.push(p);
-    });
+    var paths = pathsOf(list), fail = 0, addedHidden = [];
     if (!paths.length) return { fail: list.length, addedHidden: [], recDone: 0 };
     if (typeof MHIDDEN === 'undefined') return { fail: paths.length, addedHidden: [], recDone: 0 };
     try {
@@ -110,11 +135,7 @@ function libDeleteFlow(books, opts) {
     var msg = '从云端删掉这 ' + cloudItems.length + ' 本的上传内容？\n' + names + more
       + '\n\n频道里有消息 ID 的图 / 桶内图片对象会被真删（早期无消息 ID 的旧图删不掉会留在频道并如实提示），Telegraph 阅读页会改成占位说明。'
       + '\n本地漫画文件不动、不放进回收站。' + skipTip;
-    var okC = false;
-    try {
-      if (typeof appConfirm === 'function') okC = await appConfirm(msg);
-      else if (typeof ask === 'function') okC = await ask(msg);
-    } catch (e) { okC = false; }
+    var okC = await askOk(msg);
     if (!okC) return;
 
     _libCloudBusy = true;
@@ -156,10 +177,7 @@ function libDeleteFlow(books, opts) {
     }
     if (typeof SEL !== 'undefined' && SEL.clear) SEL.clear();
     if (typeof loadLibrary === 'function') loadLibrary(true);
-    if (fromUpload) {
-      try { if (typeof selected !== 'undefined' && selected) selected.clear(); } catch (e) { }
-      try { if (typeof renderBookList === 'function') renderBookList(); } catch (e) { }
-    }
+    refreshUpload();
     var summary = fails
       ? ('云端删除部分失败：成功 ' + oks + ' 组，失败 ' + fails + ' 组' + (firstDetail ? ('（' + firstDetail + '）') : '') + '；本地文件未动')
       : ('云端删除结束：成功 ' + oks + ' 组（共 ' + totalGroups + ' 组，本地文件未动）');
@@ -173,11 +191,7 @@ function libDeleteFlow(books, opts) {
       PANEL.close();
       var snapBooks = (typeof LIB !== 'undefined' && LIB && LIB.books) ? LIB.books.slice() : null;
       var gonePaths = {};
-      books.forEach(function (b) {
-        var m = libMeta(b);
-        var p = m.path || m.folder;
-        if (p) gonePaths[p] = 1;
-      });
+      pathsOf(books).forEach(function (p) { gonePaths[p] = 1; });
       if (snapBooks && typeof LIB.setBooks === 'function') {
         LIB.setBooks(snapBooks.filter(function (b) {
           var m = libMeta(b);
@@ -186,14 +200,8 @@ function libDeleteFlow(books, opts) {
         SEL.clear();
         if (typeof renderLibrary === 'function') renderLibrary();
       }
-      if (fromUpload) {
-        try { if (typeof selected !== 'undefined' && selected) selected.clear(); } catch (e) { }
-        try { if (typeof renderBookList === 'function') renderBookList(); } catch (e) { }
-      }
-      var names = books.slice(0, 2).map(function (b) {
-        var m = libMeta(b);
-        return m.title || String(m.path || m.folder || '').split(/[\\/]/).filter(Boolean).pop() || '';
-      }).filter(Boolean);
+      refreshUpload();
+      var names = books.slice(0, 2).map(shortName).filter(Boolean);
       var deferMsg = (books.length === 1 && names[0])
         ? ('已移出《' + names[0] + '》')
         : ('已移出 ' + books.length + ' 本');
@@ -205,10 +213,7 @@ function libDeleteFlow(books, opts) {
             var rm = await removeOnly(books);
             SEL.clear();
             loadLibrary(true);
-            if (fromUpload) {
-              try { if (typeof selected !== 'undefined' && selected) selected.clear(); } catch (e) { }
-              try { if (typeof renderBookList === 'function') renderBookList(); } catch (e) { }
-            }
+            refreshUpload();
             try { if (typeof RECYCLE !== 'undefined' && RECYCLE.refresh) RECYCLE.refresh(); } catch (e) { }
             if (rm.fail) toast('已移出 ' + (books.length - rm.fail) + ' 本 · 失败 ' + rm.fail + ' 本', 6000);
           } finally {
@@ -220,10 +225,7 @@ function libDeleteFlow(books, opts) {
             LIB.setBooks(snapBooks);
             if (typeof renderLibrary === 'function') renderLibrary();
           }
-          if (fromUpload) {
-            try { if (typeof selected !== 'undefined' && selected) selected.clear(); } catch (e) { }
-            try { if (typeof renderBookList === 'function') renderBookList(); } catch (e) { }
-          }
+          refreshUpload();
         }
       });
       return;
@@ -250,13 +252,8 @@ function libDeleteFlow(books, opts) {
     }
     SEL.clear();
     loadLibrary(true);
-    /* 从上传页进来的：把那边的勾选和列表也刷新掉 —— 两页共用同一份忽略名单，
-       删完还留着勾选、卡片还在原地，人以为没生效（ 的原话就是
-       「保证刷新刷不出来罢了」）。 */
-    if (fromUpload) {
-      try { if (typeof selected !== 'undefined' && selected) selected.clear(); } catch (e) { }
-      try { if (typeof renderBookList === 'function') renderBookList(); } catch (e) { }
-    }
+    /* 从上传页进来的：把那边的勾选和列表也刷新掉 —— 两页共用同一份忽略名单。 */
+    refreshUpload();
     /* 汇总一句话说完。#toast 只有一个节点，连发两次会互相盖掉，所以"分类/根目录
        不能删"直接写进同一句里 —— 这一步绝不能静默跳过：用户以为删了、回头发现
        那本还在，比报错更让人困惑。 */
@@ -285,9 +282,7 @@ function libDeleteFlow(books, opts) {
           }
           try { loadLibrary(true); } catch (e) { }
           try { if (typeof RECYCLE !== 'undefined' && RECYCLE.refresh) RECYCLE.refresh(); } catch (e) { }
-          if (fromUpload) {
-            try { if (typeof renderBookList === 'function') renderBookList(); } catch (e) { }
-          }
+          refreshUpload();
         }
       });
     } else {
@@ -306,10 +301,7 @@ function libDeleteFlow(books, opts) {
          事后根本查不出自己勾了谁。这里列出来，一眼就能对上。 */
       '<p class="hint" style="margin:0 0 6px">这一下会动到这 '
       + books.length + ' 本：<br><b>'
-      + books.slice(0, 6).map(function (b) {
-        var m = libMeta(b);
-        return String(m.title || m.path || m.folder || '').split(/[\\/]/).filter(Boolean).pop() || '（未命名）';
-      }).join('</b>、<b>')
+      + books.slice(0, 6).map(function (b) { return shortName(b) || '（未命名）'; }).join('</b>、<b>')
       + '</b>' + (books.length > 6 ? ('　等 ' + books.length + ' 本') : '')
       + '</p>'
       + '<div class="spgroup">'
@@ -471,12 +463,10 @@ var RECYCLE = (function () {
 
   function syncSel() {
     var nSel = pickedList().length;
-    var b = el('rcRestore');
-    if (b) { b.textContent = '放回'; b.disabled = !nSel; }
-    var ds = el('rcDismiss');
-    if (ds) { ds.textContent = '删除卡片'; ds.disabled = !nSel; }
-    var pg = el('rcPurge');
-    if (pg) { pg.textContent = '彻底删除'; pg.disabled = !nSel; }
+    [['rcRestore', '放回'], ['rcDismiss', '删除卡片'], ['rcPurge', '彻底删除']].forEach(function (p) {
+      var b = el(p[0]);
+      if (b) { b.textContent = p[1]; b.disabled = !nSel; }
+    });
     var sn = el('rcSelN');
     if (sn) sn.textContent = String(nSel);
 
@@ -594,26 +584,48 @@ var RECYCLE = (function () {
     syncSel();
   }
 
-  /* 放回：POST /api/recycle {action:'restore'}。后端已原子同步 Store / animeBlocked，
+  /* 回收站操作收尾：按后端 failed 清掉选中集，返回失败列表与成功数。 */
+  function settleRecycle(res, ids) {
+    var failed = (res && res.failed) || [];
+    var failedIds = {};
+    failed.forEach(function (f) { if (f && f.id != null) failedIds[String(f.id)] = 1; });
+    ids.forEach(function (id) { if (!failedIds[id]) delete picked[id]; });
+    return { failed: failed, okN: ids.length - Object.keys(failedIds).length };
+  }
+  function failTail(failed) {
+    return failed.length
+      ? (' · 失败 ' + failed.length + ' 项' + (failed[0] && failed[0].error ? ('（' + failed[0].error + '）') : ''))
+      : '';
+  }
+  async function afterRecycleOp() {
+    try { loadLibrary(true); } catch (e) { }
+    if (typeof window.ANI_RELOAD === 'function') { try { window.ANI_RELOAD(); } catch (e) { } }
+    await refreshAfterOp();
+  }
+  async function askRecycle(msg, opts) {
+    try {
+      if (typeof ask === 'function') return await ask(msg, opts);
+      if (typeof appConfirm === 'function') return await appConfirm(msg, opts);
+    } catch (e) { }
+    return false;
+  }
+  async function postRecycle(payload, errLabel) {
+    try { return { res: await post('/api/recycle', payload) }; }
+    catch (e) { toast(errLabel + '：' + ((e && e.message) || e), 5000); return null; }
+  }
+
+  /* 放回：POST /api/recycle {action:'restore'}。后端已原子同步 Store / animeBlocked,
      这里只需重拉列表 + 刷新书库与动画列表即可让剧集/封面立即出现。 */
   async function doRestore(list) {
     list = (list || []).filter(Boolean);
     if (!list.length) return toast('没勾选任何一项');
     var ids = list.map(idOf).filter(Boolean);
     if (!ids.length) return toast('没有可放回的项');
-    var res = null;
-    try { res = await post('/api/recycle', { action: 'restore', ids: ids }); }
-    catch (e) { return toast('放回失败：' + ((e && e.message) || e), 5000); }
-    var failed = (res && res.failed) || [];
-    var failedIds = {};
-    failed.forEach(function (f) { if (f && f.id != null) failedIds[String(f.id)] = 1; });
-    ids.forEach(function (id) { if (!failedIds[id]) delete picked[id]; });
-    var okN = ids.length - Object.keys(failedIds).length;
-    toast('已放回 ' + okN + ' 项'
-      + (failed.length ? (' · 失败 ' + failed.length + ' 项' + (failed[0] && failed[0].error ? ('（' + failed[0].error + '）') : '')) : ''));
-    try { loadLibrary(true); } catch (e) { }
-    if (typeof window.ANI_RELOAD === 'function') { try { window.ANI_RELOAD(); } catch (e) { } }
-    await refreshAfterOp();
+    var got = await postRecycle({ action: 'restore', ids: ids }, '放回失败');
+    if (!got) return;
+    var r = settleRecycle(got.res, ids);
+    toast('已放回 ' + r.okN + ' 项' + failTail(r.failed));
+    await afterRecycleOp();
   }
 
   /* 删除卡片：只从书架与回收站移除卡片记录，磁盘文件与下载任务保留。
@@ -623,39 +635,24 @@ var RECYCLE = (function () {
     if (!list.length) return toast('没勾选任何一项');
     var ids = list.map(idOf).filter(Boolean);
     if (!ids.length) return;
-    var ok = false;
     var title = String(list[0].title || '').trim();
     var msg = (list.length === 1 && title)
       ? ('删除《' + title + '》这张卡片？\n· 卡片从书架和回收站一起移除\n· 磁盘上的文件和下载任务全部保留，不会删除')
       : ('删除 ' + list.length + ' 张卡片？\n· 卡片从书架和回收站一起移除\n· 磁盘上的文件和下载任务全部保留，不会删除');
-    try {
-      if (typeof ask === 'function') ok = await ask(msg);
-      else if (typeof appConfirm === 'function') ok = await appConfirm(msg);
-    } catch (e) { ok = false; }
-    if (!ok) return;
-    var res = null;
-    try { res = await post('/api/recycle', { action: 'dismiss', ids: ids }); }
-    catch (e) { return toast('删除卡片失败：' + ((e && e.message) || e), 5000); }
+    if (!(await askRecycle(msg))) return;
+    var got = await postRecycle({ action: 'dismiss', ids: ids }, '删除卡片失败');
+    if (!got) return;
+    var res = got.res;
     if (res && res.ok === false) {
       return toast('删除卡片失败：' + ((res && res.error) || '后端未处理'), 5000);
     }
-    var failed = (res && res.failed) || [];
-    var failedIds = {};
-    failed.forEach(function (f) { if (f && f.id != null) failedIds[String(f.id)] = 1; });
-    ids.forEach(function (id) { if (!failedIds[id]) delete picked[id]; });
-    var okN = ids.length - Object.keys(failedIds).length;
+    var r = settleRecycle(res, ids);
     var doneN = (res && Array.isArray(res.done)) ? res.done.length : Number(res && res.doneCount);
-    var shownN = (doneN > 0) ? doneN : okN;
-    var doneMsg = '已删除卡片（文件已保留）：' + shownN + ' 张';
-    if (failed.length) {
-      doneMsg += ' · 失败 ' + failed.length + ' 项' + (failed[0] && failed[0].error ? ('（' + failed[0].error + '）') : '');
-      toast(doneMsg, 5000);
-    } else {
-      toast(doneMsg);
-    }
-    try { loadLibrary(true); } catch (e) { }
-    if (typeof window.ANI_RELOAD === 'function') { try { window.ANI_RELOAD(); } catch (e) { } }
-    await refreshAfterOp();
+    var shownN = (doneN > 0) ? doneN : r.okN;
+    var doneMsg = '已删除卡片（文件已保留）：' + shownN + ' 张' + failTail(r.failed);
+    if (r.failed.length) toast(doneMsg, 5000);
+    else toast(doneMsg);
+    await afterRecycleOp();
   }
 
   /* 彻底删除：先二次确认，再 POST /api/recycle {action:'purge'}。
@@ -663,29 +660,16 @@ var RECYCLE = (function () {
   async function doPurge(list) {
     list = (list || []).filter(Boolean);
     if (!list.length) return toast('没勾选任何一项');
-    var ok = false;
     var msg = '彻底删除选中的 ' + list.length + ' 项？\n'
       + '本地目录将移入 Windows 回收站（可在系统回收站还原），并停掉相关下载任务；在线/失效记录仅移除卡片记录。';
-    try {
-      if (typeof ask === 'function') ok = await ask(msg, { danger: true });
-      else if (typeof appConfirm === 'function') ok = await appConfirm(msg, { danger: true });
-    } catch (e) { ok = false; }
-    if (!ok) return;
+    if (!(await askRecycle(msg, { danger: true }))) return;
     var ids = list.map(idOf).filter(Boolean);
     if (!ids.length) return;
-    var res = null;
-    try { res = await post('/api/recycle', { action: 'purge', ids: ids }); }
-    catch (e) { return toast('删除失败：' + ((e && e.message) || e), 5000); }
-    var failed = (res && res.failed) || [];
-    var failedIds = {};
-    failed.forEach(function (f) { if (f && f.id != null) failedIds[String(f.id)] = 1; });
-    ids.forEach(function (id) { if (!failedIds[id]) delete picked[id]; });
-    var okN = ids.length - Object.keys(failedIds).length;
-    toast('已处理 ' + okN + ' 项'
-      + (failed.length ? (' · 失败 ' + failed.length + ' 项' + (failed[0] && failed[0].error ? ('（' + failed[0].error + '）') : '')) : ''));
-    try { loadLibrary(true); } catch (e) { }
-    if (typeof window.ANI_RELOAD === 'function') { try { window.ANI_RELOAD(); } catch (e) { } }
-    await refreshAfterOp();
+    var got = await postRecycle({ action: 'purge', ids: ids }, '删除失败');
+    if (!got) return;
+    var r = settleRecycle(got.res, ids);
+    toast('已处理 ' + r.okN + ' 项' + failTail(r.failed));
+    await afterRecycleOp();
   }
 
   /* 清理所有 lost 失效记录（无需吓人的二次确认，直接清）。 */
@@ -718,9 +702,7 @@ var RECYCLE = (function () {
     rcMq = window.MARQUEE.attach(box, '.librow', {
       isOn: function (row) { return row.classList.contains('sel'); },
       set: function (row, on) {
-        row.classList.toggle('sel', on);
-        var cb = row.querySelector('input[data-rc-pick]');
-        if (cb) cb.checked = on;
+        markRow(row, on);
         var id = row.getAttribute('data-rc-id');
         if (!id) return;
         mqPending.set(id, on);
@@ -739,17 +721,17 @@ var RECYCLE = (function () {
     });
   }
 
+  function markRow(row, on) {
+    if (row && row.classList) row.classList.toggle('sel', on);
+    var cb = (row && typeof row.querySelector === 'function') ? row.querySelector('input[data-rc-pick]') : null;
+    if (cb) cb.checked = on;
+  }
   function clearPicked() {
     picked = {};
     var box = el('rcList');
     if (box && typeof box.querySelectorAll === 'function') {
       var rows = box.querySelectorAll('.librow[data-rc-id]');
-      for (var i = 0; i < rows.length; i++) {
-        var row = rows[i];
-        if (row && row.classList) row.classList.remove('sel');
-        var cb = (row && typeof row.querySelector === 'function') ? row.querySelector('input[data-rc-pick]') : null;
-        if (cb) cb.checked = false;
-      }
+      for (var i = 0; i < rows.length; i++) markRow(rows[i], false);
     }
     syncSel();
   }
@@ -782,10 +764,7 @@ var RECYCLE = (function () {
         var rid = row.getAttribute('data-rc-id');
         if (!rid) return;
         if (picked[rid]) delete picked[rid]; else picked[rid] = 1;
-        var on = !!picked[rid];
-        if (row.classList) row.classList.toggle('sel', on);
-        var cb = (typeof row.querySelector === 'function') ? row.querySelector('input[data-rc-pick]') : null;
-        if (cb) cb.checked = on;
+        markRow(row, !!picked[rid]);
         syncSel();
       });
       box.addEventListener('change', function (ev) {
@@ -794,8 +773,7 @@ var RECYCLE = (function () {
         var pid = t.getAttribute('data-rc-pick');
         if (pid == null) return;
         if (t.checked) picked[pid] = 1; else delete picked[pid];
-        var row = (typeof t.closest === 'function') ? t.closest('.librow[data-rc-id]') : null;
-        if (row && row.classList) row.classList.toggle('sel', !!t.checked);
+        markRow((typeof t.closest === 'function') ? t.closest('.librow[data-rc-id]') : null, !!t.checked);
         syncSel();
       });
     }
@@ -833,18 +811,12 @@ var RECYCLE = (function () {
       paint();
     };
 
-    var r = el('rcRestore');
-    if (r) r.onclick = function () { doRestore(pickedList()); };
-
-    var ds = el('rcDismiss');
-    if (ds) ds.onclick = function () { doDismiss(pickedList()); };
-
-    var pg = el('rcPurge');
-    if (pg) pg.onclick = function () { doPurge(pickedList()); };
-
+    [['rcRestore', doRestore], ['rcDismiss', doDismiss], ['rcPurge', doPurge]].forEach(function (p) {
+      var b = el(p[0]);
+      if (b) b.onclick = function () { p[1](pickedList()); };
+    });
     var cs = el('rcClearSel');
     if (cs) cs.onclick = function () { clearPicked(); };
-
     var cl = el('rcClearLost');
     if (cl) cl.onclick = function () { doClearLost(); };
   }

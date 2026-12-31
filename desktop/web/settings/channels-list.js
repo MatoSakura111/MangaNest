@@ -107,22 +107,15 @@ function chanRowHtml(c) {
         + '</div>'
         + '<details class="exp"><summary>手动填写（R2 一般不用动；B2 / MinIO 才要）</summary>'
         + '<div class="grid3">'
-        + chanField('Endpoint', 'chan-endpoint', c.endpoint,
-                    'https://<账号>.r2.cloudflarestorage.com',
-                    'R2 / B2 / MinIO 的 S3 地址，不带桶名')
-        + chanField('区域', 'chan-region', c.region || 'auto',
-                    'auto', 'R2 填 auto；B2 填 us-west-004 这类')
-        + chanField('Access Key', 'chan-ak', '', c.accessKey || '未设置',
-                    c.accessKey ? '留空=不改动' : '未设置', true, 'password')
-        + chanField('Secret Key', 'chan-sk', '', c.secretKey || '未设置',
-                    c.secretKey ? '留空=不改动' : '未设置', true, 'password')
-        + chanField('公开访问地址', 'chan-pub', c.publicBase,
-                    'https://img.example.com/',
-                    '桶的公开域名，图靠它显示（建阅读页必须要）')
-        + chanField('路径前缀', 'chan-prefix', c.prefix || 'mh', 'mh',
-                    '桶里放在哪个目录下')
-        + chanField('免费额度(GB)', 'chan-quota', c.quotaGB || 0, '10',
-                    '只用来算"还剩多少"，超了是云端拒绝')
+        + [
+          ['Endpoint', 'chan-endpoint', c.endpoint, 'https://<账号>.r2.cloudflarestorage.com', 'R2 / B2 / MinIO 的 S3 地址，不带桶名'],
+          ['区域', 'chan-region', c.region || 'auto', 'auto', 'R2 填 auto；B2 填 us-west-004 这类'],
+          ['Access Key', 'chan-ak', '', c.accessKey || '未设置', c.accessKey ? '留空=不改动' : '未设置', true, 'password'],
+          ['Secret Key', 'chan-sk', '', c.secretKey || '未设置', c.secretKey ? '留空=不改动' : '未设置', true, 'password'],
+          ['公开访问地址', 'chan-pub', c.publicBase, 'https://img.example.com/', '桶的公开域名，图靠它显示（建阅读页必须要）'],
+          ['路径前缀', 'chan-prefix', c.prefix || 'mh', 'mh', '桶里放在哪个目录下'],
+          ['免费额度(GB)', 'chan-quota', c.quotaGB || 0, '10', '只用来算"还剩多少"，超了是云端拒绝'],
+        ].map(function (f) { return chanField.apply(null, f); }).join('')
         + '</div></details>'
       : '<div class="grid3">'
         + chanField('频道 ID', 'chan-chat', c.chatId, '-100xxx', '')

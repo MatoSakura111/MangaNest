@@ -9,6 +9,7 @@ window.MH_ONSRC_RUN = function (OS) {
   var onsrcProbeNext = OS.onsrcProbeNext, osProbeOf = OS.osProbeOf;
   var onsrcScrollToHead = OS.onsrcScrollToHead, srcLabelOf = OS.srcLabelOf;
   var isMovie = OS.isMovie, removeLocalAnime = OS.removeLocalAnime;
+  var rebuildEps = OS.rebuildEps;
   var epNameFromLabel = typeof OS.epNameFromLabel === 'function'
     ? OS.epNameFromLabel
     : function (s) { return String(s || '').trim(); };
@@ -43,29 +44,53 @@ window.MH_ONSRC_RUN = function (OS) {
     return !done && !st.halted && my === LOAD_SEQ
       && (!ui.wrap || ui.wrap.isConnected !== false);
   }
+  /** 状态条文案：kind 为空串即普通态；show=true 时同时恢复显隐。 */
+  function sayMsg(kind, txt, show) {
+    if (!ui.msgEl) return;
+    ui.msgEl.className = 'osmsgtxt' + (kind ? ' ' + kind : '');
+    ui.msgEl.textContent = txt;
+    if (show) ui.msgEl.hidden = false;
+  }
+  /** 调 MHANIMEMETA 对应加载器（同步抛错吞掉），缺函数时走 fallback。 */
+  function loadMeta(fn, args, fallback) {
+    try {
+      if (window.MHANIMEMETA && typeof window.MHANIMEMETA[fn] === 'function') {
+        return window.MHANIMEMETA[fn].apply(null, args);
+      }
+    } catch (e) { return null; }
+    return fallback();
+  }
+  /** 把 src 上缺的元数据字段补进 o，变更时通知 onMeta。 */
+  function applyMetaFrom(src, keys) {
+    var changed = false;
+    keys.forEach(function (k) {
+      if (!o[k] && src[k]) { o[k] = String(src[k]); changed = true; }
+    });
+    if (changed && typeof o.onMeta === 'function') {
+      try {
+        o.onMeta({ desc: o.desc || '', year: o.year || '', kind: o.kind || '', status: o.status || '' });
+      } catch (e) { }
+    }
+    return changed;
+  }
  /* ★ 搜索页那颗「存进动画库」。
          只写 data/anime_online.json，**一个字节都不落到动画库目录**；取消登记也只是
          把名单里那一条拿掉，不动任何本地文件。存了以后动画页就多一张卡（0 本地
          文件），点开是同一张详情页 —— 剧集 0 集 + 在线看那一页。
          「都是相同的卡，要是下载就是完整版，要是只是在线看就是没有
          任何本地文件纯纯一张卡」。 */
-      function normTitle(s) {
-        return String(s || '').replace(/[\s\u3000]/g, '')
-          .replace(/[!！?？·・:：;；,，.。'"“”‘’~～\-—_/\\|（）()\[\]【】]/g, '')
-          .toLowerCase();
-      }
       function findInLibrary(title, subject) {
         var dataNow = (typeof ctx.data === 'function' ? ctx.data() : null) || {};
         var list = dataNow.series || [];
         var sub = String(subject || '').trim();
-        var nt = normTitle(title);
+        var nt = window.normTitle(title);
         for (var i = 0; i < list.length; i++) {
           var s = list[i];
           if (!s) continue;
           if (sub && (String(s.bgmSid || s.bgmId || '') === sub || String(s.subject || '') === sub)) {
             return { kind: s.online ? 'online' : 'local', series: s };
           }
-          if (nt && normTitle(s.name) === nt) {
+          if (nt && window.normTitle(s.name) === nt) {
             return { kind: s.online ? 'online' : 'local', series: s };
           }
         }
@@ -211,16 +236,7 @@ window.MH_ONSRC_RUN = function (OS) {
         if (r.tags && tagsApi && !o.tags) { o.tags = r.tags; tagsApi.set(r.tags); }
         var sc = Number(r.score || 0);
         if (sc > 0 && !(Number(o.score || 0) > 0)) { o.score = sc; paintCovScore(sc); }
-        var metaHit = false;
-        ['desc', 'year', 'kind'].forEach(function (k) {
-          if (!o[k] && r[k]) { o[k] = String(r[k]); metaHit = true; }
-        });
-        if (metaHit) {
-          if (typeof o.onMeta === 'function') {
-            try { o.onMeta({ desc: o.desc || '', year: o.year || '', kind: o.kind || '', status: o.status || '' }); } catch (e) { }
-          }
-          paintHead();
-        }
+        if (applyMetaFrom(r, ['desc', 'year', 'kind'])) paintHead();
         if (r.cover && ui.covEl
           && (!o.cover || (ui.covEl.classList && !ui.covEl.classList.contains('ok')))) {
           o.cover = r.cover;
@@ -232,14 +248,9 @@ window.MH_ONSRC_RUN = function (OS) {
       function fetchMeta(my) {
         var body = { name: o.title };
         if (bgmSidNum > 0) body.sid = bgmSidNum;
-        var p;
-        try {
-          if (window.MHANIMEMETA && typeof window.MHANIMEMETA.loadSubject === 'function') {
-            p = window.MHANIMEMETA.loadSubject(o.title, bgmSidNum);
-          } else {
-            p = post('/api/anime/subject', body);
-          }
-        } catch (e) { return; }
+        var p = loadMeta('loadSubject', [o.title, bgmSidNum],
+          function () { return post('/api/anime/subject', body); });
+        if (!p) return;
         Promise.resolve(p).then(function (r) {
           if (!aliveMy(my)) return;
           applySubjectMeta(r);
@@ -247,16 +258,12 @@ window.MH_ONSRC_RUN = function (OS) {
       }
       function fetchAired(my) {
         var body = { name: o.title, q: o.title, dir: o.dir || '', sid: bgmSidNum };
-        var p;
-        try {
-          if (window.MHANIMEMETA && typeof window.MHANIMEMETA.loadAired === 'function') {
-            p = window.MHANIMEMETA.loadAired(body);
-          } else {
-            p = api('/api/anime/aired?q=' + encodeURIComponent(o.title || '')
-              + '&dir=' + encodeURIComponent(o.dir || '')
-              + (bgmSidNum > 0 ? ('&sid=' + bgmSidNum) : ''));
-          }
-        } catch (e) { return; }
+        var p = loadMeta('loadAired', [body], function () {
+          return api('/api/anime/aired?q=' + encodeURIComponent(o.title || '')
+            + '&dir=' + encodeURIComponent(o.dir || '')
+            + (bgmSidNum > 0 ? ('&sid=' + bgmSidNum) : ''));
+        });
+        if (!p) return;
         Promise.resolve(p).then(function (r) {
           if (!aliveMy(my)) return;
           if (!r || r.ok === false || !r.eps || !r.eps.length) return;
@@ -288,8 +295,7 @@ window.MH_ONSRC_RUN = function (OS) {
           st.eps = bgmEps;
           st.allEps = bgmEps;
           osEpN(ui, st.movie ? '1 部' : (st.eps.length + ' 集'));
-          ui.msgEl.className = 'osmsgtxt busy';
-          ui.msgEl.textContent = '正在匹配在线线路…';
+          sayMsg('busy', '正在匹配在线线路…');
           onsrcEmptyHide(ui);
           onsrcPaintLines(ui, st, false);
         }).catch(function () { /* 取不到 Bangumi 集数：维持骨架/在线加载即可 */ });
@@ -338,16 +344,7 @@ window.MH_ONSRC_RUN = function (OS) {
           : post('/api/anime/onsrc/detail', { sid: sid, source: st.src });
         function applyMeta(src) {
           if (!src) return false;
-          var changed = false;
-          ['desc', 'year', 'kind', 'status'].forEach(function (k) {
-            if (!o[k] && src[k]) { o[k] = String(src[k]); changed = true; }
-          });
-          if (changed && typeof o.onMeta === 'function') {
-            try {
-              o.onMeta({ desc: o.desc || '', year: o.year || '', kind: o.kind || '', status: o.status || '' });
-            } catch (e) { }
-          }
-          return changed;
+          return applyMetaFrom(src, ['desc', 'year', 'kind', 'status']);
         }
         var metaFallbackDone = false;
         function maybeBackfillMeta() {
@@ -372,22 +369,7 @@ window.MH_ONSRC_RUN = function (OS) {
           st.ep = (st.lines[0].eps || [{}])[0].no || 1;
           /* 集数并集：一条线路只有十几集的情况很常见（用户："部分流是凑数的"）。
              这里把每条线路的集数合起来，某一集只要有一条线路有，就能点。 */
-          var seen = {}, all = [];
-          st.have = {};
-          st.lines.forEach(function (L2) {
-            if (L2.vip) return;                 /* 加密源给的集数不参与并集：点了也放不了 */
-            (L2.eps || []).forEach(function (e) {
-              if (!seen[e.no]) { seen[e.no] = e; all.push(e); }
-              (st.have[e.no] = st.have[e.no] || []).push(L2.line);
-            });
-          });
-          all.sort(function (a, b) { return a.no - b.no; });
- /*：电影只留一条「正片」—— 源站把同一部片子拆成 2~5 个「集」，
-             全都指向同一部电影（用户截图：你的名字 2 集、辉夜剧场版 5 集）。 */
-          st.movie = isMovie(o);
-          if (st.movie && all.length > 1) all = [all[0]];
-          st.allEps = all;
-          st.eps = all;
+          rebuildEps(st, o);
           onsrcEmptyHide(ui);
           osEpN(ui, st.movie ? '1 部' : (st.eps.length + ' 集'));
           if (metaUpdated) paintHead();
@@ -425,8 +407,7 @@ window.MH_ONSRC_RUN = function (OS) {
           }
           /* 集数一画出来就能点（st.cur 已经有默认线路）。体检只决定"默认选哪条"，
              不该挡用户，所以不再宣布"正在测"，延后静默跑。 */
-          ui.msgEl.className = 'osmsgtxt ok';
-          ui.msgEl.textContent = '点一集就播';
+          sayMsg('ok', '点一集就播');
           onsrcPaintLines(ui, st, warmIdx >= 4);
           if (o.autoPlay) {
             o.autoPlay = false;
@@ -466,9 +447,7 @@ window.MH_ONSRC_RUN = function (OS) {
         st.recoverTried = true;
         st.recovering = true;
         var my = ++RECOVER_SEQ;
-        ui.msgEl.className = 'osmsgtxt busy';
-        ui.msgEl.textContent = '这个源连不上，正在找下一家…';
-        ui.msgEl.hidden = false;
+        sayMsg('busy', '这个源连不上，正在找下一家…', true);
         post('/api/anime/onsrc/prepare', {
           q: o.title, year: o.year || '', subject: o.subject || '', jp: o.jp || '',
           source: '', sid: '', cover: o.cover || '', exclude: oldSrc
@@ -477,9 +456,7 @@ window.MH_ONSRC_RUN = function (OS) {
           st.recovering = false;
           if (st.halted) return;
           if (!r || r.ok === false || !r.source || String(r.source) === String(oldSrc)) {
-            ui.msgEl.className = 'osmsgtxt bad';
-            ui.msgEl.textContent = '这个源连不上，也没有别的在线源了 —— 可以退回上一页用「资源下载」';
-            ui.msgEl.hidden = false;
+            sayMsg('bad', '这个源连不上，也没有别的在线源了 —— 可以退回上一页用「资源下载」', true);
             return;
           }
           var ask = document.getElementById('osSwitchAsk');
@@ -490,17 +467,13 @@ window.MH_ONSRC_RUN = function (OS) {
           if (r.sid) o.sid = r.sid;
           /* 这一份结果里可能只有身份（quick）：load() 会自己按需取详情。 */
           o.detail = r;
-          ui.msgEl.className = 'osmsgtxt ok';
-          ui.msgEl.textContent = '已换到 ' + o.srcLabel + '，点一集就播';
-          ui.msgEl.hidden = false;
+          sayMsg('ok', '已换到 ' + o.srcLabel + '，点一集就播', true);
           load(r.sid, r.title || o.title);
         }, function (e) {
           if (my !== RECOVER_SEQ) return;
           st.recovering = false;
           if (st.halted) return;
-          ui.msgEl.className = 'osmsgtxt bad';
-          ui.msgEl.textContent = '这个源连不上，找下一家时出错：' + ((e && e.message) || e);
-          ui.msgEl.hidden = false;
+          sayMsg('bad', '这个源连不上，找下一家时出错：' + ((e && e.message) || e), true);
         });
       };
       ui.wrap.addEventListener('click', function (ev) {

@@ -73,6 +73,7 @@ function makeHarness(tabInit = 'dl') {
   };
   ctx.window = ctx;
   vm.createContext(ctx);
+  vm.runInContext(read('lib-dom.js'), ctx);
   vm.runInContext(read('queue-ui/downloads.js'), ctx);
   vm.runInContext(read('queue-ui.js'), ctx);
   return {

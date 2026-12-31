@@ -36,6 +36,27 @@ window.MHONLINE_FLOW = function (O) {
     return n ? ('共 ' + n + ' 本') : '';
   }
 
+  function setView(view, opts) {
+    O.S.view = view;
+    O.S.countText = countOf(view);
+    if (opts && opts.stay && (O.S.favOpen || O.S.histOpen)) O.renderHome();
+    else O.renderHome({ axis: 'y', dir: 1});
+  }
+
+  function settleFlow(gen, cur0, job, onOk, failPrefix, tab, onFail) {
+    return job.then(function (r) {
+      if (flowStale(gen, cur0, tab)) return;
+      O.S.loading = false;
+      onOk(r);
+    }).catch(function (err) {
+      if (flowStale(gen, cur0, tab)) return;
+      O.S.loading = false;
+      if (onFail) onFail(err);
+      O.renderHome();
+      reportErr(failPrefix, err);
+    });
+  }
+
   function decorateSections(secs) {
     return secs.map(function (s) {
       return { title: s.title, comics: decorate(s.comics) };
@@ -108,21 +129,10 @@ window.MHONLINE_FLOW = function (O) {
         return { kind: 'sections', sections: decorateSections(O.sectionsFromObject(obj)) };
       });
     }
-    job.then(function (v) {
-      if (flowStale(gen, cur0, i)) return;
-      O.S.loading = false;
+    settleFlow(gen, cur0, job, function (v) {
       O.S.cache[key] = v;
-      O.S.view = v;
-      O.S.countText = countOf(v);
-      if (O.S.favOpen || O.S.histOpen) O.renderHome();
-      else O.renderHome({ axis: 'y', dir: 1});
-    }).catch(function (err) {
-      if (flowStale(gen, cur0, i)) return;
-      O.S.loading = false;
-      O.S.view = { kind: 'none' };
-      O.renderHome();
-      reportErr('这个探索页打不开：', err);
-    });
+      setView(v, { stay: true });
+    }, '这个探索页打不开：', i, function () { O.S.view = { kind: 'none' }; });
   }
 
   function pageTo(page) {
@@ -144,24 +154,16 @@ window.MHONLINE_FLOW = function (O) {
       } else {
         O.S.loading = false; O.renderHome(); return;
       }
-      cursorJob.then(function (r) {
-        if (flowStale(gen, cur0)) return;
-        O.S.loading = false;
-        O.S.view = Object.assign({}, v, {
+      settleFlow(gen, cur0, cursorJob, function (r) {
+        setView(Object.assign({}, v, {
           kind: 'grid',
           comics: decorate(r && r.comics),
           page: v.page + 1,
           maxPage: 1,
           next: (r && r.next) || null,
           cursor: true
-        });
-        O.S.countText = countOf(O.S.view);
-        O.renderHome({ axis: 'y', dir: 1});
-      }).catch(function (err) {
-        if (flowStale(gen, cur0)) return;
-        O.S.loading = false; O.renderHome();
-        reportErr('翻页失败：', err);
-      });
+        }));
+      }, '翻页失败：');
       return;
     }
     if (page < 1 || page > (v.maxPage || 1)) return;
@@ -176,22 +178,14 @@ window.MHONLINE_FLOW = function (O) {
     } else {
       O.S.loading = false; O.renderHome(); return;
     }
-    job.then(function (r) {
-      if (flowStale(gen, cur0)) return;
-      O.S.loading = false;
-      O.S.view = Object.assign({}, v, {
+    settleFlow(gen, cur0, job, function (r) {
+      setView(Object.assign({}, v, {
         kind: 'grid',
         comics: decorate(r && r.comics),
         page: page,
         maxPage: (r && r.maxPage) || v.maxPage
-      });
-      O.S.countText = countOf(O.S.view);
-      O.renderHome({ axis: 'y', dir: 1});
-    }).catch(function (err) {
-      if (flowStale(gen, cur0)) return;
-      O.S.loading = false; O.renderHome();
-      reportErr('翻页失败：', err);
-    });
+      }));
+    }, '翻页失败：');
   }
 
   function loadCat(cat, param, page, opts) {
@@ -205,21 +199,13 @@ window.MHONLINE_FLOW = function (O) {
     var pg = page || 1;
     O.S.loading = true; O.S.catOpen = false; O.S.favOpen = false; O.S.histOpen = false;
     O.setErr(''); O.renderHome();
-    settled(cc.load(cat, prm, chosen, pg)).then(function (r) {
-      if (flowStale(gen, cur0)) return;
-      O.S.loading = false;
-      O.S.view = {
+    settleFlow(gen, cur0, settled(cc.load(cat, prm, chosen, pg)), function (r) {
+      setView({
         kind: 'grid', mode: 'cat', comics: decorate(r && r.comics),
         page: pg, maxPage: (r && r.maxPage) || 1,
         title: cat, cat: cat, param: prm, opts: chosen
-      };
-      O.S.countText = countOf(O.S.view);
-      O.renderHome({ axis: 'y', dir: 1});
-    }).catch(function (err) {
-      if (flowStale(gen, cur0)) return;
-      O.S.loading = false; O.renderHome();
-      reportErr('分类打不开：', err);
-    });
+      });
+    }, '分类打不开：');
   }
 
   function doSearch(kw, opts, page) {
@@ -235,29 +221,21 @@ window.MHONLINE_FLOW = function (O) {
     O.S.detail = null;
     O.S.loading = true; O.S.catOpen = false; O.S.favOpen = false; O.S.histOpen = false;
     O.S.countText = ''; O.renderHome();
-    O.loadInst(O.S.cur).then(function (inst) {
+    var searchJob = O.loadInst(O.S.cur).then(function (inst) {
       if (!chosen) chosen = O.optionsFrom(inst && inst.search && inst.search.optionList);
       return O.runSearch(inst, kw, chosen, pg);
-    }).then(function (res) {
-      if (flowStale(gen, cur0)) return;
-      O.S.loading = false;
-      O.S.view = {
+    });
+    settleFlow(gen, cur0, searchJob, function (res) {
+      setView({
         kind: 'grid', mode: 'search', q: kw, opts: chosen,
         comics: decorate(res && res.comics),
         page: pg, maxPage: (res && res.maxPage) || 1,
         next: (res && res.next) || null,
         cursor: !!(res && res.next && !res.maxPage),
         title: '「' + kw + '」的结果'
-      };
-      O.S.countText = countOf(O.S.view);
-      O.renderHome({ axis: 'y', dir: 1});
+      });
       if (!O.S.view.comics.length) O.setErr('这个源没搜到内容（也可能被限流或需登录）');
-    }).catch(function (e) {
-      if (flowStale(gen, cur0)) return;
-      O.S.loading = false;
-      O.renderHome();
-      reportErr('搜索失败：', e);
-    });
+    }, '搜索失败：');
   }
 
   function openComic(id, read) {

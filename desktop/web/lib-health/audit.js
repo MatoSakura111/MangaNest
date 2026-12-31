@@ -8,12 +8,8 @@
 
   /* ---------------- 路径与标题归一工具 ---------------- */
 
-  function normPath(p) {
-    if (typeof window.LIBPURE !== 'undefined' && typeof window.LIBPURE.normPath === 'function') {
-      return window.LIBPURE.normPath(p);
-    }
-    return String(p == null ? '' : p).replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
-  }
+  /* 路径归一统一走全站唯一实现 window.normPath（lib-dom.js），不再本地留副本。 */
+  var normPath = window.normPath;
 
   function isHidden(b) {
     if (!b) return true;
@@ -32,14 +28,7 @@
   }
 
   function bookKeyOf(b) {
-    if (!b) return '';
-    if (typeof window.SETVIEW !== 'undefined' && typeof window.SETVIEW.keyOf === 'function') {
-      return window.SETVIEW.keyOf(b);
-    }
-    if (b.key) return String(b.key);
-    var p = normPath(b.path || b.folder || '');
-    if (!p) return '';
-    return (isArchBook(b) ? 'p:' : 'f:') + p;
+    return window.DedupD2.bookKeyOf(b, normPath, function (x) { return isArchBook(x); }, true);
   }
 
   function cleanText(s) {

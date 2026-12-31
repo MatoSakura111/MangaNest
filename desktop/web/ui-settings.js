@@ -148,28 +148,24 @@ async function saveConfig() {
   }
 }
 
-/* 目录框旁边的「选择」：选完**立刻校验并保存**。
-   为什么不只是"填进框里等用户点保存"：手机上点完系统选择器，人会以为事情已经完了；
-   回头没点保存，下一次又看到空的 → 也就是的"设了不管用"。
-   校验只有后端那一份（/api/config 会拒设备根目录并回一句人话），这里只负责显示。 */
-async function pickRootInto(btn, inputId, noteId, label) {
+async function pickConfigInto(btn, inputId, opts) {
   if (!btn) return;
-  const inp = $(inputId), note = noteId ? $(noteId) : null;
+  const inp = $(inputId), note = opts.noteId ? $(opts.noteId) : null;
   const old = btn.textContent;
   btn.disabled = true; btn.textContent = '…';
   try {
-    const p = await pickFolder(inp && inp.value ? inp.value.trim() : '');
+    const p = await pickFolder(opts.start || '');
     if (!p) return;                       // 取消：什么都不改（也别弹"失败"）
     const body = {}; body[inputId] = p;
     await post('/api/config', body);      // 根目录不合法 → 这里 throw 出后端那句话
     if (inp) inp.value = p;
     if (note) {
       note.className = 'hint ok';
-      note.textContent = '✅ ' + label + '已保存：' + p;
+      note.textContent = '✅ ' + opts.label + '已保存：' + p;
     }
-    toast(label + '已保存');
+    toast(opts.okToast ? opts.okToast() : (opts.label + '已保存'));
     await loadConfig();                   // 重读配置 = 刷新 cfgsnap，别让"已保存"变成脏
-    try { if (typeof loadLibrary === 'function') loadLibrary(true); } catch (e) { }
+    if (opts.after) opts.after();
   } catch (e) {
     const msg = (e && e.message) || String(e);
     if (note) { note.className = 'hint bad'; note.textContent = '✗ ' + msg; }
@@ -179,114 +175,43 @@ async function pickRootInto(btn, inputId, noteId, label) {
   }
 }
 
+/* 目录框旁边的「选择」：选完**立刻校验并保存**。
+   为什么不只是"填进框里等用户点保存"：手机上点完系统选择器，人会以为事情已经完了；
+   回头没点保存，下一次又看到空的 → 也就是的"设了不管用"。
+   校验只有后端那一份（/api/config 会拒设备根目录并回一句人话），这里只负责显示。 */
+async function pickRootInto(btn, inputId, noteId, label) {
+  return pickConfigInto(btn, inputId, {
+    noteId: noteId, label: label,
+    start: (($(inputId) || {}).value || '').trim(),
+    after: () => { try { if (typeof loadLibrary === 'function') loadLibrary(true); } catch (e) { } },
+  });
+}
+
 /** 动画主目录的「选择」：**单值覆盖**。
  *  下载落点和默认管理范围都只认它一个 —— 以前这里是"往列表里追加"，
  *  于是"扫描根"和"下载落点"共用一个键，下到 A、扫描看 B。 */
 async function pickAnimeRoot(btn) {
-  if (!btn) return;
-  const inp = $('animeRoot');
-  const old = btn.textContent;
-  btn.disabled = true; btn.textContent = '…';
-  try {
-    const p = await pickFolder((inp && inp.value) || '');
-    if (!p) return;                       // 取消：什么都不改
-    await post('/api/config', { animeRoot: p });
-    if (inp) inp.value = p;
-    toast('动画主目录已保存：BT 下载会落到这里');
-    await loadConfig();
-  } catch (e) {
-    toast('没有保存：' + ((e && e.message) || e), 7000);
-  } finally {
-    btn.disabled = false; btn.textContent = old;
-  }
+  return pickConfigInto(btn, 'animeRoot', {
+    label: '动画主目录',
+    start: (($('animeRoot') || {}).value || ''),
+    okToast: () => '动画主目录已保存：BT 下载会落到这里',
+  });
 }
 
-/** 附加目录在页面上只显示个数 —— 列表本身进抽屉。
- *  做成一行输入框的话，加到十几个就会把设置页撑爆，也看不出有哪几个。 */
-function syncMangaSrcNote(n) {
-  const el = $('mangaSrcNote');
+/** 附加目录数量提示（漫画 / 动画共用同一套文案）。 */
+function syncSrcNote(id, n) {
+  const el = $(id);
   if (!el) return;
   const k = Number(n);
   el.textContent = (k > 0) ? ('已登记 ' + k + ' 个') : '还没有附加目录';
 }
+function syncMangaSrcNote(n) { syncSrcNote('mangaSrcNote', n); }
+function syncAnimeSrcNote(n) { syncSrcNote('animeSrcNote', n); }
 
 function mangaSrcList(cfg) {
   const v = cfg && cfg.sources;
   if (!Array.isArray(v)) return [];
   return v.map(x => (typeof x === 'string' ? x : (x && x.path)) || '').map(s => s.trim()).filter(Boolean);
-}
-
-async function mangaSourcesPanel() {
-  let list = [];
-  try {
-    const r = await (window.MHCFG ? MHCFG.get() : api('/api/config'));
-    list = mangaSrcList(r && r.config);
-  } catch (e) { list = []; }
-
-  async function save(next) {
-    await post('/api/config', { sources: next.map(p => ({ path: p })) });
-    list = next;
-    syncMangaSrcNote(list.length);
-    draw();
-    if (typeof loadLibrary === 'function') loadLibrary(true);
-  }
-
-  function row(p, i) {
-    return '<div class="spitem" style="flex-direction:row;align-items:center;gap:10px">'
-      + '<span style="flex:1;min-width:0;text-align:left">'
-      + '<b style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'
-      + esc(p) + '</b></span>'
-      + '<button class="ghost small" type="button" data-i="' + i + '">移除</button></div>';
-  }
-
-  function draw() {
-    PANEL.open('mangasrc', {
-      title: '漫画附加目录',
-      badge: list.length ? (list.length + ' 个') : '',
-      force: true,
-      html: (list.length
-            ? '<div class="spgroup">' + list.map(row).join('') + '</div>'
-            : '<p class="hint">还没有附加目录：可以直接把任意位置的漫画文件夹拖进窗口，或点下方添加。</p>')
-        + '<div class="spgroup"><button class="spitem" id="mangaSrcAdd" type="button">'
-        + '<b>添加目录…</b><span>选一个存放漫画的文件夹</span></button></div>'
-        + '<p class="hint" style="margin:6px 0 0">原地引用：不动盘上的原文件，也不要求先设漫画主目录。</p>',
-      onMount: function (host) {
-        const add = host.querySelector('#mangaSrcAdd');
-        if (add) add.onclick = async function () {
-          add.disabled = true;
-          try {
-            const p = await pickFolder('');
-            if (!p) return;
-            if (list.some(x => x.toLowerCase() === p.toLowerCase())) {
-              toast('这个目录已经在列表里');
-              return;
-            }
-            await save(list.concat([p]));
-            toast('已添加漫画附加目录');
-          } catch (e) {
-            toast('没加上：' + ((e && e.message) || e), 6000);
-          } finally { add.disabled = false; }
-        };
-        host.querySelectorAll('button[data-i]').forEach(function (btn) {
-          btn.onclick = async function () {
-            const i = Number(btn.dataset.i);
-            if (!(i >= 0 && i < list.length)) return;
-            btn.disabled = true;
-            try { await save(list.filter((_, k) => k !== i)); }
-            catch (e) { btn.disabled = false; toast('移除失败：' + ((e && e.message) || e), 6000); }
-          };
-        });
-      },
-    });
-  }
-  draw();
-}
-
-function syncAnimeSrcNote(n) {
-  const el = $('animeSrcNote');
-  if (!el) return;
-  const k = Number(n);
-  el.textContent = (k > 0) ? ('已登记 ' + k + ' 个') : '还没有附加目录';
 }
 
 /** 读当前附加目录（数组 / `;` 字符串都认）。 */
@@ -297,20 +222,20 @@ function animeSrcList(cfg) {
   return [];
 }
 
-/** 「管理附加目录…」：抽屉里列出来，可加可删。
- *  只读管理 —— 不动盘上的文件，也不往这些目录下载。 */
-async function animeSourcesPanel() {
+/** 附加目录管理面板（漫画 / 动画共用）：列出来、可加可删；只动 config，不动盘上文件。 */
+async function srcSourcesPanel(opts) {
   let list = [];
   try {
     const r = await (window.MHCFG ? MHCFG.get() : api('/api/config'));
-    list = animeSrcList(r && r.config);
+    list = opts.readList(r && r.config);
   } catch (e) { list = []; }
 
   async function save(next) {
-    await post('/api/config', { animeSources: next });
+    await post('/api/config', opts.toBody(next));
     list = next;
-    syncAnimeSrcNote(list.length);
+    opts.onSave(list.length);
     draw();
+    if (opts.afterSave) opts.afterSave();
   }
 
   function row(p, i) {
@@ -322,19 +247,18 @@ async function animeSourcesPanel() {
   }
 
   function draw() {
-    PANEL.open('anisrc', {
-      title: '动画附加目录',
+    PANEL.open(opts.panelId, {
+      title: opts.title,
       badge: list.length ? (list.length + ' 个') : '',
       force: true,
       html: (list.length
             ? '<div class="spgroup">' + list.map(row).join('') + '</div>'
-            : '<p class="hint">还没有附加目录：加一个就能把别处的番剧纳进库里。</p>')
-        + '<div class="spgroup"><button class="spitem" id="animeSrcAdd" type="button">'
-        + '<b>添加目录…</b><span>选一个存放番剧的文件夹</span></button></div>'
-        + '<p class="hint" style="margin:6px 0 0">只读管理：不动盘上的文件，也不会往这里下载。'
-        + '加完去动画库点「重新扫描」才会纳入。</p>',
+            : '<p class="hint">' + opts.emptyHint + '</p>')
+        + '<div class="spgroup"><button class="spitem" id="' + opts.addId + '" type="button">'
+        + '<b>添加目录…</b><span>' + opts.addDesc + '</span></button></div>'
+        + '<p class="hint" style="margin:6px 0 0">' + opts.footHint + '</p>',
       onMount: function (host) {
-        const add = host.querySelector('#animeSrcAdd');
+        const add = host.querySelector('#' + opts.addId);
         if (add) add.onclick = async function () {
           add.disabled = true;
           try {
@@ -345,7 +269,7 @@ async function animeSourcesPanel() {
               return;
             }
             await save(list.concat([p]));
-            toast('已添加：去动画库点「重新扫描」才会纳入');
+            toast(opts.addedToast);
           } catch (e) {
             toast('没加上：' + ((e && e.message) || e), 6000);
           } finally { add.disabled = false; }
@@ -363,6 +287,34 @@ async function animeSourcesPanel() {
     });
   }
   draw();
+}
+
+async function mangaSourcesPanel() {
+  return srcSourcesPanel({
+    panelId: 'mangasrc', title: '漫画附加目录',
+    readList: mangaSrcList,
+    toBody: next => ({ sources: next.map(p => ({ path: p })) }),
+    onSave: syncMangaSrcNote,
+    afterSave: () => { if (typeof loadLibrary === 'function') loadLibrary(true); },
+    emptyHint: '还没有附加目录：可以直接把任意位置的漫画文件夹拖进窗口，或点下方添加。',
+    addId: 'mangaSrcAdd', addDesc: '选一个存放漫画的文件夹',
+    footHint: '原地引用：不动盘上的原文件，也不要求先设漫画主目录。',
+    addedToast: '已添加漫画附加目录',
+  });
+}
+
+/** 「管理附加目录…」：抽屉里列出来，可加可删。只读管理 —— 不动盘上的文件，也不往这些目录下载。 */
+async function animeSourcesPanel() {
+  return srcSourcesPanel({
+    panelId: 'anisrc', title: '动画附加目录',
+    readList: animeSrcList,
+    toBody: next => ({ animeSources: next }),
+    onSave: syncAnimeSrcNote,
+    emptyHint: '还没有附加目录：加一个就能把别处的番剧纳进库里。',
+    addId: 'animeSrcAdd', addDesc: '选一个存放番剧的文件夹',
+    footHint: '只读管理：不动盘上的文件，也不会往这里下载。加完去动画库点「重新扫描」才会纳入。',
+    addedToast: '已添加：去动画库点「重新扫描」才会纳入',
+  });
 }
 
 /** 「缓存会落在哪」那一行：2.9 起只有一个缓存根。 */
@@ -380,22 +332,31 @@ function cacheRootNote() {
 async function copyWorkerCode() {
   const btn = $('workerCodeBtn');
   const old = btn ? btn.textContent : '';
-  if (btn) { btn.disabled = true; btn.textContent = '取代码…'; }
+  const setBtnText = function (t) {
+    if (!btn) return;
+    const wrap = btn.querySelector ? btn.querySelector('.mh-cp-c') : null;
+    if (wrap) wrap.textContent = t; else btn.textContent = t;
+  };
+  if (btn) { btn.disabled = true; setBtnText('取代码…'); }
+  let ok = false;
   try {
+    if (typeof window.copyText !== 'function') { toast('复制失败，请手动选择', 5000); return; }
     const d = await api('/api/worker_code');
-    const ok = await copyText(d.code || '');
+    ok = await window.copyText(d.code || '');
     if (ok) {
-      toast('Worker 代码已复制（' + (d.chars || 0) + ' 字符）。'
-        + '到 Cloudflare 新建 Worker → 粘贴 → 加变量 TG_BOT_TOKEN / TG_CHAT_ID → 部署，'
-        + '然后把地址填到上面的输入框（要带 /i/）。', 10000);
+      const tip = '到 Cloudflare 新建 Worker → 粘贴 → 加变量 TG_BOT_TOKEN / TG_CHAT_ID → 部署，'
+        + '然后把地址填到上面的输入框（要带 /i/）。';
+      if (btn && window.ANIM && window.ANIM.copyFeedback) toast(tip, 10000);
+      else toast('Worker 代码已复制（' + (d.chars || 0) + ' 字符）。' + tip, 10000);
     } else {
       toast('复制失败，请手动选择', 5000);
     }
   } catch (e) {
     toast('取 Worker 代码失败：' + ((e && e.message) || e), 6000);
   } finally {
-    if (btn) { btn.disabled = false; btn.textContent = old; }
+    if (btn) { btn.disabled = false; setBtnText(old); }
   }
+  if (ok && btn && window.ANIM && window.ANIM.copyFeedback) window.ANIM.copyFeedback(btn, true);
 }
 
 /* ---------------- 漫画库 · 右键菜单 ----------------
@@ -457,12 +418,11 @@ function syncCtxCount(boxId, countId) {
   syncPickCount(boxId || 'ctxPick', countId || 'ctxCount');
 }
 
-async function saveCtxPick() {
-  syncPickCount('ctxPick', 'ctxCount');
-  const note = $('ctxPickNote');
+async function _saveCtxPick(boxId, countId, noteId, saveHidden) {
+  syncPickCount(boxId, countId);
+  const note = $(noteId);
   try {
-    if (typeof CTXMENU === 'undefined') throw new Error('菜单模块没加载出来');
-    await CTXMENU.save(pickHiddenNow('ctxPick'));
+    await saveHidden(pickHiddenNow(boxId));
     if (note) { note.textContent = '已保存 · 右键立即生效'; note.style.color = ''; }
   } catch (e) {
     if (note) {
@@ -472,37 +432,32 @@ async function saveCtxPick() {
   }
 }
 
-async function saveAniCtxPick() {
-  syncPickCount('aniCtxPick', 'aniCtxCount');
-  const note = $('aniCtxPickNote');
-  const hidden = pickHiddenNow('aniCtxPick');
-  try {
+function saveCtxPick() {
+  return _saveCtxPick('ctxPick', 'ctxCount', 'ctxPickNote', async function (hidden) {
+    if (typeof CTXMENU === 'undefined') throw new Error('菜单模块没加载出来');
+    await CTXMENU.save(hidden);
+  });
+}
+
+function saveAniCtxPick() {
+  return _saveCtxPick('aniCtxPick', 'aniCtxCount', 'aniCtxPickNote', async function (hidden) {
     /* 走 anime.js 那个模块保存：它同时把缓存的那份名单换掉，右键立刻生效
        （右键不该等接口，所以那边有一份内存缓存）。模块没加载出来就直接存。 */
     if (window.ANICTX) await window.ANICTX.save(hidden);
     else await post('/api/config', { aniCtxHidden: hidden });
-    if (note) { note.textContent = '已保存 · 右键立即生效'; note.style.color = ''; }
-  } catch (e) {
-    if (note) {
-      note.textContent = '没保存上：' + ((e && e.message) || e);
-      note.style.color = 'var(--bad, #c0392b)';
-    }
-  }
+  });
 }
 
-function setCtxAll(show) {
-  const box = $('ctxPick');
+function _setCtxAll(boxId, show, save, skipDisabled) {
+  const box = $(boxId);
   if (!box) return;
-  box.querySelectorAll('sl-switch[data-ctx]').forEach(cb => { if (!cb.disabled) cb.checked = !!show; });
-  return saveCtxPick();
+  box.querySelectorAll('sl-switch[data-ctx]').forEach(cb => {
+    if (!skipDisabled || !cb.disabled) cb.checked = !!show;
+  });
+  return save();
 }
-
-function setAniCtxAll(show) {
-  const box = $('aniCtxPick');
-  if (!box) return;
-  box.querySelectorAll('sl-switch[data-ctx]').forEach(cb => { cb.checked = !!show; });
-  return saveAniCtxPick();
-}
+function setCtxAll(show) { return _setCtxAll('ctxPick', show, saveCtxPick, true); }
+function setAniCtxAll(show) { return _setCtxAll('aniCtxPick', show, saveAniCtxPick, false); }
 
 async function loadConfig(opts) {
   const preserveDirty = !!(opts && opts.preserveDirty);

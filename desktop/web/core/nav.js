@@ -437,3 +437,21 @@ async function pickFolder(initial, allowFiles) {
   }
 }
 
+/** 秒数 → mm:ss / h:mm:ss（<1 小时不显示小时位；全站唯一时钟格式化真源）。 */
+function fmtClock(sec) {
+  sec = Math.max(0, Math.floor(Number(sec) || 0));
+  var h = Math.floor(sec / 3600);
+  var m = Math.floor((sec % 3600) / 60);
+  var s = sec % 60;
+  var mm = (h && m < 10 ? '0' : '') + m;
+  var ss = (s < 10 ? '0' : '') + s;
+  return h ? (h + ':' + mm + ':' + ss) : (mm + ':' + ss);
+}
+
+/** 标题归一化：去空白与标点、转小写（全站唯一真源，匹配本地目录名与在线标题）。 */
+function normTitle(s) {
+  return String(s || '').replace(/[\s\u3000]/g, '')
+    .replace(/[!！?？·・:：;；,，.。'"“”‘’~～\-—_/\\|（）()\[\]【】]/g, '')
+    .toLowerCase();
+}
+

@@ -19,6 +19,7 @@ const vm = require('node:vm');
 
 const DETAIL_SRC = fs.readFileSync(path.join(__dirname, 'anime-detail.js'), 'utf8');
 const FILL_SRC = fs.readFileSync(path.join(__dirname, 'detail', 'fill.js'), 'utf8');
+const D3_SRC = fs.readFileSync(path.join(__dirname, 'dedup-d3.js'), 'utf8');
 
 /* ---------------- 迷你 DOM（与 anime-detail-fastopen.test.js 同款） ---------------- */
 function mockEl(tag, cls, attrs) {
@@ -213,6 +214,7 @@ function loadDetail(opts) {
   const STATE = { close: null, dir: '' };
 
   vm.createContext(sandbox);
+  vm.runInContext(D3_SRC, sandbox, { filename: 'dedup-d3.js' });
   vm.runInContext(DETAIL_SRC, sandbox, { filename: 'anime-detail.js' });
   vm.runInContext(FILL_SRC, sandbox, { filename: 'detail/fill.js' });
 

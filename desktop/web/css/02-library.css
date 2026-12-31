@@ -11,23 +11,6 @@
   
   }
 
-#tab-lib .libhead #libCount{
-  display:inline-flex;
-  align-items:center;
-  min-width:0;
-  margin:0;
-  padding-left:11px;
-  border-left:1px solid var(--line-strong);
-  font-size:12px;
-  font-weight:500;
-  line-height:1;
-  color:var(--ink-2);
-  white-space:nowrap;
-  overflow:visible;
-  letter-spacing:.01em;
-  font-variant-numeric:tabular-nums;
-}
-
 .tchover .tcstore{font-style:normal;color:var(--accent);font-weight:600;margin-right:6px}
 .tchover .tcstore::after{content:'';display:inline-block;width:1px;height:9px;
   background:currentColor;opacity:.35;margin-left:6px;vertical-align:-1px}
@@ -141,10 +124,6 @@ body.dark .cloudtag.off{background:rgba(255,255,255,.10)}
   display:grid;grid-template-columns:repeat(var(--thumb-cols, 5),minmax(0, 1fr));gap:18px 16px;
   touch-action:pan-y;  }
 
-.thumbcell{
-  aspect-ratio:3/4;position:relative;border-radius:22px;corner-shape:squircle;overflow:hidden;background:rgba(128,140,155,.10);border:0;
-  }
-
 .tcslide{position:relative;display:block;overflow:hidden;background:var(--hover)}
 .tcslide>img{position:absolute;inset:0;width:100%;height:100%;aspect-ratio:auto;
   object-fit:cover;object-position:top center;
@@ -228,11 +207,15 @@ code{font-family:ui-monospace,Consolas,monospace;background:var(--hover);
 .libhead .cloudtab:disabled{opacity:.42;cursor:default}
 .libhead .cloudtab:disabled:hover{border-color:transparent;color:var(--ink-2)}
 
-/* 状态栏路径扫描框右侧附加信息（+N 个附加 / 扫描阶段进度），不设 display 以免盖掉 [hidden] */
+/* 状态栏路径扫描框右侧附加信息（+N 个附加 / 扫描阶段进度）：与路径组同源的紧凑附属标签，
+   低饱和底 + hair 边线 + --ink-2 字色，不抢主按钮；[hidden] 由紧随规则兜底 */
 .statusbar #dockExtra{
-  flex:0 1 auto;min-width:0;max-width:240px;margin-left:0;
+  display:inline-block;box-sizing:border-box;flex:0 1 auto;min-width:0;max-width:180px;margin-left:0;
+  height:22px;padding:0 8px;line-height:20px;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
-  font-size:11.5px;color:var(--sub, var(--ink-2));line-height:1.2;
+  font-size:11px;font-weight:500;color:var(--ink-2);
+  border:1px solid var(--hair);border-radius:var(--radius-sm);corner-shape:squircle;
+  background:var(--surface-2);
 }
 .statusbar #dockExtra[hidden]{display:none}
 

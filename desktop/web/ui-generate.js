@@ -223,21 +223,17 @@ function syncDockForTab(name, prev, force) {
     return;
   }
 
-  var value = '';
-  if (tab === 'lib') {
-    value = (window.__mhRootPath || '').trim() || DOCK_PATH.lib || '';
-    folder.placeholder = '漫画主目录，例如 F:\\manga';
-    folder.title = '漫画库扫描的根目录（回车或点击右侧「扫描」胶囊扫描此路径）';
-  } else if (tab === 'anime') {
-    var info = (window.MHANIME && MHANIME.info) ? MHANIME.info() : null;
-    value = (info && info.root ? String(info.root) : '').trim() || DOCK_PATH.anime || '';
-    folder.placeholder = '动画主目录，例如 D:\\Anime';
-    folder.title = '动画库扫描的主目录；附加目录不计入这里（回车或点击右侧「扫描」胶囊扫描此路径）';
-  } else {
-    value = DOCK_PATH.run || '';
-    folder.placeholder = '漫画文件夹，例如 F:\\manga\\某本书';
-    folder.title = '上传页只扫这一本书的目录（回车或点击右侧「扫描」胶囊扫描此路径）';
-  }
+  var info = (tab === 'anime' && window.MHANIME && MHANIME.info) ? MHANIME.info() : null;
+  var meta = {
+    lib: ['漫画主目录，例如 F:\\manga', '漫画库扫描的根目录（回车或点击右侧「扫描」胶囊扫描此路径）'],
+    anime: ['动画主目录，例如 D:\\Anime', '动画库扫描的主目录；附加目录不计入这里（回车或点击右侧「扫描」胶囊扫描此路径）'],
+    run: ['漫画文件夹，例如 F:\\manga\\某本书', '上传页只扫这一本书的目录（回车或点击右侧「扫描」胶囊扫描此路径）'],
+  }[tab];
+  var value = tab === 'lib'
+    ? ((window.__mhRootPath || '').trim() || DOCK_PATH.lib || '')
+    : (tab === 'anime' ? ((info && info.root ? String(info.root) : '').trim() || DOCK_PATH.anime || '') : (DOCK_PATH.run || ''));
+  folder.placeholder = meta[0];
+  folder.title = meta[1];
   if (force || DOCK_PATH[tab] === '' || folder.value.trim() === '') {
     folder.value = value;
   } else {
@@ -247,9 +243,10 @@ function syncDockForTab(name, prev, force) {
 
   if (extra) {
     var n = (tab === 'anime' && info && info.sources) ? Number(info.sources) : 0;
-    extra.hidden = !n;
-    extra.textContent = n ? ('+' + n + ' 个附加') : '';
-    extra.title = n ? ('另有 ' + n + ' 个附加目录，不在这里逐条显示') : '';
+    var tip = n ? ('另有 ' + n + ' 个附加目录，不在这里逐条显示') : '';
+    setDockExtra(n ? ('+' + n + ' 个附加') : '', tip);
+    if (n) extra.setAttribute('data-tip', tip);
+    else extra.removeAttribute('data-tip');
   }
   var btn = $('scanBtn');
   if (btn) btn.title = tab === 'anime' ? '按这个主目录重扫动画库' : '按这个路径扫描';
@@ -301,6 +298,7 @@ function isWebApp() {
 
 /** 网页版扫描跑在页面里：轮询 /api/library/scan 把阶段 / 已找到数量写到按钮旁。 */
 async function pollWebScan() {
+  if (document.hidden) return;
   if (!WEB_SCAN.active) return;
   var st = null;
   try { st = await api('/api/library/scan'); } catch (e) { st = null; }
@@ -313,18 +311,21 @@ async function pollWebScan() {
   setDockExtra(txt, st.current ? ('正在读取：' + st.current) : '');
 }
 
+function setScanBtnState(text, title, busy) {
+  var btn = $('scanBtn');
+  if (!btn) return;
+  /* 扫描中这颗按钮就是「停止」：保持可点，点它取消这次扫描 */
+  btn.disabled = false;
+  if (text) setScanBtnText(btn, text);
+  btn.title = title;
+  btn.setAttribute('aria-busy', busy ? 'true' : 'false');
+}
+
 function startWebScanUi() {
   if (!isWebApp() || WEB_SCAN.active) return;
   WEB_SCAN.active = true;
   WEB_SCAN.cancelReq = false;
-  var btn = $('scanBtn');
-  if (btn) {
-    /* 扫描中这颗按钮就是「停止」：保持可点，点它取消这次扫描 */
-    btn.disabled = false;
-    setScanBtnText(btn, '停止');
-    btn.title = '停止扫描';
-    btn.setAttribute('aria-busy', 'true');
-  }
+  setScanBtnState('停止', '停止扫描', true);
   var browse = $('browseBtn');
   if (browse) browse.disabled = true;
   setDockExtra('正在扫描…', '');
@@ -335,12 +336,7 @@ function startWebScanUi() {
 function stopWebScanUi() {
   if (WEB_SCAN.timer) { clearInterval(WEB_SCAN.timer); WEB_SCAN.timer = 0; }
   WEB_SCAN.active = false;
-  var btn = $('scanBtn');
-  if (btn) {
-    btn.disabled = false;
-    btn.title = '按这个路径扫描';
-    btn.setAttribute('aria-busy', 'false');
-  }
+  setScanBtnState('', '按这个路径扫描', false);
   setDockExtra('', '');
 }
 

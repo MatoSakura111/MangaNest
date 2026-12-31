@@ -62,5 +62,12 @@ var escAttr = esc;
 /** 文本转义（与 escAttr 同规则，语义上区分"用于文本节点"）。 */
 var escText = esc;
 
+/** 路径归一（Windows：不分大小写、正/反斜杠统一成正斜杠、去尾部斜杠）。全站唯一实现。
+ *  ⚠ lib-state / anime / anime/dl-updates / lib-health 此前各留一份同体副本，
+ *  现统一收敛到这一处；改口径只改这里，别在别处再写一份。 */
+window.normPath = function normPath(p) {
+  return String(p == null ? '' : p).replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+};
+
 /* ---------------- 浮层开合（右键菜单 / 导入弹层 / 确认框都用现成的） -------- */
 function showPanel(el) { if (el) el.classList.add('show'); }

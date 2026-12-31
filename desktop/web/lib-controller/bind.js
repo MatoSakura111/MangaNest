@@ -242,32 +242,21 @@ function initLibrary() {
 
     var root = String(window.__mhRootPath || '');
     var why = String(window.__mhRootWarn || '');
-    var wrap = document.createElement('div');
-    wrap.className = 'modal';
-    wrap.innerHTML = '<div class="modalbox rootask" style="width:min(470px,94vw)">'
-      + '<div class="mhead"><b>要用这个根目录吗？</b>'
-      + '<button class="ghost small" type="button" data-v="no">取消</button></div>'
-      + '<div class="mbody">'
-      + '<code class="rootpath">' + esc(root) + '</code>'
-      + '<p class="hint">' + esc(why) + '。扫一遍会慢，里面的普通文件夹也会被当成书。</p>'
-      + '<div class="rootacts">'
-      + '<button class="ghost small" type="button" data-v="pick">换个目录</button>'
-      + '<button class="primary small" type="button" data-v="use">就用它</button>'
-      + '</div></div></div>';
-    document.body.appendChild(wrap);
-
-    var closed = false;
-    var escPop = null;
-    function done() {
-      if (closed) return;
-      closed = true;
-      if (escPop) { escPop(); escPop = null; }
-      if (window.MHMOTION && MHMOTION.leave) MHMOTION.leave(wrap);
-      else wrap.remove();
-    }
-    escPop = window.MHESC ? window.MHESC.push(done, { modal: true }) : null;
+    var shell = MHUI.modalShell({
+      boxClass: 'rootask', boxStyle: 'width:min(470px,94vw)', backdrop: true,
+      html: '<div class="mhead"><b>要用这个根目录吗？</b>'
+        + '<button class="ghost small" type="button" data-v="no">取消</button></div>'
+        + '<div class="mbody">'
+        + '<code class="rootpath">' + esc(root) + '</code>'
+        + '<p class="hint">' + esc(why) + '。扫一遍会慢，里面的普通文件夹也会被当成书。</p>'
+        + '<div class="rootacts">'
+        + '<button class="ghost small" type="button" data-v="pick">换个目录</button>'
+        + '<button class="primary small" type="button" data-v="use">就用它</button>'
+        + '</div></div>',
+    });
+    var wrap = shell.wrap;
+    function done() { shell.close(); }
     wrap.querySelector('[data-v="no"]').onclick = done;
-    wrap.onclick = function (ev) { if (ev.target === wrap) done(); };
     wrap.querySelector('[data-v="pick"]').onclick = function () { done(); rootGoSettings(); };
 
     var use = wrap.querySelector('[data-v="use"]');

@@ -245,8 +245,11 @@ var LIBTHUMB = (function () {
       if (!full && img.__mhSeen && img.dataset.hretry !== '1') continue;
       if (!broken(img) || !near(img)) continue;
       img.__mhSeen = gen;
-      /* 云端图（整包封面 / 逐页封面）多给两轮：它们都要先下原图 */
-      var patience = /\/api\/cloud\/(thumb|img)/.test(img.getAttribute('src') || '') ? 4 : 2;
+      /* 云端图（整包封面 / 逐页封面）多给两轮：它们都要先下原图。
+         网页版封面由浏览器本地解包/压缩，批量队列慢于桌面后端，不换「加载不出来」占位，
+         等虚拟请求完成后直接出图。 */
+      var webMode = typeof window !== 'undefined' && !!(window.MH_WEB || window.MHWEB);
+      var patience = /\/api\/cloud\/(thumb|img)/.test(img.getAttribute('src') || '') ? 4 : (webMode ? 5 : 2);
       /* 还在 pending 队列里等泵的图：既不算失败（绝不换占位），也不重复入队。 */
       if (img.__mhQueued) continue;
       var sent = img.dataset.hretry === '1' && (img.__mhSent || 0) > 0;

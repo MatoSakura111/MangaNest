@@ -646,10 +646,18 @@
 
   function paint(target, title, cards) {
     if (!target) return;
+    var sig = title + '\u0001' + cards.join('\u0001');
+    if (!cards.length) {
+      if (target.__rrSig === '' && target.hidden) return;
+      target.__rrSig = '';
+      target.hidden = true; target.innerHTML = ''; return;
+    }
+    /* 切页会重拉 resume；内容未变时绝重写 innerHTML，避免重建节点/图片引发页面抖动。 */
+    if (target.__rrSig === sig && !target.hidden) return;
+    target.__rrSig = sig;
     /* 重绘前先取消旧 .rrscroll 上仍在跑的 rAF/定时器，防泄漏 */
     var prevSc = (typeof target.querySelector === 'function') ? target.querySelector('.rrscroll') : null;
     if (prevSc && typeof prevSc.__rrCleanup === 'function') { try { prevSc.__rrCleanup(); } catch (err) { } }
-    if (!cards.length) { target.hidden = true; target.innerHTML = ''; return; }
     target.innerHTML = '<div class="rrtitle">' + esc(title) + '</div>'
       + '<div class="rrscroll">' + cards.join('') + '</div>';
     target.hidden = false;

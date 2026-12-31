@@ -190,15 +190,41 @@ pub async fn post_category_rename(
         }))
         .into_response();
     }
+    // 改账本前先备份 data（失败即中止，不动目录也不迁移）。
+    let backup = match make_move_backup(&state, "pre-catmove").await {
+        Ok(v) => v,
+        Err(e) => return jerr(format!("备份失败，未改名也未迁移：{e}")),
+    };
     if let Err(e) = mh_core::atomic::atomic_rename(&dest, &dst) {
         return jerr(format!("改不动：{e}"));
     }
-    axum::Json(json!({
-        "ok": true, "name": to,
+    let old_dir = dest.to_string_lossy().to_string();
+    let new_dir = dst.to_string_lossy().to_string();
+    let index_pairs = collect_rename_pairs(&state, &dest, &dst);
+    let outcome = apply_category_migration(&state, &index_pairs, &[[old_dir, new_dir]]);
+    if !outcome.migrated.is_empty() {
+        state.sync.mark_dirty(false);
+    }
+    state.library.invalidate_all();
+    state.covers.invalidate_all(&state);
+    let ok = outcome.failed.is_empty();
+    let mut resp = json!({
+        "ok": ok,
+        "name": to,
         "from": dest.file_name().map(|x| x.to_string_lossy().to_string()).unwrap_or_default(),
+        "migrated": outcome.migrated,
+        "failed": outcome.failed,
+        "backup": backup.get("name").cloned().unwrap_or(json!("")),
         "cats": cats_of(&root)
-    }))
-    .into_response()
+    });
+    if !ok {
+        resp["error"] = json!(format!(
+            "目录已改名，但有 {} 项迁移未完成：{}",
+            outcome.failed.len(),
+            outcome.failed.join("；")
+        ));
+    }
+    axum::Json(resp).into_response()
 }
 
 /// `POST /api/library/category/delete {name, moveTo?, keep?, withBooks?}`
@@ -308,6 +334,115 @@ fn cat_index_keys(state: &AppState, dest: &Path) -> Vec<String> {
         .collect()
 }
 
+/// 分类改名/搬家迁移结果：已迁移的账本键对与失败说明。
+#[derive(Default)]
+pub(super) struct MigrationOutcome {
+    pub(super) migrated: Vec<[String; 2]>,
+    pub(super) failed: Vec<String>,
+}
+
+/// 改账本/搬目录前打一份 data 备份（与 relocate_api 同一套 dataguard）。
+async fn make_move_backup(state: &AppState, note: &str) -> Result<Value, String> {
+    let data = state.data_dir.clone();
+    let note = note.to_string();
+    match tokio::task::spawn_blocking(move || {
+        mh_core::dataguard::make_backup(&data, &note)
+    })
+    .await
+    {
+        Ok(Ok(v)) => Ok(v),
+        Ok(Err(e)) => Err(e),
+        Err(e) => Err(format!("备份任务失败：{e}")),
+    }
+}
+
+/// 把归一化 key 从 `old_base` 映射到 `new_base`（exact / 子路径 `/` / 归档分话 `#`）。
+fn remap_key(key_norm: &str, old_base_norm: &str, new_base_norm: &str) -> Option<String> {
+    if old_base_norm.is_empty() || new_base_norm.is_empty() {
+        return None;
+    }
+    if key_norm == old_base_norm {
+        return Some(new_base_norm.to_string());
+    }
+    let slash = format!("{old_base_norm}/");
+    if let Some(rest) = key_norm.strip_prefix(&slash) {
+        return Some(format!("{new_base_norm}/{rest}"));
+    }
+    let hash = format!("{old_base_norm}#");
+    if let Some(rest) = key_norm.strip_prefix(&hash) {
+        return Some(format!("{new_base_norm}#{rest}"));
+    }
+    None
+}
+
+/// 目录改名：收集该分类目录下所有命中旧路径的 index 键对（含分话 `#` 键）。
+fn collect_rename_pairs(state: &AppState, old_dir: &Path, new_dir: &Path) -> Vec<[String; 2]> {
+    let old_n = mh_core::paths::norm_path(&old_dir.to_string_lossy());
+    let new_n = mh_core::paths::norm_path(&new_dir.to_string_lossy());
+    let mut out = Vec::new();
+    for (k, _) in state.index.pairs() {
+        let kn = mh_core::paths::norm_path(&k);
+        if let Some(nk) = remap_key(&kn, &old_n, &new_n) {
+            if nk != kn {
+                out.push([k, nk]);
+            }
+        }
+    }
+    out
+}
+
+/// 分类搬家：把 move_children 返回的每个 (old,new)（含重名让路的新名）展开成 index 键对。
+fn expand_move_pairs(state: &AppState, moved: &[[String; 2]]) -> Vec<[String; 2]> {
+    let mut out = Vec::new();
+    for pair in moved {
+        let old_n = mh_core::paths::norm_path(&pair[0]);
+        let new_n = mh_core::paths::norm_path(&pair[1]);
+        for (k, _) in state.index.pairs() {
+            let kn = mh_core::paths::norm_path(&k);
+            if let Some(nk) = remap_key(&kn, &old_n, &new_n) {
+                if nk != kn {
+                    out.push([k, nk]);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// 统一迁移入口：逐对迁移 index 账本、路径关联（hiddenBooks/libSets/别名）与阅读进度；
+/// `prefix_pairs` 额外按目录前缀迁移路径关联（覆盖没有 index 记录的隐藏项/合集键）。
+fn apply_category_migration(
+    state: &AppState,
+    index_pairs: &[[String; 2]],
+    prefix_pairs: &[[String; 2]],
+) -> MigrationOutcome {
+    let mut out = MigrationOutcome::default();
+    for [old, new] in index_pairs {
+        match state.index.rename_key(old, new) {
+            Ok(true) => {
+                out.migrated.push([old.clone(), new.clone()]);
+                if let Err(e) = state.store.migrate_relocated_paths(old, new, None) {
+                    out.failed.push(format!("{old} → {new}：路径关联迁移失败：{e}"));
+                }
+                if let Err(e) = state.store.migrate_progress_id(old, new) {
+                    out.failed.push(format!("{old} → {new}：进度键迁移失败：{e}"));
+                }
+            }
+            Ok(false) => out.failed.push(format!("{old} → {new}：目标位置已有记录（不覆盖）")),
+            Err(e) => out.failed.push(format!("{old} → {new}：写账本失败：{e}")),
+        }
+    }
+    for [old, new] in prefix_pairs {
+        if mh_core::paths::norm_path(old) == mh_core::paths::norm_path(new) {
+            continue;
+        }
+        if let Err(e) = state.store.migrate_relocated_paths(old, new, None) {
+            out.failed.push(format!("{old} → {new}：路径关联迁移失败：{e}"));
+        }
+    }
+    out
+}
+
 /// 删分类前把整份 index 快照原子写进 `backups/pre-catdel-<ts>.json`。
 fn backup_index_snapshot(state: &AppState) -> std::io::Result<()> {
     let dir = state.data_dir.join("backups");
@@ -376,11 +511,18 @@ pub(super) async fn category_delete_move(
         if d.exists() && !d.is_dir() {
             return jerr(format!("同名文件已经存在（不是目录）：{to}"));
         }
-        if let Err(e) = std::fs::create_dir_all(&d) {
-            return jerr(format!("目标分类建不出来：{e}"));
-        }
         d
     };
+    // 搬任何东西之前先备份 data（失败即中止，不动磁盘也不迁移）。
+    let backup = match make_move_backup(state, "pre-catmove").await {
+        Ok(v) => v,
+        Err(e) => return jerr(format!("备份失败，未搬动也未迁移：{e}")),
+    };
+    if !dst_dir.is_dir() {
+        if let Err(e) = std::fs::create_dir_all(&dst_dir) {
+            return jerr(format!("目标分类建不出来：{e}"));
+        }
+    }
 
     let src = dest.to_path_buf();
     let moved = tokio::task::spawn_blocking(move || move_children(&src, &dst_dir))
@@ -390,35 +532,54 @@ pub(super) async fn category_delete_move(
             failed: vec![format!("搬移任务崩了：{e}")],
         });
 
-    if !moved.failed.is_empty() {
-        return axum::Json(json!({
-            "ok": false, "moved": moved.pairs.len(), "failed": moved.failed,
-            "pairs": moved.pairs, "cats": cats_of(root),
-            "error": format!("还有 {} 项没搬走，分类没删（搬走的已经在「{}」里）",
-                             moved.failed.len(), if to.is_empty() { "库根" } else { &to })
-        }))
-        .into_response();
+    let index_pairs = expand_move_pairs(state, &moved.pairs);
+    let outcome = apply_category_migration(state, &index_pairs, &moved.pairs);
+    if !outcome.migrated.is_empty() {
+        state.sync.mark_dirty(false);
     }
+
     let kept = body.get("keep").and_then(Value::as_bool).unwrap_or(false);
-    if !kept {
+    let mut remove_err: Option<String> = None;
+    if moved.failed.is_empty() && !kept {
         if let Err(e) = std::fs::remove_dir(dest) {
-            return axum::Json(json!({
-                "ok": false, "moved": moved.pairs.len(), "pairs": moved.pairs,
-                "cats": cats_of(root),
-                "error": format!("书都搬走了，但空目录删不掉：{e}")
-            }))
-            .into_response();
+            remove_err = Some(format!("书都搬走了，但空目录删不掉：{e}"));
         }
     }
     state.library.invalidate_all();
     state.covers.invalidate_all(state);
-    axum::Json(json!({
-        "ok": true,
+
+    let mut errors: Vec<String> = Vec::new();
+    if !moved.failed.is_empty() {
+        errors.push(format!(
+            "还有 {} 项没搬走，分类没删（搬走的已经在「{}」里）",
+            moved.failed.len(),
+            if to.is_empty() { "库根" } else { &to }
+        ));
+    }
+    if let Some(e) = &remove_err {
+        errors.push(e.clone());
+    }
+    if !outcome.failed.is_empty() {
+        errors.push(format!(
+            "有 {} 项账本/进度迁移未完成：{}",
+            outcome.failed.len(),
+            outcome.failed.join("；")
+        ));
+    }
+    let ok = errors.is_empty();
+    let mut resp = json!({
+        "ok": ok,
         "name": dest.file_name().map(|x| x.to_string_lossy().to_string()).unwrap_or_default(),
         "moved": moved.pairs.len(), "to": to, "pairs": moved.pairs,
+        "failed": moved.failed, "migrated": outcome.migrated,
+        "migrationFailed": outcome.failed,
+        "backup": backup.get("name").cloned().unwrap_or(json!("")),
         "kept": kept, "cats": cats_of(root)
-    }))
-    .into_response()
+    });
+    if !ok {
+        resp["error"] = json!(errors.join("；"));
+    }
+    axum::Json(resp).into_response()
 }
 
 pub(super) fn items_empty(dir: &Path) -> bool {

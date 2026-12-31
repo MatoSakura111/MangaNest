@@ -62,6 +62,16 @@
       };
     }
 
+    var githubBtn = byId('openGithubRepo');
+    if (githubBtn && !githubBtn.__mhGithubBound) {
+      githubBtn.__mhGithubBound = true;
+      githubBtn.onclick = function () {
+        if (typeof root.openExternal === 'function') {
+          root.openExternal('https://github.com/MatoSakura111/MangaNest');
+        }
+      };
+    }
+
     var reauthBtn = byId('mhReauthBtn');
     if (reauthBtn) {
       reauthBtn.onclick = async function () {

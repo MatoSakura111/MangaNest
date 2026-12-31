@@ -551,6 +551,15 @@ body:not(.dark) .ws-shell .ws-group{background:rgba(15,23,42,.045);box-shadow:in
 .ws-row-info{display:flex;flex-direction:column;gap:3px;min-width:0;flex:1 1 220px}
 .ws-row-t{font-size:13px;font-weight:600;color:var(--text,inherit);line-height:1.35}
 .ws-row-d{font-size:12px;color:var(--sub,inherit);line-height:1.4}
+.ws-repo-main{display:flex;align-items:center;gap:12px;min-width:0;flex:1 1 220px}
+.ws-repo-badge{width:34px;height:34px;flex:none;display:grid;place-items:center;border-radius:11px;corner-shape:squircle;
+  background:rgba(128,140,155,.12);box-shadow:inset 0 0 0 1px var(--hair);color:var(--ink)}
+.ws-repo-ico{width:18px;height:18px;display:block}
+.ws-repo-slug{font-size:12px;font-weight:500;color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:220px}
+.ws-row-ctl button.ws-repo-btn{gap:7px;padding:0 12px}
+.ws-repo-ext{width:13px;height:13px;display:block;flex:none;opacity:.65;transition:opacity var(--t-fast) var(--ease-out), color var(--t-fast) var(--ease-out)}
+.ws-row-ctl button.ws-repo-btn:hover:not(:disabled) .ws-repo-ext,
+.ws-row-ctl button.ws-repo-btn:focus-visible .ws-repo-ext{opacity:1;color:var(--accent)}
 .ws-row-ctl{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex:0 1 auto;min-width:0;flex-wrap:wrap}
 .ws-row-ctl label.check{margin:0;display:inline-flex;align-items:center;min-height:34px;height:34px}
 .ws-topacts .savenote,

@@ -280,7 +280,7 @@ fn cached_jpeg_response(bytes: Vec<u8>) -> Response {
         .insert(header::CONTENT_TYPE, HeaderValue::from_static("image/jpeg"));
     resp.headers_mut().insert(
         header::CACHE_CONTROL,
-        HeaderValue::from_static("public, max-age=3600"),
+        HeaderValue::from_static("no-cache"),
     );
     resp
 }
@@ -312,7 +312,7 @@ fn respond(
                     .insert(header::CONTENT_TYPE, HeaderValue::from_static(ctype));
                 resp.headers_mut().insert(
                     header::CACHE_CONTROL,
-                    HeaderValue::from_static("public, max-age=3600"),
+                    HeaderValue::from_static("no-cache"),
                 );
                 return resp;
             }
@@ -349,10 +349,10 @@ fn respond(
     let mut resp = Response::new(Body::from(out));
     resp.headers_mut()
         .insert(header::CONTENT_TYPE, HeaderValue::from_static(ctype));
-    // 封面变化靠 URL 里的 id 不变、内容靠 mtime 变 → 短缓存 + 允许重验
+    // 封面 URL 不含内容版本、内容却会随 mtime 变 → no-cache 让浏览器每次重验
     resp.headers_mut().insert(
         header::CACHE_CONTROL,
-        HeaderValue::from_static("public, max-age=3600"),
+        HeaderValue::from_static("no-cache"),
     );
     resp
 }
@@ -530,6 +530,53 @@ mod tests {
             assert!(!c.map.contains_key(&(evicted.into(), 0)), "最旧项淘汰: {evicted}");
             assert!(c.map.contains_key(&(kept.into(), 0)), "热点项保留: {kept}");
         }
+    }
+
+    #[test]
+    fn cached_jpeg_response_revalidates() {
+        let resp = cached_jpeg_response(vec![0xff, 0xd8, 0xff, 0xe0]);
+        assert_eq!(resp.headers()[header::CACHE_CONTROL], "no-cache");
+        assert_eq!(resp.headers()[header::CONTENT_TYPE], "image/jpeg");
+    }
+
+    #[test]
+    fn respond_headers_revalidate_on_all_paths() {
+        // 目录书首次生成、目录书缓存命中、单文件回源三条路径都必须 no-cache
+        let root = std::env::temp_dir().join(format!("mh-thumb-nocache-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let book = root.join("book");
+        std::fs::create_dir_all(&book).unwrap();
+        let img = book.join("000.jpg");
+        let mut jpeg = vec![0xff, 0xd8, 0xff, 0xe0];
+        jpeg.extend(vec![7u8; 256]);
+        std::fs::write(&img, &jpeg).unwrap();
+        let data = root.join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::write(
+            data.join("config.json"),
+            serde_json::to_vec(&serde_json::json!({"mangaRoot": root.to_string_lossy()})).unwrap(),
+        )
+        .unwrap();
+        let state = AppState::with_cloud(
+            std::path::PathBuf::from("web"),
+            data,
+            Arc::new(crate::host::NullHost),
+            crate::cloud::Hub::real(),
+        );
+        for _ in 0..2 {
+            let resp = respond(&state, &book, 0, &book.to_string_lossy(), "无封面", 300, true);
+            assert_eq!(resp.status(), StatusCode::OK);
+            assert_eq!(resp.headers()[header::CACHE_CONTROL], "no-cache");
+        }
+        let resp = respond(&state, &img, 0, &img.to_string_lossy(), "无封面", 300, true);
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(resp.headers()[header::CACHE_CONTROL], "no-cache");
+        // 404 保持原状：不带缓存头
+        let missing = root.join("nope");
+        let resp = respond(&state, &missing, 0, &missing.to_string_lossy(), "无封面", 300, true);
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+        assert!(resp.headers().get(header::CACHE_CONTROL).is_none());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

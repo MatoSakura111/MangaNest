@@ -319,6 +319,12 @@ function slideSpare(imgs, cur, prev) {
 function slideSetSrc(im, url) {
   if (im.getAttribute('src') === url) return false;
   im.src = url;
+  /* 轮播复用同一个 img 换封面：data-src / data-rel-src 也必须跟着指向当前这张，
+     否则离屏释放回填、失败重试和 sweep 救回都会拿回过期封面或第一卷封面。 */
+  if (im.setAttribute) {
+    im.setAttribute('data-src', url);
+    im.setAttribute('data-rel-src', url);
+  }
   im._sig = null;
   im._sigc = null;
   im.__mhRetry = 0;

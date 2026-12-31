@@ -3,7 +3,7 @@
 /* lib-thumbs 自愈的两条契约（不牺牲成功率，只收敛缓存穿透）：
    · 有像素的健康图（naturalWidth > 0）任何 sweep（含每第 5 轮全量扫）都不重设 src；
    · 同一 pass 的重试按 7 张/160ms 分批错峰，34 张不会同一毫秒发出；stop() 清干净；
-   · _r= 是每图有界重试序号 1..3（服务端 200 带 public,max-age=3600，失败 404 不带
+   · _r= 是每图有界重试序号 1..3（服务端 200 带 no-cache，失败 404 不带
      缓存头，所以 _r= 必须留，但不能全局自增把缓存全打穿）。 */
 
 const test = require('node:test');
@@ -350,6 +350,55 @@ test('多容器 wireRelease 共用唯一观察器：新容器不清空旧容器�
   assert.equal(io.targets.filter((x) => x === mangaImgs[0]).length, 1, '重复 wireRelease 不重复 observe');
   s.LIBTHUMB.stop();
   assert.equal(io.dead, true, '只有显式 stop 才 disconnect');
+});
+
+const VIEW_SRC = fs.readFileSync(path.join(__dirname, 'lib-view.js'), 'utf8');
+function loadSlideSetSrc() {
+  const a = VIEW_SRC.indexOf('function slideSetSrc(');
+  const b = VIEW_SRC.indexOf('function slideTick(');
+  assert.ok(a > 0 && b > a, 'lib-view.js 里找不到 slideSetSrc');
+  const sandbox = {};
+  vm.createContext(sandbox);
+  vm.runInContext(VIEW_SRC.slice(a, b), sandbox);
+  return sandbox.slideSetSrc;
+}
+
+test('轮播复用 img 换封面后 data-src/data-rel-src 同步：释放回填、sweep 救回、失败重试都指向当前封面', () => {
+  const state = { io: null };
+  class FakeIO {
+    constructor(cb) { this.cb = cb; this.targets = []; state.io = this; }
+    observe(el) { this.targets.push(el); }
+    disconnect() { this.targets = []; }
+  }
+  const s = load({ IntersectionObserver: FakeIO });
+  const slideSetSrc = loadSlideSetSrc();
+  const A = '/api/thumb/a?w=300', B = '/api/thumb/b?w=300';
+  const im = makeImg(A, { dataSrc: A });
+  im.setAttribute('data-rel-src', A);
+  const box = makeBox([im]);
+  s.LIBTHUMB.wireRelease(box);
+  assert.equal(slideSetSrc(im, B), true);
+  assert.equal(im.getAttribute('data-src'), B, 'data-src 跟着换');
+  assert.equal(im.getAttribute('data-rel-src'), B, 'data-rel-src 跟着换');
+  /* 离屏释放 → 回填：必须是当前轮播封面 B，不是旧封面 A */
+  state.io.cb([{ target: im, isIntersecting: false }]);
+  assert.equal(im.src, '', '离屏释放清空 src');
+  assert.equal(im.getAttribute('data-rel-src'), B);
+  state.io.cb([{ target: im, isIntersecting: true }]);
+  assert.equal(im.src, B, '回填当前封面');
+  /* 再次释放 → sweep 救回：同样指向 B */
+  state.io.cb([{ target: im, isIntersecting: false }]);
+  s.LIBTHUMB.sweep(box, 0);
+  assert.equal(im.src, B, 'sweep 救回当前封面');
+  s.LIBTHUMB.stop();
+  /* 失败重试：data-src 已同步，apply 打的是 B 而不是 A */
+  const im2 = makeImg(A, { dataSrc: A });
+  im2.setAttribute('data-rel-src', A);
+  assert.equal(slideSetSrc(im2, B), true);
+  const box2 = makeBox([im2]);
+  s.LIBTHUMB.sweep(box2, 0);
+  assert.equal(im2.src, B + '&_r=1', '失败重试请求当前封面');
+  assert.ok(!im2.src.includes('/api/thumb/a'), '绝不回退到旧封面');
 });
 
 test('sweep 只回填真实视口内空 src 图，不把离屏图回填造成 IO 拉锯', () => {

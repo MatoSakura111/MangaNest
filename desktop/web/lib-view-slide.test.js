@@ -288,6 +288,8 @@ test('slideSetSrc 换 src 时清空 lib-thumbs 台账与指纹（src 不变则�
   const { s, doc } = load([], { canvas: 'plain' });
   const im = mkEl('img', doc);
   im.setAttribute('data-act', 'img');
+  im.setAttribute('data-src', 'https://cdn/old.jpg');
+  im.setAttribute('data-rel-src', 'https://cdn/old.jpg');
   im.src = 'https://cdn/old.jpg';
   im.naturalWidth = 300;
   im.complete = true;
@@ -302,9 +304,12 @@ test('slideSetSrc 换 src 时清空 lib-thumbs 台账与指纹（src 不变则�
 
   assert.equal(s.slideSetSrc(im, 'https://cdn/old.jpg'), false, 'src 未变：不动节点、不清台账');
   assert.equal(im.__mhRetry, 3);
+  assert.equal(im.getAttribute('data-src'), 'https://cdn/old.jpg', 'src 未变：data-src 不动');
 
   assert.equal(s.slideSetSrc(im, 'https://cdn/new.jpg'), true, 'src 变了：换图且清台账');
   assert.equal(im.getAttribute('src'), 'https://cdn/new.jpg');
+  assert.equal(im.getAttribute('data-src'), 'https://cdn/new.jpg', 'data-src 同步到当前封面');
+  assert.equal(im.getAttribute('data-rel-src'), 'https://cdn/new.jpg', 'data-rel-src 同步到当前封面，释放回填不回旧图');
   assert.equal(im.__mhRetry, 0, '新封面重新拿到 3 次重试预算');
   assert.equal(im.__mhSeen, 0);
   assert.equal(im._sig, null, '指纹作废');

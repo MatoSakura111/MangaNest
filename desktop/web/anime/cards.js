@@ -400,22 +400,30 @@ window.MHANIME_CARDS = function (AC) {
 
   var FIRST_PAINT = false;
 
-  function render() {
-    var d = AC.data() || {};
-    var all = d.series || [];
+  /** 与 render() 完全一致的可见有序列表：先按筛选过滤，再按当前排序。 */
+  function visibleSeries() {
+    var all = (AC.data() && AC.data().series) || [];
     /* 筛选只作用于本地库列表；扫描中也不额外处理，规则一致。 */
     var list = all.filter(function (s) {
       if (AC.filter() === 'todo') return !AC.isDone(s);
       if (AC.filter() === 'done') return AC.isDone(s);
       return true;
     });
+    return sortSeries(list);
+  }
+
+  function render() {
+    var d = AC.data() || {};
+    var all = d.series || [];
+    var list = visibleSeries();
+    pruneSel(list);
     /* 「不需要动画这两个字，搜索图标顺着往左占位」——
        标题节点已从 index.html 删掉，这里那句 `title.textContent='动画'` 一并删。
        不要再加 `if (title)` 兜底：元素没了就该没绑定（CODESTYLE 第 8 条）。 */
     if (d.scanning) {
       setSum('正在建立索引…');
       paintScan(d.progress);
-      if (list.length) paintList(sortSeries(list), true);
+      if (list.length) paintList(list, true);
       syncSelUI();
       AC.syncSwitches();
       return;
@@ -468,7 +476,7 @@ window.MHANIME_CARDS = function (AC) {
          + (d.bytes ? ' · ' + fmtBytes(d.bytes) : '')
          + (d.pending ? ' · 下载中 ' + d.pending + ' 部' : '')));
     paintScan(null);
-    paintList(sortSeries(list), false);
+    paintList(list, false);
     /* 第一次把番卡画出来时逐卡淡入（240ms / 20ms 错开）。漫画库一直有这一层，
        动画页以前是「啪」地出现 —— 2.9 补上。启动遮罩还在时 listIn 自己会跳过。 */
     if (!FIRST_PAINT) {
@@ -489,14 +497,18 @@ window.MHANIME_CARDS = function (AC) {
 
 
   /* ---------------------------------------------------------------- 选择 */
-  function selDirs() { return Object.keys(AC.SELSET); }
+  function selDirs() {
+    var ok = {};
+    visibleSeries().forEach(function (s) { if (s && s.dir) ok[s.dir] = 1; });
+    return Object.keys(AC.SELSET).filter(function (d) { return !!ok[d]; });
+  }
   function selCount() { return selDirs().length; }
   function hasSel() { return selCount() > 0; }
 
-  /** 只保留还在列表里的（重扫之后被排除/移走的不能继续挂在选择集里）。 */
-  function pruneSel() {
+  /** 只保留当前可见列表里的（重扫/筛选后隐藏的不能继续挂在选择集里）。 */
+  function pruneSel(vis) {
     var alive = {};
-    (AC.data() && AC.data().series || []).forEach(function (s) { alive[s.dir] = 1; });
+    (vis || visibleSeries()).forEach(function (s) { if (s && s.dir) alive[s.dir] = 1; });
     Object.keys(AC.SELSET).forEach(function (d) { if (!alive[d]) delete AC.SELSET[d]; });
   }
 
@@ -559,7 +571,7 @@ window.MHANIME_CARDS = function (AC) {
     scoreBadge: scoreBadge, progOf: progOf, coverOf: coverOf, seenOf: seenOf,
     animeGridCoverWidth: animeGridCoverWidth,
     pendOf: pendOf, pendPct: pendPct, pendLine: pendLine, cardSig: cardSig,
-    cardOf: cardOf, sortSeries: sortSeries, rowOf: rowOf, setSum: setSum,
+    cardOf: cardOf, sortSeries: sortSeries, visibleSeries: visibleSeries, rowOf: rowOf, setSum: setSum,
     scanBits: scanBits, paintScan: paintScan, paintList: paintList, render: render,
     selDirs: selDirs, selCount: selCount, hasSel: hasSel, pruneSel: pruneSel, setSel: setSel,
     setMany: setMany, clearSel: clearSel, syncSelUI: syncSelUI, syncPending: syncPending

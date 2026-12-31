@@ -108,7 +108,8 @@ window.MHANIME_EVENTS = function (AC) {
   }, true);
 
   function rangeTo(a, b) {
-    var list = (AC.data() && AC.data().series) || [];
+    var list = (typeof AC.visibleSeries === 'function')
+      ? AC.visibleSeries() : ((AC.data() && AC.data().series) || []);
     var ia = -1, ib = -1;
     list.forEach(function (s, i) {
       if (s.dir === a) ia = i;
@@ -179,9 +180,13 @@ window.MHANIME_EVENTS = function (AC) {
       var op = b.getAttribute('data-aniop');
       var dirs = AC.selDirs();
       if (op === 'all') {
-        var all = (AC.data() && AC.data().series || []);
-        if (dirs.length === all.length) AC.clearSel();
-        else { all.forEach(function (s) { AC.setSel(s.dir, true); }); AC.syncSelUI(); }
+        var vis = (typeof AC.visibleSeries === 'function')
+          ? AC.visibleSeries() : ((AC.data() && AC.data().series) || []);
+        var onMap = {};
+        dirs.forEach(function (d) { onMap[d] = 1; });
+        var allOn = vis.length > 0 && vis.every(function (s) { return !!onMap[s.dir]; });
+        if (allOn) AC.clearSel();
+        else { vis.forEach(function (s) { AC.setSel(s.dir, true); }); AC.syncSelUI(); }
       } else if (op === 'clear') {
         AC.clearSel();
       } else if (op === 'block') {

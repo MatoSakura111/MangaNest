@@ -120,6 +120,170 @@ pub(crate) fn write_online_doc(
         .map_err(|e| format!("写不进去：{e}"))
 }
 
+/// 删除在线登记条目时构造 tombstone：顶层只有 `deleted_at` 与原记录体 `rec`。
+/// 不在顶层平铺 rec 内的 `ts` 等字段，避免 `ts_of` 把 tombstone 误判成较新活条目。
+pub(crate) fn tombstone_with_rec(old: Option<&Value>) -> Value {
+    let mut t = Map::new();
+    t.insert("deleted_at".into(), json!(now_ts()));
+    if let Some(rec) = old.filter(|v| v.is_object()) {
+        t.insert("rec".into(), rec.clone());
+    }
+    Value::Object(t)
+}
+
+/// 统一移除在线登记 key 并在 tombstone 保留原记录体（调用方须已持有 `online_write_guard`
+/// 且 strict read 成功）。返回是否确实删除了 items 条目。
+pub(crate) fn remove_online_item_locked(
+    data: &mut Map<String, Value>,
+    tombstones: &mut Map<String, Value>,
+    key: &str,
+) -> bool {
+    let Some(old) = data.remove(key) else {
+        return false;
+    };
+    tombstones.insert(key.to_string(), tombstone_with_rec(Some(&old)));
+    true
+}
+
+/// 从 tombstone 的 `rec` 恢复在线登记（items 无此键时写回并刷新 ts），并移除 tombstone。
+/// 旧 tombstone 无 `rec`：只清 tombstone（保持旧行为）。调用方须已持锁且 strict read 成功。
+pub(crate) fn restore_online_item_locked(
+    items: &mut Map<String, Value>,
+    tombstones: &mut Map<String, Value>,
+    key: &str,
+) -> bool {
+    let Some(t) = tombstones.remove(key) else {
+        return false;
+    };
+    if let Some(rec) = t.get("rec").and_then(Value::as_object) {
+        if !items.contains_key(key) {
+            let mut row = rec.clone();
+            row.insert("ts".into(), json!(now_ts()));
+            items.insert(key.to_string(), Value::Object(row));
+        }
+    }
+    true
+}
+
+/// 目录/标题 → 候选在线登记 key（`online_name_for_dir` 反查 + 按目录匹配 tombstone 的
+/// `rec.name` + `name_key` 兜底）。
+pub(crate) fn online_keys_for(
+    data_dir: &Path,
+    cfg: &Map<String, Value>,
+    title: &str,
+    path: &str,
+) -> Vec<String> {
+    let mut keys: Vec<String> = Vec::new();
+    let mut push = |s: &str| {
+        let k = mh_core::anime::name_key(s);
+        if !k.is_empty() && !keys.contains(&k) {
+            keys.push(k);
+        }
+    };
+    push(title);
+    let seg = block_title(path);
+    if !seg.is_empty() {
+        push(&seg);
+    }
+    let p = path.trim();
+    if !p.is_empty() && Path::new(p).is_absolute() {
+        if let Some(n) = online_name_for_dir(data_dir, cfg, p) {
+            push(&n);
+        }
+        let key_dir = norm_case(p);
+        let root = mh_core::anime::anime_root(cfg, data_dir);
+        if !root.is_empty() {
+            let (items, tombs) = read_online_doc(data_dir);
+            let recs = items
+                .values()
+                .chain(tombs.values().filter_map(|t| t.get("rec")));
+            for rec in recs {
+                let name = s_of(rec.get("name"));
+                if name.is_empty() {
+                    continue;
+                }
+                let card_dir = Path::new(&root)
+                    .join(safe_online_folder(&name))
+                    .to_string_lossy()
+                    .replace('/', "\\");
+                if norm_case(&card_dir) == key_dir {
+                    push(&name);
+                }
+            }
+        }
+    }
+    keys
+}
+
+/// 统一摘除一组在线登记 key（严格读 + 写锁；有变化才写盘；损坏文件拒绝覆盖）。
+pub(crate) fn detach_online_keys(data_dir: &Path, keys: &[String]) -> Result<bool, String> {
+    let keys: Vec<&str> = keys
+        .iter()
+        .map(String::as_str)
+        .filter(|k| !k.is_empty())
+        .collect();
+    if keys.is_empty() {
+        return Ok(false);
+    }
+    let _g = online_write_guard();
+    let (mut data, mut tombstones, issue) = read_online_doc_strict(data_dir);
+    if let Some(i) = issue {
+        return Err(format!(
+            "在线登记读取失败（{}），已保留原文件未覆盖",
+            i.status
+        ));
+    }
+    let mut changed = false;
+    for k in keys {
+        if remove_online_item_locked(&mut data, &mut tombstones, k) {
+            changed = true;
+        }
+    }
+    if changed {
+        write_online_doc(data_dir, &data, &tombstones)?;
+    }
+    Ok(changed)
+}
+
+/// 从 tombstone 的 rec 恢复一组在线登记 key（严格读 + 写锁）。
+/// 只处理带 `rec` 的 tombstone；旧无 rec tombstone 保持不动。
+pub(crate) fn restore_online_keys(data_dir: &Path, keys: &[String]) -> Result<bool, String> {
+    let keys: Vec<&str> = keys
+        .iter()
+        .map(String::as_str)
+        .filter(|k| !k.is_empty())
+        .collect();
+    if keys.is_empty() {
+        return Ok(false);
+    }
+    let _g = online_write_guard();
+    let (mut items, mut tombstones, issue) = read_online_doc_strict(data_dir);
+    if let Some(i) = issue {
+        return Err(format!(
+            "在线登记读取失败（{}），已保留原文件未覆盖",
+            i.status
+        ));
+    }
+    let mut changed = false;
+    for k in keys {
+        let has_rec = tombstones
+            .get(k)
+            .and_then(|t| t.get("rec"))
+            .map(Value::is_object)
+            .unwrap_or(false);
+        if !has_rec {
+            continue;
+        }
+        if restore_online_item_locked(&mut items, &mut tombstones, k) {
+            changed = true;
+        }
+    }
+    if changed {
+        write_online_doc(data_dir, &items, &tombstones)?;
+    }
+    Ok(changed)
+}
+
 /// 读 `anime_online.json` 的 `{items: {...}}`。
 pub(super) fn online_all(data_dir: &Path) -> Map<String, Value> {
     read_online_doc(data_dir).0
@@ -221,8 +385,10 @@ pub fn online_keep(
             data.insert(k.clone(), Value::Object(row));
             tombstones.remove(&k);
         } else {
-            data.remove(&k);
-            tombstones.insert(k.clone(), json!({"deleted_at": now_ts()}));
+            if !remove_online_item_locked(&mut data, &mut tombstones, &k) {
+                // 旧行为：原本就没有登记也留一个空 tombstone，防远端旧条目复活。
+                tombstones.insert(k.clone(), tombstone_with_rec(None));
+            }
         }
         count = data.len();
         if let Err(e) = write_online_doc(data_dir, &data, &tombstones) {
@@ -502,6 +668,17 @@ pub fn anime_block(
         // 显式取消屏蔽后路径彻底恢复：同步摘掉 dismiss 记录，卡片可重新进回收站。
         crate::recycle_store::remove_dismissed_path(store, d);
     }
+    // 在线入库登记联动：屏蔽 = 卡片从动画库删除，立即摘掉同名在线登记并写带 rec 的
+    // tombstone（online_state 立即 kept:false）；取消屏蔽 = tombstone 有 rec 且 items
+    // 无此键时写回 item 并删 tombstone，恢复入库状态。
+    let online_keys = online_keys_for(data_dir, &after, &block_title(d), d);
+    if on {
+        if let Err(e) = detach_online_keys(data_dir, &online_keys) {
+            tracing::warn!(dir = %d, error = %e, "屏蔽联动摘除在线登记失败");
+        }
+    } else if let Err(e) = restore_online_keys(data_dir, &online_keys) {
+        tracing::warn!(dir = %d, error = %e, "取消屏蔽联动恢复在线登记失败");
+    }
     Ok(json!({"ok": true, "blocked": cur, "count": cur.len()}))
 }
 
@@ -594,6 +771,11 @@ mod tests {
         assert_eq!(r["kept"], false);
         assert_eq!(r["count"], 0);
         assert_eq!(online_state(&d, "葬送的芙莉莲")["kept"], false);
+        let (_, tombs) = read_online_doc(&d);
+        let k = mh_core::anime::name_key("葬送的芙莉莲");
+        assert_eq!(tombs[&k]["rec"]["sid"], "age-123", "tombstone 应保留原记录体");
+        assert_eq!(tombs[&k]["rec"]["eps"], 28);
+        assert!(tombs[&k].get("ts").is_none(), "顶层不得平铺 rec 的 ts");
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -781,6 +963,46 @@ mod tests {
         assert_eq!(r["count"], 1, "写法不同是同一目录：{r}");
         let r = anime_block(&store, &d, &same, false).unwrap();
         assert_eq!(r["count"], 0, "不同写法也必须能取消屏蔽：{r}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// block(on=true) 摘掉同名在线登记并写带 rec 的 tombstone；取消屏蔽恢复 item 与元数据。
+    #[test]
+    fn block_detaches_online_registration_and_unblock_restores() {
+        let d = tmp("block-online");
+        let store = mh_core::store::Store::new(&d);
+        let root = d.join("Anime");
+        std::fs::create_dir_all(root.join("某番")).unwrap();
+        let mut patch = Map::new();
+        patch.insert("animeRoot".into(), json!(root.to_string_lossy()));
+        store.save_config(&patch);
+
+        let mut rec = Map::new();
+        rec.insert("name".into(), json!("某番"));
+        rec.insert("sid".into(), json!("sid-1"));
+        rec.insert("cover".into(), json!("https://x/c.jpg"));
+        rec.insert("eps".into(), json!(12));
+        assert_eq!(online_keep(&store, &d, &rec, true)["kept"], true);
+        assert_eq!(online_state(&d, "某番")["kept"], true);
+
+        let card_dir = root.join("某番").to_string_lossy().to_string();
+        anime_block(&store, &d, &card_dir, true).unwrap();
+        assert_eq!(online_state(&d, "某番")["kept"], false, "block 后应不在库");
+        let k = mh_core::anime::name_key("某番");
+        let (items, tombs) = read_online_doc(&d);
+        assert!(!items.contains_key(&k));
+        assert!(tombs[&k]["deleted_at"].as_f64().unwrap_or(0.0) > 0.0);
+        assert_eq!(tombs[&k]["rec"]["sid"], "sid-1", "tombstone 应保留原记录体");
+        assert!(tombs[&k].get("ts").is_none(), "顶层不得平铺 rec 的 ts");
+
+        anime_block(&store, &d, &card_dir, false).unwrap();
+        let st = online_state(&d, "某番");
+        assert_eq!(st["kept"], true, "取消屏蔽应恢复在线登记：{st}");
+        assert_eq!(st["rec"]["sid"], "sid-1");
+        assert_eq!(st["rec"]["cover"], "https://x/c.jpg");
+        assert_eq!(st["rec"]["eps"], 12);
+        let (_, tombs2) = read_online_doc(&d);
+        assert!(!tombs2.contains_key(&k), "恢复后应删 tombstone");
         let _ = std::fs::remove_dir_all(&d);
     }
 

@@ -690,7 +690,7 @@ fn cleanup_config_multi(st: &AppState, paths: &[String]) {
 /// 锁内用 `read_online_doc_strict`，读到 `issue` 直接返回 Err 不写回；只有真变了才写。
 fn clear_online_tombstone(data_dir: &Path, title: &str, path: &str) -> Result<(), String> {
     let _g = crate::anime_online::online_write_guard();
-    let (items, mut tombstones, issue) = crate::anime_online::read_online_doc_strict(data_dir);
+    let (mut items, mut tombstones, issue) = crate::anime_online::read_online_doc_strict(data_dir);
     if let Some(i) = issue {
         // 读失败/损坏：绝不当空表覆盖（坏文件已由 atomic 隔离保留字节）。
         return Err(format!(
@@ -704,15 +704,35 @@ fn clear_online_tombstone(data_dir: &Path, title: &str, path: &str) -> Result<()
     let mut keys: Vec<String> = Vec::new();
     let nk = mh_core::anime::name_key(title);
     if !nk.is_empty() {
-        keys.push(nk);
+        keys.push(nk.clone());
     }
     let nk2 = mh_core::anime::name_key(&title_from_path(path));
     if !nk2.is_empty() && !keys.contains(&nk2) {
-        keys.push(nk2);
+        keys.push(nk2.clone());
+    }
+    // 兜底：tombstone 里 rec.name 与标题/目录名归一后匹配的也一并处理。
+    for (k, t) in tombstones.iter() {
+        if keys.contains(k) {
+            continue;
+        }
+        if let Some(name) = t
+            .get("rec")
+            .and_then(|r| r.get("name"))
+            .and_then(Value::as_str)
+        {
+            let rk = mh_core::anime::name_key(name);
+            if !rk.is_empty() && (rk == nk || rk == nk2) {
+                keys.push(k.clone());
+            }
+        }
     }
     let mut changed = false;
     for k in keys {
-        if tombstones.remove(&k).is_some() {
+        if k.is_empty() {
+            continue;
+        }
+        // 有 rec 且 items 无此键：写回 item 并刷新 ts；旧无 rec tombstone 仅清掉。
+        if crate::anime_online::restore_online_item_locked(&mut items, &mut tombstones, &k) {
             changed = true;
         }
     }
@@ -753,8 +773,9 @@ fn restore_one(st: &AppState, item: &Item) -> Result<(), String> {
         remove_hidden_book(st, path)?;
     }
 
-    // ④ 在线 tombstone：清掉，保证在线卡能回来。
-    if online {
+    // ④ 在线 tombstone：有 rec 则写回 items 恢复入库状态，再删 tombstone；旧无 rec 仅清 tombstone。
+    //    anime 卡也可能是带在线登记的目录，一并处理。
+    if online || item.kind == "anime" {
         clear_online_tombstone(&st.data_dir, &item.title, path)?;
     }
     Ok(())
@@ -1002,6 +1023,83 @@ async fn do_purge(st: &AppState, items: &mut Vec<Item>, ids: &[String]) -> Value
     })
 }
 
+/// dismiss 第 1 步：幂等并入 recycleDismissed / animeBlocked，返回写入校验失败的 key 集合。
+fn dismiss_apply_config(
+    st: &AppState,
+    need_dismiss: &[String],
+    need_block: &[(String, String)],
+) -> std::collections::HashSet<String> {
+    let mut cfg_failed: std::collections::HashSet<String> = std::collections::HashSet::new();
+    if need_dismiss.is_empty() {
+        return cfg_failed;
+    }
+    let cfg = st.store.config();
+    let mut dismissed = str_array(&cfg, "recycleDismissed");
+    let mut present: std::collections::HashSet<String> =
+        dismissed.iter().map(|s| norm_path(s)).collect();
+    for k in need_dismiss {
+        if present.insert(k.clone()) {
+            dismissed.push(k.clone());
+        }
+    }
+    let mut patch = Map::new();
+    patch.insert("recycleDismissed".into(), json!(dismissed));
+    let mut blocked = str_array(&cfg, "animeBlocked");
+    let mut blocked_changed = false;
+    if !need_block.is_empty() {
+        let mut bpresent: std::collections::HashSet<String> =
+            blocked.iter().map(|s| norm_path(s)).collect();
+        for (k, raw) in need_block {
+            if bpresent.insert(k.clone()) {
+                blocked.push(raw.clone());
+                blocked_changed = true;
+            }
+        }
+    }
+    if blocked_changed {
+        patch.insert("animeBlocked".into(), json!(blocked));
+    }
+    let after = st.store.save_config(&patch);
+    let after_keys: std::collections::HashSet<String> = str_array(&after, "recycleDismissed")
+        .iter()
+        .map(|s| norm_path(s))
+        .collect();
+    let after_blocked: std::collections::HashSet<String> = str_array(&after, "animeBlocked")
+        .iter()
+        .map(|s| norm_path(s))
+        .collect();
+    for k in need_dismiss {
+        if !after_keys.contains(k) {
+            cfg_failed.insert(k.clone());
+        }
+    }
+    for (k, _) in need_block {
+        if !after_blocked.contains(k) {
+            cfg_failed.insert(k.clone());
+        }
+    }
+    cfg_failed
+}
+
+/// dismiss 第 2 步前置：非 manga 条目先摘除在线登记并写带 rec 的 tombstone，失败保留 Store 条目。
+fn dismiss_detach_online(
+    st: &AppState,
+    cfg: &Map<String, Value>,
+    items: &[Item],
+    id: &str,
+) -> Result<(), String> {
+    let Some(it) = items.iter().find(|it| it.id == id) else {
+        return Ok(());
+    };
+    if it.kind == "manga" {
+        return Ok(());
+    }
+    let keys = crate::anime_online::online_keys_for(&st.data_dir, cfg, &it.title, &it.path);
+    crate::anime_online::detach_online_keys(&st.data_dir, &keys)
+        .map(|_| ())
+        .map_err(|e| format!("摘除在线登记失败：{e}"))
+}
+
 /// 从回收站卡片列表移除条目，但保留磁盘文件与下载任务，保留 animeBlocked/hiddenBooks 成员。
 fn do_dismiss(st: &AppState, items: &mut Vec<Item>, ids: &[String]) -> Value {
     // dismiss 必须指名 ids；空则什么都不做。
@@ -1040,63 +1138,22 @@ fn do_dismiss(st: &AppState, items: &mut Vec<Item>, ids: &[String]) -> Value {
     // 1) 幂等并入 recycleDismissed（基于最新配置合并，防并发覆盖）；
     //    非 manga 条目同一次原子 patch 里并入 animeBlocked（不调 anime_block(on=true)，
     //    以免触发 record_trashed 把卡片加回回收站）。
-    let mut cfg_failed: std::collections::HashSet<String> = std::collections::HashSet::new();
-    if !need_dismiss.is_empty() {
-        let cfg = st.store.config();
-        let mut dismissed = str_array(&cfg, "recycleDismissed");
-        let mut present: std::collections::HashSet<String> =
-            dismissed.iter().map(|s| norm_path(s)).collect();
-        for k in &need_dismiss {
-            if present.insert(k.clone()) {
-                dismissed.push(k.clone());
-            }
-        }
-        let mut patch = Map::new();
-        patch.insert("recycleDismissed".into(), json!(dismissed));
-        let mut blocked = str_array(&cfg, "animeBlocked");
-        let mut blocked_changed = false;
-        if !need_block.is_empty() {
-            let mut bpresent: std::collections::HashSet<String> =
-                blocked.iter().map(|s| norm_path(s)).collect();
-            for (k, raw) in &need_block {
-                if bpresent.insert(k.clone()) {
-                    blocked.push(raw.clone());
-                    blocked_changed = true;
-                }
-            }
-        }
-        if blocked_changed {
-            patch.insert("animeBlocked".into(), json!(blocked));
-        }
-        let after = st.store.save_config(&patch);
-        let after_keys: std::collections::HashSet<String> = str_array(&after, "recycleDismissed")
-            .iter()
-            .map(|s| norm_path(s))
-            .collect();
-        let after_blocked: std::collections::HashSet<String> =
-            str_array(&after, "animeBlocked")
-                .iter()
-                .map(|s| norm_path(s))
-                .collect();
-        for k in &need_dismiss {
-            if !after_keys.contains(k) {
-                cfg_failed.insert(k.clone());
-            }
-        }
-        for (k, _) in &need_block {
-            if !after_blocked.contains(k) {
-                cfg_failed.insert(k.clone());
-            }
-        }
-    }
+    let cfg_failed = dismiss_apply_config(st, &need_dismiss, &need_block);
 
     // 2) 配置保存确认后才移除 Store 条目；online 空路径条目直接可移除。
+    //    非 manga 条目（anime/online）先确保在线登记已摘除并写带 rec 的 tombstone，
+    //    失败则保留该 Store 条目（满足「先处理外部状态后移除 Store 条目」不变式）。
+    let cfg_after = st.store.config();
     let mut next_items = items.clone();
     let mut done: Vec<Value> = Vec::new();
     for (id, path) in targets {
         let key = norm_path(&path);
         if !key.is_empty() && cfg_failed.contains(&key) {
             failed.push(json!({"id": id, "error": "写入 recycleDismissed 失败"}));
+            continue;
+        }
+        if let Err(e) = dismiss_detach_online(st, &cfg_after, items, &id) {
+            failed.push(json!({"id": id, "error": e}));
             continue;
         }
         if let Some(pos) = next_items.iter().position(|it| &it.id == &id) {
@@ -1761,6 +1818,118 @@ mod tests {
             load_items(&d).iter().all(|it| it.id != id),
             "Store 记录应移除"
         );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// 回收站恢复在线卡：tombstone 带 rec 时写回 items（保留元数据、刷新 ts）、删 tombstone，
+    /// 恢复后 online_state kept=true。
+    #[test]
+    fn restore_online_card_rebuilds_from_tombstone_rec() {
+        let (st, d) = app("restore-online-rec");
+        let p = d.join("online_dir").to_string_lossy().to_string();
+        let k = mh_core::anime::name_key("在线番");
+        let online = json!({
+            "items": {},
+            "tombstones": {
+                k.clone(): {
+                    "deleted_at": 1000.0,
+                    "rec": {
+                        "name": "在线番",
+                        "sid": "s-9",
+                        "cover": "https://x/c.jpg",
+                        "eps": 7,
+                        "ts": 10.0
+                    }
+                }
+            }
+        });
+        std::fs::write(
+            d.join("anime_online.json"),
+            serde_json::to_vec(&online).unwrap(),
+        )
+        .unwrap();
+        record_trashed(&d, &st.store.config(), "online", "在线番", &p, "removed");
+        let mut items = load_items(&d);
+        let id = items[0].id.clone();
+        let out = do_restore(&st, &mut items, &[id.clone()]);
+        assert_eq!(out["removedCount"], 1, "{out}");
+        assert_eq!(out["failed"].as_array().map(|a| a.len()), Some(0), "{out}");
+        let stt = crate::anime_online::online_state(&d, "在线番");
+        assert_eq!(stt["kept"], true, "{stt}");
+        assert_eq!(stt["rec"]["sid"], "s-9");
+        assert_eq!(stt["rec"]["eps"], 7);
+        assert_eq!(stt["rec"]["cover"], "https://x/c.jpg");
+        assert!(
+            stt["rec"]["ts"].as_f64().unwrap_or(0.0) > 1000.0,
+            "恢复后 ts 应刷新：{stt}"
+        );
+        let (_, tombs) = crate::anime_online::read_online_doc(&d);
+        assert!(!tombs.contains_key(&k), "tombstone 应删除");
+        assert!(load_items(&d).iter().all(|it| it.id != id));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// 旧 tombstone 只有 deleted_at、无 rec：恢复只清 tombstone，不崩溃且不重建 item。
+    #[test]
+    fn restore_old_tombstone_without_rec_is_noop() {
+        let (st, d) = app("restore-online-old");
+        let p = d.join("old_dir").to_string_lossy().to_string();
+        let k = mh_core::anime::name_key("旧番");
+        let online = json!({
+            "items": {},
+            "tombstones": { k.clone(): { "deleted_at": 1000.0 } }
+        });
+        std::fs::write(
+            d.join("anime_online.json"),
+            serde_json::to_vec(&online).unwrap(),
+        )
+        .unwrap();
+        record_trashed(&d, &st.store.config(), "online", "旧番", &p, "removed");
+        let mut items = load_items(&d);
+        let id = items[0].id.clone();
+        let out = do_restore(&st, &mut items, &[id.clone()]);
+        assert_eq!(out["removedCount"], 1, "{out}");
+        assert_eq!(out["failed"].as_array().map(|a| a.len()), Some(0), "{out}");
+        let (_, tombs) = crate::anime_online::read_online_doc(&d);
+        assert!(!tombs.contains_key(&k), "旧 tombstone 应清除");
+        assert_eq!(
+            crate::anime_online::online_state(&d, "旧番")["kept"],
+            false
+        );
+        assert!(load_items(&d).iter().all(|it| it.id != id));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// dismiss 删除在线卡（保留文件）也要摘除在线登记并写带 rec 的 tombstone。
+    #[test]
+    fn dismiss_online_card_detaches_registration_with_rec() {
+        let (st, d) = app("dismiss-online-detach");
+        let root = d.join("Anime");
+        std::fs::create_dir_all(root.join("在线番")).unwrap();
+        let mut patch = Map::new();
+        patch.insert("animeRoot".into(), json!(root.to_string_lossy()));
+        st.store.save_config(&patch);
+        let mut rec = Map::new();
+        rec.insert("name".into(), json!("在线番"));
+        rec.insert("sid".into(), json!("s-d"));
+        assert_eq!(
+            crate::anime_online::online_keep(&st.store, &d, &rec, true)["kept"],
+            true
+        );
+        let p = root.join("在线番").to_string_lossy().to_string();
+        record_trashed(&d, &st.store.config(), "online", "在线番", &p, "removed");
+        let mut items = load_items(&d);
+        let id = items[0].id.clone();
+        let out = do_dismiss(&st, &mut items, &[id]);
+        assert_eq!(out["removedCount"], 1, "{out}");
+        assert_eq!(out["failed"].as_array().map(|a| a.len()), Some(0), "{out}");
+        assert_eq!(
+            crate::anime_online::online_state(&d, "在线番")["kept"],
+            false
+        );
+        let k = mh_core::anime::name_key("在线番");
+        let (_, tombs) = crate::anime_online::read_online_doc(&d);
+        assert_eq!(tombs[&k]["rec"]["sid"], "s-d", "应保留原记录体");
         let _ = std::fs::remove_dir_all(&d);
     }
 }

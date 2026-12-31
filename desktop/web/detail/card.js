@@ -430,6 +430,24 @@ window.MHANIME_DETAIL_CARD = function (D) {
     }
   }
 
+  /* 打开详情时向服务端取 kept 真值（列表缓存/旧 _unkept 可能过期：卡从动画库删了或
+     从回收站恢复后，这里异步刷新按钮文案并同步 s._unkept；失败保留旧逻辑）。 */
+  function refreshKeep(K) {
+    var s = K && K.s;
+    if (!s || !s.online || !s.name) return;
+    var isStale = K.isStale || function () { return false; };
+    post('/api/anime/online/state', { name: s.name }).then(function (r) {
+      if (!r || typeof r.kept === 'undefined') return;
+      if (isStale() || !s.online) return;
+      var kept = !!r.kept;
+      s._unkept = !kept;
+      if (typeof K.setInLib === 'function') K.setInLib(kept);
+      if (typeof K.setFinBtnHidden === 'function') K.setFinBtnHidden(!kept);
+      if (typeof K.setDirBtnHidden === 'function') K.setDirBtnHidden(!kept);
+      syncKeepBtn(K);
+    }).catch(function () { /* 查询失败：保留旧逻辑 */ });
+  }
+
   function handleLocalRemoved(K, mode) {
     var s = K.s;
     if (mode === 'all') {
@@ -502,6 +520,7 @@ window.MHANIME_DETAIL_CARD = function (D) {
     syncKeepBtn: syncKeepBtn,
     handleLocalRemoved: handleLocalRemoved,
     bindKeep: bindKeep,
+    refreshKeep: refreshKeep,
     toggleFactsDrawer: toggleFactsDrawer,
     closeDrawer: closeDrawer,
     isDrawerOpen: isDrawerOpen

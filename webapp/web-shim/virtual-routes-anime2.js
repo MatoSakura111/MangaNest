@@ -411,8 +411,30 @@ window.MHVAPI_ROUTES_G4 = function (C) {
       if (!blDir) return jsonResp({ ok: false, error: '需要一个目录' }, 400);
       var blKey = animePathKey(blDir);
       var blNext = blCur.filter(function (x) { return animePathKey(x) !== blKey; });
-      if (blOn) blNext.push(blDir);
+      var blKs = await loadAnimeOnline();
+      var blTombs = (await MHWEB.idb.get('kv', 'anime_online_tombstones')) || {};
+      var blTombsDirty = false;
+      var blOnlineDirty = false;
+      if (blOn) {
+        blNext.push(blDir);
+        MHWEB.animeOnlineMatchKeys(blKs.items, blDir).forEach(function (k) {
+          blTombs[k] = { deleted_at: Date.now(), rec: blKs.items[k] };
+          delete blKs.items[k];
+          blTombsDirty = true;
+          blOnlineDirty = true;
+        });
+      } else {
+        MHWEB.animeOnlineMatchKeys(blTombs, blDir).forEach(function (k) {
+          var tb = blTombs[k];
+          if (!tb || !tb.rec) return;
+          if (!blKs.items[k]) { blKs.items[k] = tb.rec; blOnlineDirty = true; }
+          delete blTombs[k];
+          blTombsDirty = true;
+        });
+      }
       await saveConfig({ animeBlocked: blNext });
+      if (blTombsDirty) await MHWEB.idb.set('kv', 'anime_online_tombstones', blTombs);
+      if (blOnlineDirty) await saveAnimeOnline(blKs);
       return jsonResp({ ok: true, blocked: blNext, count: blNext.length });
     }
 
@@ -432,15 +454,32 @@ window.MHVAPI_ROUTES_G4 = function (C) {
       })[0];
       var idxSeries = (MHWEB.vfs.animeIndex && MHWEB.vfs.animeIndex.series) || [];
       var inLocalIdx = idxSeries.some(function (s) { return animePathKey(s.dir) === pgKeyDir; });
+      var pgTombs = (await MHWEB.idb.get('kv', 'anime_online_tombstones')) || {};
+      var pgTombsDirty = false;
       if (!pgKey && isWebPath(pgDir) && inLocalIdx) {
-        return jsonResp({ ok: false, error: '浏览器无法删除磁盘上的番剧目录，请在资源管理器里删除；它仍保持从库里移除' }, 400);
+        // 网页版无回收站：用屏蔽键让本地/WebDAV 卡从可见列表消失，并摘掉同名在线登记。
+        var pgWebKeys = MHWEB.animeOnlineMatchKeys(pgOnline.items, pgDir);
+        if (pgWebKeys.length) {
+          pgWebKeys.forEach(function (k) {
+            pgTombs[k] = { deleted_at: Date.now(), rec: pgOnline.items[k] };
+            delete pgOnline.items[k];
+            pgTombsDirty = true;
+          });
+          await saveAnimeOnline(pgOnline);
+        }
+        var pgWebBlocked = (Array.isArray(cfg.animeBlocked) ? cfg.animeBlocked : [])
+          .filter(function (x) { return animePathKey(x) !== pgKeyDir; });
+        pgWebBlocked.push(pgDir);
+        await saveConfig({ animeBlocked: pgWebBlocked });
+        if (pgTombsDirty) await MHWEB.idb.set('kv', 'anime_online_tombstones', pgTombs);
+        return jsonResp({ ok: true, dir: pgDir, files: 'none', tasks: 0 });
       }
       if (pgKey) {
+        var pgRec = pgOnline.items[pgKey];
         delete pgOnline.items[pgKey];
         await saveAnimeOnline(pgOnline);
-        // 写删除墓碑：跨端同步时远端旧快照不会把已删卡片复活。
-        var pgTombs = (await MHWEB.idb.get('kv', 'anime_online_tombstones')) || {};
-        pgTombs[pgKey] = { deleted_at: Date.now() };
+        // 写删除墓碑（带原记录体）：跨端同步时远端旧快照不会把已删卡片复活。
+        pgTombs[pgKey] = { deleted_at: Date.now(), rec: pgRec };
         await MHWEB.idb.set('kv', 'anime_online_tombstones', pgTombs);
       }
       var pgBlocked = (Array.isArray(cfg.animeBlocked) ? cfg.animeBlocked : [])
@@ -479,9 +518,13 @@ window.MHVAPI_ROUTES_G4 = function (C) {
           .filter(function (x) { return animePathKey(x) !== kDirKey; });
         if (kBlocked.length !== (cfg.animeBlocked || []).length) await saveConfig({ animeBlocked: kBlocked });
       } else {
+        var kRecOff = ks.items[kKey];
         delete ks.items[kKey];
         var kTombsOff = (await MHWEB.idb.get('kv', 'anime_online_tombstones')) || {};
-        kTombsOff[kKey] = { deleted_at: Date.now() };
+        var kTombOff = { deleted_at: Date.now() };
+        if (kRecOff) kTombOff.rec = kRecOff;
+        else if (kTombsOff[kKey] && kTombsOff[kKey].rec) kTombOff.rec = kTombsOff[kKey].rec;
+        kTombsOff[kKey] = kTombOff;
         await MHWEB.idb.set('kv', 'anime_online_tombstones', kTombsOff);
       }
       await saveAnimeOnline(ks);

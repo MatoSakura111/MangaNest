@@ -412,6 +412,32 @@ window.MHVAPI_CORE = function (C) {
     return false;
   }
 
+  /* 匹配与某目录/番名对应的在线登记键：优先目录键（online:/番名 或记录 dir），
+     其次番名键（含目录末段同名）；兼容墓碑记录 {deleted_at, rec}。 */
+  function animeOnlineMatchKeys(items, dir, name) {
+    var map = (items && typeof items === 'object') ? items : {};
+    var dirKey = animePathKey(dir);
+    var dirBase = dirKey ? dirKey.slice(dirKey.lastIndexOf('/') + 1) : '';
+    var nameKey = animeNameKey(name || '');
+    var baseNameKey = animeNameKey(dirBase);
+    var out = [];
+    Object.keys(map).forEach(function (k) {
+      var raw = map[k];
+      var rec = (raw && typeof raw === 'object' && raw.rec && typeof raw.rec === 'object') ? raw.rec : raw;
+      if (!rec || typeof rec !== 'object') rec = {};
+      var rName = String(rec.name || '');
+      var cNameKey = animeNameKey(rName);
+      var kNameKey = animeNameKey(k);
+      var hit = false;
+      if (dirKey && (animePathKey('online:/' + rName) === dirKey || animePathKey(rec.dir || '') === dirKey)) hit = true;
+      if (!hit && nameKey && (cNameKey === nameKey || kNameKey === nameKey)) hit = true;
+      if (!hit && !nameKey && baseNameKey && (cNameKey === baseNameKey || kNameKey === baseNameKey)) hit = true;
+      if (hit) out.push(k);
+    });
+    return out;
+  }
+  if (MHWEB) MHWEB.animeOnlineMatchKeys = animeOnlineMatchKeys;
+
   async function loadAnimeOnline() {
     var raw = (await MHWEB.idb.get('kv', 'anime_online')) || {};
     if (raw.items && typeof raw.items === 'object') return { items: Object.assign({}, raw.items) };
@@ -509,5 +535,5 @@ window.MHVAPI_CORE = function (C) {
       .filter(function (n) { return Number.isFinite(n) && n > 0; })
       .sort(function (a, b) { return a - b; });
   }
-  return { fetchSiteDefaults: fetchSiteDefaults, isPhoneVisitor: isPhoneVisitor, siteSlot: siteSlot, siteWall: siteWall, getConfig: getConfig, getEffectiveConfig: getEffectiveConfig, saveConfig: saveConfig, getProgress: getProgress, saveProgress: saveProgress, getBookMetaMap: getBookMetaMap, saveBookMetaMap: saveBookMetaMap, guessAuthorFromPath: guessAuthorFromPath, loadSeedIndex: loadSeedIndex, getOnlineSourcesList: getOnlineSourcesList, verGt: verGt, parseSourceHeader: parseSourceHeader, getOnlineSourceJs: getOnlineSourceJs, jsonResp: jsonResp, blobResp: blobResp, parseJsonBody: parseJsonBody, mangaRootsOf: mangaRootsOf, animeRootsOf: animeRootsOf, animeNameKey: animeNameKey, animePathKey: animePathKey, animeIsBlocked: animeIsBlocked, loadAnimeOnline: loadAnimeOnline, saveAnimeOnline: saveAnimeOnline, animeOnlineCard: animeOnlineCard, animeVisibleSeries: animeVisibleSeries, parseTagList: parseTagList, isWebPath: isWebPath, animeHideKey: animeHideKey, loadAnimeHideMap: loadAnimeHideMap, saveAnimeHideMap: saveAnimeHideMap, sortedHideNums: sortedHideNums };
+  return { fetchSiteDefaults: fetchSiteDefaults, isPhoneVisitor: isPhoneVisitor, siteSlot: siteSlot, siteWall: siteWall, getConfig: getConfig, getEffectiveConfig: getEffectiveConfig, saveConfig: saveConfig, getProgress: getProgress, saveProgress: saveProgress, getBookMetaMap: getBookMetaMap, saveBookMetaMap: saveBookMetaMap, guessAuthorFromPath: guessAuthorFromPath, loadSeedIndex: loadSeedIndex, getOnlineSourcesList: getOnlineSourcesList, verGt: verGt, parseSourceHeader: parseSourceHeader, getOnlineSourceJs: getOnlineSourceJs, jsonResp: jsonResp, blobResp: blobResp, parseJsonBody: parseJsonBody, mangaRootsOf: mangaRootsOf, animeRootsOf: animeRootsOf, animeNameKey: animeNameKey, animePathKey: animePathKey, animeIsBlocked: animeIsBlocked, animeOnlineMatchKeys: animeOnlineMatchKeys, loadAnimeOnline: loadAnimeOnline, saveAnimeOnline: saveAnimeOnline, animeOnlineCard: animeOnlineCard, animeVisibleSeries: animeVisibleSeries, parseTagList: parseTagList, isWebPath: isWebPath, animeHideKey: animeHideKey, loadAnimeHideMap: loadAnimeHideMap, saveAnimeHideMap: saveAnimeHideMap, sortedHideNums: sortedHideNums };
 };

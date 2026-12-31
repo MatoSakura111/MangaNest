@@ -936,6 +936,14 @@ mod delete_tests {
             serde_json::from_slice(&std::fs::read(data.join("anime_online.json")).unwrap()).unwrap();
         assert!(doc["items"].get("链锯人剧场版：蕾塞篇").is_none(), "登记应已删除");
         assert!(doc["tombstones"].get("链锯人剧场版：蕾塞篇").is_some(), "应留 tombstone");
+        assert_eq!(
+            doc["tombstones"]["链锯人剧场版：蕾塞篇"]["rec"]["eps"], 1,
+            "tombstone 应保留原记录体：{doc}"
+        );
+        assert!(
+            doc["tombstones"]["链锯人剧场版：蕾塞篇"].get("ts").is_none(),
+            "顶层不得平铺 rec 的 ts：{doc}"
+        );
         // 再删一次：登记已不在、目录也不存在 → 按不认识拒绝
         assert!(anime_purge(&store, &data, &card_dir.to_string_lossy()).is_err());
         let _ = std::fs::remove_dir_all(&data);

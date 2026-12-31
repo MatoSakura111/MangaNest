@@ -13,7 +13,7 @@
 
   var CRITICAL_KV = {
     progress: 1, anime_watch: 1, anime_online_watch: 1, config: 1,
-    anime_seen: 1, anime_series_done: 1, anime_online: 1, book_meta: 1,
+    anime_seen: 1, anime_series_done: 1, anime_online: 1, anime_online_tombstones: 1, book_meta: 1,
   };
 
   var dbPromise = null;

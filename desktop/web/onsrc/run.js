@@ -101,7 +101,10 @@ window.MH_ONSRC_RUN = function (OS) {
           paintKeep();
           post('/api/anime/online/state', { name: o.title }).then(function (r) {
             if (done || localLib) return;
-            kept = !!(r && r.kept) || !!(libHit && libHit.kind === 'online');
+            /* 成功拿到 JSON：kept 以服务端真值为准（删卡/恢复后不会残留旧值）；
+               只有请求失败/异常时才保留上面的本地列表回退。 */
+            if (!r || typeof r.kept === 'undefined') return;
+            kept = !!r.kept;
             paintKeep();
           }).catch(function () { /* 查不到就保留本地匹配结果 */ });
         }

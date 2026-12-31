@@ -288,29 +288,74 @@ test('Anime library: kept online card can be removed, blocked, restored and purg
 
   assert.equal((await call('POST', '/api/anime/online/state', { name: '鬼灭之刃' })).kept, true);
 
-  // 屏蔽整棵目录：子目录里的番一起消失；on:false 放回
+  // 屏蔽整棵目录：子目录里的番一起消失，在线登记也摘掉；on:false 放回并恢复登记
   await call('POST', '/api/anime/block', { dir: 'online:/鬼灭之刃', on: true });
+  assert.equal((await call('POST', '/api/anime/online/state', { name: '鬼灭之刃' })).kept, false);
   assert.deepEqual(await list(), ['进击的巨人']);
   await call('POST', '/api/anime/block', { dir: 'online:/鬼灭之刃', on: false });
+  assert.equal((await call('POST', '/api/anime/online/state', { name: '鬼灭之刃' })).kept, true);
   assert.deepEqual(await list(), ['进击的巨人', '鬼灭之刃']);
 
-  // 取消登记（on:false）真的摘掉
+  // 取消登记（on:false）真的摘掉，墓碑保留原记录体
   await call('POST', '/api/anime/online/keep', { name: '鬼灭之刃', on: false });
   assert.equal((await call('POST', '/api/anime/online/state', { name: '鬼灭之刃' })).kept, false);
+  assert.equal((await ctx.MHWEB.idb.get('kv', 'anime_online_tombstones'))['鬼灭之刃'].rec.sid, 's2');
   assert.deepEqual(await list(), ['进击的巨人']);
 
   // 在线卡 purge：记录、屏蔽表一起清掉
   await call('POST', '/api/anime/online/keep', { name: '鬼灭之刃', sid: 's2', on: true });
+  assert.equal((await ctx.MHWEB.idb.get('kv', 'anime_online_tombstones'))['鬼灭之刃'], undefined);
   await call('POST', '/api/anime/block', { dir: 'online:/鬼灭之刃', on: true });
   const purged = await call('POST', '/api/anime/purge', { dir: 'online:/鬼灭之刃' });
   assert.equal(purged.ok, true);
   assert.deepEqual((await call('GET', '/api/config')).config.animeBlocked, []);
   assert.equal((await call('POST', '/api/anime/online/state', { name: '鬼灭之刃' })).kept, false);
+  assert.deepEqual(await list(), ['进击的巨人']);
 
-  // 本地目录浏览器删不了：必须如实报错，不能假装成功
+  // 本地目录网页版删不掉文件，但 purge 必须成功并用屏蔽键让卡片从列表消失
   const local = await call('POST', '/api/anime/purge', { dir: 'local:/Anime/进击的巨人' });
-  assert.equal(local.ok, false);
+  assert.equal(local.ok, true);
+  assert.deepEqual((await call('GET', '/api/config')).config.animeBlocked, ['local:/Anime/进击的巨人']);
+  assert.deepEqual(await list(), []);
   assert.equal((await call('POST', '/api/anime/delete', { paths: ['local:/Anime/进击的巨人/01.mkv'] })).ok, false);
+});
+
+test('WebDAV/local purge removes matching online card with tombstone rec and re-keep clears it', async () => {
+  const ctx = createSandbox();
+  const api = ctx.MHWEB.virtualApi;
+  const call = async (method, path, body) => {
+    const res = await api.handleRequest(method, path, new URLSearchParams(), body === undefined ? null : JSON.stringify(body));
+    return res.json();
+  };
+  const list = async () => (await call('GET', '/api/anime/list')).series.map((s) => s.name);
+
+  ctx.MHWEB.vfs.animeIndex = {
+    files: [], ts: 1, at: '',
+    series: [{ dir: 'webdav:/Anime/败犬女主太多了', name: '败犬女主太多了', count: 1, bytes: 1, latest: 1, eps: [], online: false }],
+  };
+  await call('POST', '/api/anime/online/keep', { name: '败犬女主太多了', sid: 's9', eps: 12, on: true });
+  assert.deepEqual(await list(), ['败犬女主太多了']);
+
+  const pg = await call('POST', '/api/anime/purge', { dir: 'webdav:/Anime/败犬女主太多了' });
+  assert.equal(pg.ok, true);
+  assert.deepEqual((await call('GET', '/api/config')).config.animeBlocked, ['webdav:/Anime/败犬女主太多了']);
+  assert.equal((await call('POST', '/api/anime/online/state', { name: '败犬女主太多了' })).kept, false);
+  const tombs = await ctx.MHWEB.idb.get('kv', 'anime_online_tombstones');
+  assert.equal(tombs['败犬女主太多了'].rec.sid, 's9');
+  assert.deepEqual(await list(), []);
+
+  // 重新「存进动画库」：清墓碑与 online:/名 屏蔽，重新可入库
+  await call('POST', '/api/anime/online/keep', { name: '败犬女主太多了', sid: 's9', eps: 12, on: true });
+  assert.equal((await call('POST', '/api/anime/online/state', { name: '败犬女主太多了' })).kept, true);
+  assert.equal((await ctx.MHWEB.idb.get('kv', 'anime_online_tombstones'))['败犬女主太多了'], undefined);
+  assert.deepEqual(await list(), ['败犬女主太多了']);
+
+  // 在线卡直接 purge 也保留墓碑 rec，state 立即 false
+  await call('POST', '/api/anime/online/keep', { name: '孤独摇滚', sid: 's7', eps: 12, on: true });
+  const op = await call('POST', '/api/anime/purge', { dir: 'online:/孤独摇滚' });
+  assert.equal(op.ok, true);
+  assert.equal((await call('POST', '/api/anime/online/state', { name: '孤独摇滚' })).kept, false);
+  assert.equal((await ctx.MHWEB.idb.get('kv', 'anime_online_tombstones'))['孤独摇滚'].rec.sid, 's7');
 });
 
 test('Sync import strips desktop Windows paths and purge removes legacy desktop paths from recycle bin', async () => {

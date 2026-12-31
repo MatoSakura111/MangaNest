@@ -689,6 +689,7 @@
       var keepK = {
         s: s, wrap: wrap,
         close: close,
+        isStale: isStale,
         isOSON: function () { return OSON; },
         detOpen: function () { detOpen(); },
         paintLocalEps: function () { select.paintLocalEps(); },
@@ -928,6 +929,7 @@
           });
       }
       CARD.bindKeep(keepK);
+      if (CARD.refreshKeep) CARD.refreshKeep(keepK);
       andetSeg.addEventListener('click', function (ev) {
         var b = ev.target.closest && ev.target.closest('button[data-osw]');
         if (!b || b.disabled) return;

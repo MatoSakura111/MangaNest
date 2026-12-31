@@ -129,12 +129,20 @@ fn allowed(state: &AppState, p: &Path) -> bool {
 }
 
 /// 找书（跨所有扫描根）。
+///
+/// 热路径先查只读缓存（任意年龄、绝不触发扫描）；缓存里找不到才走
+/// `snapshot(..., true)`（允许 stale + 后台刷新），避免 TTL 一过期就同步扫全库。
 async fn find_book(state: &AppState, id: &str) -> Option<mh_core::library::Book> {
     let cfg = state.store.config();
     for r in mh_core::library::scan_roots(&cfg) {
         let svc = state.library.clone();
         let p = PathBuf::from(&r);
-        let Ok(snap) = tokio::task::spawn_blocking(move || svc.snapshot(&p, false)).await else {
+        if let Some(snap) = svc.cached(&p) {
+            if let Some(b) = snap.find_by_id(id) {
+                return Some(b.clone());
+            }
+        }
+        let Ok(snap) = tokio::task::spawn_blocking(move || svc.snapshot(&p, true)).await else {
             continue;
         };
         if let Some(b) = snap.find_by_id(id) {
@@ -477,5 +485,84 @@ mod tests {
             "image/jpeg"
         );
         assert_eq!(crate::mime::for_path(&p.to_string_lossy()), "image/png");
+    }
+
+    fn png() -> Vec<u8> {
+        let mut v = b"\x89PNG\r\n\x1a\n".to_vec();
+        v.extend_from_slice(&[0, 0, 0, 13]);
+        v.extend_from_slice(b"IHDR");
+        v.extend_from_slice(&1u32.to_be_bytes());
+        v.extend_from_slice(&1u32.to_be_bytes());
+        v.extend_from_slice(&[8, 2, 0, 0, 0]);
+        v
+    }
+
+    fn tmp(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("mh-reader-{}-{}", tag, std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn make_state(tag: &str, root: &Path) -> (Arc<AppState>, PathBuf) {
+        let data = tmp(tag);
+        let state = AppState::with_home(
+            PathBuf::from("web"),
+            data.clone(),
+            Arc::new(crate::host::NullHost),
+            crate::cloud::Hub::real(),
+            data.join("online-home"),
+        );
+        let mut patch = serde_json::Map::new();
+        patch.insert(
+            "mangaRoot".into(),
+            Value::String(root.to_string_lossy().to_string()),
+        );
+        state.store.save_config(&patch);
+        (state, data)
+    }
+
+    #[test]
+    fn find_book_hits_stale_cache_without_rescan() {
+        let root = tmp("lib");
+        let book = root.join("书一");
+        std::fs::create_dir_all(&book).unwrap();
+        std::fs::write(book.join("1.png"), png()).unwrap();
+        let (state, data) = make_state("state-a", &root);
+
+        // 预热缓存（首次打开允许同步建缓存）
+        let snap = state.library.snapshot(&root, false);
+        assert_eq!(snap.books.len(), 1);
+        let id = snap.books[0].id.to_string();
+
+        // 盘上新增一本并把缓存调旧到 TTL 之外
+        let book2 = root.join("书二");
+        std::fs::create_dir_all(&book2).unwrap();
+        std::fs::write(book2.join("1.png"), png()).unwrap();
+        state
+            .library
+            .backdate_for_test(&root, crate::library_service::TTL + std::time::Duration::from_secs(1));
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let got = rt.block_on(find_book(&state, &id));
+        assert!(got.is_some(), "过期缓存里已有的书仍应能打开");
+        assert_eq!(got.unwrap().id.to_string(), id);
+        let after = state.library.cached(&root).unwrap();
+        assert_eq!(after.books.len(), 1, "打开书不得同步触发全库重扫");
+
+        // 未找到的书返回 None，同样不强制同步扫描
+        let missing = rt.block_on(find_book(&state, "99999999"));
+        assert!(missing.is_none());
+        assert_eq!(
+            state.library.cached(&root).unwrap().books.len(),
+            1,
+            "未命中也不得同步重扫"
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&data);
     }
 }

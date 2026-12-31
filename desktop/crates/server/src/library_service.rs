@@ -205,6 +205,19 @@ impl LibraryService {
     pub fn cache_len(&self) -> usize {
         self.cache.read().map(|g| g.len()).unwrap_or(0)
     }
+
+    /// 测试专用：把某个根的缓存时间调旧，模拟 TTL 过期（不触发扫描）。
+    #[cfg(test)]
+    pub fn backdate_for_test(&self, root: &Path, age: Duration) {
+        let key = norm_path(&root.to_string_lossy());
+        let now = Instant::now();
+        let at = now.checked_sub(age).unwrap_or(now);
+        if let Ok(mut g) = self.cache.write() {
+            if let Some(c) = g.get_mut(&key) {
+                c.at = at;
+            }
+        }
+    }
 }
 
 /// 给测试用的库根构造。
@@ -273,6 +286,37 @@ mod tests {
         let alt = PathBuf::from(root.to_string_lossy().replace('\\', "/"));
         let _ = svc.snapshot(&alt, false);
         assert_eq!(svc.cache_len(), 1, "归一化后应当只有一条缓存");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn stale_snapshot_returns_old_without_sync_scan() {
+        let root = tmp("c");
+        let book = root.join("书一");
+        fs::create_dir_all(&book).unwrap();
+        fs::write(book.join("1.png"), png()).unwrap();
+
+        let svc = LibraryService::new();
+        let s1 = svc.snapshot(&root, false);
+        assert_eq!(s1.books.len(), 1);
+
+        // 盘上新增一本，并把缓存调旧到 TTL 之外
+        let book2 = root.join("书二");
+        fs::create_dir_all(&book2).unwrap();
+        fs::write(book2.join("1.png"), png()).unwrap();
+        svc.backdate_for_test(&root, TTL + Duration::from_secs(1));
+
+        // 只读缓存：任意年龄都直接命中，不扫盘
+        let c = svc.cached(&root).expect("过期缓存仍应可只读命中");
+        assert_eq!(c.books.len(), 1, "cached 绝不能触发扫描");
+        assert!(Arc::ptr_eq(&s1.books, &c.books));
+
+        // allow_stale=true：先回旧快照并标 stale，不做同步扫描
+        let s2 = svc.snapshot(&root, true);
+        assert!(s2.stale, "过期后应当返回 stale 旧快照");
+        assert_eq!(s2.books.len(), 1, "过期路径不得同步重扫整个库");
+        assert!(Arc::ptr_eq(&s1.books, &s2.books));
+
         let _ = fs::remove_dir_all(&root);
     }
 }

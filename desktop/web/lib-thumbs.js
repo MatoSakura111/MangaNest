@@ -116,10 +116,18 @@ var LIBTHUMB = (function () {
     return true;
   }
 
+  /* 网页版 boot-images 会把 getAttribute('src') 兜底成 dataset.mhVsrc（即使真实 src 已被释放清空），
+     判断 src 是否真实存在必须看原始属性，否则切回页面时 restoreOne 误判为「还在」而拒绝回填。 */
+  function hasSrcAttr(img) {
+    if (!img) return false;
+    if (typeof img.hasAttribute === 'function' && !img.hasAttribute('src')) return false;
+    return !!(img.getAttribute && img.getAttribute('src'));
+  }
+
   /** 回填：优先 data-rel-src 再回退 data-src；恢复后保留 data-rel-src，支持多次释放/恢复循环。 */
   function restoreOne(img) {
     if (!img || img.tagName !== 'IMG' || !img.getAttribute) return false;
-    if (img.getAttribute('src')) return false;
+    if (hasSrcAttr(img)) return false;
     var saved = img.getAttribute('data-rel-src') || img.getAttribute('data-src');
     if (!saved) return false;
     img.loading = 'eager';
@@ -234,7 +242,7 @@ var LIBTHUMB = (function () {
     for (var i = 0; i < imgs.length; i++) {
       var img = imgs[i];
       /* 被离屏释放而清空 src 的可见图：直接从保存地址回填，别留在空 src。 */
-      if (!img.getAttribute('src') && near(img)
+      if (!hasSrcAttr(img) && near(img)
           && (img.getAttribute('data-rel-src') || img.getAttribute('data-src'))) {
         if (restoreOne(img)) { img.__mhSeen = gen; hit++; }
         continue;

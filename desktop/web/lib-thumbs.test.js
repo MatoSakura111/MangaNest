@@ -30,6 +30,7 @@ function makeImg(src, opt) {
       return { top: top, bottom: top + 100, left: 0, right: 100 };
     },
     getAttribute(k) { return this._attrs[k] == null ? null : this._attrs[k]; },
+    hasAttribute(k) { return this._attrs[k] != null; },
     setAttribute(k, v) { this._attrs[k] = String(v); },
     removeAttribute(k) { delete this._attrs[k]; },
   };
@@ -271,6 +272,31 @@ test('离屏释放不覆盖 data-src；回填优先 data-rel-src，可回退 dat
   s.LIBTHUMB.stop();
 });
 
+
+test('网页版 getAttribute(src) 深兜底：真实 src 已清空时回填不被误判已有 src', () => {
+  const state = { io: null };
+  class FakeIO {
+    constructor(cb) { this.cb = cb; this.targets = []; state.io = this; }
+    observe(el) { this.targets.push(el); }
+    disconnect() { this.targets = []; }
+  }
+  const s = load({ IntersectionObserver: FakeIO });
+  const im = makeImg('/api/thumb/12?w=300', { dataSrc: '/api/thumb/12?w=300' });
+  im.dataset.mhVsrc = '/api/thumb/12?w=300';
+  const origGet = im.getAttribute.bind(im);
+  im.getAttribute = function (k) {
+    if (k === 'src' && !im.hasAttribute('src') && im.dataset.mhVsrc) return im.dataset.mhVsrc;
+    return origGet(k);
+  };
+  s.LIBTHUMB.wireRelease(makeBox([im]));
+  state.io.cb([{ target: im, isIntersecting: false }]);
+  assert.equal(im.hasAttribute('src'), false, '释放后真实 src 属性已清空');
+  assert.equal(im.getAttribute('src'), '/api/thumb/12?w=300', '网页版 getAttribute 仍兜底返回虚拟地址');
+  state.io.cb([{ target: im, isIntersecting: true }]);
+  assert.equal(im.src, '/api/thumb/12?w=300', '切回页面必须按 data-rel-src 回填');
+  assert.equal(im.hasAttribute('src'), true, '回填后真实 src 属性恢复');
+  s.LIBTHUMB.stop();
+});
 
 test('多次 release/restore 循环仍可恢复：data-rel-src 保留原值不被覆盖，data-src 兜底保留', () => {
   const state = { io: null, created: 0 };

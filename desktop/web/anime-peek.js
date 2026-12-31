@@ -154,9 +154,9 @@ window.MHPEEK = (function () {
       if (!wrap.classList.contains('pd-split') || wrap.classList.contains('pd-full')) return;
       var isPeek = wrap.classList.contains('pd-peek');
       var onHandle = !!(ev.target && (ev.target === handle || handle.contains(ev.target)));
-      if (!isPeek && !onHandle && ev.target && ev.target.closest
-          && ev.target.closest('input,textarea,select,a')) return;
-      if (isPeek || onHandle) ev.preventDefault();
+      /* 左页面展开交互期间不允许误触卡片内容自动收回：仅握把可拖拽收起；收起态仍可点/拖露出条展开。 */
+      if (!isPeek && !onHandle) return;
+      ev.preventDefault();
       var cardW = cardBox.offsetWidth || 380;
       var minX = -cardW + PEEK_EXPOSED;
       var maxX = 10;
@@ -241,22 +241,6 @@ window.MHPEEK = (function () {
         setPeek(false);
       }
     }, true);
-
-    var wheelSum = 0, wheelAt = 0;
-    cardBox.addEventListener('wheel', function (ev) {
-      if (!wrap.classList.contains('pd-split') || wrap.classList.contains('pd-peek')
-          || wrap.classList.contains('pd-full')) return;
-      if (Math.abs(ev.deltaX) <= Math.abs(ev.deltaY) * 1.5 || ev.deltaX <= 0) return;
-      var now = Date.now();
-      if (now - wheelAt > 260) wheelSum = 0;
-      wheelAt = now;
-      wheelSum += ev.deltaX;
-      if (wheelSum >= 80) {
-        wheelSum = 0;
-        ev.preventDefault();
-        setPeek(true);
-      }
-    }, { passive: false });
 
     return function unbind() {
       if (dragRaf) { cancelAnimationFrame(dragRaf); dragRaf = 0; }

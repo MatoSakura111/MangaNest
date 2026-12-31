@@ -182,30 +182,20 @@ window.MHESC = (function () {
   function push(fn, opts) {
     opts = opts || {};
     var id = nextId++;
+    var removed = false;
     var entry = {
       id: id,
       fn: fn,
       modal: !!opts.modal,
       page: !!opts.page,
+      /* dismiss：长按首页静默清栈时用（直接关页，不走带停靠播放器分层的返回 fn）。 */
+      dismiss: typeof opts.dismiss === 'function' ? opts.dismiss : null,
       el: opts.el || null,
       tab: opts.tab !== undefined && opts.tab !== null ? String(opts.tab)
         : ((document.body && document.body.dataset && document.body.dataset.tab) || ''),
       hasHistory: false
     };
-    var delegated = delegateOwnsHistory();
-    if (!delegated && opts.history && window.history && typeof window.history.pushState === 'function') {
-      try {
-        window.history.pushState({ __mhModal: id }, '', location.pathname);
-        entry.hasHistory = true;
-      } catch (e) { }
-    }
-    stack.push(entry);
-    if (delegated && typeof backDelegate.onPush === 'function') {
-      try { backDelegate.onPush(entry); } catch (e) { }
-    }
-    syncRouter();
-    var removed = false;
-    return function pop() {
+    function pop() {
       if (removed) return;
       removed = true;
       var i = stack.indexOf(entry);
@@ -223,7 +213,21 @@ window.MHESC = (function () {
         try { backDelegate.onPop(entry); } catch (e) { }
       }
       syncRouter();
-    };
+    }
+    entry.pop = pop;
+    var delegated = delegateOwnsHistory();
+    if (!delegated && opts.history && window.history && typeof window.history.pushState === 'function') {
+      try {
+        window.history.pushState({ __mhModal: id }, '', location.pathname);
+        entry.hasHistory = true;
+      } catch (e) { }
+    }
+    stack.push(entry);
+    if (delegated && typeof backDelegate.onPush === 'function') {
+      try { backDelegate.onPush(entry); } catch (e) { }
+    }
+    syncRouter();
+    return pop;
   }
 
   function onActiveTab(it, tab) {
@@ -276,6 +280,39 @@ window.MHESC = (function () {
     var top = findLast(function () { return true; }, tab);
     if (top) { top.fn(); return true; }
     return false;
+  }
+
+  /** 长按首页静默清空当前标签：先弹层，再整叠子页（优先 dismiss，不产生撤回条），
+   *  最后兜底清理残留的临时入口（下拉 / 选择模式 / 在线面板），不碰其它标签。 */
+  function clearTab(tab) {
+    var t = (tab !== undefined && tab !== null && tab !== '')
+      ? String(tab)
+      : ((document.body && document.body.dataset && document.body.dataset.tab) || '');
+    var count = 0;
+    for (var g1 = 0; g1 < 128; g1++) {
+      var m = findLast(function (it) { return it.modal; }, t);
+      if (!m) break;
+      count++;
+      try { m.fn(); } catch (e) { }
+      if (stack.indexOf(m) >= 0) { try { m.pop(); } catch (e) { } }
+    }
+    for (var g2 = 0; g2 < 128; g2++) {
+      var p = findLast(function (it) { return it.page; }, t);
+      if (!p) break;
+      count++;
+      var run = p.dismiss || p.fn;
+      try { if (typeof run === 'function') run(); } catch (e) { }
+      if (stack.indexOf(p) >= 0) { try { p.pop(); } catch (e) { } }
+    }
+    for (var g3 = 0; g3 < 128; g3++) {
+      var r = findLast(function () { return true; }, t);
+      if (!r) break;
+      count++;
+      try { if (typeof r.fn === 'function') r.fn(); } catch (e) { }
+      if (stack.indexOf(r) >= 0) { try { r.pop(); } catch (e) { } }
+    }
+    syncRouter();
+    return count;
   }
 
   /** 返回动作唯一实现：Esc 与 MHROUTER.back 共用。
@@ -393,6 +430,7 @@ window.MHESC = (function () {
     popModal: popModal,
     popPage: popPage,
     popTop: popTop,
+    clearTab: clearTab,
     back: function (tab) { return backAction(tab); },
     setBackDelegate: function (d) { backDelegate = d || null; }
   };

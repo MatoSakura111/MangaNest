@@ -16,6 +16,7 @@ test('GitHub 仓库按钮点击通过 openExternal 打开 MangaNest 仓库', () 
     dataset: {},
     querySelector: () => null,
     querySelectorAll: () => [],
+    addEventListener: () => {},
   };
   const sandbox = {
     console,

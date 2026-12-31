@@ -330,7 +330,7 @@ window.MHANIME_FINDER = function (ctx) {
         if (leftClosed && wrap.isConnected && cardBox) {
           leftClosed = false;
           wrap.insertBefore(cardBox, wrap.firstChild);
-          escPop = escPush(onBack, { page: true, el: wrap });
+          escPop = escPush(onBack, { page: true, el: wrap, dismiss: close });
           if (window.MHPEEK && window.MHPEEK.syncTog) window.MHPEEK.syncTog(wrap);
           if (window.MHPLAYER && window.MHPLAYER.watchLayout) window.MHPLAYER.watchLayout();
           return;
@@ -349,13 +349,17 @@ window.MHANIME_FINDER = function (ctx) {
          处于栈顶时才轮得到，不会和上层子弹层抢同一次按键。 */
       var unbindPeek = window.MHPEEK ? MHPEEK.attach(wrap) : null;
       if (window.MHPEEK && MHPEEK.syncTog) MHPEEK.syncTog(wrap);
-      var escPop = escPush(onBack, { page: true, el: wrap });
+      var escPop = escPush(onBack, { page: true, el: wrap, dismiss: close });
       function close(fromBtn) {
         if (done) return;
         /* 关闭/收起搜索层时保持联想关闭：清掉下拉并抑制，避免残留或赛后重开。 */
         if (C.suggest && C.suggest.suppress) C.suggest.suppress();
         closedQuery = input.value.trim() || S.SEARCH_Q || '';
-        if (!leftClosed && window.MHPLAYER && MHPLAYER.isDockedIn && MHPLAYER.isDockedIn(wrap)) {
+        var below = document.querySelectorAll('.modal.anidetail, .modal.tagpick');
+        var prev = below.length ? below[below.length - 1] : null;
+        var dockedHere = !!(window.MHPLAYER && MHPLAYER.isDockedIn && MHPLAYER.isDockedIn(wrap));
+        /* 停靠播放器且没有下层页时才只关左页；有下层页（详情/标签）时退回上一层左页。 */
+        if (!leftClosed && dockedHere && !prev) {
           leftClosed = true;
           if (escPop) { escPop(); escPop = null; }
           if (cardBox && cardBox.parentNode) cardBox.parentNode.removeChild(cardBox);
@@ -368,9 +372,11 @@ window.MHANIME_FINDER = function (ctx) {
         if (unbindPeek) { unbindPeek(); unbindPeek = null; }
         if (window.MHEPLIST) MHEPLIST.closePop();
         document.removeEventListener('mh-player-gone', onPlayerGone);
-        /* 播放器停在这一层时先收播放器：原生视频窗挂在 pdock 上，
-           弹层被摘掉后它不会自己消失，会留在屏幕上变成一块孤儿。 */
-        if (window.MHPLAYER && MHPLAYER.isDockedIn && MHPLAYER.isDockedIn(wrap)) MHPLAYER.close();
+        /* 播放器停在这一层时：有下层左页则停靠回下层（保留展开/收起态），否则收播放器防孤儿视频窗。 */
+        if (dockedHere) {
+          if (prev) MHPLAYER.dockTo(prev, { keepOld: true, peek: wrap.classList.contains('pd-peek') });
+          else MHPLAYER.close();
+        }
  /*：关搜索层时先收掉在线看那一页，换源浮窗跟着一起消失 */
         S.OS_QUIET = 1;                  /* 这一层都要没了，别再把结果页画一遍 */
         if (S.AFMODE === 'os' && S.BACKFROM) S.BACKFROM();
@@ -383,8 +389,6 @@ window.MHANIME_FINDER = function (ctx) {
         if (fromBtn && !leftClosed) pushFinderUndo();
         /* 进 finder 时收回来的小窗放回去：视频重新停回原详情的 pdock，原详情态恢复。 */
         if (window.MHANIFINDER_PIP) window.MHANIFINDER_PIP.exit(wrap);
-        var below = document.querySelectorAll('.modal.anidetail, .modal.tagpick');
-        var prev = below.length ? below[below.length - 1] : null;
         if (prev) {
           var pbox = prev.querySelector && prev.querySelector('.modalbox');
           if (pbox && window.ANIM && ANIM.floatIn) ANIM.floatIn(pbox);

@@ -633,7 +633,7 @@ test('MHPEEK.toggle 持久化 pdPeekDefault 并同步开关，握把只切当前
 
   const detail = read('anime-detail.js');
   assert.ok(!detail.includes('peek: false'), 'anime-detail.js 不得固定传 peek:false 强制展开');
-  assert.ok(detail.includes('MHPEEK.defaultPeek'), '进详情停靠应读取 MHPEEK.defaultPeek()');
+  assert.ok(detail.includes('var keepPeek ='), '从标签进入详情停靠应继承当前左页展开态，不自动收回');
   const bind = read('player/dom-bind.js');
   assert.ok(/hostModal\.classList\.toggle\('pd-peek', S\.pdPeekDefault !== false\)/.test(bind), 'mount 应按 S.pdPeekDefault 显式同步 pd-peek');
   const mini = read('player/mini.js');

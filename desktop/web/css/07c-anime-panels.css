@@ -290,15 +290,18 @@
 }
 .eprow.sel .eplab{color:var(--ink);font-weight:600}
 .eprow.sel .epname{color:var(--ink)}
-/* 详情页选择模式圆形勾选点：普通态也保留同一占位（visibility 隐藏），
-   进入 .eplist.selecting 才显现，保证两态列 x 坐标/行高/padding 完全一致。 */
+/* 详情页选择模式圆形勾选点：绝对定位在行尾播放键位，普通态不占布局位，
+   集号左缘与「共 N 集」对齐；选择态显现并隐藏播放键，行内文字零位移。 */
 .eprow .epchk{
-  display:inline-block;visibility:hidden;flex:none;width:15px;height:15px;border-radius:50%;
+  position:absolute;top:50%;right:calc(14px + 7.5px);transform:translateY(-50%) scale(.88);
+  display:block;visibility:hidden;opacity:0;width:15px;height:15px;border-radius:50%;
   border:1.25px solid color-mix(in oklab,var(--ink-2) 55%,transparent);
-  background:transparent;position:relative;box-sizing:border-box;
-  transition:background var(--t-mid) var(--ease-out),border-color var(--t-mid) var(--ease-out);
+  background:transparent;box-sizing:border-box;pointer-events:none;
+  transition:background var(--t-fast) var(--ease-out),border-color var(--t-fast) var(--ease-out),opacity var(--t-fast) var(--ease-out),transform var(--t-fast) var(--ease-out);
 }
-.eplist.selecting .eprow .epchk{visibility:visible}
+.eplist.selecting .eprow .epchk{visibility:visible;opacity:1;transform:translateY(-50%) scale(1)}
+.eplist.selecting .eprow .epplay{visibility:hidden;opacity:0;pointer-events:none}
+@media (prefers-reduced-motion:reduce){.eprow .epchk,.eprow .epplay{transition:none}}
 .eplist.selecting .eprow:hover .epchk{border-color:color-mix(in oklab,var(--ink) 80%,transparent)}
 .eplist.selecting .eprow.sel .epchk{
   background:color-mix(in oklab,var(--accent) 86%,transparent);
@@ -568,9 +571,9 @@
   padding:2px 9px;border-radius:var(--radius-xs);background:var(--pill-bg);color:var(--ink-2)}
 .osfacts .aftype{color:var(--accent);background:color-mix(in oklab,var(--accent) 12%,transparent)}
 
-.modal.tagpick .mhead,.modal.anidetail .mhead{gap:10px}
-.modal.tagpick .mhead>b,.modal.anidetail .mhead>b{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.modal:is(.tagpick,.anidetail,.anifinder) .mhead .macts{display:flex;align-items:center;gap:4px;margin-left:auto;flex:none}
+.modal.tagpick .mhead{gap:10px}
+.modal.tagpick .mhead>b{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.modal:is(.tagpick,.anifinder) .mhead .macts{display:flex;align-items:center;gap:4px;margin-left:auto;flex:none}
 .anifinder .mhead .iconbtn,
 .modal.tagpick .mhead .iconbtn{
   width:30px;height:30px;min-height:30px;padding:0;border:0;border-radius:var(--radius-sm);
@@ -580,17 +583,30 @@
 .modal.tagpick .mhead .iconbtn:hover:not(:disabled){
   background:var(--hover);border-color:transparent;color:var(--ink);box-shadow:none;
 }
-.modal.anidetail.dl-c .mhead .iconbtn.pd-peek-tog,
+/* 默认进入左页开关：与顶栏 .rail-ico 同源的圆角浅灰遮罩（停靠抽屉标题行右侧）。 */
+.modal.anidetail.dl-c .pd-peek-tog{
+  display:none;
+  width:30px;height:30px;min-height:30px;padding:0;border:0;border-radius:var(--radius-sm);
+  corner-shape:squircle;background:transparent;box-shadow:none;color:var(--ink);opacity:.86;
+  place-items:center;flex:none;
+  transition:background-color var(--t-mid) var(--ease-out),color var(--t-mid) var(--ease-out),opacity var(--t-mid) var(--ease-out);
+}
 .modal.anifinder .mhead .iconbtn.pd-peek-tog,
 .modal.tagpick .mhead .iconbtn.pd-peek-tog{display:none}
-.modal.anidetail.dl-c.pd-split .mhead .iconbtn.pd-peek-tog,
+.modal.anidetail.dl-c.pd-split .pd-peek-tog,
 .modal.anifinder.pd-split .mhead .iconbtn.pd-peek-tog,
 .modal.tagpick.pd-split .mhead .iconbtn.pd-peek-tog{display:inline-grid}
-.modal.anidetail.dl-c .mhead .iconbtn.pd-peek-tog.on,
+.modal.anidetail.dl-c .pd-peek-tog:hover:not(:disabled){
+  background:rgba(128,140,155,.16);border-color:transparent;color:var(--ink);opacity:1;box-shadow:none;
+}
+.modal.anidetail.dl-c .pd-peek-tog:active:not(:disabled){
+  background:var(--press-bg);transition-duration:0s;
+}
+.modal.anidetail.dl-c .pd-peek-tog.on,
 .modal.anifinder .mhead .iconbtn.pd-peek-tog.on,
-.modal.tagpick .mhead .iconbtn.pd-peek-tog.on{background:var(--accent-soft);color:var(--accent);border-color:transparent}
-.modal .mhead .iconbtn.pd-peek-tog .pd-tog-knob{transform-box:fill-box;transform-origin:center;transition:transform .12s var(--ease-out)}
-.modal .mhead .iconbtn.pd-peek-tog.on .pd-tog-knob{transform:translateX(9px)}
+.modal.tagpick .mhead .iconbtn.pd-peek-tog.on{background:rgba(128,140,155,.18);color:var(--ink);border-color:transparent}
+.modal .iconbtn.pd-peek-tog .pd-tog-knob{transform-box:fill-box;transform-origin:center;transition:transform var(--t-fast) var(--ease-out)}
+.modal .iconbtn.pd-peek-tog.on .pd-tog-knob{transform:translateX(9px)}
 .anifinder .afsites{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
 .anifinder .afsites[hidden]{display:none}
 

@@ -39,6 +39,46 @@
   var tabCur = null;
   var tabTok = 0;
 
+  ANIM.tabPageIn = function (el, opts) {
+    if (!el || !el.style) return false;
+    var o = opts || {};
+    var instant = reduced() || !!o.instant;
+    var ftok = (el.__floatTok = (el.__floatTok || 0) + 1);
+    var cleanPage = function () {
+      el.style.opacity = "";
+      el.style.transform = "";
+      el.style.transition = "";
+      el.style.willChange = "";
+    };
+    if (instant) {
+      cleanPage();
+      return true;
+    }
+    var dir = o.dir < 0 ? -1 : 1;
+    var hasBg = !!(document.body && document.body.classList && document.body.classList.contains("has-bg"));
+    var dist = hasBg ? TAB_NEXT_X : PLAIN_X;
+    var ms = hasBg ? TAB_MS : PLAIN_IN_MS;
+    el.style.transition = "none";
+    el.style.transform = "translateX(" + (dir * dist) + "px)";
+    if (hasBg) {
+      el.style.opacity = "";
+      el.style.willChange = "transform";
+    } else {
+      el.style.opacity = String(PLAIN_FROM_OP);
+      el.style.willChange = "opacity, transform";
+    }
+    if (!ANIM.tween) { cleanPage(); return true; }
+    ANIM.tween(ms, function (e) {
+      if (ftok !== el.__floatTok) return;
+      if (!hasBg) el.style.opacity = (PLAIN_FROM_OP + (1 - PLAIN_FROM_OP) * e).toFixed(4);
+      el.style.transform = "translateX(" + (dir * dist * (1 - e)).toFixed(2) + "px)";
+    }, function () {
+      if (ftok !== el.__floatTok) return;
+      cleanPage();
+    }, easeOutQuint);
+    return true;
+  };
+
   ANIM.switchTab = function (next, opts) {
     var main = document.querySelector("main");
     if (!main || !next) return false;
@@ -46,6 +86,7 @@
     var all = main.querySelectorAll("section"), cur = null, i;
     var targetScroll = (opts && typeof opts.scrollTop === "number" && opts.scrollTop > 0) ? opts.scrollTop : 0;
     var dir = (opts && opts.dir < 0) ? -1 : 1;
+    var skipOut = !!(opts && opts.skipOut);
 
     for (i = 0; i < all.length; i++) strip(all[i]);
 
@@ -69,8 +110,8 @@
 
     var hasBg = !!(document.body && document.body.classList.contains("has-bg"));
 
-    /* 无壁纸：旧页同帧让位，新页 0.86 起淡入 + 方向滑入（任意时刻只有一页可见，不叠页不闪底）。 */
-    if (!hasBg) {
+    /* 无壁纸或来源页是子页（根页本就被遮罩隐藏）：旧页同帧让位，新页方向滑入（不叠双重曝光、不闪旧根页）。 */
+    if (!hasBg || skipOut) {
       for (i = 0; i < all.length; i++) all[i].classList.remove("active");
       main.classList.remove("anim-host");
       next.classList.add("active");
@@ -79,21 +120,27 @@
       tabCur = next;
 
       var ftok = (next.__floatTok = (next.__floatTok || 0) + 1);
+      var dist = hasBg ? TAB_NEXT_X : PLAIN_X;
+      var ms = hasBg ? TAB_MS : PLAIN_IN_MS;
       var cleanupPlain = function () {
         strip(next);
         try { window.dispatchEvent(new Event("anim:tab")); } catch (e) { }
       };
       next.style.transition = "none";
-      next.style.opacity = String(PLAIN_FROM_OP);
-      next.style.transform = "translateX(" + (dir * PLAIN_X) + "px)";
-      next.style.willChange = "opacity, transform";
+      if (!hasBg) {
+        next.style.opacity = String(PLAIN_FROM_OP);
+        next.style.willChange = "opacity, transform";
+      } else {
+        next.style.willChange = "transform";
+      }
+      next.style.transform = "translateX(" + (dir * dist) + "px)";
       next.style.pointerEvents = "none";
 
       if (!ANIM.tween) { cleanupPlain(); return true; }
-      ANIM.tween(PLAIN_IN_MS, function (e) {
+      ANIM.tween(ms, function (e) {
         if (tok !== tabTok || ftok !== next.__floatTok) return;
-        next.style.opacity = (PLAIN_FROM_OP + (1 - PLAIN_FROM_OP) * e).toFixed(4);
-        next.style.transform = "translateX(" + (dir * PLAIN_X * (1 - e)).toFixed(2) + "px)";
+        if (!hasBg) next.style.opacity = (PLAIN_FROM_OP + (1 - PLAIN_FROM_OP) * e).toFixed(4);
+        next.style.transform = "translateX(" + (dir * dist * (1 - e)).toFixed(2) + "px)";
       }, function () {
         if (tok !== tabTok || ftok !== next.__floatTok) return;
         cleanupPlain();

@@ -535,7 +535,15 @@
       var liveT = 0;
       var osScrollT = 0;   /* detOpen 里 16ms 滚动校正的 setTimeout 句柄，关闭时清掉 */
       var cardBox = wrap.querySelector('.modalbox');
-      var escPop = escPush(function () { close(); }, { page: true, el: wrap });
+      /* Esc / 顶栏返回：停靠播放器时先退播放器回到完整详情页，再按一次才关详情页。 */
+      function onPageBack() {
+        if (!stacked && window.MHPLAYER && MHPLAYER.isDockedIn && MHPLAYER.isDockedIn(wrap)) {
+          if (MHPLAYER.escape) MHPLAYER.escape();
+          return;
+        }
+        close();
+      }
+      var escPop = escPush(onPageBack, { page: true, el: wrap, dismiss: close });
       /* 播放器自己关掉之后（它派 mh-player-gone）：左页已关闭时把宿主壳整层收掉。 */
       function onPlayerGone() {
         if (!leftClosed) return;
@@ -561,7 +569,7 @@
           S.dir = s.dir || '';
           S.close = close;
           openSeq = ++DET_SEQ;   /* 重新挂回：刷新代数，让 liveTick 等回调继续生效 */
-          escPop = escPush(function () { close(); }, { page: true, el: wrap });
+          escPop = escPush(onPageBack, { page: true, el: wrap, dismiss: close });
           if (window.MHPEEK && window.MHPEEK.syncTog) window.MHPEEK.syncTog(wrap);
           if (window.MHPLAYER && MHPLAYER.watchLayout) MHPLAYER.watchLayout();
           return;
@@ -577,6 +585,7 @@
         if (!stacked && !leftClosed && window.MHPLAYER && MHPLAYER.isDockedIn
             && MHPLAYER.isDockedIn(wrap)) {
           leftClosed = true;
+          if (CARD.closeDrawer) CARD.closeDrawer(wrap);
           if (escPop) { escPop(); escPop = null; }
           if (S.close === close) S.close = null;
           if (cardBox && cardBox.parentNode) cardBox.parentNode.removeChild(cardBox);
@@ -587,6 +596,7 @@
         }
         done = true;
         closed = true;
+        if (CARD.closeDrawer) CARD.closeDrawer(wrap);
         DET_SEQ++;   /* 作废本卡所有在途回调 */
         document.removeEventListener('mh-player-gone', onPlayerGone);
         window.removeEventListener('mh:anime-progress', onWatchProg);
@@ -600,7 +610,7 @@
            从标签页叠上来的详情只退一层：播放器交还给下面的标签页继续播。 */
         if (window.MHPLAYER && MHPLAYER.isDockedIn && MHPLAYER.isDockedIn(wrap)) {
           if (stacked && opts.below && opts.below.isConnected) {
-            MHPLAYER.dockTo(opts.below, { keepOld: true });
+            MHPLAYER.dockTo(opts.below, { keepOld: true, peek: wrap.classList.contains('pd-peek') });
           } else MHPLAYER.close();
         }
         if (stacked && opts.below && opts.below.isConnected) pageIn(opts.below);
@@ -636,6 +646,10 @@
         var dlLeft = wrap.querySelector('.dlleft');
         if (factsTog && dlLeft) {
           factsTog.onclick = function () {
+            if (wrap.classList.contains('pd-split')) {
+              if (CARD.toggleFactsDrawer) CARD.toggleFactsDrawer({ s: s, wrap: wrap });
+              return;
+            }
             var open = dlLeft.classList.toggle('pd-facts-open');
             var ch = factsTog.querySelector('i');
             if (ch) ch.textContent = open ? '▴' : '▾';
@@ -1016,8 +1030,9 @@
       var dockP = !!(stacked && window.MHPLAYER && MHPLAYER.isOpen());
       if (dockP) wrap.classList.add('pd-split');
       document.body.appendChild(wrap);
-      var peekDefault = (window.MHPEEK && MHPEEK.defaultPeek) ? !!MHPEEK.defaultPeek() : true;
-      if (dockP) MHPLAYER.dockTo(wrap, { keepOld: true, peek: peekDefault });
+      /* 从标签页等已展开左页进入详情：继承当前左页展开/收起态，不在交互中自动收回。 */
+      var keepPeek = !!(opts.below && opts.below.classList && opts.below.classList.contains('pd-peek'));
+      if (dockP) MHPLAYER.dockTo(wrap, { keepOld: true, peek: keepPeek });
       /* 从标签页新开详情：纯淡入 + 首屏滚动瞬时到位，避免和骨架/滚动叠加成跳动。 */
       if (stacked) pageIn(wrap, { plain: true });
       var autoLocal = (opts && opts.autoLocal) || '';

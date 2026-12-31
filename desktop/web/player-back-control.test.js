@@ -78,7 +78,7 @@ test('4) 导航子页卡片：无页内返回/关闭 ×，保留左页收起键�
   const index = read('index.html');
   assert.ok(index.includes('id="railBack"'), 'index.html 应有顶栏全局返回键 #railBack');
   assert.ok(index.includes('返回（Esc）'), '全局返回键 title 应为 返回（Esc）');
-  assert.ok(/\.railbrand\{[^}]*width\s*:\s*116px/.test(shellCss), '品牌/返回槽位固定宽 116px，tabs 不挪位');
+  assert.ok(/\.railbrand\{[^}]*width\s*:\s*140px/.test(shellCss), '品牌/返回/首页槽位固定宽 140px，tabs 不挪位');
 
   for (const [name, src] of [['detail/card.js', card], ['detail/tagpick.js', tagpick], ['anime-finder.js', finder]]) {
     assert.ok(!src.includes('data-a="detback"'), name + ' 不应再有 detback');

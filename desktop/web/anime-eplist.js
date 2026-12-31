@@ -15,6 +15,12 @@ window.MHEPLIST = (function () {
   var openPop = null;
   var openOwner = null;
   var popEsc = null;
+  var POP_OUT_MS = 120;
+
+  function isReduced() {
+    try { return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); }
+    catch (e) { return false; }
+  }
 
   function closePop() {
     if (popEsc) {
@@ -22,13 +28,25 @@ window.MHEPLIST = (function () {
       popEsc = null;
       fn();
     }
-    if (openPop && openPop.parentNode) openPop.parentNode.removeChild(openPop);
-    if (openOwner && openOwner.btn) {
-      openOwner.btn.classList.remove('open');
-      openOwner.btn.setAttribute('aria-expanded', 'false');
-    }
+    var pop = openPop;
+    var owner = openOwner;
     openPop = null;
     openOwner = null;
+    if (owner && owner.btn) {
+      owner.btn.classList.remove('open');
+      owner.btn.setAttribute('aria-expanded', 'false');
+    }
+    if (pop && pop.parentNode) {
+      if (isReduced() || !pop.classList || !pop.classList.contains('on')) {
+        pop.parentNode.removeChild(pop);
+      } else {
+        if (pop.style) pop.style.pointerEvents = 'none';
+        pop.classList.remove('on');
+        setTimeout(function () {
+          if (pop.parentNode) pop.parentNode.removeChild(pop);
+        }, POP_OUT_MS);
+      }
+    }
   }
 
   document.addEventListener('mousedown', function (ev) {
@@ -379,10 +397,14 @@ window.MHEPLIST = (function () {
         return;
       }
       if (openOwner === owner) closePop();
+      var prevPage = curPage;
       curPage = p;
       paintPage();
       if (mode === 'top') { var b1 = getScrollBox(); if (b1) b1.scrollTop = 0; }
       else if (mode === 'section') scrollSectionTop(getScrollBox(), listEl);
+      if (p !== prevPage && window.ANIM && ANIM.paneIn) {
+        ANIM.paneIn(listEl, { axis: 'x', dir: p > prevPage ? 1 : -1, dist: 16, ms: 190 });
+      }
     }
 
     function ensureIdx(idx) {

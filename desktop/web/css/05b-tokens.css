@@ -7,7 +7,7 @@
   vertical-align:middle;
 }
 
-.cacherows{display:flex;flex-direction:column;gap:2px;}
+.cacherows{display:flex;flex-direction:column;gap:0;}
 
 .cacherow{
   margin:0;

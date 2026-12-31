@@ -76,6 +76,8 @@
   --ease-out: cubic-bezier(.22,1,.36,1);
   --press-bg: rgba(128,140,155,.26);
   --t-mid: 180ms;
+  --t-fold: 200ms;
+  --ease-fold: cubic-bezier(.25,.1,.25,1);
   --t-slow: 280ms;
   --t-page: 480ms;
 

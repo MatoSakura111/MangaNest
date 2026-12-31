@@ -798,6 +798,55 @@ test('copyFeedback：成功原位亮勾 1400ms 自恢复且不改文案结构；
   assert.equal(btn.classList.contains('mh-cp-on'), false);
 });
 
+test('tabPageIn：壁纸模式只动 transform 零 opacity 写入，无壁纸带方向淡入，skipOut 不叠旧页，reduced 瞬时清空', () => {
+  // 1) 壁纸模式：opacity 零写入 + 方向位移单调收拢 + 结束清空内联样式
+  const bg = buildAnimSandbox({ hasBg: true });
+  const box = makeStyleEl();
+  assert.equal(bg.ANIM.tabPageIn(box, { dir: 1 }), true);
+  assert.equal(txOf(box.style.transform), 40, '壁纸模式 dir=1 起点应为 +40px');
+  for (let f = 0; f < 40 && box.style.transform !== ''; f++) {
+    bg.pump(1);
+    assert.equal(box.style.opacity, '', '壁纸模式 tabPageIn 绝不得写 opacity');
+  }
+  assert.equal(box.style.transform, '');
+  assert.equal(box.style.willChange, '');
+
+  // 反向滑入
+  assert.equal(bg.ANIM.tabPageIn(box, { dir: -1 }), true);
+  assert.equal(txOf(box.style.transform), -40, '壁纸模式 dir=-1 起点应为 -40px');
+  bg.pump(40);
+  assert.equal(box.style.transform, '');
+
+  // 2) 无壁纸模式：0.86 → 1 淡入 + 34px 方向位移
+  const plain = buildAnimSandbox({ hasBg: false });
+  const pbox = makeStyleEl();
+  assert.equal(plain.ANIM.tabPageIn(pbox, { dir: 1 }), true);
+  assert.equal(txOf(pbox.style.transform), 34, '无壁纸模式 dir=1 起点应为 +34px');
+  assert.equal(Number(pbox.style.opacity), 0.86);
+  plain.pump(40);
+  assert.equal(pbox.style.opacity, '');
+  assert.equal(pbox.style.transform, '');
+
+  // 3) switchTab skipOut：来源页为子页时壁纸模式不挂旧根页 anim-out，仅新页滑入且不写 opacity
+  const { main, sections, mainCls } = buildTabMain(bg.ctx, true);
+  const [s1, s2] = sections;
+  main.scrollTop = 0;
+  assert.equal(bg.ANIM.switchTab(s2, { dir: 1, skipOut: true, scrollTop: 0 }), true);
+  assert.equal(mainCls.contains('anim-host'), false, 'skipOut 不应进入旧页覆盖宿主态');
+  assert.equal(s1.classList.contains('active'), false, 'skipOut 旧根页应同帧让位');
+  assert.equal(s2.style.opacity, '', 'skipOut 壁纸模式新页仍不得写 opacity');
+  assert.equal(txOf(s2.style.transform), 40);
+  bg.pump(40);
+  assert.equal(s2.style.transform, '');
+
+  // 4) reduced-motion：瞬时落位不残留
+  const rm = buildAnimSandbox({ reduced: true, hasBg: false });
+  const rbox = makeStyleEl();
+  assert.equal(rm.ANIM.tabPageIn(rbox, { dir: 1 }), true);
+  assert.equal(rbox.style.opacity, '');
+  assert.equal(rbox.style.transform, '');
+});
+
 test('菜单原点：menuIn 在微任务里按锚点算 transform-origin 并 clamp 进菜单矩形，无锚点回退居中顶边', async () => {
   const sb = buildWidgetSandbox();
   const m = sb.document.createElement('div');

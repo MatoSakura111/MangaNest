@@ -109,12 +109,6 @@ window.MHANIME_DETAIL_CARD = function (D) {
        选中态、在线看 host 全部抖掉。 */
     wrap.className = 'modal anidetail dl-c page';
     wrap.innerHTML = '<div class="modalbox">'
-      + '<div class="mhead">'
-      + '<span class="macts">'
-      + '<button class="ghost small iconbtn pd-peek-tog" type="button" data-a="peektog" title="默认进入左页开关" aria-label="默认进入左页开关" aria-pressed="false">'
-      + PEEK_ICON + '</button>'
-      + '</span>'
-      + '</div>'
       + '<div class="mbody">'
       + '<div class="dlleft">'
       + '<div class="andet">'
@@ -125,17 +119,36 @@ window.MHANIME_DETAIL_CARD = function (D) {
          在线看页签换成源站的（集数 / 线路 / 年份 / 类型 / 状态），
          由 anime-onsrc.js 的 onsrcHoist 把节点搬进 data-slot-*。 */
       + '<div class="cardside">'
+      /* 停靠抽屉里标题行右侧就是「默认进入左页开关」，不再单开 mhead 分隔行。 */
+      + '<div class="pd-hero-row">'
       + '<b class="pd-hero-title" title="' + esc(s.name) + '">' + esc(s.name) + '</b>'
+      + '<button class="ghost small iconbtn pd-peek-tog" type="button" data-a="peektog" title="默认进入左页开关" aria-label="默认进入左页开关" aria-pressed="false">'
+      + PEEK_ICON + '</button>'
+      + '</div>'
       + '<div class="cardosrc" data-slot-src></div>'
       /* 放送状态徽章：数据来自列表里的 bgmEps / bgmAired / bgmFinished，
          没有数据就不渲染（见 paintAirBadge）。 */
       + '<div class="andair" data-air hidden></div>'
-      + '<button class="pd-facts-tog" type="button" data-pd-facts-tog>'
-      + '<span>' + esc([
+      /* 停靠抽屉：信息与标签全部收进同宽下拉抽屉，首屏行高恒定。 */
+      + '<div class="andet-drop-host" data-andet-drop-host="facts">'
+      + '<button class="pd-facts-tog andet-field" type="button" data-pd-facts-tog aria-expanded="false">'
+      + '<span class="andet-field-v">' + esc([
           s.online ? onlineSrcName(s) : fmtBytes(s.bytes),
           s.online ? '' : (s.tag || ''),
           seenSummary
-        ].filter(Boolean).join(' · ') || '详细信息') + '</span><i>▾</i></button>'
+        ].filter(Boolean).join(' · ') || '详细信息') + '</span>'
+      + '<i class="andet-chev" aria-hidden="true">▾</i></button>'
+      + '<div class="andet-drop" data-andet-drop="facts" aria-hidden="true">'
+      + '<div class="andet-drop-body" data-andet-drop-body></div></div>'
+      + '</div>'
+      + '<div class="andet-drop-host" data-andet-drop-host="tags">'
+      + '<button class="pd-tags-tog andet-field" type="button" data-pd-tags-tog aria-expanded="false" hidden>'
+      + '<span class="andet-field-k">标签</span>'
+      + '<span class="andet-field-v" data-pd-tags-preview></span>'
+      + '<i class="andet-chev" aria-hidden="true">▾</i></button>'
+      + '<div class="andet-drop" data-andet-drop="tags" aria-hidden="true">'
+      + '<div class="andet-drop-body" data-andet-drop-body></div></div>'
+      + '</div>'
       + '<dl class="infolist">' + dl + '</dl>'
       + '<div class="cardosfacts" data-slot-facts></div>'
       /* 标签（Bangumi，跟评分同一次请求）：超过 10 个先折叠。 */
@@ -224,6 +237,90 @@ window.MHANIME_DETAIL_CARD = function (D) {
     return { wrap: wrap, first: first, covSrc: covSrc, haveEps: haveEps, missing: missing };
   }
 
+  /* ---------------- 停靠抽屉内的信息/标签下拉抽屉（同宽下拉面板，不撑高首屏） ---------------- */
+  function dropHost(wrap, kind) {
+    return (wrap && wrap.querySelector) ? wrap.querySelector('[data-andet-drop-host="' + kind + '"]') : null;
+  }
+  function isDrawerOpen(wrap, kind) {
+    var host = dropHost(wrap, kind);
+    return !!(host && host.classList.contains('open'));
+  }
+  function closeDrawer(wrap) {
+    if (!wrap) return;
+    var openHosts = wrap.querySelectorAll ? wrap.querySelectorAll('.andet-drop-host.open') : [];
+    Array.prototype.forEach.call(openHosts, function (host) {
+      host.classList.remove('open');
+      var btn = host.querySelector('.andet-field');
+      if (btn) { btn.classList.remove('open'); btn.setAttribute('aria-expanded', 'false'); }
+      var drop = host.querySelector('.andet-drop');
+      if (drop) drop.setAttribute('aria-hidden', 'true');
+    });
+    var pop = wrap._andetEscPop;
+    if (pop) { wrap._andetEscPop = null; try { pop(); } catch (e) { /* Esc 栈已收 */ } }
+    var onDoc = wrap._andetDocDown;
+    if (onDoc) {
+      wrap._andetDocDown = null;
+      if (document.removeEventListener) document.removeEventListener('pointerdown', onDoc, true);
+    }
+  }
+  function openDrawer(wrap, kind, html) {
+    var host = dropHost(wrap, kind);
+    if (!host) return;
+    closeDrawer(wrap);
+    var btn = host.querySelector('.andet-field');
+    var drop = host.querySelector('.andet-drop');
+    var body = host.querySelector('[data-andet-drop-body]');
+    if (body) body.innerHTML = html || '';
+    host.classList.add('open');
+    if (btn) { btn.classList.add('open'); btn.setAttribute('aria-expanded', 'true'); }
+    if (drop) drop.setAttribute('aria-hidden', 'false');
+    if (window.MHESC && typeof window.MHESC.push === 'function') {
+      wrap._andetEscPop = window.MHESC.push(function () { closeDrawer(wrap); }, { modal: true });
+    }
+    var onDoc = function (ev) {
+      if (!host.contains(ev.target)) closeDrawer(wrap);
+    };
+    wrap._andetDocDown = onDoc;
+    if (document.addEventListener) document.addEventListener('pointerdown', onDoc, true);
+  }
+  function toggleDrawer(wrap, kind, html) {
+    if (isDrawerOpen(wrap, kind)) closeDrawer(wrap);
+    else openDrawer(wrap, kind, html);
+  }
+  function factsRowsHtml(wrap) {
+    var rows = [];
+    var push = function (dt, dd) { if (dt && dd) rows.push([dt.textContent || '', dd.textContent || '']); };
+    var osing = wrap.classList && wrap.classList.contains('osing');
+    if (!osing) {
+      var il = wrap.querySelector('.infolist');
+      if (il) {
+        var dts = il.querySelectorAll('dt');
+        var dds = il.querySelectorAll('dd');
+        for (var i = 0; i < dts.length; i++) push(dts[i], dds[i]);
+      }
+    }
+    var cf = wrap.querySelector('.cardosfacts');
+    if (cf) {
+      Array.prototype.forEach.call(cf.querySelectorAll('.osfacts > div'), function (row) {
+        push(row.querySelector('dt'), row.querySelector('dd'));
+      });
+    }
+    if (!rows.length) return '<div class="andet-drop-empty">暂无更多信息</div>';
+    return '<dl class="andet-drop-facts">' + rows.map(function (r) {
+      return '<div><dt>' + esc(r[0]) + '</dt><dd>' + esc(r[1]) + '</dd></div>';
+    }).join('') + '</dl>';
+  }
+  function tagsDropHtml(tags) {
+    return '<div class="andet-drop-tags">' + tags.map(function (t) {
+      return '<button class="ostag" type="button" data-ostag="' + esc(t) + '">' + esc(t) + '</button>';
+    }).join('') + '</div>';
+  }
+  function toggleFactsDrawer(K) {
+    var wrap = K && K.wrap;
+    if (!wrap) return;
+    toggleDrawer(wrap, 'facts', factsRowsHtml(wrap));
+  }
+
   /** 站外链接与标签（两者都只动这张卡的 DOM）。 */
   function wireLinks(K) {
     var s = K.s, wrap = K.wrap;
@@ -264,15 +361,34 @@ window.MHANIME_DETAIL_CARD = function (D) {
         if (_tid && _tid.unref) _tid.unref();
       }
     }
+    wrap._andetOpenTagPick = openTagPick;
+    Array.prototype.forEach.call(wrap.querySelectorAll('.andet-drop-host'), function (host) {
+      if (host.addEventListener) host.addEventListener('pointerdown', function (ev) { ev.stopPropagation(); });
+    });
+    if (wrap.addEventListener) wrap.addEventListener('click', function (ev) {
+      var t = ev.target;
+      var b = t && t.closest && t.closest('.andet-drop [data-ostag]');
+      if (b && wrap._andetOpenTagPick) {
+        var tag = b.getAttribute('data-ostag');
+        closeDrawer(wrap);
+        wrap._andetOpenTagPick(tag);
+      }
+    });
     (function paintTags() {
       var box = wrap.querySelector('[data-card-tags]');
       var listEl = wrap.querySelector('[data-card-taglist]');
       var more = wrap.querySelector('[data-tagmore]');
+      var tagsHost = wrap.querySelector('[data-andet-drop-host="tags"]');
+      var tagsTog = wrap.querySelector('[data-pd-tags-tog]');
+      var tagsPreview = wrap.querySelector('[data-pd-tags-preview]');
       if (!box || !listEl || !more) return;
       var tags = (s.tags || []).map(function (t) {
         return typeof t === 'string' ? t : (t && t.name) || '';
       }).filter(function (t) { return !!t; });
-      if (!tags.length) { box.hidden = true; return; }
+      if (!tags.length) { box.hidden = true; if (tagsHost) tagsHost.hidden = true; return; }
+      if (tagsHost) tagsHost.hidden = false;
+      if (tagsTog) tagsTog.hidden = false;
+      if (tagsPreview) tagsPreview.textContent = tags.slice(0, 3).join(' / ') + (tags.length > 3 ? ' …' : '');
       var open = false, MAX = 10;
       var draw = function () {
         var show = open ? tags : tags.slice(0, MAX);
@@ -290,6 +406,7 @@ window.MHANIME_DETAIL_CARD = function (D) {
         var b = ev.target.closest && ev.target.closest('[data-ostag]');
         if (b) openTagPick(b.getAttribute('data-ostag'));
       };
+      if (tagsTog) tagsTog.onclick = function () { toggleDrawer(wrap, 'tags', tagsDropHtml(tags)); };
       box.hidden = false;
       draw();
     })();
@@ -384,6 +501,9 @@ window.MHANIME_DETAIL_CARD = function (D) {
     wireLinks: wireLinks,
     syncKeepBtn: syncKeepBtn,
     handleLocalRemoved: handleLocalRemoved,
-    bindKeep: bindKeep
+    bindKeep: bindKeep,
+    toggleFactsDrawer: toggleFactsDrawer,
+    closeDrawer: closeDrawer,
+    isDrawerOpen: isDrawerOpen
   };
 };

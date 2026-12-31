@@ -101,7 +101,8 @@ function gotoTab(name, opts) {
   const tabOrder = ['lib', 'anime', 'look', 'dl', 'recycle', 'set']; /* 与顶栏视觉左右次序一致（回收站图标在设置左侧） */
   const pi = tabOrder.indexOf(prev), ni = tabOrder.indexOf(name);
   const tabDir = (pi >= 0 && ni >= 0 && ni < pi) ? -1 : 1;
-  if (!(window.ANIM && ANIM.switchTab && ANIM.switchTab(sec, { instant: !animate, scrollTop: targetScroll, dir: tabDir }))) {
+  const prevHadPage = !!(document.body && document.body.classList && document.body.classList.contains('has-page'));
+  if (!(window.ANIM && ANIM.switchTab && ANIM.switchTab(sec, { instant: !animate, scrollTop: targetScroll, dir: tabDir, skipOut: prevHadPage }))) {
     document.querySelectorAll('main > section').forEach(function (s) {
       s.classList.toggle('active', s === sec);
     });
@@ -110,6 +111,14 @@ function gotoTab(name, opts) {
 
   setTabAttr(name);
   try { if (window.PAGES && typeof PAGES.rescan === 'function') PAGES.rescan(); } catch (e) { }
+  /* 切回已打开子页的主标签时，让顶层非停靠子页复用同一套主标签方向转场（避免隐藏的根页播完动画、子页却硬切露出）。 */
+  if (animate && prev && prev !== name && window.ANIM && typeof ANIM.tabPageIn === 'function') {
+    const topPage = document.querySelector('.modal.page.page-top');
+    if (topPage && !topPage.classList.contains('pd-split') && !topPage.classList.contains('pd-full')) {
+      const topBox = topPage.querySelector('.modalbox') || topPage;
+      ANIM.tabPageIn(topBox, { dir: tabDir });
+    }
+  }
   try { if (window.MHPLAYER && typeof MHPLAYER.onTabEnter === 'function') MHPLAYER.onTabEnter(name, prev); } catch (e) { }
   try { if (typeof window.syncDrawerLock === 'function') window.syncDrawerLock(); } catch (e) { }
   if (name === 'recycle') { try { if (typeof RECYCLE !== 'undefined') RECYCLE.render(); } catch (e) { } }

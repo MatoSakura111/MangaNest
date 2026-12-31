@@ -210,6 +210,7 @@ function loadDetail(opts) {
   sandbox.window.removeEventListener = () => {};
 
   const STATE = { close: null, dir: '' };
+  const escEntries = [];
 
   // stub 子模块（在 anime-detail.js 里以 window.MHANIME_DETAIL_* 形式被调用）
   sandbox.MHANIME_DETAIL_TAGPICK = function () { return { openTagPick: function () {} }; };
@@ -260,7 +261,14 @@ function loadDetail(opts) {
       enter() {}, showMenu() {}, hideMenu() {},
       leave(el, cb) { if (cb) cb(); if (el && el.parentNode) el.parentNode.removeChild(el); },
     },
-    escPush: () => function () {},
+    escPush: (fn, opts) => {
+      const entry = { fn, opts };
+      escEntries.push(entry);
+      return function () {
+        const i = escEntries.indexOf(entry);
+        if (i >= 0) escEntries.splice(i, 1);
+      };
+    },
     epHtml: () => '', seriesWatchInfo: () => null, pendLine: () => '',
     scoreBadge: () => '', dayStr: () => '',
     completionInfo: () => ({ done: false, reason: '' }),
@@ -287,7 +295,7 @@ function loadDetail(opts) {
     }
   };
   return {
-    DETAIL, ctx, STATE, built, calls, timers, intervals,
+    DETAIL, ctx, STATE, built, calls, timers, intervals, sandbox, escEntries,
     setOnsrc: (f) => { onsrcImpl = f; },
     setAired: (f) => { airedImpl = f; },
     flush, runTimers,
@@ -440,6 +448,37 @@ test('e) 缓存不污染本地集：传入的 s.eps 变化时列表用最新 eps
   const epList = h.built[1].wrap.querySelector('.eplist');
   const rows = (epList.innerHTML.match(/class="eprow"/g) || []).length;
   assert.equal(rows, 3, '始终用最新传入的 s.eps（缓存不覆盖本地集）');
+});
+
+test('k) 停靠播放器时 Esc/返回：先退播放器回到完整详情页，再按一次才关详情页', () => {
+  const h = loadDetail();
+  const s = localSeries([{ e: 1, path: 'D:\\Anime\\A\\e1.mkv' }]);
+  let wrap = null;
+  let playerOpen = true;
+  let cardClosed = 0, closeCalls = 0, escCalls = 0;
+  h.sandbox.MHPLAYER = {
+    isOpen: () => playerOpen,
+    isDockedIn: (el) => playerOpen && el === wrap,
+    cardClosed: () => { cardClosed++; },
+    close: () => { closeCalls++; playerOpen = false; },
+    escape: () => { escCalls++; playerOpen = false; },
+    dockTo: () => true,
+    watchLayout() {},
+  };
+  h.DETAIL.openDetail(s);
+  wrap = h.built[0].wrap;
+  assert.ok(wrap.parentNode, '详情页已挂到 body');
+  const pageEsc = h.escEntries.filter((e) => e.opts && e.opts.page && e.opts.el === wrap).pop();
+  assert.ok(pageEsc && typeof pageEsc.fn === 'function', '详情页已压入 page 级 Esc/返回栈');
+
+  pageEsc.fn();   // 第一次 Esc / 顶栏返回：只退播放器，回完整详情页
+  assert.equal(escCalls, 1, '停靠态返回应先退播放器');
+  assert.equal(closeCalls, 0, '不应直接关闭详情页');
+  assert.equal(cardClosed, 0, '不应走只关左页路径');
+  assert.ok(wrap.parentNode, '详情页节点保留，回到完整详情页');
+
+  pageEsc.fn();   // 第二次 Esc / 顶栏返回：关详情页
+  assert.equal(wrap.parentNode, null, '播放器退掉后再返回才关闭详情页');
 });
 
 test('f) prewarm 容错 + 幂等：接口 reject 不产生 unhandledRejection，5 分钟内不重复打请求', async () => {

@@ -326,6 +326,13 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.4 12H5"/><path d="M11.2 5.8 5 12l6.2 6.2"/></svg>
           <span>返回</span>
         </button>
+        <button id="railHome" class="railback railhome" type="button" title="长按回到首页" aria-label="长按回到首页" aria-hidden="true">
+          <span class="railhome-ico" aria-hidden="true">
+            <svg class="railhome-icsvg" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 10.6a2 2 0 0 1 .7-1.53l7-6a2 2 0 0 1 2.6 0l7 6a2 2 0 0 1 .7 1.53V19a2 2 0 0 1-2 2h-14a2 2 0 0 1-2-2z"/><path d="M9.5 21v-6.5h5V21"/></svg>
+            <svg class="railhome-ring" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10.5" pathLength="100" transform="rotate(-90 12 12)"/></svg>
+          </span>
+          <span>首页</span>
+        </button>
         <span class="railbrand-mark"><img src="/icon.ico" alt=""></span>
         <span class="railbrand-txt"><b>MangaNest</b><i id="railVer" hidden>本地版</i></span>
       </div>
@@ -1187,7 +1194,7 @@
             <div class="ws-sec">
               <div class="ws-ghead"><span class="ws-gtitle">已挂载远程库（未测试）</span></div>
               <div class="ws-group">
-                <div class="ws-row ws-row-block">
+                <div class="ws-row ws-row-block ws-listrow">
                   <div id="dtWdList" class="cacherows" aria-live="polite"></div>
                 </div>
                 <div class="ws-row">
@@ -1205,91 +1212,6 @@
 
           <!-- ==================== Tab 3: 云端与上传 ==================== -->
           <div class="ws-pane" role="tabpanel" data-ws-pane="cloud" hidden>
-            <div class="ws-sec">
-              <div class="ws-ghead">
-                <span class="ws-gtitle">多仓库（Telegram / R2 / B2 / S3）</span>
-                <span class="chan-badge" id="chanCount">0</span>
-              </div>
-              <div class="ws-group">
-                <div class="ws-row ws-row-block">
-                  <div id="chanList" class="chanlist"></div>
-                  <div class="ws-actbar">
-                    <button id="chanAdd" class="ghost small" type="button">+ 新增库</button>
-                    <button id="chanAddR2" class="ghost small" type="button">+ Cloudflare R2</button>
-                    <button id="chanAddB2" class="ghost small" type="button">+ Backblaze B2</button>
-                    <button id="chanSave" class="primary small" type="button">保存库设置</button>
-                    <button id="chanUsage" class="ghost small" type="button">刷新容量</button>
-                    <button id="chanAudit" class="ghost small" type="button">云端体检</button>
-                    <button id="chanImport" class="ghost small" type="button" title="粘 telegra.ph 链接，把图集导回书库（只登记 file_id，不下载图片）">从链接导入</button>
-                    <button id="chanTidy" class="ghost small" type="button" title="新建一个同 Bot 的 TG 相册库，把旧频道里的书按相册格式搬过去（原阅读页链接不变）">整理 TG 旧仓库</button>
-                    <span class="hint chan-note" id="chanNote"></span>
-                  </div>
-                  <div id="chanAuditBox" class="chanaudit" hidden></div>
-                </div>
-                <details class="ws-fold">
-                  <summary class="ws-fold-sum">
-                    <div class="ws-row-info">
-                      <div class="ws-row-t">分类分流规则（可选）</div>
-                      <div class="ws-row-d">按一级文件夹分类将不同漫画上传至指定仓库</div>
-                    </div>
-                    <span class="ws-chev" aria-hidden="true"></span>
-                  </summary>
-                  <div class="ws-fold-body">
-                    <div id="chanRules" class="chanrules"></div>
-                    <div class="ws-actbar">
-                      <button id="chanRuleAdd" class="ghost small" type="button">+ 新增分类规则</button>
-                    </div>
-                    <datalist id="chanCatList"></datalist>
-                  </div>
-                </details>
-                <div class="ws-row ws-row-block">
-                  <details class="exp" id="s3Guide">
-                    <summary>S3 怎么填？R2 / B2 分步（第一次配看这里）</summary>
-                    <div class="s3guide">
-                      <p class="hint"><b>先想清楚要哪个：</b>R2 看图不收流量费、读多少都不另花钱，
-                        但要绑支付方式（免费额度内不扣）；B2 不用买域名，建完桶就有公开地址，
-                        但每月只有 30 GB 免费下载（约 680 本）。两个都是 10 GB 免费存储。</p>
-
-                      <h4>Cloudflare R2</h4>
-                      <ol>
-                        <li>打开 <a href="https://dash.cloudflare.com/?to=/:account/r2" target="_blank" rel="noopener">Cloudflare 控制台 → R2</a>，
-                          第一次会让你开通（要绑卡，10 GB 以内不扣钱）。</li>
-                        <li>右上角能看到 <b>账户 ID</b>（一串 32 位字符）—— 记下来，等下拼 endpoint 用。</li>
-                        <li><b>Create bucket</b>，名字随便（例如 <code>manga</code>），建完记下这个名字。</li>
-                        <li>进桶 → <b>Settings → Public access</b>：要么开 <code>r2.dev</code> 子域（会给你一个
-                          <code>pub-xxxx.r2.dev</code>，官方说只建议测试用），要么绑自己的域名。
-                          这个地址就是「公开访问地址」，<b>末尾要带 /</b>。</li>
-                        <li>回 R2 概览 → <b>Manage API Tokens → Create API token</b>，权限选
-                          <b>Object Read &amp; Write</b>，桶选刚才那个。建完只会显示一次：
-                          记下 <b>Access Key ID</b> 和 <b>Secret Access Key</b>。</li>
-                        <li>回本页：点「+ Cloudflare R2」，endpoint 填
-                          <code>https://&lt;账户ID&gt;.r2.cloudflarestorage.com</code>，区域 <code>auto</code>，
-                          桶名、两把密钥、公开地址照着填 → 点「测试」→ 绿了再「保存库设置」。</li>
-                      </ol>
-
-                      <h4>Backblaze B2</h4>
-                      <ol>
-                        <li>注册 <a href="https://www.backblaze.com/sign-up/cloud-storage" target="_blank" rel="noopener">Backblaze B2</a>
-                          （10 GB 存储免费，不用绑域名）。</li>
-                        <li><b>Buckets → Create a Bucket</b>：名字例如 <code>manga</code>，
-                          类型选 <b>Public</b>，记下<b>桶所在的 Region</b>（例如 <code>us-west-004</code>）。</li>
-                        <li><b>Application Keys → Add a New Application Key</b>：只给这个桶读写权限。
-                          建完记下 <b>keyID</b> 和 <b>applicationKey</b>（后者只显示一次）。</li>
-                        <li>回本页：点「+ Backblaze B2」，endpoint 是
-                          <code>https://s3.&lt;Region&gt;.backblazeb2.com</code>，区域填同一个 Region；
-                          公开地址填 <code>https://f004.backblazeb2.com/file/&lt;桶名&gt;/</code>
-                          （桶详情页的 Friendly URL 就是它，末尾带 /）。</li>
-                      </ol>
-
-                      <p class="hint">其它 S3 兼容服务（MinIO / 腾讯云 COS / 阿里云 OSS / IDrive e2）
-                        照着同一套填：endpoint 是服务商给的 S3 地址，区域填它要求的那个，
-                        公开地址是桶的公开域名。<b>「测试」只读不写</b> —— 不会在你桶里留垃圾。</p>
-                    </div>
-                  </details>
-                </div>
-              </div>
-            </div>
-
             <div class="ws-sec">
               <div class="ws-ghead"><span class="ws-gtitle">Telegram · 代理 · Telegraph</span></div>
               <div class="ws-group">
@@ -1416,6 +1338,102 @@
                 </div>
               </div>
             </div>
+            <div class="ws-sec">
+              <div class="ws-ghead">
+                <span class="ws-gtitle">多仓库（Telegram / R2 / B2 / S3）</span>
+                <span class="chan-badge" id="chanCount">0</span>
+              </div>
+              <div class="ws-group">
+                <details class="ws-fold">
+                  <summary class="ws-fold-sum">
+                    <div class="ws-row-info">
+                      <div class="ws-row-t">仓库配置</div>
+                      <div class="ws-row-d">管理上传仓库、容量查询与分类分流规则</div>
+                    </div>
+                    <span class="ws-chev" aria-hidden="true"></span>
+                  </summary>
+                  <div class="ws-fold-body ws-fold-list">
+                <div class="ws-row ws-row-block ws-chanblock">
+                  <div id="chanList" class="chanlist"></div>
+                  <div class="ws-actbar">
+                    <button id="chanAdd" class="ghost small" type="button">+ 新增库</button>
+                    <button id="chanAddR2" class="ghost small" type="button">+ Cloudflare R2</button>
+                    <button id="chanAddB2" class="ghost small" type="button">+ Backblaze B2</button>
+                    <button id="chanSave" class="primary small" type="button">保存库设置</button>
+                    <button id="chanUsage" class="ghost small" type="button">刷新容量</button>
+                    <button id="chanAudit" class="ghost small" type="button">云端体检</button>
+                    <button id="chanImport" class="ghost small" type="button" title="粘 telegra.ph 链接，把图集导回书库（只登记 file_id，不下载图片）">从链接导入</button>
+                    <button id="chanTidy" class="ghost small" type="button" title="新建一个同 Bot 的 TG 相册库，把旧频道里的书按相册格式搬过去（原阅读页链接不变）">整理 TG 旧仓库</button>
+                    <span class="hint chan-note" id="chanNote"></span>
+                  </div>
+                  <div id="chanAuditBox" class="chanaudit" hidden></div>
+                </div>
+                <details class="ws-fold">
+                  <summary class="ws-fold-sum">
+                    <div class="ws-row-info">
+                      <div class="ws-row-t">分类分流规则（可选）</div>
+                      <div class="ws-row-d">按一级文件夹分类将不同漫画上传至指定仓库</div>
+                    </div>
+                    <span class="ws-chev" aria-hidden="true"></span>
+                  </summary>
+                  <div class="ws-fold-body">
+                    <div id="chanRules" class="chanrules"></div>
+                    <div class="ws-actbar">
+                      <button id="chanRuleAdd" class="ghost small" type="button">+ 新增分类规则</button>
+                    </div>
+                    <datalist id="chanCatList"></datalist>
+                  </div>
+                </details>
+                <div class="ws-row ws-row-block">
+                  <details class="exp" id="s3Guide">
+                    <summary>S3 怎么填？R2 / B2 分步（第一次配看这里）</summary>
+                    <div class="s3guide">
+                      <p class="hint"><b>先想清楚要哪个：</b>R2 看图不收流量费、读多少都不另花钱，
+                        但要绑支付方式（免费额度内不扣）；B2 不用买域名，建完桶就有公开地址，
+                        但每月只有 30 GB 免费下载（约 680 本）。两个都是 10 GB 免费存储。</p>
+
+                      <h4>Cloudflare R2</h4>
+                      <ol>
+                        <li>打开 <a href="https://dash.cloudflare.com/?to=/:account/r2" target="_blank" rel="noopener">Cloudflare 控制台 → R2</a>，
+                          第一次会让你开通（要绑卡，10 GB 以内不扣钱）。</li>
+                        <li>右上角能看到 <b>账户 ID</b>（一串 32 位字符）—— 记下来，等下拼 endpoint 用。</li>
+                        <li><b>Create bucket</b>，名字随便（例如 <code>manga</code>），建完记下这个名字。</li>
+                        <li>进桶 → <b>Settings → Public access</b>：要么开 <code>r2.dev</code> 子域（会给你一个
+                          <code>pub-xxxx.r2.dev</code>，官方说只建议测试用），要么绑自己的域名。
+                          这个地址就是「公开访问地址」，<b>末尾要带 /</b>。</li>
+                        <li>回 R2 概览 → <b>Manage API Tokens → Create API token</b>，权限选
+                          <b>Object Read &amp; Write</b>，桶选刚才那个。建完只会显示一次：
+                          记下 <b>Access Key ID</b> 和 <b>Secret Access Key</b>。</li>
+                        <li>回本页：点「+ Cloudflare R2」，endpoint 填
+                          <code>https://&lt;账户ID&gt;.r2.cloudflarestorage.com</code>，区域 <code>auto</code>，
+                          桶名、两把密钥、公开地址照着填 → 点「测试」→ 绿了再「保存库设置」。</li>
+                      </ol>
+
+                      <h4>Backblaze B2</h4>
+                      <ol>
+                        <li>注册 <a href="https://www.backblaze.com/sign-up/cloud-storage" target="_blank" rel="noopener">Backblaze B2</a>
+                          （10 GB 存储免费，不用绑域名）。</li>
+                        <li><b>Buckets → Create a Bucket</b>：名字例如 <code>manga</code>，
+                          类型选 <b>Public</b>，记下<b>桶所在的 Region</b>（例如 <code>us-west-004</code>）。</li>
+                        <li><b>Application Keys → Add a New Application Key</b>：只给这个桶读写权限。
+                          建完记下 <b>keyID</b> 和 <b>applicationKey</b>（后者只显示一次）。</li>
+                        <li>回本页：点「+ Backblaze B2」，endpoint 是
+                          <code>https://s3.&lt;Region&gt;.backblazeb2.com</code>，区域填同一个 Region；
+                          公开地址填 <code>https://f004.backblazeb2.com/file/&lt;桶名&gt;/</code>
+                          （桶详情页的 Friendly URL 就是它，末尾带 /）。</li>
+                      </ol>
+
+                      <p class="hint">其它 S3 兼容服务（MinIO / 腾讯云 COS / 阿里云 OSS / IDrive e2）
+                        照着同一套填：endpoint 是服务商给的 S3 地址，区域填它要求的那个，
+                        公开地址是桶的公开域名。<b>「测试」只读不写</b> —— 不会在你桶里留垃圾。</p>
+                    </div>
+                  </details>
+                </div>
+                  </div>
+                </details>
+              </div>
+            </div>
+
           </div>
 
           <!-- ==================== Tab 4: 备份与迁移 ==================== -->
@@ -1450,23 +1468,26 @@
                 <span class="tagpill" id="dataHealthBadge">未检查</span>
               </div>
               <div class="ws-group">
-                <div class="ws-row">
-                  <div class="ws-row-info">
-                    <div class="ws-row-t">数据完整性体检</div>
-                    <div class="ws-row-d">检查配置、账本与进度状态，可生成备份或复制诊断信息</div>
+                <details class="ws-fold">
+                  <summary class="ws-fold-sum">
+                    <div class="ws-row-info">
+                      <div class="ws-row-t">数据完整性体检</div>
+                      <div class="ws-row-d">检查配置、账本与进度状态，可生成备份或复制诊断信息</div>
+                    </div>
+                    <div class="ws-fold-acts">
+                      <button class="ghost small" id="dataHealthRefresh" type="button">重新体检</button>
+                      <button class="ghost small" id="dataBackupNow" type="button">立即备份</button>
+                      <button class="ghost small" id="dataDiagCopy" type="button">复制诊断</button>
+                    </div>
+                    <span class="ws-chev" aria-hidden="true"></span>
+                  </summary>
+                  <div class="ws-fold-body ws-fold-list">
+                    <div id="dataFiles" class="cacherows" aria-live="polite">
+                      <p class="hint">展开后检查配置、书库账本、阅读进度与元数据。</p>
+                    </div>
+                    <p class="hint" id="dataMsg" role="status"></p>
                   </div>
-                  <div class="ws-row-ctl">
-                    <button class="ghost small" id="dataHealthRefresh" type="button">重新体检</button>
-                    <button class="ghost small" id="dataBackupNow" type="button">立即备份</button>
-                    <button class="ghost small" id="dataDiagCopy" type="button">复制诊断</button>
-                  </div>
-                </div>
-                <div class="ws-row ws-row-block">
-                  <div id="dataFiles" class="cacherows" aria-live="polite">
-                    <p class="hint">展开后检查配置、书库账本、阅读进度与元数据。</p>
-                  </div>
-                  <p class="hint" id="dataMsg" role="status"></p>
-                </div>
+                </details>
               </div>
             </div>
 
@@ -1476,18 +1497,21 @@
                 <span class="tagpill" id="dataBackupCount">0 份</span>
               </div>
               <div class="ws-group">
-                <div class="ws-row">
-                  <div class="ws-row-info">
-                    <div class="ws-row-t">备份列表</div>
-                    <div class="ws-row-d">恢复前会自动保留当前状态快照</div>
+                <details class="ws-fold">
+                  <summary class="ws-fold-sum">
+                    <div class="ws-row-info">
+                      <div class="ws-row-t">备份列表</div>
+                      <div class="ws-row-d">恢复前会自动保留当前状态快照</div>
+                    </div>
+                    <div class="ws-fold-acts">
+                      <button class="ghost small" id="dataBackupRefresh" type="button">刷新备份</button>
+                    </div>
+                    <span class="ws-chev" aria-hidden="true"></span>
+                  </summary>
+                  <div class="ws-fold-body ws-fold-list">
+                    <div id="dataBackups" class="cacherows" aria-live="polite"></div>
                   </div>
-                  <div class="ws-row-ctl">
-                    <button class="ghost small" id="dataBackupRefresh" type="button">刷新备份</button>
-                  </div>
-                </div>
-                <div class="ws-row ws-row-block">
-                  <div id="dataBackups" class="cacherows" aria-live="polite"></div>
-                </div>
+                </details>
               </div>
             </div>
           </div>
@@ -1500,21 +1524,24 @@
                 <span class="tagpill" id="cacheTotal">统计中…</span>
               </div>
               <div class="ws-group">
-                <div class="ws-row">
-                  <div class="ws-row-info">
-                    <div class="ws-row-t">可再生缓存</div>
-                    <div class="ws-row-d">清理图片缓存与临时残留；勾选清理前请确认，不影响配置与观看进度</div>
+                <details class="ws-fold">
+                  <summary class="ws-fold-sum">
+                    <div class="ws-row-info">
+                      <div class="ws-row-t">可再生缓存</div>
+                      <div class="ws-row-d">清理图片缓存与临时残留；勾选清理前请确认，不影响配置与观看进度</div>
+                    </div>
+                    <div class="ws-fold-acts">
+                      <label class="check cacheall"><input type="checkbox" id="cacheAll"><span>全选</span></label>
+                      <button class="ghost small" id="cacheRefresh" type="button">重新统计</button>
+                      <button class="ghost small" id="cachePurge" type="button">清理选中…</button>
+                    </div>
+                    <span class="ws-chev" aria-hidden="true"></span>
+                  </summary>
+                  <div class="ws-fold-body ws-fold-list">
+                    <div id="cacheList" class="cacherows" aria-live="polite"></div>
+                    <p class="hint" id="cacheMsg" role="status"></p>
                   </div>
-                  <div class="ws-row-ctl">
-                    <label class="check cacheall"><input type="checkbox" id="cacheAll"><span>全选</span></label>
-                    <button class="ghost small" id="cacheRefresh" type="button">重新统计</button>
-                    <button class="ghost small" id="cachePurge" type="button">清理选中…</button>
-                  </div>
-                </div>
-                <div class="ws-row ws-row-block">
-                  <div id="cacheList" class="cacherows" aria-live="polite"></div>
-                  <p class="hint" id="cacheMsg" role="status"></p>
-                </div>
+                </details>
               </div>
             </div>
 

@@ -132,7 +132,7 @@ body.shelled[data-tab="lib"] #libContent{padding-bottom:24px}
 }
 .rail svg{fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;flex:none}
 
-.railbrand{position:relative;display:flex;align-items:center;gap:8px;flex:0 0 116px;width:116px;min-width:116px;max-width:116px;margin:0;padding:0}
+.railbrand{position:relative;display:flex;align-items:center;gap:8px;flex:0 0 140px;width:140px;min-width:140px;max-width:140px;margin:0;padding:0}
 .railbrand-mark{
   width:22px;height:22px;border-radius:7px;corner-shape:squircle;overflow:hidden;
   flex:none;display:grid;place-items:center;background:rgba(128,140,155,.12);
@@ -141,7 +141,7 @@ body.shelled[data-tab="lib"] #libContent{padding-bottom:24px}
 .railbrand-txt{display:flex;align-items:center}
 .railbrand-txt b{font-size:13.5px;font-weight:700;letter-spacing:-.02em;color:var(--ink);white-space:nowrap}
 .railbrand-txt i{display:none}
-/* 顶栏全局返回键：与品牌共用固定槽位原地切换（visibility 占位，tabs 不横移）。 */
+/* 顶栏全局返回/首页键：与品牌共用固定槽位原地切换（visibility 占位，tabs 不横移）。 */
 .railback{
   position:absolute;left:0;top:50%;transform:translateY(-50%);
   display:inline-flex;align-items:center;gap:5px;height:30px;padding:0 10px 0 8px;border:0;border-radius:var(--radius-sm);
@@ -154,6 +154,19 @@ body.shelled[data-tab="lib"] #libContent{padding-bottom:24px}
 .railback:hover{background:rgba(128,140,155,.16);color:var(--ink);opacity:1}
 .railback:active:not(:disabled){background:var(--press-bg);color:var(--ink);opacity:1;transition-duration:0s}
 body.rail-back-on .railback{visibility:visible;pointer-events:auto}
+.railback.railhome{left:71px;touch-action:none;-webkit-touch-callout:none}
+.railhome-ico{position:relative;display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;flex:none}
+.railback .railhome-ring{
+  position:absolute;inset:-2px;width:20px;height:20px;
+  stroke-dasharray:100;stroke-dashoffset:100;opacity:0;pointer-events:none;
+}
+.railhome.holding{background:var(--press-bg);opacity:1}
+.railhome.holding .railhome-ico{color:var(--accent)}
+.railhome.holding .railhome-ring{opacity:1;animation:railHomeRing 500ms linear forwards}
+@keyframes railHomeRing{from{stroke-dashoffset:100}to{stroke-dashoffset:0}}
+@media (prefers-reduced-motion:reduce){
+  .railhome.holding .railhome-ring{animation:none;stroke-dashoffset:0}
+}
 body.rail-back-on .railbrand-mark,
 body.rail-back-on .railbrand-txt{visibility:hidden}
 
@@ -215,7 +228,7 @@ body:not(.shelled) .rail-win{display:none}
 
 @media (max-width: 1180px){.rail{padding:0 20px}}
 @media (max-width: 960px){
-  .railbrand{flex-basis:96px;width:96px;min-width:96px;max-width:96px}
+  .railbrand{flex-basis:140px;width:140px;min-width:140px;max-width:140px}
   .railbrand-txt{display:none}
   .rail{gap:4px;padding:0 20px}
   .railtabs{margin-left:6px}

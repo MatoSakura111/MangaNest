@@ -48,11 +48,13 @@ details.exp.group{border-radius:var(--radius-sm);background:transparent}
 
 .presets{gap:10px}
 
-.chanlist{display:flex;flex-direction:column;gap:var(--sp-2);margin-bottom:10px}
+.chanlist{display:flex;flex-direction:column;gap:0;margin-bottom:0}
 
-.chanrow{border:1px solid var(--hair);border-radius:16px;corner-shape:squircle;background:rgba(128,140,155,.05);padding:12px 14px 10px;margin-bottom:12px}
+.chanrow{background:transparent;padding:14px 18px 12px;margin:0;
+  transition:background var(--t-fast) var(--ease-out)}
 
-.chanrow:hover{border-color:rgba(128,140,155,.24)}
+.chanrow:hover{background:var(--row-hover)}
+.chanrow + .chanrow{border-top:1px solid var(--hair)}
 
 .chanhead{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:8px}
 

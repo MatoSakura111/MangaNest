@@ -231,7 +231,7 @@ test('3) 卡片头契约：无页内返回/关闭键、保留收起展开键、�
   assert.ok(peek.includes('defaultPeek'), 'anime-peek.js 应导出 defaultPeek 供新进入详情读取');
   assert.ok(peek.includes('/api/config'), 'anime-peek.js 用户切换应收写 pdPeekDefault 配置');
   assert.ok(!detail.includes('peek: false'), 'anime-detail.js 不得固定 peek:false 强制展开左页');
-  assert.ok(detail.includes('MHPEEK.defaultPeek'), 'anime-detail.js 从标签进入停靠应读配置默认态');
+  assert.ok(detail.includes('var keepPeek ='), 'anime-detail.js 从标签进入停靠应继承当前左页展开态，不自动收回');
   const miniSrc = read('player/mini.js');
   assert.ok(miniSrc.includes('mh-pd-peek'), 'player/mini.js 应同步 peektog 改变的默认态到 S.pdPeekDefault');
 });
@@ -559,7 +559,8 @@ test('5) player-dock.js 真函数：onTabLeave 缩成小窗(isMini)，onTabEnter
 
 /* ---------------- 6) 停靠播放器详情 → 源搜索页：画面收小窗 + finder 不透明盖住，返回时收回 ----------------
    用 vm 跑真实 anime-finder.js（含 MHANIFINDER_PIP），player 用行为替身，验证 openFinder / close 的接线。 */
-function makeFinderSandbox(playerOn) {
+function makeFinderSandbox(playerOn, opts) {
+  const dockedInFinder = !!(opts && opts.dockedInFinder);
   function makeEl(tag) {
     const set = new Set();
     const children = [];
@@ -600,19 +601,24 @@ function makeFinderSandbox(playerOn) {
     createElement: (t) => makeEl(t),
     addEventListener() {}, removeEventListener() {},
     querySelector() { return null; },
-    /* PIP.enter 查停靠 host；close 查下方详情（此处返回空，走 MHMOTION.leave 收场）。 */
-    querySelectorAll(sel) { return /pd-split/.test(sel) ? [detail] : []; },
+    /* PIP.enter 查停靠 host；close 查下方详情（dockedInFinder 时返回 detail）。 */
+    querySelectorAll(sel) {
+      if (/pd-split/.test(sel)) return [detail];
+      if (dockedInFinder && /anidetail/.test(sel)) return [detail];
+      return [];
+    },
     contains(el) { return el === body || el === detail; },
   };
 
-  const calls = { shrink: [], restore: 0, mini: false };
+  const calls = { shrink: [], restore: 0, mini: false, dockTo: [], cardClosed: 0, closeN: 0, escEntries: [] };
   const MHPLAYER = {
     isOpen: () => playerOn,
-    isDockedIn: (el) => el === detail,
+    isDockedIn: (el) => dockedInFinder ? (!!el && String(el.className || '').includes('anifinder')) : el === detail,
     isMini: () => calls.mini,
     shrinkToMini(tab) { calls.shrink.push(tab); calls.mini = true; return true; },
     restoreMini() { calls.restore++; calls.mini = false; },
-    close() {}, cardClosed() {}, watchLayout() {},
+    dockTo(el, o) { calls.dockTo.push({ el, opts: o }); return true; },
+    close() { calls.closeN++; }, cardClosed() { calls.cardClosed++; }, watchLayout() {},
   };
 
   const sandbox = {
@@ -646,7 +652,7 @@ function makeFinderSandbox(playerOn) {
     esc: (s) => String(s), escAttr: (s) => String(s),
     api: () => Promise.resolve({ ok: true }), post: () => Promise.resolve({ ok: true }),
     toast() {}, MHMOTION: { leave(el, cb) { if (cb) cb(); } },
-    escPush: () => function () {}, SITES: [],
+    escPush: (fn) => { calls.escEntries.push(fn); return function () {}; }, SITES: [],
     openTorrentPick() {}, openSite() {}, copyText() {}, onsrcByName() {}, setLast() {},
   };
   const openFinder = sandbox.window.MHANIME_FINDER(ctx).openFinder;
@@ -680,4 +686,20 @@ test('7) 未停靠播放器时进 finder：不缩窗、不加不透明类（透�
   const wrap = fx.body.children.find((c) => c !== fx.detail);
   assert.ok(wrap, 'finder 应已挂到 body');
   assert.equal(wrap.classList.contains('finder-over-pd'), false, '无播放器不应加不透明表面类');
+});
+
+test('8) 停靠播放器的 finder 有下层详情页：返回键先退回下层左页并继承展开态，不只关左页', () => {
+  const fx = makeFinderSandbox(true, { dockedInFinder: true });
+  fx.openFinder('某番');
+  const wrap = fx.body.children.find((c) => c !== fx.detail);
+  wrap.classList.add('pd-split');
+  assert.equal(typeof fx.calls.escEntries[0], 'function', 'finder 应注册 page 级返回回调');
+  fx.calls.escEntries[0]();
+  assert.equal(fx.calls.cardClosed, 0, '有下层页时不应只关左页');
+  assert.equal(fx.calls.dockTo.length, 1, '应把播放器停靠回下层页');
+  assert.equal(fx.calls.dockTo[0].el, fx.detail, '应停靠回下层详情页');
+  assert.equal(fx.calls.dockTo[0].opts.keepOld, true);
+  assert.equal(fx.calls.dockTo[0].opts.peek, false, '应继承当前展开态（无 pd-peek）');
+  assert.equal(fx.calls.closeN, 0, '不应直接关闭播放器');
+  assert.equal(fx.body.children.indexOf(wrap), -1, 'finder 页应移除');
 });

@@ -321,15 +321,18 @@ body.dark .statusbar .sbpathbox .sbp-go:disabled:active { background: transparen
   display: grid;
   align-items: center;
   gap: var(--sp-3);
-  padding: 10px 14px;
-  margin-bottom: var(--sp-1);
-  border-radius: var(--radius-sm);
-  background: var(--surface-2);
-  border: 1px solid var(--hair);
+  padding: 11px 18px;
+  margin: 0;
+  min-height: 48px;
+  border-radius: 0;
+  background: transparent;
+  border: 0;
   box-shadow: none;
-  transition:background var(--t-fast) var(--ease-out), border-color var(--t-fast) var(--ease-out);
+  transition: background var(--t-fast) var(--ease-out), color var(--t-fast) var(--ease-out);
 }
-.cacherow:hover, .dbrow:hover { background: var(--row-hover); border-color: var(--line); }
+.cacherow:hover, .dbrow:hover { background: var(--row-hover); }
+.cacherow:active { background: var(--press-bg); transition-duration: 0s; }
+.ws-group .cacherows > * + * { border-top: 1px solid var(--hair); }
 .cacherow { grid-template-columns: 24px minmax(0, 1fr) 110px 80px 80px; }
 .cacherow .cname b, .dbrow .dbname b { font-size: 13px; font-weight: 600; color: var(--ink); }
 .cacherow .cname i, .dbrow .dbname i { font-style: normal; font-size: 11.5px; color: var(--ink-2); margin-top: 2px; }
@@ -543,6 +546,12 @@ body:not(.dark) .ws-shell .ws-group{background:rgba(15,23,42,.045);box-shadow:in
 .ws-row{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:11px 18px;min-height:48px}
 .ws-row-block{flex-direction:column;align-items:stretch;gap:10px}
 .ws-row-block>.ws-row-info{flex:none}
+.ws-listrow{padding:0;gap:0}
+.ws-listrow>.hint,.ws-listrow>.afload,
+.ws-listrow .cacherows>.hint,.ws-listrow .cacherows>.afload{margin:0;padding:8px 18px 12px}
+.ws-chanblock{padding:0;gap:0}
+.ws-chanblock>.ws-actbar{padding:0 18px 11px}
+.ws-chanblock>.chanaudit{margin:0 18px 11px}
 #wsOsList{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:8px}
 #wsOsList>label{margin:0;padding:10px 14px;border-radius:12px;corner-shape:squircle;border:1px solid var(--hair);background:rgba(128,140,155,.05);display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:12.5px;font-weight:500;color:var(--ink);cursor:pointer;transition:background var(--t-fast) var(--ease-out), border-color var(--t-fast) var(--ease-out)}
 #wsOsList>label>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -589,16 +598,36 @@ body:not(.dark) .ws-shell .ws-group{background:rgba(15,23,42,.045);box-shadow:in
 .ws-row-ctl .ws-meta{align-self:center}
 .ws-actbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .ws-fold-sum{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:13px 16px;
-  cursor:pointer;list-style:none;user-select:none}
+  cursor:pointer;list-style:none;user-select:none;
+  transition:background var(--t-fast) var(--ease-out), box-shadow var(--t-fast) var(--ease-out)}
 .ws-fold-sum::-webkit-details-marker{display:none}
 .ws-fold-sum:hover{background:var(--row-hover)}
+.ws-fold-sum:active{background:var(--press-bg);transition-duration:0s}
+.ws-fold-sum:focus-visible{outline:none;box-shadow:var(--focus-ring)}
+#tab-set .mh-fold-anim{overflow:hidden;
+  transition:height var(--t-fold) var(--ease-fold), padding-top var(--t-fold) var(--ease-fold),
+    padding-bottom var(--t-fold) var(--ease-fold), border-top-width var(--t-fold) var(--ease-fold),
+    border-bottom-width var(--t-fold) var(--ease-fold)}
+@media (prefers-reduced-motion: reduce){
+  #tab-set .mh-fold-anim{transition:none}
+}
 .ws-chev{width:8px;height:8px;border-right:1.8px solid var(--sub,currentColor);border-bottom:1.8px solid var(--sub,currentColor);
-  transform:rotate(-45deg);transition:transform var(--t-mid) var(--ease-out);flex:none;margin-right:4px}
-.ws-fold[open]>.ws-fold-sum .ws-chev{transform:rotate(45deg)}
+  transform:rotate(-45deg);transition:transform var(--t-fold) var(--ease-fold);flex:none;margin-right:4px}
+.ws-fold[open]:not(.ws-fold-closing)>.ws-fold-sum .ws-chev{transform:rotate(45deg)}
 .ws-fold-body{padding:12px 16px 16px;border-top:1px solid var(--line,rgba(128,128,128,.14));
   display:flex;flex-direction:column;gap:12px}
 .ws-fold-body>.ws-row{padding:0}
 .ws-fold-body>.ws-row+.ws-row{padding-top:12px;border-top:1px solid var(--hair)}
+.ws-fold-body.ws-fold-list{padding:0;gap:0}
+.ws-fold-acts{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap;flex:0 1 auto;min-width:0;flex-shrink:0}
+.ws-fold-acts label.check{margin:0;display:inline-flex;align-items:center;height:28px;min-height:28px}
+.ws-fold-acts label.cacheall input{pointer-events:none}
+.ws-fold-list>.hint,.ws-fold-list .cacherows>.hint{margin:0;padding:8px 18px 12px}
+.ws-fold-list>.ws-row:not(.ws-chanblock){padding:11px 18px}
+.ws-fold-list>.ws-fold{padding:0}
+.ws-fold-list>.ws-fold>.ws-fold-sum{padding:13px 18px}
+.ws-fold-list>.ws-fold>.ws-fold-body{padding:12px 18px 16px}
+.ws-fold-list>.ws-fold+.ws-row,.ws-fold-list>.ws-row+.ws-fold{border-top:1px solid var(--hair)}
 .ws-ctxwrap{display:flex;flex-direction:column;gap:14px}
 .ws-ctxsec{display:flex;flex-direction:column;gap:8px}
 .ws-ctxhead{display:flex;align-items:center;gap:8px;font-size:12.5px}
@@ -612,6 +641,9 @@ body:not(.dark) .ws-shell .ws-group{background:rgba(15,23,42,.045);box-shadow:in
   .ws-row{flex-direction:column;align-items:stretch;gap:10px}
   .ws-row-ctl,.ws-ctl-wide{width:100%;flex:none;justify-content:flex-start}
   .ws-paramgrid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .ws-fold-sum{flex-wrap:wrap;gap:10px}
+  .ws-fold-acts{flex-basis:100%;justify-content:flex-start;order:3}
+  .ws-fold-sum>.ws-chev{margin-left:auto}
 }
 
 @media (max-width:1180px){

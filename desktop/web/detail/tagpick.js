@@ -55,7 +55,7 @@ window.MHANIME_DETAIL_TAGPICK = function (D) {
     var unbindPeek = window.MHPEEK ? window.MHPEEK.attach(m) : null;
     var cardBox = m.querySelector('.modalbox');
 
-    var escPop = escPush(shut, { page: true, el: m });
+    var escPop = escPush(shut, { page: true, el: m, dismiss: shut });
     var going = false;
     var leftClosed = false;
     var tok = 0;
@@ -68,7 +68,7 @@ window.MHANIME_DETAIL_TAGPICK = function (D) {
       if (leftClosed && m.isConnected && cardBox) {
         leftClosed = false;
         m.insertBefore(cardBox, m.firstChild);
-        escPop = escPush(shut, { page: true, el: m });
+        escPop = escPush(shut, { page: true, el: m, dismiss: shut });
         if (window.MHPEEK && window.MHPEEK.syncTog) window.MHPEEK.syncTog(m);
         if (window.MHPLAYER && window.MHPLAYER.watchLayout) window.MHPLAYER.watchLayout();
         return;
@@ -84,10 +84,12 @@ window.MHANIME_DETAIL_TAGPICK = function (D) {
     document.addEventListener('mh-player-gone', onPlayerGone);
     function shut(fromBtn) {
       if (going) return;
-      /* 停靠播放器时关闭键只关左页：摘下左卡片，播放器留全宽继续播；
-         宿主壳等播放器关闭（mh-player-gone）后再收尾。 */
-      if (!leftClosed && window.MHPLAYER && window.MHPLAYER.isDockedIn
-          && window.MHPLAYER.isDockedIn(m)) {
+      var below = document.querySelectorAll('.modal.anidetail, .modal.anifinder');
+      var prev = below.length ? below[below.length - 1] : null;
+      var dockedHere = !!(window.MHPLAYER && window.MHPLAYER.isDockedIn
+        && window.MHPLAYER.isDockedIn(m));
+      /* 停靠播放器且没有下层页时才只关左页；有下层页（详情/搜索）时必须退回上一层左页。 */
+      if (!leftClosed && dockedHere && !prev) {
         leftClosed = true;
         if (escPop) { escPop(); escPop = null; }
         if (cardBox && cardBox.parentNode) cardBox.parentNode.removeChild(cardBox);
@@ -101,10 +103,8 @@ window.MHANIME_DETAIL_TAGPICK = function (D) {
       if (escPop) { escPop(); escPop = null; }
       document.removeEventListener('mh-player-gone', onPlayerGone);
       if (unbindPeek) { unbindPeek(); unbindPeek = null; }
-      var below = document.querySelectorAll('.modal.anidetail, .modal.anifinder');
-      var prev = below.length ? below[below.length - 1] : null;
-      if (window.MHPLAYER && window.MHPLAYER.isDockedIn && window.MHPLAYER.isDockedIn(m)) {
-        if (prev) window.MHPLAYER.dockTo(prev, { keepOld: true });
+      if (dockedHere) {
+        if (prev) window.MHPLAYER.dockTo(prev, { keepOld: true, peek: m.classList.contains('pd-peek') });
         else window.MHPLAYER.close();
       }
       /* 回港页只动卡片；播放器保持原位（旧页的停靠宽度没被拆掉）。 */
@@ -303,7 +303,12 @@ window.MHANIME_DETAIL_TAGPICK = function (D) {
         }
         /* 空结果判断必须在清空之后：缓存先上屏时后台刷新返回空，不能把列表清成空白。 */
         if (!items.length && !shown.length) { loader(false); fail('这个标签下没有找到番'); return; }
+        var wasEmpty = shown.length === 0;
         if (!keepScrolled) append(items);
+        if (wasEmpty && !keepScrolled && items.length && window.ANIM && ANIM.armList && ANIM.listIn) {
+          ANIM.armList();
+          ANIM.listIn(rows, '.osrowcard');
+        }
         var next = keepScrolled ? shown.length : ((Number(r.offset) || offset) + items.length);
         nextOffset = next;
         hasMore = !!(r.hasMore && items.length && next < CAP && next < (Number(r.total) || 0));
@@ -346,6 +351,10 @@ window.MHANIME_DETAIL_TAGPICK = function (D) {
       if (cached) {
         /* 有本地缓存先同帧上屏，后台静默刷新，不显示整页三点加载。 */
         append(cached.items.map(attachLocal));
+        if (window.ANIM && ANIM.armList && ANIM.listIn) {
+          ANIM.armList();
+          ANIM.listIn(rows, '.osrowcard');
+        }
         load(0, mine, true);
         return;
       }

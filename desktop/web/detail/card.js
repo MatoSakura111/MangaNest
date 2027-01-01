@@ -105,7 +105,7 @@ window.MHANIME_DETAIL_CARD = function (D) {
           s.online ? '' : (s.tag || ''),
           seenSummary
         ].filter(Boolean).join(' · ') || '详细信息') + '</span>'
-      + '<i class="andet-chev" aria-hidden="true">▾</i></button>'
+      + '<i class="andet-chev" aria-hidden="true">' + (window.ICON ? ICON.svg('chevron-down', 16) : '') + '</i></button>'
       + '<div class="andet-drop" data-andet-drop="facts" aria-hidden="true">'
       + '<div class="andet-drop-body" data-andet-drop-body></div></div>'
       + '</div>'
@@ -113,7 +113,7 @@ window.MHANIME_DETAIL_CARD = function (D) {
       + '<button class="pd-tags-tog andet-field" type="button" data-pd-tags-tog aria-expanded="false" hidden>'
       + '<span class="andet-field-k">标签</span>'
       + '<span class="andet-field-v" data-pd-tags-preview></span>'
-      + '<i class="andet-chev" aria-hidden="true">▾</i></button>'
+      + '<i class="andet-chev" aria-hidden="true">' + (window.ICON ? ICON.svg('chevron-down', 16) : '') + '</i></button>'
       + '<div class="andet-drop" data-andet-drop="tags" aria-hidden="true">'
       + '<div class="andet-drop-body" data-andet-drop-body></div></div>'
       + '</div>'

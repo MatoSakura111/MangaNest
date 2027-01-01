@@ -245,3 +245,31 @@ test('toast：pause/resume 与 document.hidden 自动暂停/恢复隐藏计时',
   h.timers.advance(100);
   assert.equal(h.toaster.classList.contains('show'), false, '剩余时间到点隐藏');
 });
+
+test('阅读器/播放器安全区：toast 与撤回条在 reader-open / pd-full / pd-open 下对齐安全变量并同列堆叠不重叠', () => {
+  const libCss = stripCssComments(read('css/02-library.css'));
+  const undoCss = stripCssComments(read('css/05f-undo.css'));
+  const tokens = stripCssComments(read('css/05e-tokens-root.css'));
+
+  const mReader = tokens.match(/--z-reader:\s*(\d+)/);
+  const mToast = tokens.match(/--z-reader-toast:\s*(\d+)/);
+  assert.ok(mReader && mToast, '应有 --z-reader / --z-reader-toast token');
+  assert.ok(Number(mToast[1]) > Number(mReader[1]), '--z-reader-toast 应高于阅读器层 --z-reader');
+
+  // 阅读器：提层到阅读器之上
+  assert.ok(/body\.reader-open #toast\{[^}]*z-index:var\(--z-reader-toast\)/.test(libCss), 'toast 阅读器提层');
+  assert.ok(/body\.reader-open \.mhundo-host\{[^}]*z-index:var\(--z-reader-toast\)/.test(undoCss), 'MHUNDO 阅读器提层');
+  // 播放器：对齐底栏安全区 --pd-safe-b / 停靠左下
+  assert.ok(/body\.pd-full \.mhundo-host\{[^}]*var\(--pd-safe-b\)/.test(undoCss), 'MHUNDO 全屏对齐安全区');
+  assert.ok(/body\.pd-open:not\(\.pd-full\) \.mhundo-host\{[^}]*left:20px/.test(undoCss), 'MHUNDO 停靠左下');
+  // 同列堆叠：mhundo-on 时 toast 上移一档
+  assert.ok(/body\.mhundo-on #toast\{[^}]*bottom:90px/.test(libCss), 'toast 与撤回条堆叠上移');
+  assert.ok(/body\.pd-full\.mhundo-on #toast\{[^}]*var\(--pd-safe-b\)/.test(libCss), '全屏堆叠引用安全变量');
+
+  // 新增安全区/堆叠规则也不得写死颜色
+  const hs = libCss.indexOf('body.reader-open #toast{');
+  const he = libCss.indexOf('code{', hs);
+  const added = libCss.slice(hs, he);
+  assert.ok(hs >= 0 && he > hs, '应能定位新增 toast 安全区规则');
+  assert.ok(!/#[0-9a-fA-F]{3,8}\b/.test(added) && !/rgba?\(|hsla?\(/.test(added), '安全区/堆叠规则不得写死颜色');
+});

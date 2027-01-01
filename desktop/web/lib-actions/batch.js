@@ -253,7 +253,7 @@ var BATCH = {
     var ic = function (name) { return (window.ICON ? ICON.svg(name, 17) : ''); };
     var row = function (a, icon, label) {
       return '<button class="anmrow" data-setmenu="' + a + '" type="button">'
-        + '<span class="anmicobox">' + ic(icon) + '</span><b>' + label + '</b><span class="anmarr">›</span></button>';
+        + '<span class="anmicobox">' + ic(icon) + '</span><b>' + label + '</b><span class="anmarr">' + (window.ICON ? ICON.svg('chevron-right', 16) : '') + '</span></button>';
     };
     P.open('libsetsel', {
       title: '合集',

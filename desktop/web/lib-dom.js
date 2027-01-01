@@ -18,7 +18,7 @@ var DIAG = {
   add: function (what) { if (this.problems.indexOf(what) < 0) this.problems.push(what); },
   report: function () {
     if (!this.problems.length) return '';
-    return '⚠ 漫画 ' + this.problems.length + ' 处异常：' + this.problems.join('；');
+    return (window.ICON ? ICON.svg('triangleAlert', 15) : '') + ' 漫画 ' + this.problems.length + ' 处异常：' + this.problems.join('；');
   }
 };
 

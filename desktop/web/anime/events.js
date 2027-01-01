@@ -203,7 +203,7 @@ window.MHANIME_EVENTS = function (AC) {
         var n = dirs.length;
         dirs.forEach(function (d) { AC.blockSeries(d, null); });
         AC.clearSel();
-        toast('已排除 ' + n + ' 部，以后不再扫这些目录');
+        toast('已排除 ' + n + ' 个目录，以后不再扫这些目录');
       } else if (op === 'finishToggle') {
         if (!dirs.length) return;
         var allDone = dirs.every(function (d) {
@@ -401,18 +401,18 @@ window.MHANIME_EVENTS = function (AC) {
         + '<div class="anmgt">库</div>'
         + '<button class="anmrow" data-am="update" type="button">'
         + '<span class="anmicobox">' + (window.ICON ? ICON.svg('download', 17) : '') + '</span>'
-        + '<b>追更</b><span class="anmarr">›</span></button>'
+        + '<b>追更</b><span class="anmarr">' + (window.ICON ? ICON.svg('chevron-right', 16) : '') + '</span></button>'
         + '<button class="anmrow" data-am="scan" type="button">'
         + '<span class="anmicobox">' + (window.ICON ? ICON.svg('refresh', 17) : '') + '</span>'
-        + '<b>重新扫描</b><span class="anmarr">›</span></button>'
+        + '<b>重新扫描</b><span class="anmarr">' + (window.ICON ? ICON.svg('chevron-right', 16) : '') + '</span></button>'
         + '<div class="anmgt">统计</div>'
         + '<button class="anmrow" data-am="stats" type="button">'
         + '<span class="anmicobox">' + (window.ICON ? ICON.svg('clock', 17) : '') + '</span>'
-        + '<b>观看统计</b><span class="anmarr">›</span></button>'
+        + '<b>观看统计</b><span class="anmarr">' + (window.ICON ? ICON.svg('chevron-right', 16) : '') + '</span></button>'
         + '<div class="anmgt">检查</div>'
         + '<button class="anmrow" data-am="health" type="button">'
         + '<span class="anmicobox">' + (window.ICON ? ICON.svg('check', 17) : '') + '</span>'
-        + '<b>库体检</b><span class="anmarr">›</span></button>'
+        + '<b>库体检</b><span class="anmarr">' + (window.ICON ? ICON.svg('chevron-right', 16) : '') + '</span></button>'
         + '</div>',
       onMount: function (box) {
         /* 侧边栏 body 是复用的同一个节点：这里必须用 onclick 覆盖。

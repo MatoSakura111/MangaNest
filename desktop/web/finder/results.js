@@ -155,7 +155,7 @@ window.MHFINDER_RESULTS = function (C) {
         nums.sort(function (a, b) { return a - b; });
         var html = '<button class="afpg' + (cur <= 1 ? ' disabled' : '')
           + '" type="button" data-page="' + (cur - 1) + '"'
-          + (cur <= 1 ? ' disabled' : '') + '>‹</button>';
+          + (cur <= 1 ? ' disabled' : '') + '>' + (window.ICON ? ICON.svg('chevron-left', 16) : '') + '</button>';
         nums.forEach(function (n) {
           if (n - last > 1) html += '<span class="afpgap">…</span>';
           html += '<button class="afpg' + (n === cur ? ' on' : '') + '" type="button"'
@@ -164,7 +164,7 @@ window.MHFINDER_RESULTS = function (C) {
         });
         html += '<button class="afpg' + (cur >= pages ? ' disabled' : '')
           + '" type="button" data-page="' + (cur + 1) + '"'
-          + (cur >= pages ? ' disabled' : '') + '>›</button>'
+          + (cur >= pages ? ' disabled' : '') + '>' + (window.ICON ? ICON.svg('chevron-right', 16) : '') + '</button>'
           + '<em class="afpginfo">共 ' + total + ' 条 · ' + cur + ' / ' + pages + ' 页</em>';
         return '<div class="afpager">' + html + '</div>';
       }

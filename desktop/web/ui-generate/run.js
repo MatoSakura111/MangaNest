@@ -50,7 +50,7 @@ async function runSelfTest() {
     const visBad = vis.filter(c => !c.ok).length;
     const hidBad = all.filter(c => c.hidden && !c.ok).length;
     const rows = vis.map(c =>
-      `<tr><td>${c.ok ? '✅' : '✗'}</td><td>${c.name}</td><td class="muted">${c.detail || ''}</td></tr>`).join('');
+      `<tr><td>${c.ok ? (window.ICON ? ICON.svg('checkCircle', 16) : '') : (window.ICON ? ICON.svg('xCircle', 16) : '')}</td><td>${c.name}</td><td class="muted">${c.detail || ''}</td></tr>`).join('');
     const title = (!visBad && !hidBad) ? '全部就绪'
       : (visBad ? '有项目未通过' : '基本就绪（另有 ' + hidBad + ' 处细节）');
     const cls = (!visBad && !hidBad) ? 'result-ok' : (visBad ? 'result-bad' : '');
@@ -121,20 +121,20 @@ function showCtxMenu(x, y, book, rowEl) {
     const exists = !!book.localExists;
 
     const items = [
-      { id: 'reveal', label: '📂 在资源管理器里打开', disabled: !exists,
+      { id: 'reveal', label: '打开所在文件夹', icon: 'folderOpen', disabled: !exists,
         title: exists ? '' : '本地文件夹不存在' },
-      { id: 'copyPath', label: '📋 复制完整路径' },
+      { id: 'copyPath', label: '复制路径', icon: 'clipboard' },
       { id: 'sep' },
-      { id: 'use', label: '▶ 用这本上传（填入上面的路径框）' },
-      { id: 'toQueue', label: inQueue ? '✓ 已在队列中' : '＋ 加入队列', disabled: inQueue },
-      { id: 'rescan', label: '🔄 重新扫描这本' },
+      { id: 'use', label: '用这本上传（填入上面的路径框）', icon: 'play' },
+      { id: 'toQueue', label: inQueue ? '已在队列中' : '加入队列', icon: inQueue ? 'check' : 'plus', disabled: inQueue },
+      { id: 'rescan', label: '重新扫描这本', icon: 'refresh' },
       { id: 'sep' },
    /* .9 合集：把这一本并进已有的合集（新建一套请用勾选 + 底部「组成合集」） */
-      { id: 'addSet', label: '＋ 加入已有合集…' },
+      { id: 'addSet', label: '加入已有合集…', icon: 'plus' },
     ];
     m.innerHTML = items.map(it => it.id === 'sep'
       ? '<div class="sep"></div>'
-      : `<button data-id="${escAttr(it.id)}" ${it.disabled ? 'disabled' : ''} title="${escAttr(it.title || '')}">${escText(it.label)}</button>`
+      : `<button data-id="${escAttr(it.id)}" ${it.disabled ? 'disabled' : ''} title="${escAttr(it.title || '')}">${it.icon && window.ICON ? ICON.svg(it.icon, 15) + ' ' : ''}${escText(it.label)}</button>`
     ).join('');
 
     // 定位（防止超出窗口）

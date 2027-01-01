@@ -142,3 +142,13 @@
     transition:none;
   }
 }
+/* 窄窗收口：1180/960 两档与全站对齐，统计页签与卡片网格不溢出。 */
+@media (max-width:1180px){
+  .stats-grid{grid-template-columns:repeat(auto-fit,minmax(112px,1fr));}
+}
+@media (max-width:960px){
+  .modal.statsdlg .modalbox{width:min(680px,96vw);}
+  .stats-tabs{flex-wrap:wrap;align-self:stretch;}
+  .stats-tabs.seg button{flex:1 1 0;width:auto;min-width:60px;}
+  .stats-grid{grid-template-columns:repeat(2,minmax(0,1fr));}
+}

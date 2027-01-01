@@ -117,7 +117,7 @@ function fitCats(box) {
     // 把宽度让给胶囊，至少留一个能看见的分类。
     if (!vis.length && btn) {
       compact = true;
-      btn.textContent = '更多 ▾';
+      btn.innerHTML = '更多 ' + (window.ICON ? ICON.svg('chevron-down', 14) : '');
       vis = catFitSet(chips, wrap.clientWidth, gap);
     }
   }
@@ -132,7 +132,7 @@ function fitCats(box) {
       btn.dataset.more = String(hidden);
       btn.title = '还有 ' + hidden + ' 个分类';
       // 收短过就保持收短（除非面板开着 —— 开着时写「收起 ⌃」不占额外宽度）
-      btn.textContent = (compact && !open) ? '更多 ▾' : catMoreText(String(hidden), open);
+      btn.innerHTML = (compact && !open) ? ('更多 ' + (window.ICON ? ICON.svg('chevron-down', 14) : '')) : catMoreText(String(hidden), open);
     }
   }
   const panel = box.querySelector('.catpanel');
@@ -386,7 +386,7 @@ function renderCats(boxId, list, cur, onPick, opts) {
       + '<span class="catname">' + esc(catShortName(c.name) || nm) + '</span>'
       + '<span class="n">' + c.n + '</span></button>';
   }).join('') + (onPins && pins.length
-    ? '<button class="catreset" type="button" title="恢复按本数自动排">↺ 恢复自动</button>' : '')
+    ? '<button class="catreset" type="button" title="恢复按本数自动排">' + (window.ICON ? ICON.svg('rotate-ccw', 14) : '') + ' 恢复自动</button>' : '')
     + '</div>';
   const prevPanel = box.querySelector('.catpanel');
   const prevPanelOpen = !!(prevPanel && prevPanel.classList.contains('open'));
@@ -428,7 +428,7 @@ function renderCats(boxId, list, cur, onPick, opts) {
       const on = p.classList.toggle('open');
       if (on) p.classList.remove('catpanel-still');
       more.setAttribute('aria-expanded', on ? 'true' : 'false');
-      more.textContent = catMoreText(more.dataset.more, on);
+      more.innerHTML = catMoreText(more.dataset.more, on);
       if (on) { fitCatPanel(box); markCatOverflow(box); }  // 夹进可视区 + 名单这时才量得到
       else { clearSwap(box); fitCats(box); }   // 关掉时文案变回「更多 +N ▾」，宽度变了要重新摆
     };

@@ -123,28 +123,94 @@ var ICON = (function () {
     /* 锁定：挂锁轮廓 + 锁孔 */
     lock: ['M6.4 10.4h11.2a1.6 1.6 0 0 1 1.6 1.6v6.4a1.6 1.6 0 0 1-1.6 1.6H6.4a1.6 1.6 0 0 1-1.6-1.6V12a1.6 1.6 0 0 1 1.6-1.6z',
            'M8.2 10.4V8a3.8 3.8 0 0 1 7.6 0v2.4', 'M12 14.6v2'],
+    /* —— 图标归一补充（几何取自 Lucide 线性图标）—— */
+    chevronDown: ['m6 9 6 6 6-6'],
+    chevronRight: ['m9 18 6-6-6-6'],
+    chevronLeft: ['m15 18-6-6 6-6'],
+    chevronUp: ['m18 15-6-6-6 6'],
+    home: ['m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z', 'M9 22V12h6v10'],
+    monitor: ['M4 3h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z', 'M8 21h8', 'M12 17v4'],
+    menu: ['M4 6h16', 'M4 12h16', 'M4 18h16'],
+    panelLeft: ['M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z', 'M9 3v18'],
+    maximize: ['M8 3H5a2 2 0 0 0-2 2v3', 'M21 8V5a2 2 0 0 0-2-2h-3', 'M3 16v3a2 2 0 0 0 2 2h3', 'M16 21h3a2 2 0 0 0 2-2v-3'],
+    minimize: ['M8 3v3a2 2 0 0 1-2 2H3', 'M21 8h-3a2 2 0 0 1-2-2V3', 'M3 16h3a2 2 0 0 1 2 2v3', 'M16 21v-3a2 2 0 0 1 2-2h3'],
+    pause: ['M8 4h1a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z', 'M15 4h1a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-1a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z'],
+    skipBack: ['M19 20 9 12l10-8v16z', 'M5 19V5'],
+    skipForward: ['M5 4l10 8-10 8V4z', 'M19 5v14'],
+    volume2: ['M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z', 'M16 9a5 5 0 0 1 0 6', 'M19.364 18.364a9 9 0 0 0 0-12.728'],
+    volumeX: ['M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z', 'm22 9-6 6', 'm16 9 6 6'],
+    pictureInPicture: ['M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z', 'M12 10h6v4h-6z'],
+    globe: ['M2 12h20', 'M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20'],
+    ban: ['m4.9 4.9 14.2 14.2'],
+    fastForward: ['m13 19 9-7-9-7v14z', 'm2 19 9-7-9-7v14z'],
+    rewind: ['m11 19-9-7 9-7v14z', 'm22 19-9-7 9-7v14z'],
+    rotateCcw: ['M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8', 'M3 3v5h5'],
+    circleCheck: ['m9 12 2 2 4-4'],
+    circleX: ['m15 9-6 6', 'm9 9 6 6'],
+    triangleAlert: ['m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3', 'M12 9v4', 'M12 17h.01'],
+    circleAlert: ['M12 8v4', 'M12 16h.01'],
+    folderOpen: ['m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2'],
+    archive: ['M3 3h18a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z', 'M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8', 'M10 12h4'],
+    clipboard: ['M9 2h6a1 1 0 0 1 1 1v1H8V3a1 1 0 0 1 1-1z', 'M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2'],
+    externalLink: ['M15 3h6v6', 'M10 14 21 3', 'M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6'],
+    image: ['M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z', 'M9 9a2 2 0 1 1 0 .01', 'm21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21'],
+    package: ['m7.5 4.27 9 5.15', 'M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z', 'm3.3 7 8.7 5 8.7-5', 'M12 22V12'],
+    messageSquare: ['M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z'],
+  };
+  /* 兼容别名：连字符/旧名统一解析到 P 里的规范名 */
+  var ALIAS = {
+    'chevron-down': 'chevronDown', 'chevron-right': 'chevronRight',
+    'chevron-left': 'chevronLeft', 'chevron-up': 'chevronUp',
+    checkCircle: 'circleCheck', 'check-circle': 'circleCheck',
+    xCircle: 'circleX', 'x-circle': 'circleX',
+    'alert-triangle': 'triangleAlert', alertTriangle: 'triangleAlert', alert: 'triangleAlert',
+    'circle-alert': 'circleAlert', 'folder-open': 'folderOpen',
+    'rotate-ccw': 'rotateCcw', 'external-link': 'externalLink',
+    'panel-left': 'panelLeft',
+    fullscreen: 'maximize', 'exit-fullscreen': 'minimize',
+    volume: 'volume2', mute: 'volumeX',
+    pip: 'pictureInPicture', restore: 'rotateCcw',
+    prev: 'skipBack', next: 'skipForward',
+    'skip-back': 'skipBack', 'skip-forward': 'skipForward',
+    'volume-2': 'volume2', 'volume-x': 'volumeX',
+    'picture-in-picture': 'pictureInPicture',
+    'fast-forward': 'fastForward',
+    danmaku: 'messageSquare', 'message-square': 'messageSquare',
+    x: 'close',
   };
   /* 需要圆点的（more 用三个 1.2 半径的点，比 h.01 更实在） */
   var DOTS = { more: [[6, 12], [12, 12], [18, 12]] };
   /* 实心圆也走描边（fill:none），和路径同一条 1.6 线，不要单独填色 */
   var CIRC = {
     sliders: [[8.9, 7.6, 2.2], [14.1, 16.4, 2.2]],
-    audio: [[7, 17.5, 2.2], [16.4, 15.6, 2.2]]
+    audio: [[7, 17.5, 2.2], [16.4, 15.6, 2.2]],
+    globe: [[12, 12, 9]],
+    ban: [[12, 12, 9]],
+    circleCheck: [[12, 12, 8.8]],
+    circleX: [[12, 12, 8.8]],
+    circleAlert: [[12, 12, 8.8]]
   };
 
-  function svg(name, size) {
+  function resolve(name) {
+    if (P[name]) return name;
+    return ALIAS[name] && P[ALIAS[name]] ? ALIAS[name] : '';
+  }
+
+  function svg(name, size, opts) {
     var s = size || 16;
-    var d = P[name];
+    var key = resolve(name);
+    var d = key && P[key];
     if (!d) return '';
+    var fill = opts && opts.fill ? 'currentColor' : 'none';
     var body = d.map(function (x) { return '<path d="' + x + '"/>'; }).join('');
-    (DOTS[name] || []).forEach(function (c) {
+    (DOTS[key] || []).forEach(function (c) {
       body += '<circle cx="' + c[0] + '" cy="' + c[1] + '" r="1.25" fill="currentColor" stroke="none"/>';
     });
-    (CIRC[name] || []).forEach(function (c) {
+    (CIRC[key] || []).forEach(function (c) {
       body += '<circle cx="' + c[0] + '" cy="' + c[1] + '" r="' + c[2] + '"/>';
     });
     return '<svg class="ico" viewBox="0 0 24 24" width="' + s + '" height="' + s + '" '
-      + 'fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" '
+      + 'fill="' + fill + '" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" '
       + 'stroke-linejoin="round" aria-hidden="true">' + body + '</svg>';
   }
 
@@ -154,14 +220,16 @@ var ICON = (function () {
   /** 图标按钮（关闭 / 返回这类）：全软件同一枚**圆角方 + 细描边图标**，
    *  也就是阅读器右上角那套（「软件内部的关闭功能通通换成
    *  阅读器内部的样式」）。attrs 原样拼进标签，调用方仍按 data-* 绑事件。 */
-  function btn(name, label, attrs, size) {
+  function btn(name, label, attrs, size, opts) {
+    var noTitle = !!(opts && opts.noTitle) || (!!attrs && /\bdata-notip\b/.test(attrs));
     return '<button class="ghost small iconbtn"' + (attrs ? ' ' + attrs : '')
-      + ' type="button" title="' + label + '" aria-label="' + label + '">'
+      + ' type="button"' + (noTitle ? '' : ' title="' + label + '"')
+      + ' aria-label="' + label + '">'
       + svg(name, size || 16) + '</button>';
   }
 
   return {
-    svg: svg, text: text, btn: btn, has: function (n) { return !!P[n]; },
+    svg: svg, text: text, btn: btn, has: function (n) { return !!resolve(n); },
     /* 跨文件逐字节一致的渲染常量（新增调用方直接引用，勿另存副本） */
     close15Html: '<svg class="ico" width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>',
     gearCogHtml: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/>'

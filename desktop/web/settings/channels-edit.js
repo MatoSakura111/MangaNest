@@ -268,7 +268,7 @@ async function chanSaveChannels() {
   } catch (e) {
     const err = (e && e.message) || String(e);     // 后端返回的 error 原文，别吞
     chanNote('bad', '保存失败：' + err);
-    showSaveNote('bad', '<b>✗ 频道设置保存失败</b>' + esc(err));
+    showSaveNote('bad', '<b>' + (window.ICON ? ICON.svg('circleX', 15) : '') + ' 频道设置保存失败</b>' + esc(err));
     toast('频道保存失败：' + err, 5000);
   } finally {
     if (btn) { btn.disabled = false; btn.textContent = old; }

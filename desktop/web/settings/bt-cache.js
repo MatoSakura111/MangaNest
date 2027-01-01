@@ -86,7 +86,7 @@
       backdrop: true,
       html: '<div class="mhead"><b>动画播放与 BT</b>'
         + '<button class="iconbtn mclose" type="button" title="关闭（Esc）" aria-label="关闭" data-bt="close">'
-        + (window.ICON && typeof window.ICON.svg === 'function' ? window.ICON.svg('close', 16) : '×') + '</button></div>'
+        + (window.ICON && typeof window.ICON.svg === 'function' ? window.ICON.svg('close', 16) : '') + '</button></div>'
         + '<div class="mbody">'
         + '<div class="btstat">'
         + '<div class="btcell"><b data-bt-total>统计中…</b><span>缓存总量</span></div>'

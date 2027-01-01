@@ -116,7 +116,7 @@ window.ANICTX_ITEMS = [
   { id: 'open',     icon: 'info',     label: '详情 / 选集' },
   { id: 'play',     icon: 'read',     label: '播放第一集' },
   { id: 'finished', icon: 'check',    label: '标记为已看完' },
-  { id: 'dir',      icon: 'folder',   label: '打开所在目录' },
+  { id: 'dir',      icon: 'folder',   label: '打开所在文件夹' },
   { id: 'copy',  icon: 'copyPath', label: '复制路径' },
   { sep: true },
   { id: 'bgm',   icon: 'info',     label: '在 Bangumi 看资料' },

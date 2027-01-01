@@ -115,7 +115,7 @@ window.MHONLINE_SETTINGS = function (O) {
       className: 'onhub', boxClass: 'onhub-box onhub-sm onset-box', backdrop: true,
       html: '<div class="mhead"><b>' + titleHtml + '</b>'
         + '<button class="iconbtn mclose" type="button" data-v="no" title="关闭（Esc）" aria-label="关闭">'
-        + (window.ICON && typeof window.ICON.svg === 'function' ? window.ICON.svg('close', 16) : '×') + '</button></div>'
+        + (window.ICON && typeof window.ICON.svg === 'function' ? window.ICON.svg('close', 16) : '') + '</button></div>'
         + '<div class="mbody onset-body">' + bodyHtml + '</div>' + (footHtml || ''),
     });
   }

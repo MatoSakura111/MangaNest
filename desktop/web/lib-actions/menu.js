@@ -234,7 +234,7 @@ function linkPickShell(titleHtml, rows, tailHtml, opts) {
   var o = {
     html: '<div class="mhead"><b>' + titleHtml + '</b>'
       + '<button class="iconbtn mclose" type="button" data-v="no" title="关闭（Esc）" aria-label="关闭">'
-      + (window.ICON && typeof window.ICON.svg === 'function' ? window.ICON.svg('close', 16) : '×') + '</button></div>'
+      + (window.ICON && typeof window.ICON.svg === 'function' ? window.ICON.svg('close', 16) : '') + '</button></div>'
       + '<div class="mbody"><div class="linkpick">' + rows + '</div>' + tailHtml + '</div>',
     backdrop: true
   };
@@ -404,7 +404,7 @@ function openLibMore() {
   var ic = function (name) { return (window.ICON ? ICON.svg(name, 17) : ''); };
   var row = function (a, icon, label) {
     return '<button class="anmrow" data-a="' + a + '" type="button">'
-      + '<span class="anmicobox">' + ic(icon) + '</span><b>' + label + '</b><span class="anmarr">›</span></button>';
+      + '<span class="anmicobox">' + ic(icon) + '</span><b>' + label + '</b><span class="anmarr">' + (window.ICON ? ICON.svg('chevron-right', 16) : '') + '</span></button>';
   };
   PANEL.open('libmore', {
     title: '更多',

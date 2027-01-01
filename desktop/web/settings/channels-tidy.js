@@ -110,14 +110,14 @@ function chanTidyWatch(paths, label, total, storeKey) {
     const tail = '。旧频道里的早期散图因 Telegram 接口限制未自动删除，软件已不再引用它们——你确认新书与阅读页正常后，可在 Telegram 里自行删除旧频道（或清空旧频道聊天记录）。';
     if (timedOut) {
       const t = '整理观察已超时（最长 60 分钟）：当前已落定 ' + okN + ' / ' + total
-        + ' 本，其余请到队列抽屉查看进度或重试' + tail;
+        + ' 个频道，其余请到队列抽屉查看进度或重试' + tail;
       toast(t, 12000);
       chanNote('bad', t);
       return;
     }
-    let summary = '已整理到「' + label + '」' + okN + ' / ' + total + ' 本';
+    let summary = '已整理到「' + label + '」' + okN + ' / ' + total + ' 个频道';
     if (badN > 0) {
-      summary += '（' + badN + ' 本失败或未入队/未搬完，可在队列里查看并重试；未搬成的书仍留在原库）';
+      summary += '（' + badN + ' 个频道失败或未入队/未搬完，可在队列里查看并重试；未搬成的书仍留在原库）';
     } else {
       summary += '，原阅读页链接已全部保留';
     }

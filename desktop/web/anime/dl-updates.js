@@ -199,7 +199,7 @@ window.MHANIME_DL = function (C) {
       className: 'updpick', backdrop: true,
       html: '<div class="mhead"><b>追更 · 当季新番</b>'
         + '<button class="iconbtn mclose" type="button" title="关闭（Esc）" aria-label="关闭" data-x="close">'
-        + (window.ICON && typeof window.ICON.svg === 'function' ? window.ICON.svg('close', 16) : '×') + '</button></div>'
+        + (window.ICON && typeof window.ICON.svg === 'function' ? window.ICON.svg('close', 16) : '') + '</button></div>'
         + '<div class="mbody"><div class="afload">' + dotsHtml() + '<em>正在对放送表…</em></div></div>',
     });
     var wrap = shell.wrap;
@@ -347,7 +347,7 @@ window.MHANIME_DL = function (C) {
         + (C.lastSearch() ? '<span class="tpsub"> · ' + esc(C.lastSearch()) + '</span>' : '')
         + '</b>'
         + '<button class="iconbtn mclose" type="button" title="关闭（Esc）" aria-label="关闭" data-x="close">'
-        + (window.ICON && typeof window.ICON.svg === 'function' ? window.ICON.svg('close', 16) : '×') + '</button></div>'
+        + (window.ICON && typeof window.ICON.svg === 'function' ? window.ICON.svg('close', 16) : '') + '</button></div>'
         + '<div class="mbody"><div class="afload">' + dotsHtml() + '<em>'
         + (it.torrent ? '正在读种子…' : '正在用磁力取文件列表（要等 DHT 回话）…')
         + '</em><i class="tpskip">不想等可以点右下角「先整包下」</i></div></div>'

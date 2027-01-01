@@ -641,7 +641,7 @@
             }
             var open = dlLeft.classList.toggle('pd-facts-open');
             var ch = factsTog.querySelector('i');
-            if (ch) ch.textContent = open ? '▴' : '▾';
+            if (ch) ch.innerHTML = open ? (window.ICON ? ICON.svg('chevron-up', 16) : '') : (window.ICON ? ICON.svg('chevron-down', 16) : '');
           };
         }
       })();

@@ -110,11 +110,12 @@ function cloudCounts(stores) {
    三个胶囊换成**分段控件** —— 和「最新 / 最早 / 书名 / 页数」那一排是同一个组件
    （.seg + .seg-thumb），整个软件的"在几项里选一个"从此只有一种长相。
    计数塞在按钮里、用 tabular-nums 对齐，不再是一颗孤零零的数字胶囊。 */
-function cloudTabHtml(key, label, n) {
+function cloudTabHtml(key, label, n, warn) {
   return '<button class="' + (key === _cloudLib ? 'on' : '') + '"'
     + ' data-cloudlib="' + escAttr(key) + '" data-cloud-tab="' + escAttr(key)
     + '" type="button" role="tab">'
-    + escText(label) + '<b>' + n + '</b></button>';
+    + escText(label) + (warn ? ' ' + (window.ICON ? ICON.svg('triangleAlert', 13) : '') : '')
+    + '<b>' + n + '</b></button>';
 }
 
 function cloudStoreCount(s) {
@@ -129,7 +130,7 @@ function cloudTabs(all, legacy) {
   if (live.length < 2) return '';
   var html = live.map(function (s) {
     /* 连不上的库标个 ⚠：它的 0 本和"真是空的"长相要分开。 */
-    return cloudTabHtml(s.key, s.label + (s.state === 'error' ? ' ⚠' : ''), cloudStoreCount(s));
+    return cloudTabHtml(s.key, s.label, cloudStoreCount(s), s.state === 'error');
   }).join('');
   var total = cloudCounts(live).books + ((legacy || []).length);
   return '<div class="cloudseg seg" id="cloudSeg" role="tablist">'
@@ -470,7 +471,7 @@ function drawCloud(box) {
   var cnt = get('libCount');
   if (cnt) {
     var c = cloudCounts(all);
-    cnt.textContent = '云端 ' + c.books + ' 部 · 本机已有 ' + c.have + ' 部';
+    cnt.textContent = '云端 ' + c.books + ' 本 · 本机已有 ' + c.have + ' 本';
   }
   if (window.ANIM && ANIM.listIn && !patched) {
     ANIM.listIn(box, PREF.libView === 'card' ? '.cloudrow' : '.cloudcell');

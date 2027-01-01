@@ -161,14 +161,14 @@ async function pickConfigInto(btn, inputId, opts) {
     if (inp) inp.value = p;
     if (note) {
       note.className = 'hint ok';
-      note.textContent = '✅ ' + opts.label + '已保存：' + p;
+      note.innerHTML = (window.ICON ? ICON.svg('checkCircle', 15) : '') + ' ' + esc(opts.label + '已保存：' + p);
     }
     toast(opts.okToast ? opts.okToast() : (opts.label + '已保存'));
     await loadConfig();                   // 重读配置 = 刷新 cfgsnap，别让"已保存"变成脏
     if (opts.after) opts.after();
   } catch (e) {
     const msg = (e && e.message) || String(e);
-    if (note) { note.className = 'hint bad'; note.textContent = '✗ ' + msg; }
+    if (note) { note.className = 'hint bad'; note.innerHTML = (window.ICON ? ICON.svg('circleX', 15) : '') + ' ' + esc(msg); }
     toast('没有保存：' + msg, 7000);
   } finally {
     btn.disabled = false; btn.textContent = old;

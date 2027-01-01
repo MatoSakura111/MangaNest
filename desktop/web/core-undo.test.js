@@ -477,3 +477,17 @@ test('接入点 mirror.js：点删除任务走 defer，不立即发请求；撤�
   assert.equal(posted[0].url, '/api/anime/task/remove');
   assert.deepEqual(JSON.parse(JSON.stringify(posted[0].body)), { hash: 'h1', files: true });
 });
+
+test('body 标记：撤回条在屏时 body 挂 .mhundo-on，关闭后移除（供 toast 同列堆叠避让）', () => {
+  const { undo, body, timers } = loadUndo();
+  assert.equal(body.classList.contains('mhundo-on'), false, '初始无标记');
+  undo.push({ msg: '标记测试', undo() { } });
+  assert.equal(body.classList.contains('mhundo-on'), true, '显示时挂标记');
+  timers.advance(6000);
+  assert.equal(body.classList.contains('mhundo-on'), false, '自动收起后移除标记');
+
+  undo.defer({ msg: '延迟标记', run() { }, duration: 3000 });
+  assert.equal(body.classList.contains('mhundo-on'), true, 'defer 显示同样挂标记');
+  findClass(body.children[0].children[0], 'mhundo-x').dispatch('click');
+  assert.equal(body.classList.contains('mhundo-on'), false, '× 收起后移除标记');
+});

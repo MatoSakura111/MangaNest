@@ -8,6 +8,7 @@ const path = require('node:path');
 
 const code = fs.readFileSync(path.join(__dirname, 'ui-queue.js'), 'utf8');
 const emptyCode = fs.readFileSync(path.join(__dirname, 'ui-empty.js'), 'utf8');
+const iconsCode = fs.readFileSync(path.join(__dirname, 'icons.js'), 'utf8');
 
 function loadQueue() {
   const box = { hidden: true, innerHTML: '', querySelectorAll: () => [], setAttribute() {} };
@@ -32,6 +33,9 @@ function loadQueue() {
     openExternal: () => {},
   };
   ctx.window.queueBox = box;
+  ctx.document.readyState = 'complete';
+  vm.runInNewContext(iconsCode, ctx);
+  ctx.window.ICON = ctx.ICON;
   vm.runInNewContext(emptyCode, ctx);
   vm.runInNewContext(code, ctx);
   return { ctx, box };
@@ -69,7 +73,8 @@ test('renderQueue done line has no blue progress bar and shows note', () => {
     }],
   });
   const html = box.innerHTML;
-  assert.ok(html.includes('✓ 已完成'));
+  assert.ok(html.includes('已完成'));
+  assert.ok(/class="qstate st-done"><svg class="ico"/.test(html), 'done 行使用线性 check 图标');
   assert.ok(html.includes('未配置公开阅读页地址'));
   assert.ok(!html.includes('class="qbar'));
   assert.ok(html.includes('id="qClear"'));

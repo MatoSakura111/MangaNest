@@ -568,8 +568,7 @@
     closeBtn.type = 'button';
     closeBtn.title = '关闭（Esc）';
     closeBtn.setAttribute('aria-label', '关闭');
-    if (window.ICON && typeof window.ICON.svg === 'function') closeBtn.innerHTML = window.ICON.svg('close', 16);
-    else closeBtn.textContent = '×';
+    closeBtn.innerHTML = (window.ICON && typeof window.ICON.svg === 'function') ? window.ICON.svg('close', 16) : '';
     hActs.appendChild(closeBtn);
     mhead.appendChild(hActs);
     box.appendChild(mhead);

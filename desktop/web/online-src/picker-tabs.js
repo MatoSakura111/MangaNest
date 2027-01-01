@@ -38,7 +38,7 @@ window.MHONLINE_PICKER_TABS = function (O) {
       + '<button type="button" data-tab="import">导入</button>'
       + '</div>'
       + '<button class="iconbtn mclose" type="button" data-v="no" title="关闭（Esc）" aria-label="关闭">'
-      + (window.ICON && typeof window.ICON.svg === 'function' ? window.ICON.svg('close', 16) : '×') + '</button></div>'
+      + (window.ICON && typeof window.ICON.svg === 'function' ? window.ICON.svg('close', 16) : '') + '</button></div>'
       + '<div class="mbody onhub-body" id="onHubBody"></div></div>';
   }
 
@@ -162,7 +162,7 @@ window.MHONLINE_PICKER_TABS = function (O) {
           || (it.key || '').toLowerCase().indexOf(rq) >= 0
           || (it.description || '').toLowerCase().indexOf(rq) >= 0;
       }) : rItems;
-      return '<div class="onhub-tools"><button class="ghost small" type="button" id="onRepoBack">← 返回源库</button>'
+      return '<div class="onhub-tools"><button class="ghost small" type="button" id="onRepoBack">' + (window.ICON ? ICON.svg('back', 16) : '') + ' 返回源库</button>'
         + '<div class="rtsearch onhub-search">' + O.iconSvg('search')
         + '<input id="onRepoQ" type="search" placeholder="筛选仓库中的 ' + rItems.length + ' 个源…"'
         + ' value="' + O.esc0(st.repoQ) + '" autocomplete="off"></div></div>'
@@ -200,7 +200,7 @@ window.MHONLINE_PICKER_TABS = function (O) {
         : '<button class="ghost small" type="button" id="onSeedRecBtn" disabled>常用已装</button>')
       + (anyMissing
         ? '<button class="ghost small" type="button" id="onSeedAllBtn"' + (st.installing.all ? ' disabled' : '') + '>'
-          + (st.installing.all ? '安装中…' : '装全部') + '</button>' : '')
+          + (st.installing.all ? '安装中…' : '全部安装') + '</button>' : '')
       + '</div>'
       + '<div class="onhub-cats">' + cats.map(function (c) {
         return '<button class="afwchip' + (st.seedCat === c ? ' on' : '') + '" type="button" data-scat="' + c + '">'

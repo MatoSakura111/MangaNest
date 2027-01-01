@@ -89,7 +89,7 @@ window.MHONLINE_RUNTIME = function (O) {
         className: 'onhub', boxClass: 'onhub-box onhub-sm', backdrop: true,
         html: '<div class="mhead"><b>' + O.esc0(String(title || '输入')) + '</b>'
           + '<button class="iconbtn mclose" type="button" data-v="no" title="关闭（Esc）" aria-label="关闭">'
-          + (window.ICON && typeof window.ICON.svg === 'function' ? window.ICON.svg('close', 16) : '×') + '</button></div>'
+          + (window.ICON && typeof window.ICON.svg === 'function' ? window.ICON.svg('close', 16) : '') + '</button></div>'
           + '<div class="mbody">'
           + (imgUrlObj ? '<div class="on-captcha"><img src="' + imgUrlObj + '" alt="验证码"></div>' : '')
           + '<input class="onhub-input" type="text" id="onPromptVal" autocomplete="off">'
@@ -133,7 +133,7 @@ window.MHONLINE_RUNTIME = function (O) {
         className: 'onhub', boxClass: 'onhub-box onhub-sm', backdrop: true,
         html: '<div class="mhead"><b>' + O.esc0(String(title || '选择')) + '</b>'
           + '<button class="iconbtn mclose" type="button" data-v="no" title="关闭（Esc）" aria-label="关闭">'
-          + (window.ICON && typeof window.ICON.svg === 'function' ? window.ICON.svg('close', 16) : '×') + '</button></div>'
+          + (window.ICON && typeof window.ICON.svg === 'function' ? window.ICON.svg('close', 16) : '') + '</button></div>'
           + '<div class="mbody">'
           + '<div class="onhub-list">' + list.map(function (o, i) {
             return '<button class="onhub-row" type="button" data-idx="' + i + '">'

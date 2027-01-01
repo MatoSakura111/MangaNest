@@ -106,8 +106,8 @@ window.MHRAILTAGS_CATS = function (RC) {
      顺手把「搬到…」也上提到了右键菜单（点一次少一层），这里只剩**右键没有的工具**：
      打开目录 / 复制路径。 */
   var RT_MORE = [
-    { a: 'reveal', icon: 'folder', label: '在资源管理器里打开', sub: '定位到这个分类目录', btn: '打开' },
-    { a: 'copy', icon: 'copy', label: '复制分类路径', sub: '整个目录的完整路径', btn: '复制' }
+    { a: 'reveal', icon: 'folder', label: '打开所在文件夹', sub: '定位到这个分类目录', btn: '打开' },
+    { a: 'copy', icon: 'copy', label: '复制路径', sub: '整个目录的完整路径', btn: '复制' }
   ];
 
   function rtMoreModal(name, n) {
@@ -116,7 +116,7 @@ window.MHRAILTAGS_CATS = function (RC) {
       boxStyle: 'width:min(520px,94vw)',
       html: '<div class="mhead"><b>' + escText(RC.shortName(name)) + ' · 更多操作</b>'
         + '<button class="iconbtn mclose" type="button" data-v="no" title="关闭（Esc）" aria-label="关闭">'
-        + (window.ICON && typeof window.ICON.svg === 'function' ? window.ICON.svg('close', 16) : '×') + '</button></div>'
+        + (window.ICON && typeof window.ICON.svg === 'function' ? window.ICON.svg('close', 16) : '') + '</button></div>'
         + '<div class="mbody rtmore">'
         + RT_MORE.map(function (it) {
           return '<div class="dirrow"><i class="rtmorei">'
@@ -287,7 +287,7 @@ window.MHRAILTAGS_CATS = function (RC) {
       className: 'rtcatdlg',
       html: '<div class="mhead"><b>' + (del ? '删除「' : '搬走「') + escText(RC.shortName(name))
         + '」</b><button class="iconbtn mclose" type="button" data-v="no" title="关闭（Esc）" aria-label="关闭">'
-        + (window.ICON && typeof window.ICON.svg === 'function' ? window.ICON.svg('close', 16) : '×') + '</button></div>'
+        + (window.ICON && typeof window.ICON.svg === 'function' ? window.ICON.svg('close', 16) : '') + '</button></div>'
         + '<div class="mbody rtdel">'
         + '<p class="rtdelsum"><b>' + st.n + '</b> 本漫画'
         + (st.off ? '<em>（' + st.off + ' 本离线，还没上传）</em>' : '')

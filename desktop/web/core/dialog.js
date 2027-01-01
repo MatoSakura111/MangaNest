@@ -332,8 +332,7 @@ MHUI.modalShell = function (opts) {
         xb.className = 'iconbtn mclose';
         xb.setAttribute('aria-label', '关闭');
         xb.setAttribute('title', '关闭（Esc）');
-        if (window.ICON && typeof window.ICON.svg === 'function') xb.innerHTML = window.ICON.svg('close', 16);
-        else xb.textContent = '×';
+        xb.innerHTML = (window.ICON && typeof window.ICON.svg === 'function') ? window.ICON.svg('close', 16) : '';
         xb.onclick = function () { close(closeVal); };
         head.appendChild(xb);
       }
@@ -537,7 +536,7 @@ async function loadDir(path) {
      再在前面写一遍根节点标签，读起来就是"此电脑此电脑"。所以根节点标签撤掉，
      面包屑直接从盘符开始（`C: › Users › …`），要回"此电脑"点下面那排盘符头。 */
   $('dirPickCrumbs').innerHTML =
-    crumbBtns.map((b, i) => (i ? '<span class="csep">›</span>' : '') + b).join('')
+    crumbBtns.map((b, i) => (i ? '<span class="csep">' + (window.ICON ? ICON.svg('chevron-right', 12) : '') + '</span>' : '') + b).join('')
     + (d.error ? '<span class="cerr">' + esc(d.error) + '</span>' : '');
   $('dirPickShort').innerHTML = (d.shortcuts || []).map(s =>
     '<button class="ghost small" type="button" data-go="' + esc(s.path) + '">'
@@ -593,14 +592,14 @@ function dirPaint(d) {
     list.className = 'dirlist';
     const dirHtml = dirs.map(x => '<div class="dirline">'
       + '<button class="dirrow" type="button" data-go="' + esc(x.path) + '">'
-      + '<span>📁 ' + esc(x.name) + '</span>'
+      + '<span>' + (window.ICON ? ICON.svg('folder', 16) : '') + ' ' + esc(x.name) + '</span>'
       + '<span class="cnt">' + esc(_dirCntText(x)) + '</span></button>'
       + '<button class="ghost small dirpick" type="button" data-pick="' + esc(x.path) + '">选它</button>'
       + '</div>').join('');
     /* 归档文件（只有「添加本地漫画」这种要选文件的地方才列）：点一下就是选中它 */
     const fileHtml = files.map(x => '<div class="dirline">'
       + '<button class="dirrow" type="button" data-pick="' + esc(x.path) + '">'
-      + '<span>📦 ' + esc(x.name) + '</span>'
+      + '<span>' + (window.ICON ? ICON.svg('package', 16) : '') + ' ' + esc(x.name) + '</span>'
       + '<span class="cnt">' + esc(String(x.kind || '').toUpperCase()) + '</span></button>'
       + '<button class="ghost small dirpick" type="button" data-pick="' + esc(x.path) + '">选它</button>'
       + '</div>').join('');
@@ -640,6 +639,7 @@ function dirPaint(d) {
 
 /** 「更多 +N ▾」按钮的文字：开 = 收起，关 = 更多 +N ▾（N 存在 data-more 上）。 */
 function catMoreText(n, on) {
-  return on ? '收起 ⌃' : ('更多 +' + n + ' ▾');
+  return on ? ('收起 ' + (window.ICON ? ICON.svg('chevron-up', 14) : ''))
+    : ('更多 +' + n + ' ' + (window.ICON ? ICON.svg('chevron-down', 14) : ''));
 }
 

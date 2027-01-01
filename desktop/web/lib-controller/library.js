@@ -289,12 +289,13 @@ function startImportPoll(jobs) {
         st = (d && d.job) || {};
       } catch (e) { st = { state: 'err', note: '查询失败' }; }
       if (st.state === 'run') left++;
-      lines.push((st.title || j.title || '') + '：'
+      lines.push(escText((st.title || j.title || '') + '：'
         + (st.done || 0) + '/' + (st.total || j.pages || 0)
-        + (st.failed ? '（失败 ' + st.failed + '）' : '')
-        + (st.state === 'ok' ? ' ✓' : (st.state === 'err' ? ' ✗ ' + (st.note || '') : '')));
+        + (st.failed ? '（失败 ' + st.failed + '）' : ''))
+        + (st.state === 'ok' ? ' ' + (window.ICON ? ICON.svg('check', 15) : '')
+          : (st.state === 'err' ? ' ' + (window.ICON ? ICON.svg('circleX', 15) : '') + ' ' + escText(st.note || '') : '')));
     }
-    if (tip) tip.innerHTML = lines.map(function (x) { return escText(x); }).join('<br>');
+    if (tip) tip.innerHTML = lines.join('<br>');
     if (sum) sum.textContent = left ? ('还剩 ' + left + ' 本在搬…') : '全部完成';
     if (!left) {
       clearInterval(_importTimer); _importTimer = null;

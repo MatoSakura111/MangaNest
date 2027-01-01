@@ -6,6 +6,12 @@
   display:flex;justify-content:center;
   width:max-content;max-width:min(560px,calc(100vw - 32px));
 }
+/* 阅读器打开（body.reader-open 由 reader/session.js 投影）：提到阅读器层之上，对齐底栏安全区避让热区。 */
+body.reader-open .mhundo-host{bottom:calc(52px + 14px);z-index:var(--z-reader-toast);}
+/* 全屏播放器：与 #toast 同点同位，对齐底栏安全区 --pd-safe-b（12-player-dock.css 定义）。 */
+body.pd-full .mhundo-host{bottom:var(--pd-safe-b);z-index:var(--z-toast);}
+/* 停靠/独立播放器（非全屏）：与 #toast 一致落到左下安全留白。 */
+body.pd-open:not(.pd-full) .mhundo-host{left:20px;bottom:18px;transform:none;z-index:var(--z-toast);}
 .mhundo-item{
   pointer-events:auto;position:relative;display:flex;align-items:center;
   min-width:0;max-width:min(560px,calc(100vw - 32px));

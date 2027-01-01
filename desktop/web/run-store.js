@@ -148,7 +148,7 @@ var RUNSTORE = (function () {
       backdrop: true,
       html: '<div class="mhead"><b>' + esc(opts.title || '传到哪个库') + '</b>'
         + '<button class="iconbtn mclose" type="button" data-v="no" title="关闭（Esc）" aria-label="关闭">'
-        + (window.ICON && typeof window.ICON.svg === 'function' ? window.ICON.svg('close', 16) : '×') + '</button></div>'
+        + (window.ICON && typeof window.ICON.svg === 'function' ? window.ICON.svg('close', 16) : '') + '</button></div>'
         + '<div class="mbody">'
         + '<div class="storepick' + (opts.cloud ? ' fiveup' : '') + '">'
         + (opts.allowAll ? storeCard('', !eff, 'allstore', '全部藏书', '不筛', '所有书都显示') : '')

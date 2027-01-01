@@ -195,7 +195,7 @@ function archQueueText(it) {
   var n = Number(it.archiveImages || 0);
   /* C5：已入库的归档项补一个绿勾。归档包的「已传」就是整包入库，
      口径与上传页 bookDone 的归档支一致：uploaded >= 1 或 full（后端 pending == 0）。 */
-  var mark = (Number(it.uploaded || 0) >= 1 || it.full) ? ' ✓ 已入库' : '';
+  var mark = (Number(it.uploaded || 0) >= 1 || it.full) ? ' 已入库' : '';
   // 传给 archKindText 的键名必须与它读的一致（archImages = **内部页数**）：
   // 传 archCount 会被它当成「文件个数」，把 126 页说成「126 个文件」（单位错，实测踩到）。
   var m = { isArchive: true, archExt: ext, archImages: (n > 0 ? n : null) };
@@ -228,7 +228,7 @@ function queueLocalOpenIcon() {
       && typeof ICON.has === 'function' && ICON.has('folder')) {
     return ICON.svg('folder', 14);
   }
-  return '📁';
+  return (window.ICON ? ICON.svg('folder', 14) : '');
 }
 
 function renderQueue(q) {
@@ -274,7 +274,7 @@ function renderQueue(q) {
   box.hidden = false;
   box.setAttribute('data-scope', 'all-downloads');
   const state = {
-    pending: ['pending', '排队中'], running: ['running', '进行中'], done: ['done', '✓ 已完成'],
+    pending: ['pending', '排队中'], running: ['running', '进行中'], done: ['done', '已完成'],
     error: ['error', '失败'], skipped: ['skipped', '跳过'],
   };
   const rows = viewItems.map(it => {
@@ -290,7 +290,8 @@ function renderQueue(q) {
     if (status === 'running' && cnt > 0) stateText += ' · 已传 ' + up + '/' + cnt + ' 张';
     else if (status === 'pending' && cnt > 0 && up > 0) stateText += ' · 已传 ' + up + '/' + cnt + ' 张';
     else if (it.archiveFile && status !== 'done' && status !== 'error') stateText += ' · ' + archQueueText(it);
-    const meta = `<span class="qstate st-${st[0]}">${esc(stateText)}</span>`;
+    const stIcon = status === 'done' ? (window.ICON ? ICON.svg('check', 13) : '') : '';
+    const meta = `<span class="qstate st-${st[0]}">${stIcon}${stIcon ? ' ' : ''}${esc(stateText)}</span>`;
     const barCls = status === 'error' ? 'qbar qbar-err' : 'qbar';
     const progRow = (status !== 'done' && cnt > 0)
       ? `<div class="qprog"><span class="${barCls}"><i style="width:${pct}%"></i></span>`

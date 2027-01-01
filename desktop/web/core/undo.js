@@ -28,6 +28,12 @@
 
   function win() { return typeof window !== 'undefined' ? window : null; }
 
+  /* body 标记：撤回条在屏时给 body 挂 mhundo-on，供 #toast 同列堆叠避让（见 02-library.css）。 */
+  function syncBodyFlag() {
+    if (typeof document === 'undefined' || !document.body || !document.body.classList) return;
+    document.body.classList.toggle('mhundo-on', !!(active && !active.closed));
+  }
+
   function notify(text) {
     try {
       var w = win();
@@ -104,7 +110,7 @@
       item.timer = 0;
     }
     removeEl(item);
-    if (active === item) active = null;
+    if (active === item) { active = null; syncBodyFlag(); }
   }
 
   function runMaybeAsync(fn, failLabel) {
@@ -379,6 +385,7 @@
     item.closed = false;
     item.removed = false;
     active = item;
+    syncBodyFlag();
     h.appendChild(el);
     return true;
   }

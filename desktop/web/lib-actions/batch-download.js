@@ -69,7 +69,7 @@ function libOpenDownloadModal(all, mergeName) {
     html: '<div class="mhead dlm-head">'
       + '<div class="dlm-title"><b>下载</b><span class="dlm-badge" id="dlmBadge"></span></div>'
       + '<button type="button" class="iconbtn mclose" data-a="close" title="关闭（Esc）" aria-label="关闭">'
-      + (window.ICON && typeof window.ICON.svg === 'function' ? window.ICON.svg('close', 16) : '×')
+      + (window.ICON && typeof window.ICON.svg === 'function' ? window.ICON.svg('close', 16) : '')
       + '</button></div>'
       + '<div class="mbody dlm-body">'
       + (all.length > 1
@@ -146,7 +146,7 @@ function libOpenDownloadModal(all, mergeName) {
   }
   function syncHead() {
     var n = chosen().length;
-    if (badgeEl) badgeEl.textContent = (all.length > 1 ? ('已选 ' + n + ' / ' + all.length + ' 部') : '1 部');
+    if (badgeEl) badgeEl.textContent = (all.length > 1 ? ('已选 ' + n + ' / ' + all.length + ' 本') : '1 本');
     wrap.querySelectorAll('[data-f]').forEach(function (x) { x.disabled = !n; });
     syncModeUi();
   }

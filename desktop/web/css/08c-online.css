@@ -78,7 +78,7 @@ body:not([data-tab="lib"]) .ondock{display:none}
 .onbar .libicons .iconbtn{position:relative}
 .onbar .libicons .iconbtn.on::after{content:'';position:absolute;top:5px;right:5px;
   width:5px;height:5px;border-radius:50%;background:var(--accent)}
-.onbar .iconbtn{width:30px;height:30px;min-height:30px;padding:0;border:0;border-radius:var(--radius-sm);
+.onbar .iconbtn{width:32px;height:32px;min-height:32px;padding:0;border:0;border-radius:var(--radius-sm);
   background:transparent;box-shadow:none;color:var(--ink-2);display:grid;place-items:center}
 .onbar .iconbtn:hover:not(:disabled){background:var(--hover);border-color:transparent;color:var(--ink);box-shadow:none}
 .onbar .iconbtn svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.75;
@@ -164,8 +164,9 @@ body:not([data-tab="lib"]) .ondock{display:none}
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .onhist-info span{font-size:11.5px;color:var(--sub);
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.onhist-del{width:28px;height:28px;min-height:28px;padding:0;border-color:transparent;
+.onhist-del{position:relative;width:28px;height:28px;min-height:28px;padding:0;border-color:transparent;
   background:transparent;color:var(--sub);box-shadow:none}
+.onhist-del::before{content:'';position:absolute;inset:-2px;border-radius:inherit}
 .onhist-del svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round}
 
 /* ---- 原生双栏详情弹层（继承 .modal.page.anidetail.dl-c） ---- */
@@ -250,9 +251,10 @@ body:not([data-tab="lib"]) .ondock{display:none}
 .onhub-card .primary.small{flex:0 0 auto;height:26px;min-height:26px;padding:0 10px;
   font-size:11.5px;line-height:24px}
 .onhub-cacts{display:flex;align-items:center;gap:2px;flex:0 0 auto}
-.onhub-ico{width:26px;height:26px;min-height:26px;padding:0;border:0;border-radius:var(--radius-xs);
+.onhub-ico{position:relative;width:26px;height:26px;min-height:26px;padding:0;border:0;border-radius:var(--radius-xs);
   background:transparent;color:var(--sub);display:grid;place-items:center;box-shadow:none;
   opacity:.72;transition:background var(--t-fast) var(--ease-out),color var(--t-fast) var(--ease-out),opacity var(--t-fast) var(--ease-out)}
+.onhub-ico::before{content:'';position:absolute;inset:-3px;border-radius:inherit}
 .onhub-card:hover .onhub-ico,
 .onhub-card:focus-within .onhub-ico,
 .onhub-ico.on{opacity:1}
@@ -370,3 +372,12 @@ body.dark .onhub-card .onhub-ping.up{color:#4ade80}
 #onlineDlStatusContinue{margin-left:6px;flex:none;height:26px;min-height:26px;padding:0 10px;font-size:11.5px;line-height:24px}
 #onlineDlStatusContinue{color:var(--accent);border-color:var(--accent);background:var(--accent-soft)}
 #onlineDlStatusContinue:hover:not(:disabled){background:var(--accent);border-color:var(--accent);color:var(--on-accent,#fff)}
+
+/* 窄窗收口：1180/960 与全站对齐，在线源工具头与搜索框在窄窗不挤压溢出。 */
+@media (max-width:1180px){
+  .onbar .onsearch{max-width:260px;}
+}
+@media (max-width:960px){
+  .onbar{gap:8px;}
+  .onbar .onsearch{flex:1 1 140px;max-width:none;}
+}

@@ -19,7 +19,7 @@ function libRow(b) {
       // 
  // .23：判据从 !m.localExists 换成 m.localGone —— 只有后端**明确**说
       // localExists === false 才报警，没给这个键时不当成"文件没了"。
-      ? (m.isArchive ? '' : '<div class="librwarn">⚠ 本地文件夹已不在，这本书没法重跑</div>')
+      ? (m.isArchive ? '' : '<div class="librwarn">' + (window.ICON ? ICON.svg('triangleAlert', 15) : '') + ' 本地文件夹已不在，这本书没法重跑</div>')
       : '');
  /*：整行的 title=链接 也删了 —— 鼠标扫过列表就弹一条长 URL，比卡片更吵。
      链接本身在右键菜单/详情里都有。 */

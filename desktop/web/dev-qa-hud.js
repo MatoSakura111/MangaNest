@@ -400,7 +400,9 @@
       state.collapsed = !state.collapsed;
       syncButtons();
     });
-    var closeBtn = makeBtn('×', 'qa-icon-btn', null, function () { unmountHud(); });
+    var closeBtn = makeBtn('', 'qa-icon-btn', null, function () { unmountHud(); });
+    closeBtn.setAttribute('aria-label', '关闭');
+    closeBtn.innerHTML = window.ICON ? ICON.svg('close', 16) : '';
     headActs.appendChild(collapseBtn);
     headActs.appendChild(closeBtn);
     head.appendChild(title);

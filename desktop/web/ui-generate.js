@@ -306,7 +306,7 @@ async function pollWebScan() {
   var bits = [];
   if (st.books) bits.push('已找到 ' + st.books + ' 本');
   if (st.dirs) bits.push(st.dirs + ' 个目录');
-  var txt = (WEB_SCAN.cancelReq ? '正在停止…' : (st.phase || '扫描中'))
+  var txt = (WEB_SCAN.cancelReq ? '正在停止…' : (st.phase || '扫描中…'))
     + (bits.length ? ' · ' + bits.join(' · ') : '');
   setDockExtra(txt, st.current ? ('正在读取：' + st.current) : '');
 }
@@ -350,7 +350,7 @@ async function cancelWebScan() {
 
 async function scan() {
   if (SCAN_BUSY) return;
-  setScanBusy(true, '扫描中');
+  setScanBusy(true, '扫描中…');
   setScanHint('扫描中…');
   try {
  /* .9：merge 固定 0 —— 「同系列分卷合并成一本」已删除。
@@ -452,7 +452,7 @@ async function dockScan() {
        900ms 后才补真数据；这里的 N 只作参考，准确数字以书架为准。 */
     var n = (typeof LIB !== 'undefined' && LIB && LIB.books) ? LIB.books.length : 0;
     setScanHint('已保存漫画主目录 ' + f + '，扫描完成；书架会自动刷新。');
-    if (typeof toast === 'function') toast('漫画库扫描完成' + (n ? ' · ' + n + ' 部' : ''), 5200);
+    if (typeof toast === 'function') toast('漫画库扫描完成' + (n ? ' · ' + n + ' 本' : ''), 5200);
   } catch (e) {
     setScanHint('扫描失败：' + ((e && e.message) || e));
     if (typeof toast === 'function') toast('扫描失败：' + ((e && e.message) || e), 5200);
@@ -470,7 +470,7 @@ async function dockScanAnime() {
     if (typeof toast === 'function') toast('先选一个动画主目录再扫描', 4200);
     return;
   }
-  setScanBusy(true, '扫描中');
+  setScanBusy(true, '扫描中…');
   try {
     await post('/api/config', { animeRoot: f });
     if (window.MHANIME && MHANIME.scan) {

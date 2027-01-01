@@ -192,6 +192,13 @@ html[data-glass="off"] #toast{-webkit-backdrop-filter:none;backdrop-filter:none}
   text-overflow:ellipsis;white-space:nowrap;animation:mhToastMsgIn var(--t-fast) var(--ease-out) both}
 @keyframes mhToastMsgIn{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:translateY(0)}}
 @media (prefers-reduced-motion:reduce){#toast{transition:none}#toast .mh-toast-msg{animation:none}}
+/* 阅读器打开：toast 提到阅读器层之上（阅读器层 z 10000，故用 --z-reader-toast），对齐底栏安全区避让热区。 */
+body.reader-open #toast{bottom:calc(52px + 14px);z-index:var(--z-reader-toast);}
+/* 与撤回条同列堆叠：撤回条贴底、toast 上移一档（30px 胶囊 + 8px 间距），同时出现不重叠遮挡。 */
+body.mhundo-on #toast{bottom:90px;}
+body.reader-open.mhundo-on #toast{bottom:104px;}
+body.pd-full.mhundo-on #toast{bottom:calc(var(--pd-safe-b) + 38px);}
+body.pd-open:not(.pd-full).mhundo-on #toast{bottom:56px;}
 code{font-family:ui-monospace,Consolas,monospace;background:var(--hover);
   padding:1px 5px;border-radius:var(--radius-xs);font-size:12.5px}
 

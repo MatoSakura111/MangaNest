@@ -186,7 +186,7 @@ function chanRuleRowHtml(r) {
   return '<div class="chanrule">'
     + '<input type="text" class="chan-rule-cat" list="chanCatList" value="' + esc(r.cat || '')
     + '" placeholder="分类名（manga 根目录下的一级文件夹）">'
-    + '<span class="chan-arrow">→</span>'
+    + '<span class="chan-arrow">' + (window.ICON ? ICON.svg('chevron-right', 14) : '') + '</span>'
     + '<select class="chan-rule-key">' + chanChannelOptions(r.key) + '</select>'
     + '<button type="button" class="ghost small chan-rule-del">删除</button>'
     + '</div>';

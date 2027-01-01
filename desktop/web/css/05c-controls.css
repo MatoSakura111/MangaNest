@@ -348,7 +348,7 @@ section{display:none}section.active{display:block}
 .progress{margin-top:20px;border:1px solid var(--line);padding:12px 14px;border-radius:var(--radius-sm);}
 .progress-sticky{
   position:sticky;top:0;z-index:6;
-  background:var(--surface-3);backdrop-filter:blur(16px);
+  background:var(--surface-3);backdrop-filter:blur(var(--glass-blur,0px));
   margin:-12px -14px 0;padding:12px 14px;border-radius:var(--radius-sm) var(--radius-sm) 0 0;
   box-shadow:var(--shadow-sm);
 }
@@ -452,7 +452,7 @@ body:not(.dark) .ctxmenu{background:rgba(250,251,253,.94);box-shadow:inset 0 1px
   background:var(--surface-3);
   border:1px solid var(--line-strong);
   box-shadow:var(--shadow-float),var(--glass-rim);
-  backdrop-filter:blur(16px);
+  backdrop-filter:blur(var(--glass-blur,0px));
 }
 @keyframes sbIn{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}
 #saveBar.show{display:flex;animation:sbIn var(--t-mid) ease-out both}
@@ -689,3 +689,11 @@ input.dirty{border-color:var(--warn);box-shadow:0 0 0 3px var(--warn-soft)}
 .thumbcell > .cellchk{opacity:0;pointer-events:none;transition:opacity var(--t-mid) var(--ease-out)}
 .thumbcell:hover > .cellchk,.thumbcell:focus-within > .cellchk{opacity:1;pointer-events:auto}
 .thumbcell.sel > .cellchk,.thumbcell > .cellchk:has(input:checked){opacity:1;pointer-events:auto}
+
+/* 窄窗收口：960 以下库工具头与图标组收紧间距，避免横向溢出。 */
+@media (max-width:960px){
+  .libhead{gap:6px;}
+  .libhead .libbar{gap:4px;}
+  .libicons{gap:4px;}
+  .libcats{gap:6px;}
+}

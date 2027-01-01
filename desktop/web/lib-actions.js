@@ -244,7 +244,7 @@ var ACTIONS = [
     }
   },
   {
-    id: 'copyPath', label: '复制完整路径', icon: 'copyPath', ctx: true, panel: false,
+    id: 'copyPath', label: '复制路径', icon: 'copyPath', ctx: true, panel: false,
     off: function (m) { return !m.folder; },
     run: async function (b, m) {
       var ok = await window.copyText(m.folder);
@@ -286,7 +286,7 @@ var ACTIONS = [
     }
   },
   {
-    id: 'local', label: '打开本地文件夹', icon: 'folder', ctx: true, panel: false,
+    id: 'local', label: '打开所在文件夹', icon: 'folder', ctx: true, panel: false,
     desktopOnly: true,                       // 安卓上没有资源管理器
  // .23：判据一律用 localGone（b.localExists === false），不是 !m.localExists ——
     // 后端对补扫条目可能不给这个键，压成 false 会把有文件的书整个置灰。

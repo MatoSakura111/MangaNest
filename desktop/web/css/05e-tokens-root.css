@@ -129,6 +129,7 @@
   --z-ctx-menu: 9997;
   --z-toast: 9999;
   --z-reader: 10000;
+  --z-reader-toast: 10005;
   --z-shell: 10060;
   --z-reader-shelled: 10070;
   --z-player-menu: 10075;

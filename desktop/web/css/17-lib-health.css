@@ -118,8 +118,8 @@
   color:var(--ink);
 }
 .lh-chip:focus-visible{
-  outline:2px solid var(--accent);
-  outline-offset:2px;
+  outline:none;
+  box-shadow:var(--focus-ring);
 }
 .lh-chip-dot{
   width:6px;
@@ -446,4 +446,11 @@
     width:100%;
     justify-content:flex-end;
   }
+}
+/* 960 收口：工具行与操作组折行，搜索铺满，避免 640–960 区间溢出遮挡。 */
+@media (max-width:960px){
+  .lh-toolrow{flex-wrap:wrap;}
+  .lh-search{flex:1 1 100%;}
+  .lh-acts{width:100%;justify-content:flex-end;}
+  .lh-sec-acts{justify-content:flex-start;}
 }

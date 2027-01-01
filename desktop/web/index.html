@@ -616,13 +616,13 @@
       </div>
       <div id="rcBatchActs" class="dock rcdock" hidden>
         <button id="rcSelAll" class="ghost small" type="button"
-                title="选中当前显示的全部；已全选时再点=全不选（Ctrl+A）">全选 / 全不选</button>
+                title="选中当前显示的全部；已全选时再点=取消选择（Ctrl+A）">全选 / 取消选择</button>
         <span class="dockn">已选 <b id="rcSelN">0</b> 项</span>
         <span class="sp"></span>
         <button id="rcRestore" class="ghost small" type="button" disabled>放回</button>
         <button id="rcDismiss" class="ghost small" type="button" disabled>删除卡片</button>
         <button id="rcPurge" class="danger small" type="button" disabled>彻底删除</button>
-        <button id="rcClearSel" class="ghost small" type="button" title="取消选择" aria-label="取消选择">✕</button>
+        <button id="rcClearSel" class="ghost small" type="button" data-icon="close" data-icon-size="16" title="取消选择" aria-label="取消选择"></button>
       </div>
     </section>
 
@@ -1712,12 +1712,12 @@
   </div>
   <div id="onBatchActs" class="dock libdock ondock" hidden>
     <button id="onSelAll" class="ghost small"
-            title="选中当前显示的全部；已全选时再点=全不选">全选 / 全不选</button>
+            title="选中当前显示的全部；已全选时再点=取消选择">全选 / 取消选择</button>
     <span class="dockn">已选 <b id="onSelCount">0</b> 本</span>
     <span class="sp"></span>
     <button class="danger small" id="onFavRemoveSel"
             title="取消收藏选中的漫画（只删本机收藏记录）">取消收藏</button>
-    <button class="ghost small" id="onFavClearSel" title="取消选择" aria-label="取消选择">✕</button>
+    <button class="ghost small" id="onFavClearSel" type="button" data-icon="close" data-icon-size="16" title="取消选择" aria-label="取消选择"></button>
 </div>
 
 </div>
@@ -1808,7 +1808,7 @@
       <div id="dirPickCrumbs" class="crumbs"></div>
       <button id="dirPickView" class="ghost small dptool" type="button"
               aria-expanded="false" title="切换显示方式">
-        <span id="dirPickViewIco" class="dpvi"></span><span>视图</span><span class="dpcar">▾</span>
+        <span id="dirPickViewIco" class="dpvi"></span><span>视图</span><span class="dpcar" data-icon="chevron-down" data-icon-size="14"></span>
       </button>
       <button id="dirPickNew" class="ghost small dptool" type="button"
               title="在当前这一层建一个空文件夹">
@@ -1818,7 +1818,7 @@
     <div id="dirPickDrawer" class="dpdrawer seg" hidden></div>
     <div class="pickerbar">
       <div class="pcbar">
-        <span class="pclab">🖥️ 此电脑</span>
+        <span class="pclab" data-icon="monitor" data-icon-size="15">此电脑</span>
         <div id="dirPickDrives" class="drivebox"></div>
       </div>
       <div id="dirPickShort" class="shortcuts"></div>

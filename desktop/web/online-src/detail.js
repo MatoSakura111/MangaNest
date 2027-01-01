@@ -128,7 +128,7 @@ window.MHONLINE_DETAIL = function (O) {
             + '<button class="ghost small" type="button" id="onReadFirst">从第 1 话</button>'
           : (list.length ? '<button class="primary" type="button" id="onReadFirst">从第 1 话开始</button>' : '')))
       + '<button class="ghost small ondfav' + (fav ? ' on' : '') + '" type="button" id="onDFav">'
-      + (fav ? '★ 已收藏' : '☆ 收藏') + '</button>'
+      + (fav ? (window.ICON ? ICON.svg('star', 15, { fill: true }) : '') + ' 已收藏' : (window.ICON ? ICON.svg('star', 15) : '') + ' 收藏') + '</button>'
       + (!isWebClient() ? '<button class="ghost small" type="button" id="onDLBtn" title="把选中的话下载成 zip 放进漫画库">下载入库</button>' : '')
       + '</div>'
       + (!isWebClient()

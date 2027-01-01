@@ -126,7 +126,7 @@ window.MHONLINE_UI = function (O) {
       + iconSvg('chev') + '</button>'
       + '<div class="rtsearch onsearch">' + iconSvg('search')
       + '<input id="onQ" type="search" placeholder="搜漫画名 / 作者" value="' + esc0(O.S.q) + '" autocomplete="off">'
-      + '<button class="rtclear" type="button" id="onQClear" title="清空" aria-label="清空"' + (O.S.q ? '' : ' hidden') + '>×</button>'
+      + '<button class="rtclear" type="button" id="onQClear" title="清空" aria-label="清空"' + (O.S.q ? '' : ' hidden') + '>' + (window.ICON ? ICON.svg('close', 14) : iconSvg('close')) + '</button>'
       + '</div>'
       + '<span class="oncount" id="onCount"' + (O.S.countText ? '' : ' hidden') + '>'
       + esc0(O.S.countText || '') + '</span>'

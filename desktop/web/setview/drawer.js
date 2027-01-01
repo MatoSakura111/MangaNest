@@ -189,22 +189,22 @@ window.MHSETVIEW_DRAWER = function (C) {
   /** 「组成合集」：先给一个按卷号剥好的默认名（用户：去掉卷号的书名，但可改），
    *  并检查这些书是不是已经在别的合集里（允许多套，只提示不阻断）。 */
   async function composeDialog(keys, books) {
-    if (!keys || keys.length < 2) { toast('至少选 2 本才能组成合集'); return null; }
+    if (!keys || keys.length < 2) { toast('至少选 2 卷才能组成合集'); return null; }
     var first = (books && books[0]) || {};
     var guess = LIBSET.stripVolume(first.title || first.name || '') || String(first.title || '') || '合集';
     var warn = LIBSET.conflicts(keys);
-    var hint = '这 ' + keys.length + ' 本会收成一套（每卷仍然各自上传、各自一个阅读页）。'
+    var hint = '这 ' + keys.length + ' 卷会收成一套（每卷仍然各自上传、各自一个阅读页）。'
       + (warn.length ? '\n\n注意：其中有书已经在《' + warn.join('》《') + '》里 —— 允许多套，但两套都会显示它。' : '');
     /* 带排序：拖动决定卷序（默认顺序是 sortKeysByTitle 按书名卷号排的） */
     var order = (books || []).map(function (b, i) {
       return { key: keys[i], label: (b && (b.title || b.name)) || keys[i] };
     }).filter(function (x) { return x.key; });
-    var r = await textDialog('组成合集（' + keys.length + ' 本）', hint, guess, order);
+    var r = await textDialog('组成合集（' + keys.length + ' 卷）', hint, guess, order);
     if (!r) return null;
     var name = (typeof r === 'string') ? r : r.name;
     var useKeys = (typeof r === 'string') ? keys : (r.keys && r.keys.length ? r.keys : keys);
     var set = LIBSET.create(name, useKeys);
-    if (!set) { toast('组成失败：至少要 2 本'); return null; }
+    if (!set) { toast('组成失败：至少要 2 卷'); return null; }
     return set;
   }
 
@@ -216,14 +216,14 @@ window.MHSETVIEW_DRAWER = function (C) {
     if (typeof LIBSET === 'undefined') return;
     var sets = LIBSET.all();
     if (!sets.length) {
-      return toast('还没有任何合集：先勾选两本以上，用底部的「组成合集」新建一套', 6000);
+      return toast('还没有任何合集：先勾选两卷以上，用底部的「组成合集」新建一套', 6000);
     }
     if (!key) return toast('这本还没拿到库标识，先刷新一次再试', 5000);
 
     var choices = sets.map(function (s) {
       var already = (s.keys || []).indexOf(key) >= 0;
       return {
-        label: (already ? '✓ 已在 ' : '') + s.name + '（' + (s.keys || []).length + ' 卷）',
+        label: (already ? '已在 ' : '') + s.name + '（' + (s.keys || []).length + ' 卷）',
         value: s.id,
         primary: !already,
       };

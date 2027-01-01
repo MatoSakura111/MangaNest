@@ -135,7 +135,7 @@ window.MHWIZ_STEPS = function (W) {
       if (c && c.state === 'ok') onOk(c);
       else onFail(c, String((c && c.detail) || '没拿到结果'));
     } catch (e) {
-      note(box, 'bad', '✗ ' + esc((e && e.message) || e));
+      note(box, 'bad', (window.ICON ? ICON.svg('circleX', 16) : '') + ' ' + esc((e && e.message) || e));
     } finally { busy(false, btn); }
   }
 
@@ -146,12 +146,12 @@ window.MHWIZ_STEPS = function (W) {
     return verifyStep(btn, box, { tgBotToken: tok }, 'bot', function (c) {
       W.S.ok.bot = true;
       W.S.botName = pickAt(c.detail);
-      note(box, 'ok', '✓ ' + esc(W.S.botName || '已连通') + '　<span class="wz-sub">'
+      note(box, 'ok', (window.ICON ? ICON.svg('check', 16) : '') + ' ' + esc(W.S.botName || '已连通') + '　<span class="wz-sub">'
         + esc(String(c.detail || '')) + '</span>');
       W.rail();
       setTimeout(function () { W.show('chan', 1); }, 420);
     }, function (c, det) {
-      note(box, 'bad', '✗ ' + (isNetErr(det) ? netHint()
+      note(box, 'bad', (window.ICON ? ICON.svg('circleX', 16) : '') + ' ' + (isNetErr(det) ? netHint()
         : (/Unauthorized|401|invalid|Not Found/i.test(det)
           ? 'Token 不对：回 @BotFather 重新复制<b>整串</b>（冒号后面那半也要）。'
           : esc(det) + (c && c.fix ? '<br><span class="wz-sub">' + esc(c.fix) + '</span>' : ''))));
@@ -168,7 +168,7 @@ window.MHWIZ_STEPS = function (W) {
     return verifyStep(btn, box, { tgChannelId: val }, 'chan', function (c) {
       W.S.ok.chan = true;
       W.S.chanTitle = String(c.detail || '');
-      note(box, 'ok', '✅ ' + esc(W.S.chanTitle));
+      note(box, 'ok', (window.ICON ? ICON.svg('checkCircle', 16) : '') + ' ' + esc(W.S.chanTitle));
       W.rail();
       setTimeout(function () { W.show('worker', 1); }, 420);
     }, function (c, det) {
@@ -180,7 +180,7 @@ window.MHWIZ_STEPS = function (W) {
         why = '机器人还不是管理员：频道 → 管理员 → 添加 → 选你的机器人 → 给「发送消息」。';
       } else why = esc(det);
       if (c && c.fix) why += '<br><span class="wz-sub">' + esc(c.fix) + '</span>';
-      note(box, 'bad', '✗ ' + why);
+      note(box, 'bad', (window.ICON ? ICON.svg('circleX', 16) : '') + ' ' + why);
     });
   }
 
@@ -246,7 +246,7 @@ window.MHWIZ_STEPS = function (W) {
       await localRun(noteEl);
     } catch (e) {
       prog(false);
-      note(noteEl, 'bad', '✗ ' + esc((e && e.message) || e));
+      note(noteEl, 'bad', (window.ICON ? ICON.svg('circleX', 16) : '') + ' ' + esc((e && e.message) || e));
     } finally { busy(false, btn); }
   }
 
@@ -338,7 +338,7 @@ window.MHWIZ_STEPS = function (W) {
             await cfgSet({ mangaRoot: p });
             W.S.cfg = W.S.cfg || {};
             W.S.cfg.mangaRoot = p;
-            note(W.$id('wzRootNote'), 'ok', '✅ 已保存：' + esc(p)
+            note(W.$id('wzRootNote'), 'ok', (window.ICON ? ICON.svg('checkCircle', 16) : '') + ' 已保存：' + esc(p)
               + '<span class="wz-sub">　之后在设置页或这里都能改</span>');
           } catch (e) {
             note(W.$id('wzRootNote'), 'warn', '这个路径能用，但没能存进设置：'
@@ -367,7 +367,7 @@ window.MHWIZ_STEPS = function (W) {
       /* 后端当场判"这路径能不能当书库"（整块存储 / 磁盘根 / 用户主目录）。
          判据只在后端那一份（api.py::root_reject_reason），前端不复制一套。 */
       if (d && d.rootWarn) {
-        note(box, 'bad', '✗ ' + esc(d.rootWarn)
+        note(box, 'bad', (window.ICON ? ICON.svg('circleX', 16) : '') + ' ' + esc(d.rootWarn)
           + '<span class="wz-sub">　请选里面装漫画的那一层（例如 …/漫画）</span>');
         W.S.ok.root = false;
         W.rail();
@@ -381,7 +381,7 @@ window.MHWIZ_STEPS = function (W) {
       W.rail();
       return true;
     } catch (e) {
-      note(box, 'bad', '✗ 这个路径读不到：' + esc((e && e.message) || e));
+      note(box, 'bad', (window.ICON ? ICON.svg('circleX', 16) : '') + ' 这个路径读不到：' + esc((e && e.message) || e));
       W.S.ok.root = false;
       W.rail();
       return false;
@@ -437,7 +437,7 @@ window.MHWIZ_STEPS = function (W) {
  /* .24 → 2026-11-25：向导跑完不再弹教程，只落到漫画库 + 问一次云端。 */
       afterWizard();
     } catch (e) {
-      note(W.$id('wzPickNote'), 'bad', '✗ 保存失败：' + esc((e && e.message) || e));
+      note(W.$id('wzPickNote'), 'bad', (window.ICON ? ICON.svg('circleX', 16) : '') + ' 保存失败：' + esc((e && e.message) || e));
     } finally { busy(false, btn); }
   }
 

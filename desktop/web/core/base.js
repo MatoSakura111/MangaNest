@@ -457,29 +457,70 @@ function _mhCloseShortcuts() {
   if (window.MHFOCUS) window.MHFOCUS.leave(m);
   return true;
 }
+/* == 快捷键速查单一真源（MHSHORTCUTS）== */
+/* 三列速查项只在这一张表定义；打开速查弹层时 _mhRenderShortcuts 重绘 #shortcutGrid，
+   index.html 的静态结构保留作无 JS 兜底，不再运行时补插行。 */
+var _MHSHORTCUT_TABLE = [
+  { scope: 'lib', title: '书架', rows: [
+    ['快速搜索', 'Ctrl+K / /'],
+    ['撤销上一次操作', 'Ctrl+Z'],
+    ['全选可见条目', 'Ctrl+A'],
+    ['打开快捷键表', '?']
+  ] },
+  { scope: 'reader', title: '阅读器', rows: [
+    ['上一页 / 下一页', '← / → / Space'],
+    ['自动阅读 开 / 关', 'F2'],
+    ['打开阅读菜单', 'M'],
+    ['切换全屏', 'F'],
+    ['放大 / 缩小 / 重置', '+ / - / 0'],
+    ['退出阅读', 'Esc']
+  ] },
+  { scope: 'player', title: '播放器', rows: [
+    ['播放 / 暂停', 'Space'],
+    ['快退 / 快进 / 长按倍速', '← / →'],
+    ['音量 / 静音', '↑ / ↓ / M'],
+    ['上一集 / 下一集', 'PageUp / PageDown'],
+    ['跳过片头 / 片尾', 'S'],
+    ['开关弹幕', 'D'],
+    ['切换全屏', 'F'],
+    ['退出当前浮层 / 关闭', 'Esc']
+  ] }
+];
+function _mhRenderShortcuts(m) {
+  var grid = m.querySelector('.sc-grid') || m.querySelector('#shortcutGrid');
+  if (!grid) return;
+  while (grid.firstChild) grid.removeChild(grid.firstChild);
+  _MHSHORTCUT_TABLE.forEach(function (col) {
+    var c = document.createElement('div');
+    c.className = 'sc-col';
+    c.setAttribute('data-sc-scope', col.scope);
+    var title = document.createElement('div');
+    title.className = 'sc-title';
+    title.textContent = col.title;
+    c.appendChild(title);
+    col.rows.forEach(function (r) {
+      var row = document.createElement('div');
+      row.className = 'sc-row';
+      var lab = document.createElement('span');
+      lab.textContent = r[0];
+      var kb = document.createElement('kbd');
+      kb.textContent = r[1];
+      row.appendChild(lab);
+      row.appendChild(kb);
+      c.appendChild(row);
+    });
+    grid.appendChild(c);
+  });
+}
+/* == 快捷键速查单一真源 END == */
 function _mhOpenShortcuts() {
   var m = document.getElementById('shortcutModal');
   if (!m) return;
+  _mhRenderShortcuts(m);
   var scope = _mhShortcutScope();
   m.querySelectorAll('.sc-col[data-sc-scope]').forEach(function (c) {
     c.classList.toggle('on', c.getAttribute('data-sc-scope') === scope);
   });
-  /* 播放器已支持 PageUp/PageDown 切上一集/下一集，补齐速查表（幂等只插一次）。 */
-  var pcol = m.querySelector('.sc-col[data-sc-scope="player"]');
-  if (pcol && !pcol.querySelector('[data-sc-key="pageup"]')) {
-    [['上一集', 'PageUp', 'pageup'], ['下一集', 'PageDown', 'pagedown']].forEach(function (it) {
-      var row = document.createElement('div');
-      row.className = 'sc-row';
-      row.setAttribute('data-sc-key', it[2]);
-      var lab = document.createElement('span');
-      lab.textContent = it[0];
-      var kb = document.createElement('kbd');
-      kb.textContent = it[1];
-      row.appendChild(lab);
-      row.appendChild(kb);
-      pcol.appendChild(row);
-    });
-  }
   var cls = document.getElementById('shortcutClose');
   if (cls && !cls.__bound) {
     cls.__bound = true;

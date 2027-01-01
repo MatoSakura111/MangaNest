@@ -642,3 +642,9 @@ body:not([data-tab="anime"]) #aniNotice{display:none}
 #tab-look #readerBgPick .rbgdot.on{border-color:var(--sel-edge);}
 #tab-look #readerBgPick .rbgdot.on i{box-shadow:0 0 0 2px var(--sel-edge),inset 0 0 0 1px rgba(128,140,155,.38),0 1px 3px rgba(0,0,0,.16);}
 #tab-look #readerBgPick .rbgdot.on span{font-weight:600;}
+
+/* 窄窗收口：960 以下预设色板降为两列、存储选择改单列，避免挤压溢出。 */
+@media (max-width:960px){
+  #tab-look .glass-presets{grid-template-columns:repeat(2,minmax(0,1fr));}
+  .storepick{grid-template-columns:1fr;}
+}

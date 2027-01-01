@@ -386,7 +386,7 @@ window.MHFINDER_HOME = function (C) {
             ? (m.desc + ' ' + ((d.items || []).length || '…'))
             : m.desc) + '</span>'
           + tail
-          + '<i class="srowgo">›</i></span>'
+          + '<i class="srowgo">' + (window.ICON ? ICON.svg('chevron-right', 16) : '') + '</i></span>'
           + '<span class="srowstrip' + (d.items.length ? ''
             : (d.loading ? ' is-loading' : ' is-empty')) + '"'
           + (d.loading ? ' aria-busy="true"' : '') + '>'

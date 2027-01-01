@@ -531,5 +531,9 @@ body:not(.has-bg) .epjump-pop{background:var(--surface-3)}
 .epjump-go:focus-visible,
 .epjump-resume:focus-visible,
 .epjump-chip:focus-visible{
-  box-shadow:inset 0 0 0 1px var(--line-strong);
+  box-shadow:var(--focus-ring);
+}
+/* 窄窗收口：1180 以下停靠抽屉略收窄，给播放器留出并排空间（≤1024 已切浮层抽屉）。 */
+@media (max-width:1180px){
+  .modal:is(.anidetail.dl-c,.tagpick,.anifinder).pd-split{--pd-drawer-w:clamp(288px,30vw,360px);}
 }

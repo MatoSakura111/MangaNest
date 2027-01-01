@@ -197,7 +197,7 @@ window.MHWIZ_CLOUD = function (W) {
       boxClass: 's3docbox',
       html: '<div class="mhead"><b>' + esc(d.name) + ' · ' + esc(d.sub) + '</b>'
         + '<button class="iconbtn mclose" type="button" data-v="no" title="关闭（Esc）" aria-label="关闭">'
-        + (window.ICON && typeof window.ICON.svg === 'function' ? window.ICON.svg('close', 16) : '×') + '</button></div>'
+        + (window.ICON && typeof window.ICON.svg === 'function' ? window.ICON.svg('close', 16) : '') + '</button></div>'
         + '<div class="mbody s3doc">' + d.html + '</div>'
     });
     /* 向导是 10150 的固定层 —— 弹窗不提层级会被压在卡片底下。 */
@@ -306,7 +306,7 @@ window.MHWIZ_CLOUD = function (W) {
       var r = await post('/api/store/provision',
         { provider: 'r2', token: tok, bucket: bucket, verify: true });
       if (!r || r.ok === false) {
-        var bad = '✗ ' + esc((r && r.error) || '失败了，原因没拿到');
+        var bad = (window.ICON ? ICON.svg('circleX', 16) : '') + ' ' + esc((r && r.error) || '失败了，原因没拿到');
         /* 后端碰到确认过的错误码会带 url（例如 10042「账号还没开通 R2」）——
            把「去开通」直接摆出来，别让人对着 Cloudflare 的英文原文自己猜下一步。 */
         if (r && r.url) {
@@ -356,7 +356,7 @@ window.MHWIZ_CLOUD = function (W) {
       if (W.$id('wzS3Ak')) W.$id('wzS3Ak').focus();   // 下一步就是粘密钥，光标直接放那儿
       if (tokEl) tokEl.value = '';        // 用完就清，别让令牌停在页面上
     } catch (e) {
-      W.note(noteEl, 'bad', '✗ ' + esc((e && e.message) || e));
+      W.note(noteEl, 'bad', (window.ICON ? ICON.svg('circleX', 16) : '') + ' ' + esc((e && e.message) || e));
     } finally {
       W.busy(false, btn);
     }
@@ -382,14 +382,14 @@ window.MHWIZ_CLOUD = function (W) {
     var link = ' <a class="wz-link" href="' + esc(r2TokensUrl()) + '" target="_blank" rel="noopener">'
       + '打开 R2 API 令牌 ↗</a>';
     if (ak && ak.length !== 32) {
-      return '✗ Access Key ID 应该是 <b>32 位</b>，你填的是 ' + ak.length
+      return (window.ICON ? ICON.svg('circleX', 16) : '') + ' Access Key ID 应该是 <b>32 位</b>，你填的是 ' + ak.length
         + ' 位 —— 这多半是上面那个 API Token。'
         + '<br><span class="wz-sub">填了上面的 API Token 的话，这两格<b>留空</b>就行，'
         + '程序会自己推（AK = Token id、Secret = sha256(Token)）。'
         + '只有 B2 / MinIO 这类非 R2 的桶才要手填。' + link + '</span>';
     }
     if (sk && sk.length !== 64) {
-      return '✗ Secret Access Key 应该是 <b>64 位</b>，你填的是 ' + sk.length + ' 位。'
+      return (window.ICON ? ICON.svg('circleX', 16) : '') + ' Secret Access Key 应该是 <b>64 位</b>，你填的是 ' + sk.length + ' 位。'
         + '<br><span class="wz-sub">它只在创建时显示一次；粘错了就回 R2 重新建一对。'
         + link + '</span>';
     }
@@ -449,7 +449,7 @@ window.MHWIZ_CLOUD = function (W) {
       if (p && p.ok) {
         var info = p.info || {};
         W.S.ok.s3 = true;
-        W.note(box, 'ok', '✅ 连上了：桶 ' + esc(info.bucket || row.bucket)
+        W.note(box, 'ok', (window.ICON ? ICON.svg('checkCircle', 16) : '') + ' 连上了：桶 ' + esc(info.bucket || row.bucket)
           + ' · 出图 ' + esc(info.publicBase || row.publicBase));
         s3Line('ok', '连上了：桶 ' + esc(info.bucket || row.bucket)
           + ' · 出图 ' + esc(info.publicBase || row.publicBase));

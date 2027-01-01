@@ -44,6 +44,7 @@ test('1) index.html #tab-look 静态结构：控件契约齐全、无 hint/ws-ro
     const re = new RegExp('id="' + id + '" min="' + min + '" max="' + max + '" step="' + step + '"');
     assert.ok(re.test(seg), '滑块 id/min/max/step 契约缺失：' + id);
   });
+  assert.ok(seg.includes('id="sldSelbarAlpha" min="65" max="100" step="1" value="90"'), '悬浮栏浓度默认 90%');
   ['valBgZoom', 'valBgPosX', 'valBgPosY', 'valSat', 'valBri', 'valCont', 'valMask', 'valScrimBlur',
     'valCardAlpha', 'valSelbarAlpha', 'valGlassDim', 'valRadius', 'valPdBarAlpha'].forEach((vid) => {
     assert.ok(seg.includes('id="' + vid + '"'), '数值文本 id 缺失：' + vid);

@@ -12,7 +12,8 @@ window.MH_ONSRC_KEEP = function (OS) {
         backdrop: true,
         escValue: '',
         html: '<div class="mhead"><b>删除《' + esc(title || '') + '》</b>'
-          + ICON.btn('close', '关闭（Esc）', 'data-a="cancel"') + '</div>'
+          + '<button class="iconbtn mclose" type="button" title="关闭（Esc）" aria-label="关闭" data-a="cancel">'
+          + (window.ICON && typeof window.ICON.svg === 'function' ? window.ICON.svg('close', 16) : '×') + '</button></div>'
           + '<div class="mbody anidel-body">'
           + (dir ? '<div class="anidel-path" title="' + esc(dir) + '">' + esc(dir) + '</div>' : '')
           + '<button class="anidel-opt" type="button" data-a="folder">' + ic('folder', 16)

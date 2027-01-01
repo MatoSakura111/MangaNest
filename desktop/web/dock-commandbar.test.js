@@ -55,9 +55,11 @@ test('requested button content changes retained on dock structure', () => {
   assert.ok(!html.includes('lib-batchmeta.js'));
 
   const ani = dockBlock('aniBatchActs');
-  for (const op of ['all', 'dir', 'finish', 'unfinish', 'clear', 'block']) {
+  for (const op of ['all', 'finishToggle', 'clear', 'block']) {
     assert.ok(ani.includes(`data-aniop="${op}"`), `anime dock lost action ${op}`);
   }
+  assert.ok(!ani.includes('data-aniop="dir"') && !ani.includes('打开所在目录'), 'anime dock dropped open-folder');
+  assert.ok(!ani.includes('data-aniop="finish"') && !ani.includes('data-aniop="unfinish"'), 'anime dock merged finish/unfinish');
   assert.ok(!ani.includes('data-aniop="play"'));
   assert.ok(batchJs.includes('batchSetMenu: function (anchorEl)'), 'BATCH.batchSetMenu handler missing');
 });

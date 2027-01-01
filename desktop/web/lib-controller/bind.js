@@ -245,7 +245,8 @@ function initLibrary() {
     var shell = MHUI.modalShell({
       boxClass: 'rootask', boxStyle: 'width:min(470px,94vw)', backdrop: true,
       html: '<div class="mhead"><b>要用这个根目录吗？</b>'
-        + '<button class="ghost small" type="button" data-v="no">取消</button></div>'
+        + '<button class="iconbtn mclose" type="button" data-v="no" title="关闭（Esc）" aria-label="关闭">'
+        + (window.ICON && typeof window.ICON.svg === 'function' ? window.ICON.svg('close', 16) : '×') + '</button></div>'
         + '<div class="mbody">'
         + '<code class="rootpath">' + esc(root) + '</code>'
         + '<p class="hint">' + esc(why) + '。扫一遍会慢，里面的普通文件夹也会被当成书。</p>'

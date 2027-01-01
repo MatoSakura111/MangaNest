@@ -39,15 +39,34 @@ function fakeEl(tag) {
         if (sel === '.modalbox' && k.indexOf('modalbox') >= 0) return c;
         if (sel === '.mhead' && k.indexOf('mhead') >= 0) return c;
       }
-      return el._q[sel] || (el._q[sel] = fakeEl(sel === '.mhead' ? 'div' : 'button'));
+      if (!el._q[sel]) {
+        const child = fakeEl(sel === '.mhead' ? 'div' : 'button');
+        child._seed = el._seed || null;
+        if (sel === '.mhead' && child._seed) {
+          const ex = fakeEl(child._seed.tag || 'button');
+          ex.className = child._seed.className || '';
+          for (const k of Object.keys(child._seed.attrs || {})) ex.setAttribute(k, child._seed.attrs[k]);
+          child.children.push(ex);
+          child.querySelectorAll = (s) => {
+            if (s.indexOf('.mclose') >= 0 && /\bmclose\b/.test(String(ex.className || ''))) return [ex];
+            if (s.indexOf('aria-label') >= 0 && ex.getAttribute('aria-label') === '关闭') return [ex];
+            if (s.indexOf('title') >= 0 && /^关闭/.test(String(ex.getAttribute('title') || ''))) return [ex];
+            return [];
+          };
+        }
+        el._q[sel] = child;
+      }
+      return el._q[sel];
     },
     querySelectorAll() { return []; },
   };
   return el;
 }
 
-/* 载入 core/dialog.js 到 vm；返回 sandbox 与按 id 取假元素的能力。 */
-function loadDialog() {
+/* 载入 core/dialog.js 到 vm；返回 sandbox 与按 id 取假元素的能力。
+   opts.headSeed 可模拟模板 .mhead 里已有关闭控件（用于验证不重复注入）。 */
+function loadDialog(opts) {
+  opts = opts || {};
   const els = {};
   function get(id) { return els[id] || (els[id] = fakeEl('div')); }
   const escStack = [];
@@ -57,7 +76,7 @@ function loadDialog() {
     document: {
       activeElement: null,
       getElementById: get,
-      createElement: (t) => fakeEl(t),
+      createElement: (t) => { const el = fakeEl(t); if (opts.headSeed) el._seed = opts.headSeed; return el; },
       querySelectorAll() { return []; },
       addEventListener() { },
       body: fakeEl('body'),
@@ -141,11 +160,39 @@ test('modalShell：默认注入右上角 ×，点击关闭返回 escValue', asyn
   const head = shell.box.querySelector('.mhead');
   const xb = head.children.find((c) => /mclose/.test(c.className || ''));
   assert.ok(xb, '默认注入 × 关闭按钮（.mclose）');
+  assert.ok(/\biconbtn\b/.test(xb.className), '关闭按钮复用 .iconbtn 皮肤');
+  assert.equal(xb.getAttribute('aria-label'), '关闭', '统一 aria-label');
+  assert.equal(xb.getAttribute('title'), '关闭（Esc）', '统一 title');
   let resolved = 'pending';
   shell.promise.then((v) => { resolved = v; });
   xb.onclick();
   await flush();
   assert.deepEqual(resolved, { mode: 'skip' }, '× 关闭返回 escValue');
+});
+
+test('modalShell：模板已有同源 .mclose 关闭按钮时不重复注入', () => {
+  const { sandbox } = loadDialog({
+    headSeed: { tag: 'button', className: 'iconbtn mclose', attrs: { 'aria-label': '关闭', title: '关闭（Esc）' } },
+  });
+  const shell = sandbox.window.MHUI.modalShell({
+    html: '<div class="mhead"><b>标题</b></div><div class="mbody"></div>',
+  });
+  const head = shell.box.querySelector('.mhead');
+  const xs = head.children.filter((c) => /(^|\s)mclose(\s|$)/.test(c.className || ''));
+  assert.equal(xs.length, 1, '已有 .mclose 时只保留一个关闭按钮');
+  assert.equal(head.children.length, 1, '不再追加第二个关闭控件');
+});
+
+test('modalShell：已有带 aria-label=关闭 的关闭图标按钮时不重复注入', () => {
+  const { sandbox } = loadDialog({
+    headSeed: { tag: 'button', className: 'iconbtn', attrs: { 'aria-label': '关闭' } },
+  });
+  const shell = sandbox.window.MHUI.modalShell({
+    html: '<div class="mhead"><b>标题</b></div><div class="mbody"></div>',
+  });
+  const head = shell.box.querySelector('.mhead');
+  assert.equal(head.children.length, 1, '已有 aria-label=关闭 按钮时不追加默认 ×');
+  assert.equal(head.children.some((c) => /mclose/.test(c.className || '')), false, '不注入第二个 .mclose');
 });
 
 test('modalShell：点遮罩与 Esc 均可关闭', async () => {

@@ -24,6 +24,7 @@
   var active = null;        // 当前唯一可视提示条
   var pending = [];         // 未到期的 defer 任务（与提示条生命周期解耦）
   var seq = 0;
+  var visibilityBound = false;
 
   function win() { return typeof window !== 'undefined' ? window : null; }
 
@@ -48,7 +49,42 @@
     host.setAttribute('role', 'status');
     host.setAttribute('aria-live', 'polite');
     document.body.appendChild(host);
+    if (!visibilityBound && document.addEventListener) {
+      visibilityBound = true;
+      document.addEventListener('visibilitychange', onVisibilityChange);
+    }
     return host;
+  }
+
+  function pausePush(item, source, paused) {
+    if (!item || item.kind !== 'push' || item.closed) return;
+    if (!item.pausedBy) item.pausedBy = {};
+    if (paused) {
+      if (item.pausedBy[source]) return;
+      var wasPaused = false;
+      for (var k in item.pausedBy) {
+        if (Object.prototype.hasOwnProperty.call(item.pausedBy, k)) { wasPaused = true; break; }
+      }
+      item.pausedBy[source] = true;
+      if (wasPaused) return;
+      if (item.timer) { clearTimeout(item.timer); item.timer = 0; }
+      var left = (item.remaining != null ? item.remaining : item.duration) - (Date.now() - (item.startedAt || Date.now()));
+      item.remaining = Math.max(800, left);
+      if (item.ring && item.ring.style) item.ring.style.animationPlayState = 'paused';
+      return;
+    }
+    if (!item.pausedBy[source]) return;
+    delete item.pausedBy[source];
+    for (var k2 in item.pausedBy) {
+      if (Object.prototype.hasOwnProperty.call(item.pausedBy, k2)) return;
+    }
+    restartProgress(item, item.remaining != null ? item.remaining : item.duration, true);
+  }
+
+  function onVisibilityChange() {
+    if (typeof document === 'undefined') return;
+    if (!active || active.kind !== 'push' || active.closed) return;
+    pausePush(active, 'hidden', !!document.hidden);
   }
 
   function removeEl(item) {
@@ -246,16 +282,7 @@
        上滑关闭按 #undoStack .undo-item 查找（移动端重做前先兼容，不另起第二套）。 */
     el.className = 'mhundo-item undo-item';
     el.__mhUndoDismiss = function () { dismiss(item); };
-    el.__mhUndoPause = function (paused) {
-      if (item.kind !== 'push' || item.closed) return;
-      if (paused) {
-        if (item.timer) { clearTimeout(item.timer); item.timer = 0; }
-        var left = (item.remaining != null ? item.remaining : item.duration) - (Date.now() - (item.startedAt || Date.now()));
-        item.remaining = Math.max(800, left);
-      } else {
-        restartProgress(item, item.remaining != null ? item.remaining : item.duration);
-      }
-    };
+    el.__mhUndoPause = function (paused) { pausePush(item, 'api', !!paused); };
 
     function mk(tag, cls, text) {
       var n = document.createElement(tag);
@@ -263,7 +290,45 @@
       if (text !== undefined) n.textContent = text;
       return n;
     }
+    function mkSvg(tag, cls) {
+      var n = document.createElementNS
+        ? document.createElementNS('http://www.w3.org/2000/svg', tag)
+        : document.createElement(tag);
+      if (cls && n.classList && n.classList.add) {
+        String(cls).split(/\s+/).filter(Boolean).forEach(function (c) { n.classList.add(c); });
+      }
+      return n;
+    }
+    function mkCircle(cls) {
+      var c = mkSvg('circle', cls);
+      c.setAttribute('cx', '9');
+      c.setAttribute('cy', '9');
+      c.setAttribute('r', '7');
+      return c;
+    }
+
     var body = mk('div', 'mhundo-body');
+    var lead = mk('span', 'mhundo-lead');
+    lead.setAttribute('aria-hidden', 'true');
+    var ring = mkSvg('svg', 'mhundo-ring');
+    ring.setAttribute('viewBox', '0 0 18 18');
+    var ringBg = mkCircle('mhundo-ring-bg');
+    var ringFg = mkCircle('mhundo-ring-fg');
+    if (ringFg.style) ringFg.style.animationDuration = item.duration + 'ms';
+    ring.appendChild(ringBg);
+    ring.appendChild(ringFg);
+    var statusIc = mkSvg('svg', 'mhundo-ic');
+    statusIc.setAttribute('viewBox', '0 0 24 24');
+    var undoP1 = mkSvg('path');
+    undoP1.setAttribute('d', 'M9 14 4 9l5-5');
+    var undoP2 = mkSvg('path');
+    undoP2.setAttribute('d', 'M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5 5.5 5.5 0 0 1-5.5 5.5H11');
+    statusIc.appendChild(undoP1);
+    statusIc.appendChild(undoP2);
+    lead.appendChild(ring);
+    lead.appendChild(statusIc);
+    body.appendChild(lead);
+
     var txt = mk('div', 'mhundo-txt');
     var msgEl = mk('span', 'mhundo-msg', item.msg);
     txt.appendChild(msgEl);
@@ -281,31 +346,36 @@
       });
       body.appendChild(undoBtn);
       item.undoBtn = undoBtn;
+      var sep = mk('span', 'mhundo-sep');
+      sep.setAttribute('aria-hidden', 'true');
+      body.appendChild(sep);
     }
 
     var closeBtn = document.createElement('button');
     closeBtn.type = 'button';
     closeBtn.className = 'mhundo-x';
     closeBtn.setAttribute('aria-label', '关闭');
-    closeBtn.textContent = '×';
+    var xIc = mkSvg('svg', 'mhundo-ic');
+    xIc.setAttribute('viewBox', '0 0 24 24');
+    var xP1 = mkSvg('path');
+    xP1.setAttribute('d', 'M18 6 6 18');
+    var xP2 = mkSvg('path');
+    xP2.setAttribute('d', 'm6 6 12 12');
+    xIc.appendChild(xP1);
+    xIc.appendChild(xP2);
+    closeBtn.appendChild(xIc);
     closeBtn.addEventListener('click', function (ev) {
       if (ev && ev.stopPropagation) ev.stopPropagation();
       dismiss(item);
     });
     body.appendChild(closeBtn);
 
-    var prog = mk('div', 'mhundo-prog');
-    var bar = mk('i', 'mhundo-bar');
-    if (bar.style) bar.style.animationDuration = item.duration + 'ms';
-    prog.appendChild(bar);
-
     el.appendChild(body);
-    el.appendChild(prog);
     bindDrag(item, el);
 
     item.el = el;
     item.msgEl = msgEl;
-    item.bar = bar;
+    item.ring = ringFg;
     item.closed = false;
     item.removed = false;
     active = item;
@@ -313,17 +383,27 @@
     return true;
   }
 
-  function restartProgress(item, duration) {
+  function applyRing(item, duration, keepPosition) {
+    if (!item.ring || !item.ring.style) return;
+    if (keepPosition) {
+      item.ring.style.animationPlayState = 'running';
+      return;
+    }
+    item.ring.style.animation = 'none';
+    try {
+      if (typeof item.ring.getBoundingClientRect === 'function') void item.ring.getBoundingClientRect();
+    } catch (e) { }
+    item.ring.style.animation = '';
+    item.ring.style.animationDuration = duration + 'ms';
+    item.ring.style.animationPlayState = '';
+  }
+
+  function restartProgress(item, duration, keepRing) {
     item.duration = duration;
     item.startedAt = Date.now();
     item.remaining = duration;
     if (item.timer) { clearTimeout(item.timer); item.timer = 0; }
-    if (item.bar && item.bar.style) {
-      item.bar.style.animation = 'none';
-      try { if (item.bar.offsetWidth != null) void item.bar.offsetWidth; } catch (e) { }
-      item.bar.style.animation = '';
-      item.bar.style.animationDuration = duration + 'ms';
-    }
+    applyRing(item, duration, !!keepRing);
     item.timer = setTimeout(function () { dismiss(item); }, duration);
   }
 

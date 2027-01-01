@@ -24,7 +24,7 @@ test('static contract: menus go through MHMOTION.menuRequest with per-target key
   assert.ok(libBlock.includes('menuRequest'), 'showLibCtx must call MHMOTION.menuRequest');
   assert.ok(libBlock.includes("'lib:'"), 'showLibCtx must use lib: target key');
 
-  assert.ok(batchJs.includes("'dock:batchSet'"), 'batchSetMenu must use dock:batchSet key');
+  assert.ok(batchJs.includes("P.open('libsetsel'"), 'batchSetMenu must open the collections drawer');
   assert.ok(catsJs.includes("'rt:'"), 'rtCtxMenu must use rt: target key');
 
   const hideStart = setViewJs.indexOf('function hideSetMenu(');

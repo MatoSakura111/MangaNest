@@ -311,19 +311,24 @@ MHUI.modalShell = function (opts) {
     MHMOTION.leave(wrap);
     resolveFn(v);
   }
-  /* 右上角 × 关闭按钮：默认注入到 `.mhead` 右侧，复用 .mhead .iconbtn 现有皮肤与 focus-visible。 */
+  /* 右上角 × 关闭按钮：默认注入到 `.mhead` 右侧，复用 .mhead .iconbtn 现有皮肤与 focus-visible。
+     模板已自带同源关闭控件（.mclose / 关闭图标钮 / aria-label=关闭 等）时不再重复注入。 */
   if (opts.closeButton !== false) {
     var head = box.querySelector('.mhead');
     if (head) {
-      var xb = document.createElement('button');
-      xb.type = 'button';
-      xb.className = 'iconbtn mclose';
-      xb.setAttribute('aria-label', '关闭');
-      xb.setAttribute('title', '关闭（Esc）');
-      if (window.ICON && typeof window.ICON.svg === 'function') xb.innerHTML = window.ICON.svg('close', 16);
-      else xb.textContent = '×';
-      xb.onclick = function () { close(closeVal); };
-      head.appendChild(xb);
+      var closeSel = '.mclose, [data-a="close"], [data-x="close"], [data-bt="close"], [data-rrep="close"], button[aria-label="关闭"], button[aria-label="关闭（Esc）"], button[title^="关闭"]';
+      var existingClose = typeof head.querySelectorAll === 'function' ? head.querySelectorAll(closeSel) : [];
+      if (!existingClose || !existingClose.length) {
+        var xb = document.createElement('button');
+        xb.type = 'button';
+        xb.className = 'iconbtn mclose';
+        xb.setAttribute('aria-label', '关闭');
+        xb.setAttribute('title', '关闭（Esc）');
+        if (window.ICON && typeof window.ICON.svg === 'function') xb.innerHTML = window.ICON.svg('close', 16);
+        else xb.textContent = '×';
+        xb.onclick = function () { close(closeVal); };
+        head.appendChild(xb);
+      }
     }
   }
   document.body.appendChild(wrap);

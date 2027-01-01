@@ -204,17 +204,24 @@ window.MHANIME_EVENTS = function (AC) {
         dirs.forEach(function (d) { AC.blockSeries(d, null); });
         AC.clearSel();
         toast('已排除 ' + n + ' 部，以后不再扫这些目录');
-      } else if (op === 'dir') {
-        var s = AC.byDir(dirs[0]);
-        if (s) AC.reveal(s.dir, s.online);
-      } else if (op === 'finish') {
+      } else if (op === 'finishToggle') {
         if (!dirs.length) return;
-        AC.setSeriesFinishedBatch(dirs, true);
+        var allDone = dirs.every(function (d) {
+          var s = AC.byDir ? AC.byDir(d) : null;
+          if (!s) return false;
+          var ci = AC.completionInfo ? (AC.completionInfo(s) || {}) : null;
+          return ci ? !!ci.done : !!(AC.isDone && AC.isDone(s));
+        });
+        var targetDone = !allDone;
+        var finBtn = document.getElementById('aniFinishToggle') || b;
+        if (finBtn) finBtn.disabled = true;
+        var p = Promise.resolve(AC.setSeriesFinishedBatch(dirs, targetDone));
         AC.clearSel();
-      } else if (op === 'unfinish') {
-        if (!dirs.length) return;
-        AC.setSeriesFinishedBatch(dirs, false);
-        AC.clearSel();
+        var finish = function () {
+          if (finBtn) finBtn.disabled = false;
+          if (AC.syncSelUI) AC.syncSelUI();
+        };
+        p.then(finish, finish);
       }
     });
   }

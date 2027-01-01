@@ -196,7 +196,8 @@ window.MHWIZ_CLOUD = function (W) {
       backdrop: true,
       boxClass: 's3docbox',
       html: '<div class="mhead"><b>' + esc(d.name) + ' · ' + esc(d.sub) + '</b>'
-        + '<button class="ghost small" type="button" data-v="no">关闭</button></div>'
+        + '<button class="iconbtn mclose" type="button" data-v="no" title="关闭（Esc）" aria-label="关闭">'
+        + (window.ICON && typeof window.ICON.svg === 'function' ? window.ICON.svg('close', 16) : '×') + '</button></div>'
         + '<div class="mbody s3doc">' + d.html + '</div>'
     });
     /* 向导是 10150 的固定层 —— 弹窗不提层级会被压在卡片底下。 */

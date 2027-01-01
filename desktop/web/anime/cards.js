@@ -543,6 +543,24 @@ window.MHANIME_CARDS = function (AC) {
     window.dockSetShown(bar, n > 0);
     var cnt = document.getElementById('aniSelCount');
     if (cnt) cnt.textContent = String(n);
+    var fin = document.getElementById('aniFinishToggle')
+      || (bar.querySelector && bar.querySelector('[data-aniop="finishToggle"]'));
+    if (fin) {
+      var list = selDirs().map(function (d) { return AC.byDir ? AC.byDir(d) : null; }).filter(Boolean);
+      var infos = list.map(function (s) {
+        var ci = AC.completionInfo ? (AC.completionInfo(s) || {}) : null;
+        return ci || { done: !!(AC.isDone && AC.isDone(s)) };
+      });
+      var allDone = infos.length > 0 && infos.every(function (ci) { return !!ci.done; });
+      fin.classList.toggle('on', allDone);
+      if (fin.setAttribute) fin.setAttribute('aria-pressed', allDone ? 'true' : 'false');
+      var sp = fin.querySelector && fin.querySelector('span');
+      if (sp) sp.textContent = allDone ? '标为未看完' : '标为已看完';
+      var reason = (infos.length === 1 && infos[0].reason) ? infos[0].reason : '';
+      fin.title = reason || (allDone
+        ? ('点击把选中的 ' + n + ' 部标为未看完')
+        : ('点击把选中的 ' + n + ' 部标为已看完'));
+    }
   }
 
   /** 下载中的卡片只改文字，不重建节点（重建会把封面闪一下）。

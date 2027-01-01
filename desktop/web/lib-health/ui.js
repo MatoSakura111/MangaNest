@@ -564,10 +564,12 @@
     var rescanBtn = el('button', 'ghost small', '重新体检');
     rescanBtn.type = 'button';
     hActs.appendChild(rescanBtn);
-    var closeBtn = el('button', 'ghost iconbtn lh-close-btn', '×');
+    var closeBtn = el('button', 'iconbtn mclose', '');
     closeBtn.type = 'button';
-    closeBtn.title = '关闭';
+    closeBtn.title = '关闭（Esc）';
     closeBtn.setAttribute('aria-label', '关闭');
+    if (window.ICON && typeof window.ICON.svg === 'function') closeBtn.innerHTML = window.ICON.svg('close', 16);
+    else closeBtn.textContent = '×';
     hActs.appendChild(closeBtn);
     mhead.appendChild(hActs);
     box.appendChild(mhead);

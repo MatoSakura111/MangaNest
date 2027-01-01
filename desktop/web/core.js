@@ -164,6 +164,7 @@ function toast(msg, ms, bad) {
   if (!el) return;
   var text = String(msg == null ? '' : msg);
   var dur = ms || 2200;
+  var kind = (bad === 'ok' || bad === 'success') ? 'ok' : (bad ? 'bad' : '');
 
   function makeMsg() {
     var span = document.createElement('span');
@@ -172,28 +173,32 @@ function toast(msg, ms, bad) {
     return span;
   }
 
-  if (el.classList.contains('show')) {
-    // 连发：只换新文案节点轻淡入（挂在已有外框内自动播 mhToastMsgIn），免强制回流、不动外框动画
-    var old = el.querySelector ? el.querySelector('.mh-toast-msg') : null;
+  function swapMsg() {
     var node = makeMsg();
-    if (old && old.parentNode === el) {
-      if (el.replaceChild) el.replaceChild(node, old);
-      else { el.removeChild(old); el.appendChild(node); }
+    var old = el.querySelector ? el.querySelector('.mh-toast-msg') : null;
+    if (old && old.parentNode === el && el.replaceChild) {
+      el.replaceChild(node, old);
     } else {
-      el.textContent = '';
+      if (old && old.parentNode && old.parentNode.removeChild) old.parentNode.removeChild(old);
       el.appendChild(node);
     }
-    el.classList.toggle('bad', !!bad);
+  }
+
+  if (el.classList.contains('show')) {
+    // 连发：只换新文案节点轻淡入（挂在已有外框内自动播 mhToastMsgIn），免强制回流、不动外框动画
+    swapMsg();
+    el.classList.toggle('bad', kind === 'bad');
+    el.classList.toggle('ok', kind === 'ok');
   } else {
-    // 首次显示：清掉上次可能残留的计时器与内联态，统一 span 结构后亮 .show
+    // 首次显示：清掉上次可能残留的计时器与内联态，只替换文案节点、保留环形图标骨架后亮 .show
     clearTimeout(el._t);
     el._t = 0;
     el.style.transform = '';
     el.style.opacity = '';
     el.classList.remove('mh-toast-dragging', 'mh-toast-flyout');
-    el.textContent = '';
-    el.appendChild(makeMsg());
-    el.classList.toggle('bad', !!bad);
+    swapMsg();
+    el.classList.toggle('bad', kind === 'bad');
+    el.classList.toggle('ok', kind === 'ok');
     el.classList.add('show');
   }
 
@@ -242,6 +247,13 @@ toast.resume = function () {
     el._t = 0;
   }, el._remaining || 1200);
 };
+
+if (typeof document !== 'undefined' && document.addEventListener) {
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) toast.pause();
+    else toast.resume();
+  });
+}
 
 /* 通用撤销 Toast（MHUNDO）已统一到 core/undo.js（window.MHUNDO），此处不再内联第二套实现。 */
 

@@ -245,41 +245,33 @@ var BATCH = {
        · 卷序按书名自然序（卷2 在卷10 前面），之后可在抽屉里拖拽调；
        · 勾中的如果是合集卡，SEL.selectedBooks() 会先摊成每一卷 ——
          于是"勾一套再点组成合集"会得到"这几本已经在《X》里"的提示，不会套娃。 */
-  /** 批量条「合集 ▾」：共用全站 #ctxMenu（自带 MHMOTION 开合动画、Esc 栈与点外部关闭），
-   *  不新建菜单节点、不挂额外 document 监听；菜单项用 data-setmenu 避开 [data-libact] 分发。 */
+  /** 批量条「合集」：打开右侧抽屉（与「更多」同属 PANEL），组成/移出两个动作保留原回调。 */
   batchSetMenu: function (anchorEl) {
-    var m = document.getElementById('ctxMenu');
-    if (!m) return;
-    var openMenu = function () {
-      var ic = function (n) {
-        return (typeof ICON !== 'undefined' && ICON.has && ICON.has(n)) ? ICON.svg(n, 15) : '';
-      };
-      var makeIc = ic('folder') ? 'folder' : (ic('more') ? 'more' : '');
-      m.innerHTML = '<button type="button" data-setmenu="batchSet">'
-        + ic(makeIc) + '<span>组成合集</span></button>'
-        + '<button type="button" data-setmenu="batchSetOut">'
-        + ic('setout') + '<span>移出合集</span></button>';
-      MHMOTION.showMenu(m);
-      var w = m.offsetWidth, h = m.offsetHeight;
-      var r = anchorEl && anchorEl.getBoundingClientRect ? anchorEl.getBoundingClientRect() : null;
-      var left = r ? r.left : 40;
-      var top = r ? (r.top - h - 8) : (window.innerHeight - h - 80);
-      m.style.left = Math.max(6, Math.min(left, window.innerWidth - w - 8)) + 'px';
-      m.style.top = Math.max(6, Math.min(top, window.innerHeight - h - 8)) + 'px';
-      m.__menuAnchor = { x: r ? r.left + Math.min(40, r.width) : 40, y: r ? r.top : window.innerHeight - 80 };
-      m.querySelectorAll('button[data-setmenu]').forEach(function (b) {
-        b.onclick = function () {
-          var op = b.getAttribute('data-setmenu');
-          MHMOTION.hideMenu(m);
-          runBatch(op, anchorEl);
-        };
-      });
+    var P = window.PANEL;
+    if (!P || typeof P.open !== 'function') return;
+    var n = (typeof SEL !== 'undefined' && SEL.size) || 0;
+    var ic = function (name) { return (window.ICON ? ICON.svg(name, 17) : ''); };
+    var row = function (a, icon, label) {
+      return '<button class="anmrow" data-setmenu="' + a + '" type="button">'
+        + '<span class="anmicobox">' + ic(icon) + '</span><b>' + label + '</b><span class="anmarr">›</span></button>';
     };
-    if (window.MHMOTION && MHMOTION.menuRequest) {
-      MHMOTION.menuRequest(m, 'dock:batchSet', openMenu);
-    } else {
-      openMenu();
-    }
+    P.open('libsetsel', {
+      title: '合集',
+      badge: n ? ('已选 ' + n + ' 本') : '',
+      html: '<div class="anmlist">'
+        + row('batchSet', 'folder', '组成合集')
+        + row('batchSetOut', 'setout', '移出合集')
+        + '</div>',
+      onMount: function (host) {
+        host.querySelectorAll('[data-setmenu]').forEach(function (b) {
+          b.onclick = function () {
+            var op = b.getAttribute('data-setmenu');
+            P.close();
+            runBatch(op, b);
+          };
+        });
+      }
+    });
   },
   batchSet: async function () {
     if (typeof SETVIEW === 'undefined' || typeof LIBSET === 'undefined') {
@@ -423,7 +415,18 @@ var BATCH = {
    *      → 恰恰**需要本地文件**，用 canDownload 过滤等于把主力场景挡死了。
    *  所以现在按格式分别取集合：folder 用"频道里有"的，zip/pdf 用"本机有文件"的；
    *  某一种这批用不了就在卡片上写清楚原因并置灰，而不是整条路不让走。 */
-  batchDownload: function () { return BATCH.openDownload(SEL.selectedBooks()); },
+  batchDownload: function (anchorEl) {
+    var btn = anchorEl || (document.querySelector && document.querySelector('[data-libop="batchDownload"]'));
+    var setExpanded = function (on) { if (btn && btn.setAttribute) btn.setAttribute('aria-expanded', on ? 'true' : 'false'); };
+    setExpanded(true);
+    var p = BATCH.openDownload(SEL.selectedBooks());
+    if (p && typeof p.then === 'function') {
+      p.then(function () { setExpanded(false); }, function () { setExpanded(false); });
+    } else {
+      setExpanded(false);
+    }
+    return p;
+  },
   /** 打开「下载」面板。@param all 书单（批量条传勾选集；单本动作传 [book] 或合集成员）
    *  @param mergeName 合并下载时的默认文件名（合集名；没有就「合并下载」）
    *
@@ -460,6 +463,16 @@ var BATCH = {
     } catch (e) { toast('认领失败：' + ((e && e.message) || e), 5000); }
   }
 };
+
+if (typeof window !== 'undefined' && window.addEventListener) {
+  window.addEventListener('spdrawer:change', function () {
+    var b = document.querySelector && document.querySelector('[data-libop="batchSetMenu"]');
+    if (!b || !b.setAttribute) return;
+    var P = window.PANEL;
+    var open = !!(P && typeof P.isOpen === 'function' && P.isOpen('libsetsel'));
+    b.setAttribute('aria-expanded', open ? 'true' : 'false');
+  });
+}
 
 function runBatch(op, anchor) {
   var fn = BATCH[op];

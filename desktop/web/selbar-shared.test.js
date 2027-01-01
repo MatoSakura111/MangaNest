@@ -59,9 +59,14 @@ test('both selbars keep every action item and button skin', () => {
   assert.ok(/<button class="iconbtn" id="libClearSel"[^>]*aria-label="取消选择"/.test(lib), 'lib close stays an accessible icon button');
 
   const ani = dockBlock('aniBatchActs');
-  for (const op of ['all', 'dir', 'finish', 'unfinish', 'clear', 'block']) {
+  for (const op of ['all', 'finishToggle', 'clear', 'block']) {
     assert.ok(ani.includes(`data-aniop="${op}"`), `anime dock lost action ${op}`);
   }
+  for (const gone of ['dir', 'finish', 'unfinish']) {
+    assert.ok(!ani.includes(`data-aniop="${gone}"`), `anime dock must drop old action ${gone}`);
+  }
+  assert.ok(ani.includes('id="aniFinishToggle"') && ani.includes('andfinbtn'), 'anime dock must reuse one 标为已看完 control');
+  assert.ok(!ani.includes('打开所在目录'), 'anime dock must drop open-folder action');
   assert.ok(/class="danger small"[^>]*data-aniop="block"|data-aniop="block"[^>]*class="danger small"/.test(ani), 'anime delete keeps danger skin');
   assert.ok(ani.includes('>取消选择</button>'), 'anime keeps explicit cancel action');
 });
@@ -140,15 +145,15 @@ test('selbar alpha slider is registered, preset-defaulted, floor-clamped and per
   assert.equal(row.scale, 0.01);
   assert.equal(api.RANGES.selbarAlpha[0], api.SELBAR_MIN, 'RANGES.selbarAlpha lower bound must equal readability floor');
   assert.equal(api.SELBAR_MIN, 0.65);
-  assert.ok(api.LOOK_DEF.selbarAlpha >= api.SELBAR_MIN, 'LOOK_DEF default must respect floor');
+  assert.equal(api.LOOK_DEF.selbarAlpha, 0.9, 'LOOK_DEF default must be 90%');
   api.GP.forEach((p, i) => {
     assert.ok(p.look.selbarAlpha >= api.SELBAR_MIN, `preset ${i} selbarAlpha below floor`);
-    assert.ok(Math.abs(p.look.selbarAlpha - Math.max(api.SELBAR_MIN, p.look.cardAlpha)) < 1e-9,
-      `preset ${i} default should follow its glass concentration with floor`);
+    assert.equal(p.look.selbarAlpha, 0.9, `preset ${i} default must be 90%`);
   });
-  // 缺字段的旧数据跟随当前玻璃浓度并 clamp；低值一律 clamp 到下限
-  assert.equal(api.norm({ cardAlpha: 0.72 }).selbarAlpha, 0.72);
-  assert.equal(api.norm({ cardAlpha: 0.3 }).selbarAlpha, 0.65);
+  // 缺字段的旧数据统一回落 90%；低值仍 clamp 到可读性下限
+  assert.equal(api.norm({ cardAlpha: 0.72 }).selbarAlpha, 0.9);
+  assert.equal(api.norm({ cardAlpha: 0.3 }).selbarAlpha, 0.9);
+  assert.equal(api.norm({}).selbarAlpha, 0.9);
   assert.equal(api.norm({ selbarAlpha: 0.1 }).selbarAlpha, 0.65);
   assert.equal(api.eff(0), 0.65);
   assert.equal(api.eff(0.8), 0.8);
@@ -157,8 +162,8 @@ test('selbar alpha slider is registered, preset-defaulted, floor-clamped and per
   sandbox.look = api.norm(Object.assign({}, api.GP[0].look));
   api.bind();
   api.sync();
-  assert.equal(input.value, '65');
-  assert.equal(out.textContent, '65%');
+  assert.equal(input.value, '90');
+  assert.equal(out.textContent, '90%');
   input.oninput({ target: { value: '20' } });
   assert.equal(sandbox.look.selbarAlpha, 0.2);
   assert.equal(out.textContent, '20%');
@@ -194,13 +199,13 @@ test('applyLook writes clamped --selbar-alpha to html and body for presets and l
 
   api.setLook(api.norm(Object.assign({}, api.GP[0].look)));
   api.apply();
-  assert.equal(props.html['--selbar-alpha'], '0.65');
-  assert.equal(props.body['--selbar-alpha'], '0.65');
+  assert.equal(props.html['--selbar-alpha'], '0.9');
+  assert.equal(props.body['--selbar-alpha'], '0.9');
 
   api.setLook(api.norm(Object.assign({}, api.GP[5].look)));
   api.apply();
-  assert.equal(props.html['--selbar-alpha'], '0.72');
-  assert.equal(props.body['--selbar-alpha'], '0.72');
+  assert.equal(props.html['--selbar-alpha'], '0.9');
+  assert.equal(props.body['--selbar-alpha'], '0.9');
 
   // 历史/手改低值：applyLook 仍 clamp 到可读性下限
   api.setLook(Object.assign({}, api.norm(Object.assign({}, api.GP[0].look)), { selbarAlpha: 0.05 }));
@@ -298,4 +303,22 @@ test('lib dock clicks still dispatch runBatch per data-libop and libSelAll toggl
   }
   assert.deepEqual(calls.batch.map((c) => c.op), buttons.map((b) => b.dataset.libop), 'every dock action dispatches runBatch');
   calls.batch.forEach((c, i) => assert.equal(c.anchor, buttons[i], 'anchor element must be forwarded'));
+});
+
+test('batch floats: 合集 opens drawer, 下载 opens modal, triggers share style and use truthful icons/aria', () => {
+  const batchJs = read(path.join('lib-actions', 'batch.js'));
+  const dlJs = read(path.join('lib-actions', 'batch-download.js'));
+  const lib = dockBlock('libBatchActs');
+  assert.equal((lib.match(/class="ghost small selbar-trig"/g) || []).length, 2, 'both triggers share .selbar-trig');
+  assert.equal((lib.match(/aria-haspopup="dialog"/g) || []).length, 2, 'both triggers declare dialog popup');
+  assert.equal((lib.match(/aria-expanded="false"/g) || []).length, 2, 'both triggers track expanded state');
+  assert.ok(!lib.includes('▾'), 'no misleading dropdown caret text');
+  assert.ok(batchJs.includes("P.open('libsetsel'"), '合集 must open the PANEL drawer');
+  assert.ok(!batchJs.includes("'dock:batchSet'"), '合集 must not be a ctx-menu dropdown');
+  assert.ok(batchJs.includes('BATCH.openDownload(SEL.selectedBooks())'), '下载 must keep opening the download modal');
+  assert.ok(dlJs.includes('MHUI.modalShell'), 'download panel must stay on unified modal shell');
+  assert.ok(chromeCss.includes('.selbar .selbar-trig{'), 'shared trigger style missing');
+  assert.ok(chromeCss.includes('.dock button.andfinbtn{'), 'single finish control style missing');
+  assert.ok(html.includes('id="sldSelbarAlpha" min="65" max="100" step="1" value="90"'), 'slider HTML default must be 90');
+  assert.ok(html.includes('<span class="val" id="valSelbarAlpha">90%</span>'), 'slider label default must be 90%');
 });

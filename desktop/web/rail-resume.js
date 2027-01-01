@@ -1060,7 +1060,8 @@
       className: 'rrepmodal',
       boxClass: 'rrepbox',
       html: '<div class="mhead"><b>自定义观看进度 · ' + esc(item.name || '') + '</b>'
-        + (window.ICON ? ICON.btn('close', '关闭（Esc）', 'data-rrep="close"') : '<button type="button" data-rrep="close">×</button>')
+        + '<button class="iconbtn mclose" type="button" data-rrep="close" title="关闭（Esc）" aria-label="关闭">'
+        + (window.ICON && typeof window.ICON.svg === 'function' ? window.ICON.svg('close', 16) : '×') + '</button>'
         + '</div><div class="mbody">'
         + '<div class="rrep-row">'
         + '<label for="rrEpInput">已看到第</label>'

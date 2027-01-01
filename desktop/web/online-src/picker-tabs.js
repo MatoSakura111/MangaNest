@@ -37,7 +37,8 @@ window.MHONLINE_PICKER_TABS = function (O) {
       + '<button type="button" data-tab="store">源库</button>'
       + '<button type="button" data-tab="import">导入</button>'
       + '</div>'
-      + '<button class="ghost iconbtn" type="button" data-v="no" aria-label="关闭">' + window.ICON.close15Html + '</button></div>'
+      + '<button class="iconbtn mclose" type="button" data-v="no" title="关闭（Esc）" aria-label="关闭">'
+      + (window.ICON && typeof window.ICON.svg === 'function' ? window.ICON.svg('close', 16) : '×') + '</button></div>'
       + '<div class="mbody onhub-body" id="onHubBody"></div></div>';
   }
 

@@ -68,8 +68,8 @@ function libOpenDownloadModal(all, mergeName) {
     backdrop: true,
     html: '<div class="mhead dlm-head">'
       + '<div class="dlm-title"><b>下载</b><span class="dlm-badge" id="dlmBadge"></span></div>'
-      + '<button type="button" class="dlm-x" data-a="close" aria-label="关闭">'
-      + '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>'
+      + '<button type="button" class="iconbtn mclose" data-a="close" title="关闭（Esc）" aria-label="关闭">'
+      + (window.ICON && typeof window.ICON.svg === 'function' ? window.ICON.svg('close', 16) : '×')
       + '</button></div>'
       + '<div class="mbody dlm-body">'
       + (all.length > 1
@@ -235,4 +235,5 @@ function libOpenDownloadModal(all, mergeName) {
     };
   });
   syncHead();
+  return shell.promise;
 }

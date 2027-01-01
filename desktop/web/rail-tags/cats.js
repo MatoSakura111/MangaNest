@@ -115,7 +115,8 @@ window.MHRAILTAGS_CATS = function (RC) {
       boxClass: 'rtmorebox',
       boxStyle: 'width:min(520px,94vw)',
       html: '<div class="mhead"><b>' + escText(RC.shortName(name)) + ' · 更多操作</b>'
-        + '<button class="ghost small" type="button" data-v="no">取消</button></div>'
+        + '<button class="iconbtn mclose" type="button" data-v="no" title="关闭（Esc）" aria-label="关闭">'
+        + (window.ICON && typeof window.ICON.svg === 'function' ? window.ICON.svg('close', 16) : '×') + '</button></div>'
         + '<div class="mbody rtmore">'
         + RT_MORE.map(function (it) {
           return '<div class="dirrow"><i class="rtmorei">'
@@ -285,7 +286,8 @@ window.MHRAILTAGS_CATS = function (RC) {
     var shell = window.MHUI.modalShell({
       className: 'rtcatdlg',
       html: '<div class="mhead"><b>' + (del ? '删除「' : '搬走「') + escText(RC.shortName(name))
-        + '」</b>' + (window.ICON ? ICON.btn('close', '关闭（Esc）', 'data-v="no"') : '<button class="ghost small" type="button" data-v="no">关闭</button>') + '</div>'
+        + '」</b><button class="iconbtn mclose" type="button" data-v="no" title="关闭（Esc）" aria-label="关闭">'
+        + (window.ICON && typeof window.ICON.svg === 'function' ? window.ICON.svg('close', 16) : '×') + '</button></div>'
         + '<div class="mbody rtdel">'
         + '<p class="rtdelsum"><b>' + st.n + '</b> 本漫画'
         + (st.off ? '<em>（' + st.off + ' 本离线，还没上传）</em>' : '')

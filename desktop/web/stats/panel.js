@@ -266,7 +266,9 @@
   function panelHtml(tab) {
     var cur = tab === 'anime' ? 'anime' : 'manga';
     return '<div class="mhead"><b>阅读与观看统计</b>'
-      + '<button class="ghost small stats-close" type="button" data-a="close" aria-label="关闭">×</button></div>'
+      + '<button class="iconbtn mclose" type="button" data-a="close" title="关闭（Esc）" aria-label="关闭">'
+      + (window.ICON && typeof window.ICON.svg === 'function' ? window.ICON.svg('close', 16) : '×')
+      + '</button></div>'
       + '<div class="mbody stats-body">'
       + '<div class="stats-tabs seg" role="tablist" aria-label="统计范围">'
       + '<span class="seg-thumb" aria-hidden="true"></span>'

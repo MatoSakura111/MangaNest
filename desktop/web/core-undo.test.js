@@ -116,11 +116,13 @@ function findClass(root, cls) {
 
 function makeDoc() {
   const body = makeEl('body');
+  const listeners = {};
   return {
     body,
     hidden: true,
     createElement(tag) { return makeEl(tag); },
-    addEventListener() { },
+    addEventListener(type, fn) { (listeners[type] || (listeners[type] = [])).push(fn); },
+    emit(type) { (listeners[type] || []).slice().forEach((fn) => fn({ type })); },
     getElementById() { return null; }
   };
 }
@@ -148,7 +150,7 @@ function loadUndo(clock) {
   return { sandbox, undo: sandbox.MHUNDO, body: document.body, document, timers, winHandlers, toasts, clock: c };
 }
 
-test('push：渲染胶囊（文案/撤回/×/进度条），6 秒后自动消失且不执行 undo', () => {
+test('push：渲染胶囊（环形倒计时/文案/图标/撤回/分隔线/×），6 秒后自动消失且不执行 undo', () => {
   const { undo, body, timers } = loadUndo();
   let calls = 0;
   undo.push({ msg: '已移除《XX》', undo() { calls++; } });
@@ -159,13 +161,50 @@ test('push：渲染胶囊（文案/撤回/×/进度条），6 秒后自动消失
   assert.equal(findClass(el, 'mhundo-msg').textContent, '已移除《XX》');
   assert.equal(findClass(el, 'mhundo-undo').textContent, '撤回');
   assert.ok(findClass(el, 'mhundo-x'), '应有 × 关闭按钮');
-  assert.ok(findClass(el, 'mhundo-prog'), '应有底部进度条');
+  const ringFg = findClass(el, 'mhundo-ring-fg');
+  assert.ok(ringFg, '应有环形倒计时前景');
+  assert.ok(findClass(el, 'mhundo-ring-bg'), '应有环形倒计时底轨');
+  assert.ok(findClass(el, 'mhundo-ic'), '应有 Lucide 线性状态图标');
+  assert.ok(findClass(el, 'mhundo-sep'), '撤回与 × 之间应有细竖分隔线');
+  assert.ok(findClass(findClass(el, 'mhundo-x'), 'mhundo-ic'), '× 应使用线性图标');
+  assert.equal(ringFg.style.animationDuration, '6000ms', '倒计时环时长对应 6 秒');
+  assert.equal(findClass(el, 'mhundo-prog'), null, '已取消底部进度条，进度收进环形');
   timers.advance(5999);
   assert.equal(host.children.length, 1, '6 秒前不应消失');
   assert.equal(calls, 0);
   timers.advance(1);
   assert.equal(host.children.length, 0, '6 秒到自动消失');
   assert.equal(calls, 0, '自动消失不应执行 undo');
+});
+
+test('倒计时环：duration 同步、暂停/恢复与 document.hidden 暂停环、分组重排重置环', () => {
+  const h = loadUndo();
+  const { undo, body, timers, document } = h;
+  undo.push({ msg: '长任务', undo() { }, duration: 4000 });
+  let el = body.children[0].children[0];
+  let ring = findClass(el, 'mhundo-ring-fg');
+  assert.equal(ring.style.animationDuration, '4000ms', '环时长跟随 duration');
+  el.__mhUndoPause(true);
+  assert.equal(ring.style.animationPlayState, 'paused', '暂停时环冻结');
+  el.__mhUndoPause(false);
+  assert.equal(ring.style.animationPlayState, 'running', '恢复时环继续');
+  document.hidden = true;
+  document.emit('visibilitychange');
+  assert.equal(ring.style.animationPlayState, 'paused', '隐藏窗口暂停环');
+  document.hidden = false;
+  document.emit('visibilitychange');
+  assert.equal(ring.style.animationPlayState, 'running', '回到前台继续环');
+  timers.advance(4000);
+  assert.equal(body.children[0].children.length, 0, '环走完自动收起');
+
+  undo.push({ msg: '批量 1', undo() { }, group: 'g', duration: 3000 });
+  undo.push({ msg: '批量 2', undo() { }, group: 'g', duration: 5000 });
+  el = body.children[0].children[0];
+  ring = findClass(el, 'mhundo-ring-fg');
+  assert.equal(findClass(el, 'mhundo-msg').textContent, '批量 2');
+  assert.equal(ring.style.animationDuration, '5000ms', '分组连发按新时长重置环');
+  timers.advance(5000);
+  assert.equal(body.children[0].children.length, 0);
 });
 
 test('push：点「撤回」执行 undo 并关闭', () => {

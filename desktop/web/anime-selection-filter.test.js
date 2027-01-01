@@ -105,6 +105,12 @@ function loadEnv(series, opts) {
   const countEl = makeEl('b');
   countEl.id = 'aniSelCount';
   countEl.textContent = '0';
+  const finishBtn = makeEl('button');
+  finishBtn.id = 'aniFinishToggle';
+  finishBtn.setAttribute('aria-pressed', 'false');
+  const finishSpan = makeEl('span');
+  finishSpan.textContent = '';
+  finishBtn.querySelector = (sel) => (sel === 'span' ? finishSpan : null);
 
   const document = {
     readyState: 'complete',
@@ -112,6 +118,7 @@ function loadEnv(series, opts) {
     getElementById(id) {
       if (id === 'aniBatchActs') return bar;
       if (id === 'aniSelCount') return countEl;
+      if (id === 'aniFinishToggle') return finishBtn;
       return null;
     },
     addEventListener() {},
@@ -218,7 +225,7 @@ function loadEnv(series, opts) {
   };
   const selKeys = () => Object.keys(AC.SELSET).sort();
 
-  return { AC, C, EV, state, calls, clickCell, clickBatch, selKeys, countEl };
+  return { AC, C, EV, state, calls, clickCell, clickBatch, selKeys, countEl, finishBtn, finishSpan };
 }
 
 test('1) 筛选「未看完」后全选只选可见项，隐藏的已看完项不进 SELSET；再点全选取消可见', () => {
@@ -270,8 +277,38 @@ test('3) 切换筛选后隐藏项从选择集剔除，批量「标为已看完�
   assert.equal(env.AC.selCount(), 2);
   assert.deepEqual(env.AC.selDirs().sort(), ['d2', 'd3'], 'selDirs 只返回可见选中项');
 
-  env.clickBatch('finish');
+  env.clickBatch('finishToggle');
   assert.equal(env.calls.finished.length, 1);
+  assert.equal(env.calls.finished[0].on, true, '有未看完项时批量标为已看完');
   assert.deepEqual(env.calls.finished[0].dirs.slice().sort(), ['d2', 'd3'], '批量动作不含被筛选隐藏的番');
   assert.deepEqual(env.selKeys(), [], '批量动作后清空选择');
+});
+
+test('4) 动画批量栏单控件按选中项状态切换标为已看完/未看完，并禁用防重入', async () => {
+  const env = loadEnv([
+    { dir: 'd1', name: 'A', done: true },
+    { dir: 'd2', name: 'B', done: true },
+    { dir: 'd3', name: 'C', done: false },
+  ]);
+  env.clickCell('d1', false);
+  env.clickCell('d2', true);
+  env.C.syncSelUI();
+  assert.equal(env.finishSpan.textContent, '标为未看完', '全部已看完时显示标为未看完');
+  assert.equal(env.finishBtn.getAttribute('aria-pressed'), 'true');
+  assert.equal(env.finishBtn.classList.contains('on'), true);
+  env.clickBatch('finishToggle');
+  assert.equal(env.calls.finished.length, 1);
+  assert.equal(env.calls.finished[0].on, false, '已看完批量动作应标为未看完');
+  assert.equal(env.finishBtn.disabled, true, '批量请求进行中禁用控件');
+  await Promise.resolve();
+  assert.equal(env.finishBtn.disabled, false, '批量保存完成后解除禁用');
+
+  env.AC.setSel('d3', true);
+  env.AC.setSel('d1', true);
+  env.C.syncSelUI();
+  assert.equal(env.finishSpan.textContent, '标为已看完', '有未看完项时显示标为已看完');
+  assert.equal(env.finishBtn.getAttribute('aria-pressed'), 'false');
+  env.clickBatch('finishToggle');
+  assert.equal(env.calls.finished[1].on, true, '混合选择时全部标为已看完');
+  await Promise.resolve();
 });

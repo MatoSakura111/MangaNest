@@ -415,9 +415,9 @@ main::-webkit-scrollbar-thumb{
 /* 漫画/动画多选悬浮栏共用骨架：左计数 → 中操作 → 右主次/危险/关闭。 */
 .selbar{justify-content:flex-start;gap:6px;padding:6px 10px;max-width:calc(100vw - 48px);}
 /* 悬浮栏液态玻璃：预设玻璃底色 token × 悬浮栏浓度（外观页可调），max 下限保证文字/按钮可读，不随玻璃/遮罩调低而全透。 */
-.dock.selbar{background:rgba(var(--glass-tint),max(var(--selbar-alpha,.65),.65));}
+.dock.selbar{background:rgba(var(--glass-tint),max(var(--selbar-alpha,.9),.65));}
 /* 有壁纸时沿用同一液态玻璃底，保留 1px hair 边线。 */
-body.has-bg .dock.selbar{background:rgba(var(--glass-tint),max(var(--selbar-alpha,.65),.65));border-color:var(--hair);box-shadow:var(--shadow-float);}
+body.has-bg .dock.selbar{background:rgba(var(--glass-tint),max(var(--selbar-alpha,.9),.65));border-color:var(--hair);box-shadow:var(--shadow-float);}
 .selbar-lead,.selbar-acts,.selbar-tail{display:flex;align-items:center;gap:4px;flex:0 0 auto;min-width:0;}
 .selbar-tail{margin-left:auto;}
 .selbar-sep{width:1px;height:20px;flex:none;align-self:center;margin:0 3px;background:var(--hair);}
@@ -483,6 +483,18 @@ body.has-bg .dock.selbar{background:rgba(var(--glass-tint),max(var(--selbar-alph
 .dock button.iconbtn:hover:not(:disabled){background:var(--pill-hover);border-color:transparent;color:var(--ink);box-shadow:none;}
 .dock button.iconbtn:active:not(:disabled){background:var(--press-bg);border-color:transparent;color:var(--ink);box-shadow:none;transition-duration:0s;}
 .dock button.iconbtn svg{width:14px;height:14px;display:block;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;}
+/* 多选栏触发按钮：统一按钮皮肤，图标/箭头按动作性质区分（合集进抽屉、下载开弹层）。 */
+.selbar .selbar-trig{gap:6px;padding:0 9px;}
+.selbar .selbar-trig .ico{width:14px;height:14px;flex:none;opacity:.72;transition:opacity var(--t-fast) var(--ease-out);}
+.selbar .selbar-trig .selbar-caret{width:12px;height:12px;opacity:.55;}
+.selbar .selbar-trig:hover:not(:disabled) .ico,.selbar .selbar-trig[aria-expanded="true"] .ico{opacity:1;}
+.selbar .selbar-trig[aria-expanded="true"]{background:var(--pill-hover);color:var(--ink);}
+/* 动画多选栏的「标为已看完/标为未看完」单控件，复用详情页 .andfinbtn 语义。 */
+.dock button.andfinbtn{gap:6px;padding:0 9px;}
+.dock button.andfinbtn .ico{width:14px;height:14px;flex:none;opacity:.72;transition:opacity var(--t-fast) var(--ease-out);}
+.dock button.andfinbtn.on{background:var(--nav-active-bg);color:var(--ink);font-weight:600;box-shadow:var(--nav-active-shadow);}
+.dock button.andfinbtn.on .ico{opacity:1;}
+.dock button.andfinbtn.on:hover:not(:disabled){background:color-mix(in srgb,var(--accent) 20%,transparent);color:var(--accent);}
 .dock button:focus-visible{outline:none;border-color:transparent;box-shadow:var(--focus-ring);}
 .dock button:disabled{opacity:.42;cursor:not-allowed;}
 .dock select {

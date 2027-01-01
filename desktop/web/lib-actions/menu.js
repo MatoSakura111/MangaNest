@@ -233,7 +233,8 @@ function anyLinkOf(m, b) {
 function linkPickShell(titleHtml, rows, tailHtml, opts) {
   var o = {
     html: '<div class="mhead"><b>' + titleHtml + '</b>'
-      + '<button class="ghost small" type="button" data-v="no">取消</button></div>'
+      + '<button class="iconbtn mclose" type="button" data-v="no" title="关闭（Esc）" aria-label="关闭">'
+      + (window.ICON && typeof window.ICON.svg === 'function' ? window.ICON.svg('close', 16) : '×') + '</button></div>'
       + '<div class="mbody"><div class="linkpick">' + rows + '</div>' + tailHtml + '</div>',
     backdrop: true
   };

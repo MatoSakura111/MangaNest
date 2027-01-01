@@ -347,8 +347,6 @@ a.tclinkdot:hover{color:var(--accent);opacity:1}
 .dlm-title{display:flex;align-items:baseline;gap:10px;min-width:0}
 .dlm-title b{font-size:16px;font-weight:600;letter-spacing:.01em;color:var(--ink)}
 .dlm-badge{font-size:12px;font-weight:400;color:var(--ink-2);white-space:nowrap;font-variant-numeric:tabular-nums}
-.dlm-x{width:30px;height:30px;display:grid;place-items:center;border-radius:50%;border:0;background:transparent;color:var(--ink-2);cursor:pointer;transition:background var(--t-fast) var(--ease-out),color var(--t-fast) var(--ease-out)}
-.dlm-x:hover{background:var(--row-hover);color:var(--ink)}
 .dlm .dlm-body{padding:2px 18px 18px;display:flex;flex-direction:column;gap:14px;overflow:auto;line-height:1.5}
 .dlm-sectop{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:-8px}
 .dlm-tools{display:flex;gap:2px}

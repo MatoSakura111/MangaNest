@@ -95,7 +95,13 @@ impl Queue {
         mv: bool,
     ) -> usize {
         let mut items = self.lock();
-        let mut have: Vec<String> = items.iter().map(|i| norm_path(&i.path)).collect();
+        // 已完成条目不占去重位：同路径旧 done 项在加入新项时被移除并由新项取代，
+        // 这样做完一本后仍能显式换库重传；排队/运行/失败中的同路径仍按原语义去重。
+        let mut have: Vec<String> = items
+            .iter()
+            .filter(|i| i.status != "done")
+            .map(|i| norm_path(&i.path))
+            .collect();
         let rows = cloud::rows(cfg);
         let mut added = 0;
         for p in paths {
@@ -106,6 +112,7 @@ impl Queue {
             if have.iter().any(|h| *h == key) {
                 continue;
             }
+            items.retain(|i| !(i.status == "done" && norm_path(&i.path) == key));
             have.push(key);
             let label = titles
                 .get(p)
@@ -230,7 +237,8 @@ impl Queue {
         let mut changed = false;
         for it in self.lock().iter_mut() {
             if norm_path(&it.path) == key {
-                if matches!(it.status.as_str(), "done" | "error" | "running") {
+                // done 允许改库（下次显式重传按新库走）；error/running 仍拒绝。
+                if matches!(it.status.as_str(), "error" | "running") {
                     return false;
                 }
                 it.store = store.to_string();
@@ -449,6 +457,48 @@ mod tests {
         let reloaded = Queue::new(&dir);
         let snap = reloaded.snapshot();
         assert_eq!(snap["total"].as_u64().unwrap_or(1), 0, "删净后不得复活：{snap}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn done_item_does_not_block_cross_store_readd() {
+        let dir = tmpdir("done-cross");
+        let q = Queue::new(&dir);
+        let mut cfg = Map::new();
+        cfg.insert("stores".into(), json!([{"key": "src"}, {"key": "dst"}]));
+        let p = vec!["D:/q/book.cbz".to_string()];
+        let empty = Map::new();
+        assert_eq!(q.add(&p, &empty, "", "src", &empty, &cfg), 1);
+        assert_eq!(q.add(&p, &empty, "", "src", &empty, &cfg), 0, "未完成的同路径仍去重");
+        let id = q.lock()[0].id;
+        q.update(id, |it| it.status = "done".into());
+        assert_eq!(
+            q.add(&p, &empty, "", "dst", &empty, &cfg),
+            1,
+            "done 后同路径换库应能重新入队"
+        );
+        let items = q.lock();
+        assert_eq!(items.len(), 1, "旧 done 项应被新项取代");
+        assert_eq!(items[0].store, "dst");
+        assert_eq!(items[0].status, "pending");
+        drop(items);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn queue_retarget_allows_done_but_rejects_running() {
+        let dir = tmpdir("retarget");
+        let q = Queue::new(&dir);
+        let p = vec!["D:/q/b.cbz".to_string()];
+        let empty = Map::new();
+        q.add(&p, &empty, "", "src", &empty, &empty);
+        let id = q.lock()[0].id;
+        q.update(id, |it| it.status = "done".into());
+        assert!(q.retarget("D:/q/b.cbz", "dst"), "done 项应允许改库");
+        assert_eq!(q.lock()[0].store, "dst");
+        q.update(id, |it| it.status = "running".into());
+        assert!(!q.retarget("D:/q/b.cbz", "src"), "running 项仍拒绝改库");
+        assert_eq!(q.lock()[0].store, "dst");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

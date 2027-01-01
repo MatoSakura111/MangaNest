@@ -109,13 +109,24 @@ pub fn page_list(root: &str, range: &[usize], virtual_path: &str) -> Result<Vec<
         .collect())
 }
 
+/// 在 async worker 上执行同步磁盘/归档/PDF 阻塞工作时交回 tokio 的阻塞执行区，
+/// 避免长时间占住 worker 线程；非多线程运行时与普通线程直接执行。
+pub fn blocking_io<T>(f: impl FnOnce() -> T) -> T {
+    match tokio::runtime::Handle::try_current() {
+        Ok(h) if h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
+            tokio::task::block_in_place(f)
+        }
+        _ => f(),
+    }
+}
+
 /// 读一页的原始字节。读不出回 `None`（**不报错**：一页坏不该让整本打不开）。
 pub fn read_page(root: &str, src: &Src) -> Option<Vec<u8>> {
-    match src {
+    blocking_io(|| match src {
         Src::File(p) => std::fs::read(p).ok(),
         Src::Arch(name) => media::archive_read(Path::new(root), name),
         Src::Pdf(r) => media::pdf_read_page(&r.path, &r.page),
-    }
+    })
 }
 
 #[cfg(test)]

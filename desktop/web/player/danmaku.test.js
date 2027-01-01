@@ -193,3 +193,51 @@ test('hold 在加载起播期阻断提前出弹幕；真正开播时仅放一次
 
   eng.destroy();
 });
+
+test('document.hidden 守卫：后台不发射/不读布局，恢复可见按当前播放位置重对齐丢弃隐藏期间旧弹幕', () => {
+  const visListeners = [];
+  const fakeDoc = {
+    hidden: true,
+    addEventListener(type, fn) { if (type === 'visibilitychange') visListeners.push(fn); },
+    removeEventListener(type, fn) { const i = visListeners.indexOf(fn); if (i >= 0) visListeners.splice(i, 1); }
+  };
+  global.document = fakeDoc;
+  try {
+    const stage = makeFakeStage(1280, 720);
+    let rectReads = 0;
+    const origRect = stage.getBoundingClientRect;
+    stage.getBoundingClientRect = () => { rectReads += 1; return origRect(); };
+
+    const eng = DM.create(stage);
+    assert.strictEqual(visListeners.length, 1, '创建后应监听 visibilitychange');
+
+    eng.cfg.enabled = true;
+    eng.paused = false;
+    eng.items = [[10, 1, 0xFFFFFF, '隐藏期间的弹幕']];
+    eng.basePos = 10;
+    eng.baseWall = performance.now();
+    eng.cursor = 0;
+    rectReads = 0;
+
+    // 后台：_tick 必须早退，不读布局、不发射、游标不前进
+    eng._tick();
+    assert.strictEqual(eng.active.length, 0, 'document.hidden 时不得发射弹幕节点');
+    assert.strictEqual(eng.cursor, 0, '后台期间游标不得前进');
+    assert.strictEqual(rectReads, 0, '后台期间不得读取容器布局');
+
+    // 恢复可见：时间已推进到 100s，隐藏期间的旧弹幕必须被丢弃、不补发
+    fakeDoc.hidden = false;
+    eng.basePos = 100;
+    eng.baseWall = performance.now();
+    visListeners.forEach((fn) => fn());
+    assert.strictEqual(eng.cursor, eng.items.length, '恢复可见应按当前播放位置重对齐，跳过隐藏期间旧弹幕');
+    eng._tick();
+    assert.strictEqual(eng.active.length, 0, '恢复可见不得补发隐藏期间的旧弹幕');
+
+    // 销毁：必须移除 visibilitychange 监听
+    eng.destroy();
+    assert.strictEqual(visListeners.length, 0, 'destroy 应移除 visibilitychange 监听');
+  } finally {
+    delete global.document;
+  }
+});

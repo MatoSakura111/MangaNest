@@ -216,6 +216,45 @@ pub async fn get_stale(State(state): State<Arc<AppState>>) -> Response {
     .into_response()
 }
 
+/// 单行重定位的原子应用：先把索引键 `old → new`，再迁移 store 记录（路径关联 + 进度键）。
+/// 任一步失败都把索引回滚回 `old` 并返回 Err（store 迁移函数写盘失败时内存/磁盘保持不变），
+/// 保证失败行「索引留旧、记录也还是旧状态」一致，不出现半迁移（索引指新路径、记录仍旧）。
+///
+/// 迁移动作用闭包注入（生产传 `store.migrate_*`，测试传可失败闭包），便于单测构造 store 失败。
+fn apply_row_with<MP, MG>(
+    index: &mh_core::index::Index,
+    old: &str,
+    new: &str,
+    secondary_key: Option<&str>,
+    migrate_paths: MP,
+    migrate_progress: MG,
+) -> Result<(), String>
+where
+    MP: FnOnce(&str, &str, Option<&str>) -> Result<bool, String>,
+    MG: FnOnce(&str, &str) -> Result<bool, String>,
+{
+    match index.rename_key(old, new) {
+        Ok(true) => {
+            if let Err(e) = migrate_paths(old, new, secondary_key) {
+                // 迁移失败 → 回滚索引，保证索引与记录一致（回滚失败仅留痕）。
+                if let Err(re) = index.rename_key(new, old) {
+                    tracing::error!(error = %re, "重定位失败回滚索引失败");
+                }
+                return Err(format!("路径关联迁移失败：{e}"));
+            }
+            if let Err(e) = migrate_progress(old, new) {
+                if let Err(re) = index.rename_key(new, old) {
+                    tracing::error!(error = %re, "重定位失败回滚索引失败");
+                }
+                return Err(format!("进度键迁移失败：{e}"));
+            }
+            Ok(())
+        }
+        Ok(false) => Err("目标位置已经有记录（不敢覆盖）".to_string()),
+        Err(e) => Err(format!("写账本失败：{e}")),
+    }
+}
+
 /// `POST /api/library/relocate`
 ///
 /// - `{dryRun:true}`：只给建议（records/skipped），不动任何东西
@@ -277,25 +316,19 @@ pub async fn post_relocate(
         if old.is_empty() || new.is_empty() {
             continue;
         }
-        match state.index.rename_key(old, new) {
-            Ok(true) => {
-                let skey = row.get("secondaryKey").and_then(Value::as_str).unwrap_or("");
-                if let Err(e) = state.store.migrate_relocated_paths(
-                    old,
-                    new,
-                    if skey.is_empty() { None } else { Some(skey) },
-                ) {
-                    failed.push(json!({"old": old, "why": format!("路径关联迁移失败：{e}")}));
-                }
-                if let Err(e) = state.store.migrate_progress_id(old, new) {
-                    failed.push(json!({"old": old, "why": format!("进度键迁移失败：{e}")}));
-                }
-                applied.push(row.clone());
-            }
-            Ok(false) => failed.push(json!({
-                "old": old, "why": "目标位置已经有记录（不敢覆盖）"
-            })),
-            Err(e) => failed.push(json!({"old": old, "why": format!("写账本失败：{e}")})),
+        let skey = row.get("secondaryKey").and_then(Value::as_str).unwrap_or("");
+        let skey_opt = if skey.is_empty() { None } else { Some(skey) };
+        // 单行原子：索引改名 + store 迁移要么全成，要么索引回滚、记录不动。
+        match apply_row_with(
+            &state.index,
+            old,
+            new,
+            skey_opt,
+            |o, n, s| state.store.migrate_relocated_paths(o, n, s),
+            |o, n| state.store.migrate_progress_id(o, n),
+        ) {
+            Ok(()) => applied.push(row.clone()),
+            Err(why) => failed.push(json!({"old": old, "why": why})),
         }
     }
     // 账本变了，书架的云端合并要重算
@@ -869,6 +902,74 @@ mod tests {
             "relocate 应写入副键映射：{cfg:?}"
         );
 
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    /// store 迁移失败时：索引必须回滚回 old、记录（config）保持不变，不留半迁移。
+    #[test]
+    fn relocate_rolls_back_index_when_store_migration_fails() {
+        let data = tmp("rb-data");
+        let root = tmp("rb-root");
+        let st = state_with(&root, &data);
+        let old = root.join("旧分类").join("书一");
+        let new = root.join("新分类").join("书一");
+        put_rec(&st, &old.to_string_lossy(), 2);
+        let cfg_before = st.store.config();
+
+        // 第一条 store 迁移注入失败（真实 store 在写盘失败时内存/磁盘保持不变）。
+        let res = apply_row_with(
+            &st.index,
+            &old.to_string_lossy(),
+            &new.to_string_lossy(),
+            None,
+            |_o, _n, _s| Err("模拟 store 迁移失败".to_string()),
+            |_o, _n| Ok(false),
+        );
+        assert!(res.is_err(), "store 迁移失败应返回 Err：{res:?}");
+        assert!(
+            st.index.get(&old.to_string_lossy()).is_some(),
+            "失败后索引应回到 old"
+        );
+        assert!(
+            st.index.get(&new.to_string_lossy()).is_none(),
+            "失败后索引不应停在 new"
+        );
+        assert_eq!(st.store.config(), cfg_before, "失败后 config 记录不应改变");
+
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    /// 成功路径行为不变：索引落到 new，两条 store 迁移都执行。
+    #[test]
+    fn relocate_apply_row_success_moves_index_and_runs_migrations() {
+        let data = tmp("ok-data");
+        let root = tmp("ok-root");
+        let st = state_with(&root, &data);
+        let old = root.join("旧").join("书二");
+        let new = root.join("新").join("书二");
+        put_rec(&st, &old.to_string_lossy(), 1);
+        let mut paths_called = false;
+        let mut prog_called = false;
+        let res = apply_row_with(
+            &st.index,
+            &old.to_string_lossy(),
+            &new.to_string_lossy(),
+            None,
+            |_o, _n, _s| {
+                paths_called = true;
+                Ok(true)
+            },
+            |_o, _n| {
+                prog_called = true;
+                Ok(true)
+            },
+        );
+        assert!(res.is_ok(), "{res:?}");
+        assert!(paths_called && prog_called, "成功路径应执行两条迁移");
+        assert!(st.index.get(&old.to_string_lossy()).is_none());
+        assert!(st.index.get(&new.to_string_lossy()).is_some());
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&data);
     }

@@ -22,11 +22,213 @@ window.MHQ_DOWNLOADS = function (C) {
   }
 
   var pendingBtDel = {};         // 已点删除、尚未到期的 BT 任务 hash：先隐藏，撤回即恢复
-  var lastHtml = { manga: '', acts: '', online: '', anime: '' };
+  var lastState = { manga: null, acts: null, online: null, anime: null };
+
+  /* 块级整段写入（非列表块）。列表/卡片走 paintRows / paintCard 的按 key 局部更新。 */
   function paintBlock(name, id, html) {
-    if (lastHtml[name] === html) return;
-    lastHtml[name] = html;
+    var prev = lastState[name];
+    if (prev && prev.html === html) return;
+    lastState[name] = { html: html };
     var el = getEl(id);
+    if (el) el.innerHTML = html;
+  }
+
+  function blockKeys(rows) {
+    var out = [];
+    for (var i = 0; i < rows.length; i++) out.push(rows[i].key);
+    return out.join('\u0001');
+  }
+  function rowsHtml(rows) {
+    var out = '';
+    for (var i = 0; i < rows.length; i++) out += rows[i].html;
+    return out;
+  }
+  /* 只有具备子节点与选择器能力的真实/接近真实 DOM 才做局部更新；测试壳等简单元素退回整段 innerHTML。 */
+  function canPatch(el) {
+    return !!(el && typeof el.querySelector === 'function' && typeof el.querySelectorAll === 'function'
+      && el.children && typeof el.children.length === 'number' && typeof el.removeChild === 'function');
+  }
+  function keyedChildren(el) {
+    var out = [];
+    var ch = el.children || [];
+    for (var i = 0; i < ch.length; i++) {
+      var c = ch[i];
+      if (c && typeof c.getAttribute === 'function' && c.getAttribute('data-dl-key') != null) out.push(c);
+    }
+    return out;
+  }
+  function qOne(root, sel) {
+    if (!root || typeof root.querySelector !== 'function') return null;
+    try { return root.querySelector(sel); } catch (e) { return null; }
+  }
+  function qAll(root, sel) {
+    if (!root || typeof root.querySelectorAll !== 'function') return [];
+    try { return root.querySelectorAll(sel) || []; } catch (e) { return []; }
+  }
+  function setClass(node, cls) {
+    if (node && node.className !== cls) node.className = cls;
+  }
+  function setAttr(node, name, val) {
+    if (!node) return;
+    if (val == null) {
+      if (typeof node.removeAttribute === 'function' && typeof node.getAttribute === 'function'
+        && node.getAttribute(name) != null) node.removeAttribute(name);
+      return;
+    }
+    var v = String(val);
+    if (typeof node.getAttribute === 'function' && node.getAttribute(name) === v) return;
+    if (typeof node.setAttribute === 'function') node.setAttribute(name, v);
+    else if (name === 'title') node.title = v;
+  }
+  function progHtml(pct) {
+    return '<div class="dlh-prog"><div class="dlh-bar"><i style="width:' + pct + '%"></i></div>'
+      + '<span class="dlh-pct">' + pct + '%</span></div>';
+  }
+  /* 行/卡片内的动作按钮以描述对象生成：结构相同则逐按钮原地改属性/文案，结构变了才换容器内容。 */
+  function actBtn(key, cls, attrs, text) {
+    return { key: key, cls: cls, attrs: attrs || {}, text: text || '' };
+  }
+  function actBtnHtml(b) {
+    var h = '<button type="button" class="' + b.cls + '"';
+    for (var k in b.attrs) {
+      if (Object.prototype.hasOwnProperty.call(b.attrs, k)) h += ' ' + k + '="' + esc(b.attrs[k]) + '"';
+    }
+    return h + '>' + esc(b.text) + '</button>';
+  }
+  function actsHtml(list) {
+    var out = '';
+    for (var i = 0; i < (list || []).length; i++) out += actBtnHtml(list[i]);
+    return out;
+  }
+  function actsSameShape(oldList, newList) {
+    oldList = oldList || [];
+    newList = newList || [];
+    if (oldList.length !== newList.length) return false;
+    for (var i = 0; i < oldList.length; i++) {
+      if (oldList[i].key !== newList[i].key) return false;
+    }
+    return true;
+  }
+  function patchActs(actsEl, oldList, newList) {
+    if (!actsEl || !actsSameShape(oldList, newList)) return false;
+    var btns = qAll(actsEl, 'button');
+    if (btns.length !== newList.length) return false;
+    for (var i = 0; i < newList.length; i++) {
+      var b = newList[i];
+      var old = oldList[i];
+      var node = btns[i];
+      setClass(node, b.cls);
+      if (node.disabled) node.disabled = false;
+      for (var ok in old.attrs) {
+        if (Object.prototype.hasOwnProperty.call(old.attrs, ok)
+          && !Object.prototype.hasOwnProperty.call(b.attrs, ok)) setAttr(node, ok, null);
+      }
+      for (var nk in b.attrs) {
+        if (Object.prototype.hasOwnProperty.call(b.attrs, nk)) setAttr(node, nk, b.attrs[nk]);
+      }
+      setText(node, b.text);
+    }
+    return true;
+  }
+  /* 行/卡片共用的内部 HTML：标题 + 徽标 + 动作 + 可选进度 + 副标题。 */
+  function cardInner(d) {
+    var html = '<div class="' + d.headCls + '">'
+      + '<b' + (d.titleAttr != null ? ' title="' + esc(d.titleAttr) + '"' : '') + '>' + esc(d.titleText) + '</b>'
+      + '<span class="' + d.badgeCls + '">' + esc(d.badgeText) + '</span>'
+      + '<div class="dlh-row-acts">' + actsHtml(d.acts) + '</div></div>';
+    if (d.hasProg) html += progHtml(d.pct);
+    html += '<div class="dlh-sub2"' + (d.subTitle ? ' title="' + esc(d.subTitle) + '"' : '') + '>' + esc(d.subText) + '</div>';
+    return html;
+  }
+  function rowHtml(d) {
+    return '<div class="' + d.cls + '" data-dl-key="' + esc(d.key) + '">' + cardInner(d) + '</div>';
+  }
+  function patchProg(progEl, d) {
+    if (!progEl) return false;
+    var bar = qOne(progEl, 'i');
+    var w = d.pct + '%';
+    if (bar) {
+      if (bar.style && bar.style.width !== w) bar.style.width = w;
+      else if (!bar.style) setAttr(bar, 'style', 'width:' + w);
+    }
+    setText(qOne(progEl, '.dlh-pct'), w);
+    return true;
+  }
+  /* 就地改卡片字段；返回 false 表示结构对不上需要调用方整段重建。 */
+  function patchCardFields(root, d, oldD) {
+    var head = qOne(root, '.' + d.headCls);
+    if (!head) return false;
+    var b = qOne(head, 'b');
+    if (b) {
+      setText(b, d.titleText);
+      if (d.titleAttr != null) setAttr(b, 'title', d.titleAttr);
+    }
+    var badge = qOne(head, '.dlh-badge');
+    if (!badge) return false;
+    setClass(badge, d.badgeCls);
+    setText(badge, d.badgeText);
+    var actsEl = qOne(head, '.dlh-row-acts');
+    if (!actsEl) return false;
+    if (!patchActs(actsEl, oldD.acts, d.acts)) actsEl.innerHTML = actsHtml(d.acts);
+    if (d.hasProg) {
+      if (!patchProg(qOne(root, '.dlh-prog'), d)) return false;
+    }
+    var sub = qOne(root, '.dlh-sub2');
+    if (!sub) return false;
+    setAttr(sub, 'title', d.subTitle || null);
+    setText(sub, d.subText);
+    return true;
+  }
+  function patchRow(rowEl, d, oldD) {
+    setClass(rowEl, d.cls);
+    if (d.hasProg !== oldD.hasProg) {
+      rowEl.innerHTML = d.inner;
+      return true;
+    }
+    return patchCardFields(rowEl, d, oldD);
+  }
+  /* 列表块：key 序列不变且能拿到对应行节点时逐行局部更新；新增/删除/重排/筛选切换才整块重写。 */
+  function paintRows(name, id, rows) {
+    var el = getEl(id);
+    var html = rowsHtml(rows);
+    var keys = blockKeys(rows);
+    var prev = lastState[name];
+    if (prev && prev.html === html) return;
+    if (prev && prev.keys === keys && canPatch(el)) {
+      var rowEls = keyedChildren(el);
+      if (rowEls.length === rows.length) {
+        var sameKeys = true;
+        for (var i = 0; i < rows.length; i++) {
+          if (rowEls[i].getAttribute('data-dl-key') !== rows[i].key) { sameKeys = false; break; }
+        }
+        if (sameKeys) {
+          var ok = true;
+          for (var j = 0; j < rows.length; j++) {
+            if (rows[j].html === prev.rows[j].html) continue;
+            if (!patchRow(rowEls[j], rows[j], prev.rows[j])) { ok = false; break; }
+          }
+          if (ok) {
+            lastState[name] = { html: html, keys: keys, rows: rows };
+            return;
+          }
+        }
+      }
+    }
+    lastState[name] = { html: html, keys: keys, rows: rows };
+    if (el) el.innerHTML = html;
+  }
+  /* 在线批次单卡：进度/状态文案变化原地改；结构（进度条出现/消失、按钮结构）变化整卡重写。 */
+  function paintCard(id, d) {
+    var el = getEl(id);
+    var html = d ? d.html : '';
+    var prev = lastState.online;
+    if (prev && prev.html === html) return;
+    if (prev && prev.card && d && canPatch(el) && d.hasProg === prev.card.hasProg
+        && patchCardFields(el, d, prev.card)) {
+      lastState.online = { html: html, card: d };
+      return;
+    }
+    lastState.online = { html: html, card: d || null };
     if (el) el.innerHTML = html;
   }
 
@@ -52,21 +254,6 @@ window.MHQ_DOWNLOADS = function (C) {
   }
   function mangaAll() { return dlItems('MHDL'); }
   function rawAni() { return dlItems('ANIDL'); }
-
-  function progHtml(pct) {
-    return '<div class="dlh-prog"><div class="dlh-bar"><i style="width:' + pct + '%"></i></div>'
-      + '<span class="dlh-pct">' + pct + '%</span></div>';
-  }
-
-  function dlRow(cls, bucket, titleHtml, badgeText, acts, showProg, pct, subTitle, subText) {
-    var html = '<div class="' + cls + '">'
-      + '<div class="dlh-row-t">' + titleHtml
-      + '<span class="dlh-badge ' + bucket + '">' + esc(badgeText) + '</span>'
-      + '<div class="dlh-row-acts">' + acts + '</div></div>';
-    if (showProg) html += progHtml(pct);
-    html += '<div class="dlh-sub2"' + (subTitle ? ' title="' + esc(subTitle) + '"' : '') + '>' + subText + '</div></div>';
-    return html;
-  }
 
   function revealPath(p) {
     post('/api/reveal', { path: p }).then(function (r) {
@@ -127,7 +314,7 @@ window.MHQ_DOWNLOADS = function (C) {
     return 0;
   }
 
-  function mangaRow(it, bucket) {
+  function mangaRow(it, bucket, key) {
     it = it || {};
     var pct = mangaPct(it);
     var statusText = DL_TEXT[it.status] || it.status || '';
@@ -139,13 +326,20 @@ window.MHQ_DOWNLOADS = function (C) {
       + (it.error ? ' · ' + it.error : '');
     if (!meta) meta = statusText;
     var out = it.out || '';
-    var titleRaw = it.title || '';
-    var btn = out
-      ? '<button type="button" class="ghost small" data-dl-act="open-path" data-path="' + esc(out) + '">打开位置</button>'
-      : '';
-    return dlRow('dlh-row' + (bucket === 'error' ? ' is-error' : ''), bucket,
-      '<b title="' + esc(titleRaw) + '">' + esc(it.title || '未命名') + '</b>',
-      statusText, btn, bucket !== 'done', pct, out, esc(meta));
+    var acts = [];
+    if (out) {
+      acts.push(actBtn('open-path', 'ghost small', { 'data-dl-act': 'open-path', 'data-path': out }, '打开位置'));
+    }
+    var d = {
+      key: key, cls: 'dlh-row' + (bucket === 'error' ? ' is-error' : ''), headCls: 'dlh-row-t',
+      titleText: it.title || '未命名', titleAttr: it.title || '',
+      badgeCls: 'dlh-badge ' + bucket, badgeText: statusText,
+      acts: acts, hasProg: bucket !== 'done', pct: pct,
+      subTitle: out, subText: meta
+    };
+    d.html = rowHtml(d);
+    d.inner = cardInner(d);
+    return d;
   }
 
   function btLine(t) {
@@ -163,7 +357,7 @@ window.MHQ_DOWNLOADS = function (C) {
     return bits.join(' · ');
   }
 
-  function animeRow(t) {
+  function animeRow(t, key) {
     t = t || {};
     var bucket = btBucket(t);
     var pct = Math.max(0, Math.min(100, Math.round((Number(t.progress) || 0) * 100)));
@@ -174,23 +368,31 @@ window.MHQ_DOWNLOADS = function (C) {
     else if (t.state === 'error') badgeText = '出错';
     else badgeText = BT_STATE[t.state] || '等引擎调度';
     var path = t.path || '';
-    var acts = '';
+    var acts = [];
     if (path) {
-      acts += '<button type="button" class="ghost small" data-dl-act="open-path" data-path="'
-        + esc(path) + '">打开目录</button>';
+      acts.push(actBtn('open-path', 'ghost small', { 'data-dl-act': 'open-path', 'data-path': path }, '打开目录'));
     }
     if (!t.done) {
       var paused = t.state === 'paused';
-      acts += '<button type="button" class="ghost small btps" data-btps="' + esc(t.hash || '')
-        + '" data-paused="' + (paused ? '1' : '0') + '" title="暂停或继续（已下字节保留）">'
-        + (paused ? '继续' : '暂停') + '</button>';
+      acts.push(actBtn('btps', 'ghost small btps', {
+        'data-btps': t.hash || '', 'data-paused': paused ? '1' : '0',
+        title: '暂停或继续（已下字节保留）'
+      }, paused ? '继续' : '暂停'));
     }
-    acts += '<button type="button" class="ghost small danger-act btdel" data-btdel="'
-      + esc(t.hash || '') + '" title="删除任务（含已下载文件）">删除</button>';
+    acts.push(actBtn('btdel', 'ghost small danger-act btdel', {
+      'data-btdel': t.hash || '', title: '删除任务（含已下载文件）'
+    }, '删除'));
     var cls = 'dlh-row dl-bt' + (stuck ? ' is-stall' : '') + (bucket === 'error' ? ' is-error' : '');
-    return dlRow(cls, bucket,
-      '<b title="' + esc(t.name || '') + '">' + esc(t.name || '') + '</b>',
-      badgeText, acts, !t.done, pct, path, esc(btLine(t)));
+    var d = {
+      key: key, cls: cls, headCls: 'dlh-row-t',
+      titleText: t.name || '', titleAttr: t.name || '',
+      badgeCls: 'dlh-badge ' + bucket, badgeText: badgeText,
+      acts: acts, hasProg: !t.done, pct: pct,
+      subTitle: path, subText: btLine(t)
+    };
+    d.html = rowHtml(d);
+    d.inner = cardInner(d);
+    return d;
   }
 
   function onlinePct(run) {
@@ -205,8 +407,8 @@ window.MHQ_DOWNLOADS = function (C) {
   }
 
   function onlineCard(run, bucket) {
-    var title = esc(run.comicTitle || run.title || '在线漫画下载');
-    var statusText = esc(RUN_TEXT[run.status] || run.status || '');
+    var title = run.comicTitle || run.title || '在线漫画下载';
+    var statusText = RUN_TEXT[run.status] || run.status || '';
     var pct = onlinePct(run);
     var bits = [];
     if (run.curChapter) bits.push(String(run.curChapter));
@@ -217,20 +419,35 @@ window.MHQ_DOWNLOADS = function (C) {
       bits.push('本话 ' + (Number(run.pageDone) || 0) + '/' + Number(run.pageTotal) + ' 页');
     }
     if (run.lastMsg) bits.push(String(run.lastMsg));
-    var detail = esc(bits.join(' · '));
-    var btns = '';
+    var acts = [];
     if (bucket === 'live') {
       if (run.status === 'paused') {
-        btns += '<button type="button" class="ghost small" data-dl-act="online-resume">继续下载</button>';
+        acts.push(actBtn('online-resume', 'ghost small', { 'data-dl-act': 'online-resume' }, '继续下载'));
       }
-      btns += '<button type="button" class="ghost small" data-dl-act="online-cancel">取消批次</button>';
+      acts.push(actBtn('online-cancel', 'ghost small', { 'data-dl-act': 'online-cancel' }, '取消批次'));
     }
-    var html = '<div class="dlh-onl-h"><b>' + title + '</b>'
-      + '<span class="dlh-badge ' + bucket + '">' + statusText + '</span>'
-      + '<div class="dlh-row-acts">' + btns + '</div></div>';
-    if (bucket !== 'done') html += progHtml(pct);
-    html += '<div class="dlh-sub2">' + detail + '</div>';
-    return html;
+    var d = {
+      key: 'online', headCls: 'dlh-onl-h',
+      titleText: title, titleAttr: null,
+      badgeCls: 'dlh-badge ' + bucket, badgeText: statusText,
+      acts: acts, hasProg: bucket !== 'done', pct: pct,
+      subTitle: '', subText: bits.join(' · ')
+    };
+    d.html = cardInner(d);
+    return d;
+  }
+
+  /* 单块内行 key：优先稳定标识（id/hash），缺省退回标题/序号，并保证块内唯一。 */
+  function rowKey(prefix, id, fallback, i) {
+    var raw = (id !== undefined && id !== null && String(id) !== '') ? String(id) : '';
+    if (!raw) raw = (fallback !== undefined && fallback !== null && String(fallback) !== '') ? String(fallback) : ('#' + i);
+    return prefix + raw;
+  }
+  function uniqueKey(seen, key, i) {
+    var k = key;
+    if (seen[k]) k = key + '~' + i;
+    seen[k] = 1;
+    return k;
   }
 
   function render() {
@@ -253,14 +470,18 @@ window.MHQ_DOWNLOADS = function (C) {
     var mangaOrder = orderRows(rawManga, function (it) {
       return bucketOf(it && it.status);
     }, filterVal);
-    var mangaHtml = mangaOrder.map(function (row) {
-      return mangaRow(row.item, row.b);
-    }).join('');
-    paintBlock('manga', 'dlMangaList', mangaHtml);
+    var seenManga = {};
+    var mangaRows = mangaOrder.map(function (row, idx) {
+      var it = row.item;
+      var key = uniqueKey(seenManga, rowKey('m:', it && it.id, it && it.title, row.i), idx);
+      return mangaRow(it, row.b, key);
+    });
+    var mangaHtml = rowsHtml(mangaRows);
+    paintRows('manga', 'dlMangaList', mangaRows);
 
-    var actsHtml = '';
+    var actsBlockHtml = '';
     if (mhdlRunning) {
-      actsHtml += '<button type="button" class="ghost small" data-dl-act="manga-stop">停止下载</button>';
+      actsBlockHtml += '<button type="button" class="ghost small" data-dl-act="manga-stop">停止下载</button>';
     }
     var canClear = false;
     for (var i = 0; i < rawManga.length; i++) {
@@ -268,9 +489,9 @@ window.MHQ_DOWNLOADS = function (C) {
       if (ms === 'done' || ms === 'error' || ms === 'cancelled') { canClear = true; break; }
     }
     if (canClear) {
-      actsHtml += '<button type="button" class="ghost small" data-dl-act="manga-clear">清除</button>';
+      actsBlockHtml += '<button type="button" class="ghost small" data-dl-act="manga-clear">清除</button>';
     }
-    paintBlock('acts', 'dlMangaActs', actsHtml);
+    paintBlock('acts', 'dlMangaActs', actsBlockHtml);
 
     var destEl = getEl('dlMangaDest');
     var destPathEl = getEl('dlMangaDestPath');
@@ -291,14 +512,18 @@ window.MHQ_DOWNLOADS = function (C) {
     var onlineShow = runActive && (filterVal === 'all' || filterVal === rBucket);
     var onlineBox = getEl('dlOnlineBox');
     setHidden(onlineBox, !onlineShow);
-    paintBlock('online', 'dlOnlineBox', onlineShow ? onlineCard(run, rBucket) : '');
+    paintCard('dlOnlineBox', onlineShow ? onlineCard(run, rBucket) : null);
 
     /* ---------- 动画 BT 下载 ---------- */
     var animeOrder = orderRows(aniVisible, btBucket, filterVal);
-    var animeHtml = animeOrder.map(function (row) {
-      return animeRow(row.item);
-    }).join('');
-    paintBlock('anime', 'dlAnimeList', animeHtml);
+    var seenBt = {};
+    var animeRows = animeOrder.map(function (row, idx) {
+      var t = row.item;
+      var key = uniqueKey(seenBt, rowKey('b:', t && t.hash, t && t.name, row.i), idx);
+      return animeRow(t, key);
+    });
+    var animeHtml = rowsHtml(animeRows);
+    paintRows('anime', 'dlAnimeList', animeRows);
 
     /* ---------- 计数、空态、目的地 ---------- */
     setText(getEl('dlMangaCount'), String(rawManga.length));
@@ -458,8 +683,8 @@ window.MHQ_DOWNLOADS = function (C) {
           window.MHDL.items = r.download.items || [];
           window.MHDL.running = !!r.download.running;
         }
-        lastHtml.manga = '';
-        lastHtml.acts = '';
+        lastState.manga = null;
+        lastState.acts = null;
         render();
         if (typeof C.ensureTick === 'function') C.ensureTick();
       }).catch(function (e) {

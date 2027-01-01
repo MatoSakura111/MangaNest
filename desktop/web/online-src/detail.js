@@ -34,6 +34,39 @@ window.MHONLINE_DETAIL = function (O) {
     O.renderHome();
   }
 
+  /** 章节列表容器的内部 HTML（按当前筛选词与排序现算），供整弹窗与局部重绘共用。 */
+  function chapterListHtml() {
+    var d = O.S.detail || {};
+    var list = d.chList || [];
+    var hist = O.histGet(O.S.cur, comicIdOf(d));
+    var readMap = (hist && hist.read) || {};
+    var filterKw = String(O.S.chFilter || '').trim().toLowerCase();
+    var indexed = list.map(function (c, i) { return { id: c.id, title: c.title, num: i + 1 }; });
+    if (filterKw) {
+      indexed = indexed.filter(function (c) {
+        return String(c.title || '').toLowerCase().indexOf(filterKw) >= 0 || String(c.num).indexOf(filterKw) >= 0;
+      });
+    }
+    if (O.S.chSortDesc) indexed = indexed.slice().reverse();
+    if (!indexed.length) return '<p class="on-tip">没有匹配的章节。</p>';
+    return indexed.map(function (c) {
+      var isCur = hist && String(hist.ep) === String(c.id);
+      var isRead = !!readMap[String(c.id)];
+      return '<button type="button" class="onch' + (isCur ? ' cur' : (isRead ? ' read' : '')) + '"'
+        + ' data-e="' + O.esc0(c.id) + '" title="' + O.esc0(c.title) + '"><i>' + c.num + '</i>'
+        + '<span>' + O.esc0(c.title || ('第 ' + c.num + ' 话')) + '</span></button>';
+    }).join('');
+  }
+
+  /** 筛选时只重绘章节列表容器，不重建弹窗、不动输入框节点（避免打断输入法组合）。 */
+  function rerenderChapterList() {
+    if (!detailWrap) return;
+    var chs = detailWrap.querySelector('.ondet-chs');
+    if (!chs) return;
+    chs.innerHTML = chapterListHtml();
+    wireClicks(chs, '.onch', function (el) { readChapter(el.getAttribute('data-e')); });
+  }
+
   function renderDetail() {
     var d = O.S.detail || {};
     var cid = comicIdOf(d);
@@ -41,7 +74,6 @@ window.MHONLINE_DETAIL = function (O) {
     var list = d.chList || [];
     var tags = O.tagRows(d.tags);
     var hist = O.histGet(O.S.cur, cid);
-    var readMap = (hist && hist.read) || {};
     var fav = O.favHas(cid);
     var lastCh = (hist && hist.ep)
       ? list.filter(function (c) { return String(c.id) === String(hist.ep); })[0] : null;
@@ -56,14 +88,6 @@ window.MHONLINE_DETAIL = function (O) {
     var desc = String(d.description || '');
     var longDesc = desc.length > 160;
     var descOpen = !!O.S.descOpen;
-    var filterKw = String(O.S.chFilter || '').trim().toLowerCase();
-    var indexed = list.map(function (c, i) { return { id: c.id, title: c.title, num: i + 1 }; });
-    if (filterKw) {
-      indexed = indexed.filter(function (c) {
-        return String(c.title || '').toLowerCase().indexOf(filterKw) >= 0 || String(c.num).indexOf(filterKw) >= 0;
-      });
-    }
-    if (O.S.chSortDesc) indexed = indexed.slice().reverse();
 
     var wrap = detailWrap;
     var fresh = false;
@@ -128,13 +152,7 @@ window.MHONLINE_DETAIL = function (O) {
         + '<button type="button" data-chsort="asc" class="' + (!O.S.chSortDesc ? 'on' : '') + '">正序</button>'
         + '<button type="button" data-chsort="desc" class="' + (O.S.chSortDesc ? 'on' : '') + '">倒序</button>'
         + '</div></div></div>'
-        + '<div class="ondet-chs">' + (indexed.length ? indexed.map(function (c) {
-          var isCur = hist && String(hist.ep) === String(c.id);
-          var isRead = !!readMap[String(c.id)];
-          return '<button type="button" class="onch' + (isCur ? ' cur' : (isRead ? ' read' : '')) + '"'
-            + ' data-e="' + O.esc0(c.id) + '" title="' + O.esc0(c.title) + '"><i>' + c.num + '</i>'
-            + '<span>' + O.esc0(c.title || ('第 ' + c.num + ' 话')) + '</span></button>';
-        }).join('') : '<p class="on-tip">没有匹配的章节。</p>') + '</div>'
+        + '<div class="ondet-chs">' + chapterListHtml() + '</div>'
       : (d.single ? '' : '<p class="on-tip">这个源没有返回章节列表。</p>');
 
     var prevLeftScroll = 0, prevChScroll = 0;
@@ -208,13 +226,20 @@ window.MHONLINE_DETAIL = function (O) {
     });
 
     var cf = wrap.querySelector('#onChFind');
-    if (cf) cf.oninput = function () {
-      O.S.chFilter = cf.value;
-      var pos = cf.selectionStart;
-      renderDetail();
-      var ncf = detailWrap && detailWrap.querySelector('#onChFind');
-      if (ncf) { ncf.focus(); try { ncf.setSelectionRange(pos, pos); } catch (e) {} }
-    };
+    if (cf) {
+      var composing = false;
+      function applyChFilter() {
+        O.S.chFilter = cf.value;
+        rerenderChapterList();
+      }
+      /* 组合输入（拼音等）期间不筛选，组合结束再筛；普通输入即时筛选。 */
+      cf.addEventListener('compositionstart', function () { composing = true; });
+      cf.addEventListener('compositionend', function () { composing = false; applyChFilter(); });
+      cf.oninput = function (e) {
+        if (composing || (e && e.isComposing)) return;
+        applyChFilter();
+      };
+    }
 
     wireClicks(wrap, '.onch', function (el) { readChapter(el.getAttribute('data-e')); });
 

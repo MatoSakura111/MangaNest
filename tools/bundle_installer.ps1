@@ -31,10 +31,19 @@ $Tauri = Join-Path $Desktop "src-tauri"
 # MinGW 必须在 PATH 前面：Tauri 的 build.rs 要 windres，
 # 而 PATH 里 Git 自带的 link.exe 是 coreutils 的 link 命令。
 $mingwCmd = Get-Command "x86_64-w64-mingw32-gcc.exe" -ErrorAction SilentlyContinue
-if (-not $mingwCmd) {
-    throw "PATH 里找不到 x86_64-w64-mingw32-gcc.exe，请先安装 MinGW-w64 并加入 PATH"
+$mingwBin = if ($mingwCmd) { Split-Path $mingwCmd.Source } else { "" }
+if (-not $mingwBin) {
+    foreach ($cand in @($env:MANGANEST_MINGW, "D:\mingw64\bin")) {
+        if ($cand -and (Test-Path (Join-Path $cand "x86_64-w64-mingw32-gcc.exe"))) {
+            $mingwBin = $cand
+            break
+        }
+    }
 }
-$env:PATH = "$(Split-Path $mingwCmd.Source);$env:PATH"
+if (-not $mingwBin) {
+    throw "找不到 x86_64-w64-mingw32-gcc.exe：请把 MinGW-w64 加入 PATH，或安装到 D:\mingw64\bin（也可设 MANGANEST_MINGW）"
+}
+$env:PATH = "$mingwBin;$env:PATH"
 $env:CI = "true"
 
 Write-Host "== 1. 版本号一致性 ==" -ForegroundColor Cyan

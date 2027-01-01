@@ -91,10 +91,18 @@ if (-not $FullData -and $mode -eq "full") {
 # -SkipBuild 不调用 cargo/gcc，无需强制 MinGW 在 PATH（CodeOnly 前端快更依赖这一点）。
 if (-not $SkipBuild) {
     $mingwCmd = Get-Command "x86_64-w64-mingw32-gcc.exe" -ErrorAction SilentlyContinue
-    if (-not $mingwCmd) {
-        throw "PATH 里找不到 x86_64-w64-mingw32-gcc.exe，请先安装 MinGW-w64 并加入 PATH"
+    $mingwBin = if ($mingwCmd) { Split-Path $mingwCmd.Source } else { "" }
+    if (-not $mingwBin) {
+        foreach ($cand in @($env:MANGANEST_MINGW, "D:\mingw64\bin")) {
+            if ($cand -and (Test-Path (Join-Path $cand "x86_64-w64-mingw32-gcc.exe"))) {
+                $mingwBin = $cand
+                break
+            }
+        }
     }
-    $mingwBin = Split-Path $mingwCmd.Source
+    if (-not $mingwBin) {
+        throw "找不到 x86_64-w64-mingw32-gcc.exe：请把 MinGW-w64 加入 PATH，或安装到 D:\mingw64\bin（也可设 MANGANEST_MINGW）"
+    }
     $env:PATH = "$mingwBin;$env:PATH"
 
     # librqbit 的 C 依赖要找带 target 前缀的 ar/ranlib；MinGW 只给了不带前缀的那份。

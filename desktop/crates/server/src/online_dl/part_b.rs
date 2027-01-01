@@ -83,7 +83,24 @@ pub(crate) fn scan_existing_pages(pages_dir: &Path, total: usize) -> BTreeMap<us
     out
 }
 
-/// 写一页：校验是真图 → 原子落盘 → 原子更新 meta。同页重传覆盖，不增加计数。
+/// 串行化所有在线下载 meta 落盘：锁顺序固定为 PAGE_META_LOCK → dl.jobs(短) → 锁外写盘。
+static PAGE_META_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
+
+/// 串行写当前最新任务快照的 meta：持 PAGE_META_LOCK 时短暂克隆最新 Job，释放 jobs 锁后写盘。
+/// 任务不在内存表（已结束/已取消清理）则跳过并返回 Ok。
+pub(crate) fn persist_meta_latest(dl: &OnlineDl, job_id: &str) -> Result<(), String> {
+    let _meta_guard = PAGE_META_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let snapshot = {
+        let guard = dl.jobs.lock().unwrap_or_else(|e| e.into_inner());
+        guard.get(job_id).cloned()
+    };
+    match snapshot {
+        Some(job) => write_meta(&job),
+        None => Ok(()),
+    }
+}
+
+/// 写一页：校验是真图 → 锁外原子落盘 → 短暂登记状态 → 锁外原子更新 meta。同页重传覆盖，不增加计数。
 pub(crate) fn write_page(dl: &OnlineDl, job_id: &str, no: usize, raw: &[u8]) -> Result<Value, String> {
     if raw.is_empty() {
         return Err(format!("第 {no} 页是空文件"));
@@ -112,25 +129,48 @@ pub(crate) fn write_page(dl: &OnlineDl, job_id: &str, no: usize, raw: &[u8]) -> 
         };
         ("jpg", conv)
     };
-    let mut guard = dl.jobs.lock().unwrap_or_else(|e| e.into_inner());
-    let job = guard
-        .get_mut(job_id)
-        .ok_or_else(|| "下载任务不存在或已结束".to_string())?;
-    if no == 0 || no > job.total {
-        return Err(format!("页号越界：{no}/{}", job.total));
-    }
-    let old = job.pages.get(&no).cloned();
-    let dest = job.pages_dir().join(format!("{no:04}.{ext}"));
+    // 第一段短锁：只校验任务与页号并取 pages 目录，随即释放。
+    let pages_dir = {
+        let guard = dl.jobs.lock().unwrap_or_else(|e| e.into_inner());
+        let job = guard
+            .get(job_id)
+            .ok_or_else(|| "下载任务不存在或已结束".to_string())?;
+        if no == 0 || no > job.total {
+            return Err(format!("页号越界：{no}/{}", job.total));
+        }
+        job.pages_dir()
+    };
+    let dest = pages_dir.join(format!("{no:04}.{ext}"));
     atomic::atomic_bytes(&dest, &bytes).map_err(|e| format!("第 {no} 页落盘失败：{e}"))?;
-    if let Some(prev) = old {
-        if prev != ext {
-            let _ = std::fs::remove_file(job.pages_dir().join(format!("{no:04}.{prev}")));
+    // 第二段：仅登记内存状态，释放 jobs 锁后再串行写最新快照的 meta。
+    let reg = {
+        let mut guard = dl.jobs.lock().unwrap_or_else(|e| e.into_inner());
+        match guard.get_mut(job_id) {
+            Some(job) if no == 0 || no > job.total => Err(format!("页号越界：{no}/{}", job.total)),
+            Some(job) => {
+                let prev = job.pages.get(&no).cloned();
+                job.pages.insert(no, ext.to_string());
+                job.status = "running".into();
+                Ok((prev, job.pages.len(), job.total))
+            }
+            None => Err("下载任务不存在或已结束".to_string()),
+        }
+    };
+    let (prev, done_count, total) = match reg {
+        Ok(x) => x,
+        Err(e) => {
+            let _ = std::fs::remove_file(&dest);
+            return Err(e);
+        }
+    };
+    let meta_res = persist_meta_latest(dl, job_id);
+    if let Some(prev_ext) = prev {
+        if prev_ext != ext {
+            let _ = std::fs::remove_file(pages_dir.join(format!("{no:04}.{prev_ext}")));
         }
     }
-    job.pages.insert(no, ext.to_string());
-    job.status = "running".into();
-    write_meta(job)?;
-    Ok(json!({"ok": true, "page": no, "doneCount": job.pages.len(), "done": job.pages.len(), "total": job.total}))
+    meta_res?;
+    Ok(json!({"ok": true, "page": no, "doneCount": done_count, "done": done_count, "total": total}))
 }
 
 fn norm_slash(s: &str) -> String {
@@ -302,12 +342,14 @@ pub(crate) fn cancel_job(dl: &OnlineDl, job_id: &str, cleanup: bool) {
         }
         return;
     }
-    // 默认保留任务与暂存目录，方便续传秒过已落盘页。
-    let mut guard = dl.jobs.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(j) = guard.get_mut(job_id) {
-        j.status = "paused".into();
-        let _ = write_meta(j);
+    // 默认保留任务与暂存目录，方便续传秒过已落盘页；锁内只改状态，锁外写最新 meta。
+    {
+        let mut guard = dl.jobs.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(j) = guard.get_mut(job_id) {
+            j.status = "paused".into();
+        }
     }
+    let _ = persist_meta_latest(dl, job_id);
 }
 
 /// 列出未完成任务（内存 + 重启后从 meta/job.json 找回）。
@@ -365,4 +407,156 @@ pub(crate) fn pending_jobs(dl: &OnlineDl) -> Vec<Value> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn encode(fmt: image::ImageFormat) -> Vec<u8> {
+        let img = image::DynamicImage::new_rgb8(16, 16);
+        let mut buf = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut buf, fmt).expect("encode image");
+        buf.into_inner()
+    }
+
+    #[test]
+    fn write_page_swaps_ext_and_keeps_meta_consistent_under_concurrent_pages() {
+        let root = std::env::temp_dir().join(format!(
+            "mh-ondl-b-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)
+        ));
+        let data = root.join("data");
+        let dl = Arc::new(OnlineDl::new(&data));
+        let id = dl.next_id();
+        let dir = dl.tmp_root().join(&id);
+        let pages_dir = dir.join("pages");
+        std::fs::create_dir_all(dir.join("meta")).expect("meta dir");
+        std::fs::create_dir_all(&pages_dir).expect("pages dir");
+        let job = Job {
+            id: id.clone(),
+            source: "s".into(),
+            comic_id: "1".into(),
+            comic_title: "书".into(),
+            chapter_id: "c".into(),
+            chapter_title: "第一话".into(),
+            chapter_index: 1,
+            total: 3,
+            dest_dir: None,
+            dir: dir.clone(),
+            pages: BTreeMap::new(),
+            status: "running".into(),
+        };
+        write_meta(&job).expect("initial meta");
+        dl.jobs.lock().unwrap_or_else(|e| e.into_inner()).insert(id.clone(), job);
+
+        let png = encode(image::ImageFormat::Png);
+        let jpg = encode(image::ImageFormat::Jpeg);
+        write_page(&dl, &id, 1, &png).expect("png page");
+        assert_eq!(
+            dl.jobs.lock().unwrap_or_else(|e| e.into_inner()).get(&id).and_then(|j| j.pages.get(&1).cloned()),
+            Some("png".to_string())
+        );
+        assert!(pages_dir.join("0001.png").is_file());
+        write_page(&dl, &id, 1, &jpg).expect("jpg overwrite");
+        {
+            let guard = dl.jobs.lock().unwrap_or_else(|e| e.into_inner());
+            let j = guard.get(&id).expect("job alive");
+            assert_eq!(j.pages.get(&1).map(String::as_str), Some("jpg"));
+            assert_eq!(j.pages.len(), 1, "同页重传不增加计数");
+        }
+        assert!(pages_dir.join("0001.jpg").is_file());
+        assert!(!pages_dir.join("0001.png").exists(), "换扩展名后旧文件必须清理");
+
+        let handles: Vec<_> = [2usize, 3usize]
+            .into_iter()
+            .map(|no| {
+                let d = Arc::clone(&dl);
+                let jid = id.clone();
+                let raw = png.clone();
+                std::thread::spawn(move || write_page(&d, &jid, no, &raw))
+            })
+            .collect();
+        for h in handles {
+            h.join().expect("thread join").expect("concurrent page write");
+        }
+        {
+            let guard = dl.jobs.lock().unwrap_or_else(|e| e.into_inner());
+            let j = guard.get(&id).expect("job alive");
+            assert_eq!(j.pages.keys().copied().collect::<Vec<_>>(), vec![1, 2, 3]);
+        }
+        assert!(pages_dir.join("0002.png").is_file() && pages_dir.join("0003.png").is_file());
+        let meta: Value = serde_json::from_slice(&std::fs::read(dir.join("meta").join("job.json")).expect("meta bytes")).expect("meta json");
+        assert_eq!(meta["pages"].as_object().map(|m| m.len()), Some(3));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn setup_job(total: usize) -> (Arc<OnlineDl>, String, PathBuf) {
+        let root = std::env::temp_dir().join(format!(
+            "mh-ondl-meta-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)
+        ));
+        let dl = Arc::new(OnlineDl::new(&root.join("data")));
+        let id = dl.next_id();
+        let dir = dl.tmp_root().join(&id);
+        std::fs::create_dir_all(dir.join("meta")).expect("meta dir");
+        std::fs::create_dir_all(dir.join("pages")).expect("pages dir");
+        let job = Job {
+            id: id.clone(),
+            source: "s".into(),
+            comic_id: "1".into(),
+            comic_title: "书".into(),
+            chapter_id: "c".into(),
+            chapter_title: "第一话".into(),
+            chapter_index: 1,
+            total,
+            dest_dir: None,
+            dir,
+            pages: BTreeMap::new(),
+            status: "running".into(),
+        };
+        write_meta(&job).expect("initial meta");
+        dl.jobs.lock().unwrap_or_else(|e| e.into_inner()).insert(id.clone(), job);
+        (dl, id, root)
+    }
+
+    #[test]
+    fn cancel_job_after_write_page_persists_paused_latest_meta() {
+        let (dl, id, root) = setup_job(3);
+        let dir = dl.tmp_root().join(&id);
+        let png = encode(image::ImageFormat::Png);
+        write_page(&dl, &id, 1, &png).expect("page 1");
+        write_page(&dl, &id, 2, &png).expect("page 2");
+        cancel_job(&dl, &id, false);
+        let meta: Value = serde_json::from_slice(&std::fs::read(dir.join("meta").join("job.json")).expect("meta bytes"))
+            .expect("meta json");
+        assert_eq!(meta["status"], "paused");
+        assert_eq!(
+            meta["pages"].as_object().map(|m| m.keys().cloned().collect::<Vec<_>>()),
+            Some(vec!["1".to_string(), "2".to_string()])
+        );
+        let handles: Vec<_> = (0..4)
+            .map(|_| {
+                let d = Arc::clone(&dl);
+                let jid = id.clone();
+                std::thread::spawn(move || persist_meta_latest(&d, &jid).expect("persist latest"))
+            })
+            .collect();
+        for h in handles {
+            h.join().expect("thread join");
+        }
+        let meta: Value = serde_json::from_slice(&std::fs::read(dir.join("meta").join("job.json")).expect("meta bytes"))
+            .expect("meta json");
+        assert_eq!(meta["status"], "paused", "并发写最新快照不得把 paused 覆盖回 running");
+        assert_eq!(meta["pages"].as_object().map(|m| m.len()), Some(2));
+        {
+            let guard = dl.jobs.lock().unwrap_or_else(|e| e.into_inner());
+            let j = guard.get(&id).expect("job alive");
+            assert_eq!(j.status, "paused");
+            assert_eq!(j.pages.keys().copied().collect::<Vec<_>>(), vec![1, 2]);
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

@@ -335,6 +335,12 @@ window.MHPD_KEYS = function (C) {
         if (!e.repeat) manualSkip();
       } else if (k === 'd' || k === 'D') {
         if (!e.repeat) C.toggleDanmaku();
+      } else if (k === 'PageUp' || e.code === 'PageUp') {
+        /* 上一集：复用点击 #pdPrev 的同一条切集闸门 C.stepQueue（首集/无队列由内部边界拦下）。 */
+        if (!e.repeat && C.queueHas()) C.stepQueue(-1);
+      } else if (k === 'PageDown' || e.code === 'PageDown') {
+        /* 下一集：复用点击 #pdNext 的同一条切集闸门 C.stepQueue（末集/无队列由内部边界拦下）。 */
+        if (!e.repeat && C.queueHas()) C.stepQueue(1);
       } else {
         handled = false;
       }

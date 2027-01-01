@@ -13,7 +13,7 @@
 
 importScripts('./target-allowlist.js');
 
-const PRIVATE_HOST_RE = /^(?:localhost|127\.\d+\.\d+\.\d+|0\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[0-1])\.\d+\.\d+|169\.254\.\d+\.\d+|\[?::|\[?f[cd][0-9a-f]{2}:|\[?fe[89ab][0-9a-f]:|.*\.local\.?$|.*\.internal\.?$)/i;
+const PRIVATE_HOST_RE = /^(?:localhost|127\.\d+\.\d+\.\d+|0\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[0-1])\.\d+\.\d+|169\.254\.\d+\.\d+|\[?::|\[?f[cd][0-9a-f]{2}:|\[?fe[89ab][0-9a-f]:|.*\.local\.?$|.*\.internal\.?$|.*\.localhost\.?$|ip6-localhost|ip6-loopback)/i;
 const REBIND_DNS_RE = /(?:^|\.)(?:nip\.io|sslip\.io|xip\.io|lvh\.me)$/i;
 const ALLOWED_HEADERS = new Set(['accept', 'accept-language', 'content-type', 'user-agent', 'x-requested-with']);
 const DEFAULT_ORIGINS = new Set(['https://manganest-web.pages.dev']);
@@ -63,7 +63,7 @@ function isMediaPath(pathname) {
 
 function isAllowedMediaContentType(raw) {
   const ct = String(raw || '').split(';')[0].trim().toLowerCase();
-  if (!ct) return true;
+  if (!ct) return false;
   if (/^(?:video|audio)\//.test(ct)) return true;
   return ct === 'application/octet-stream'
     || ct === 'binary/octet-stream'

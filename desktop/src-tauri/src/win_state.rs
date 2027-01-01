@@ -32,7 +32,18 @@ static NORMAL: Mutex<Option<(u32, u32)>> = Mutex::new(None);
 ///
 /// 全屏时不记：那时 `inner_size` 是屏幕尺寸，退出全屏后窗口会按它还原，
 /// 下次启动就是一块铺满屏幕的窗口。
+/// 坐标有效性：Windows 最小化时会报 `-32000,-32000` 之类的哨兵值，
+/// 写进配置会让下次启动窗口落在屏幕外。
+fn pos_valid(x: i64, y: i64) -> bool {
+    let ok = |v: i64| (-29_999..100_000).contains(&v);
+    ok(x) && ok(y)
+}
+
 pub fn save(win: &WebviewWindow, store: &Store, force: bool) {
+    // 最小化时 outer_position 是 -32000,-32000：跳过保存，保留上次几何。
+    if win.is_minimized().unwrap_or(false) {
+        return;
+    }
     if win.is_fullscreen().unwrap_or(false) {
         return;
     }
@@ -56,6 +67,9 @@ pub fn save(win: &WebviewWindow, store: &Store, force: bool) {
         .outer_position()
         .map(|p| ((p.x as f64 / scale).round() as i64, (p.y as f64 / scale).round() as i64))
         .unwrap_or((0, 0));
+    if !pos_valid(pos.0, pos.1) {
+        return;
+    }
 
     let mut g = Map::new();
     g.insert("v".into(), json!(2));
@@ -97,4 +111,21 @@ fn size_now(win: &WebviewWindow, maxed: bool, store: &Store) -> Option<(u32, u32
     }
     *NORMAL.lock().unwrap_or_else(|e| e.into_inner()) = Some((w, h));
     Some((w, h))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_minimized_sentinel_and_offscreen_positions() {
+        assert!(!pos_valid(-32_000, -32_000));
+        assert!(!pos_valid(-30_000, 100));
+        assert!(!pos_valid(100, -30_001));
+        assert!(!pos_valid(100_000, 0));
+        // 多屏负坐标仍合法，普通屏幕内坐标有效。
+        assert!(pos_valid(-1_920, 0));
+        assert!(pos_valid(0, 0));
+        assert!(pos_valid(1_683, 888));
+    }
 }

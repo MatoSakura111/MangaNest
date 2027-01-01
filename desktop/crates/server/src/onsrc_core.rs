@@ -8,7 +8,7 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use crate::onsrc_sites::{self as sites, Line, Site};
-use crate::onsrc_store::{disk_read, now_secs, probe_cell, stats_of};
+use crate::onsrc_store::{disk_read, now_secs, probe_cell, stats_score_at};
 use crate::state::AppState;
 
 pub(crate) const FETCH_TIMEOUT: u64 = 12;
@@ -32,8 +32,12 @@ pub(crate) fn pct(s: &str) -> String {
     utf8_percent_encode(s, Q).to_string()
 }
 
-/// 线路排序：先净度（无硬广优先），再固定优先级，最后看历史成绩。
+/// 线路排序：先净度（无硬广优先），再固定优先级，最后看按时间衰减的历史成绩。
 pub(crate) fn order_lines(state: &AppState, site: &Site, lines: Vec<Line>) -> Vec<Line> {
+    order_lines_at(state, site, lines, now_secs())
+}
+
+fn order_lines_at(state: &AppState, site: &Site, lines: Vec<Line>, now: f64) -> Vec<Line> {
     let mut scored: Vec<(u8, usize, i64, Line)> = lines
         .into_iter()
         .map(|l| {
@@ -43,13 +47,7 @@ pub(crate) fn order_lines(state: &AppState, site: &Site, lines: Vec<Line>) -> Ve
                 .iter()
                 .position(|x| *x == l.label)
                 .unwrap_or(site.line_priority.len());
-            let (good, bad) = stats_of(state, site.id, &l.key);
-            let total = good + bad;
-            let score = if total == 0 {
-                0.5
-            } else {
-                good as f64 / total as f64 + 0.0001 * good as f64
-            };
+            let score = stats_score_at(state, site.id, &l.key, now);
             (purity, prio, -((score * 1e6) as i64), l)
         })
         .collect();
@@ -247,4 +245,137 @@ pub(crate) fn ranked_sites(state: &AppState) -> Vec<&'static Site> {
             .then(a.3.cmp(&b.3))
     });
     rows.into_iter().map(|(_, _, _, _, s)| s).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cloud::Hub;
+    use crate::host::NullHost;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
+    use std::sync::Arc;
+
+    fn test_site() -> Site {
+        Site {
+            id: "test",
+            label: "测试",
+            icon: "",
+            tier: 0,
+            base_default: "http://example.invalid",
+            base_cfg: "",
+            api_default: "",
+            gap: 0.0,
+            insecure_tls: false,
+            ttl_play: 0,
+            vip_lines: &[],
+            line_priority: &["主", "备"],
+            clean_lines: &["clean_a", "clean_b"],
+            cover_hosts: &[],
+        }
+    }
+
+    fn line(key: &str, label: &str) -> Line {
+        Line {
+            key: key.to_string(),
+            label: label.to_string(),
+            line: 0,
+            count: 0,
+            eps: Vec::new(),
+            vip: false,
+        }
+    }
+
+    fn tmp_state(tag: &str) -> (Arc<AppState>, PathBuf) {
+        static SEQ: AtomicUsize = AtomicUsize::new(0);
+        let id = SEQ.fetch_add(1, AtomicOrdering::SeqCst);
+        let dir = std::env::temp_dir().join(format!(
+            "mh-onsrc-core-{tag}-{}-{id}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let st = AppState::with_cloud(
+            PathBuf::from("web"),
+            dir.clone(),
+            Arc::new(NullHost),
+            Hub::real(),
+        );
+        (st, dir)
+    }
+
+    #[test]
+    fn order_lines_keeps_purity_and_priority_before_decayed_score() {
+        let (st, dir) = tmp_state("order-purity");
+        let now = 2_000_000_000.0f64;
+        let stats = json!({
+            "test|dirty": {"ok": 100, "bad": 0, "at": now},
+            "test|clean_a": {"ok": 0, "bad": 100, "at": now},
+        });
+        std::fs::write(
+            dir.join("onsrc_stats.json"),
+            serde_json::to_vec(&stats).unwrap(),
+        )
+        .unwrap();
+        let site = test_site();
+        let ordered = order_lines_at(
+            &st,
+            &site,
+            vec![
+                line("dirty", "主"),
+                line("clean_a", "备"),
+                line("clean_b", "主"),
+                line("dirty", "备"),
+            ],
+            now,
+        );
+        let keys: Vec<(&str, &str)> = ordered
+            .iter()
+            .map(|l| (l.key.as_str(), l.label.as_str()))
+            .collect();
+        assert_eq!(
+            keys,
+            vec![
+                ("clean_b", "主"),
+                ("clean_a", "备"),
+                ("dirty", "主"),
+                ("dirty", "备")
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn order_lines_uses_decayed_score_not_lifetime_totals() {
+        let (st, dir) = tmp_state("order-decay");
+        let now = 2_000_000_000.0f64;
+        let stats = json!({
+            "test|old_fail": {"ok": 0, "bad": 10, "at": now - 60.0 * 86400.0},
+            "test|recent_bad": {"ok": 0, "bad": 1, "at": now - 60.0},
+            "test|recent_ok": {"ok": 1, "bad": 0, "at": now - 60.0},
+        });
+        std::fs::write(
+            dir.join("onsrc_stats.json"),
+            serde_json::to_vec(&stats).unwrap(),
+        )
+        .unwrap();
+        let site = test_site();
+        let ordered = order_lines_at(
+            &st,
+            &site,
+            vec![
+                line("old_fail", "x"),
+                line("recent_bad", "x"),
+                line("no_hist", "x"),
+                line("recent_ok", "x"),
+            ],
+            now,
+        );
+        let keys: Vec<&str> = ordered.iter().map(|l| l.key.as_str()).collect();
+        assert_eq!(
+            keys,
+            vec!["recent_ok", "no_hist", "old_fail", "recent_bad"]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

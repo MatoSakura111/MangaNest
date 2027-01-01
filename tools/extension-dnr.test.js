@@ -206,3 +206,66 @@ test('302 到私网 http://127.0.0.1/ 被拒绝，不拿到 200 私网响应', a
   // 私网目标不应被真正请求
   assert.equal(env.fetchCalls.length, 1, 'must not fetch the private-network redirect target');
 });
+
+test('*.localhost 目标被 SSRF 校验拒绝，不发起 fetch', async () => {
+  const env = loadBackground({ routes: [] });
+  for (const url of [
+    'http://foo.localhost/video/01.ts',
+    'https://ip6-localhost/video/01.ts',
+    'https://ip6-loopback/video/01.ts',
+  ]) {
+    const res = await env.send({ url, responseType: 'base64' });
+    assert.ok(!res.payload, `${url} must not produce a payload`);
+    assert.match(String(res.error || ''), /非公网|拒绝/, `expected SSRF rejection for ${url}, got ${res.error}`);
+  }
+  assert.equal(env.fetchCalls.length, 0, 'localhost aliases must never be fetched');
+});
+
+test('302 到 http://foo.localhost/ 被拒绝，不拿到响应', async () => {
+  const env = loadBackground({
+    routes: [
+      () => new Response('', { status: 302, headers: { location: 'http://foo.localhost/' } }),
+      () => new Response('should-not-reach', { status: 200, headers: { 'content-type': 'video/mp2t' } }),
+    ],
+  });
+  const res = await env.send({
+    url: 'https://cdn1.example.com/video/01.ts',
+    headers: { Referer: 'https://source-site.example/watch' },
+    responseType: 'base64',
+  });
+  assert.ok(!res.payload, 'redirect to *.localhost must not produce a payload');
+  assert.match(String(res.error || ''), /非公网|拒绝/, `expected SSRF rejection, got ${res.error}`);
+  assert.equal(env.fetchCalls.length, 1, 'must not fetch the *.localhost redirect target');
+});
+
+test('媒体通道拒绝空 Content-Type 响应，合法 HLS 类型仍放行', async () => {
+  const emptyCtEnv = loadBackground({
+    routes: [
+      () => new Response(new Uint8Array([1]), { status: 200, headers: { 'content-type': '' } }),
+    ],
+  });
+  const emptyCtRes = await emptyCtEnv.send({
+    url: 'https://cdn1.example.com/video/01.ts',
+    headers: { Referer: 'https://source-site.example/watch' },
+    responseType: 'base64',
+  });
+  assert.ok(!emptyCtRes.payload, 'empty Content-Type media response must be rejected');
+  assert.match(String(emptyCtRes.error || ''), /非媒体类型/, `expected media type rejection, got ${emptyCtRes.error}`);
+
+  const hlsEnv = loadBackground({
+    routes: [
+      () => new Response('#EXTM3U', { status: 200, headers: { 'content-type': 'application/vnd.apple.mpegurl' } }),
+      () => new Response(new Uint8Array([1]), { status: 200, headers: { 'content-type': 'video/mp2t' } }),
+    ],
+  });
+  const playlistRes = await hlsEnv.send({
+    url: 'https://cdn1.example.com/hls/index.m3u8',
+    responseType: 'text',
+  });
+  assert.ok(playlistRes.payload && playlistRes.payload.text.includes('#EXTM3U'), 'mpegurl playlist still allowed');
+  const segmentRes = await hlsEnv.send({
+    url: 'https://cdn1.example.com/video/01.ts',
+    responseType: 'base64',
+  });
+  assert.ok(segmentRes.payload, 'video/mp2t segment still allowed');
+});

@@ -188,37 +188,16 @@ window.MHONLINE_HOME = function (O) {
     var h = O.headEl ? O.headEl() : null;
     var b = O.bodyEl();
     if (!b) return;
+    ensureDelegation(b);
     if (!O.S.sources.length) {
       O.S.favSel = {};
       if (h) { h.innerHTML = O.storeBtnHtml() + '<span class="sp"></span>'; h.__onWired = 0; }
       b.innerHTML = (h ? '' : '<div class="onbar onloadbar">' + O.storeBtnHtml() + '<span class="sp"></span></div>')
         + emptyStateHtml();
+      b.__tabsSig = null;
       O.wireStoreBtn();
       var dk0 = document.getElementById('onBatchActs');
       window.dockSetShown(dk0, false);
-      var quick = document.getElementById('onQuickRec');
-      if (quick) quick.onclick = function () {
-        quick.disabled = true; quick.textContent = '正在启用…';
-        post('/api/online/install_seed', { keys: O.RECOMMENDED_KEYS }).then(function (r) {
-          if (!r || r.ok === false) {
-            quick.disabled = false; quick.textContent = '启用常用源';
-            toast((r && r.error) || '启用失败', 3600);
-            return;
-          }
-          O.refresh().then(function () {
-            toast('已启用 ' + (r.installed || 0) + ' 个源', 2400);
-            if (O.S.cur) O.pickSource(O.S.cur);
-            else renderHome();
-          });
-        }).catch(function (e) {
-          quick.disabled = false; quick.textContent = '启用常用源';
-          toast('启用失败：' + ((e && e.message) || e), 3600);
-        });
-      };
-      var browse = document.getElementById('onBrowseBuiltin');
-      if (browse) browse.onclick = function () { O.openSourceHub('store'); };
-      var add = document.getElementById('onAdd');
-      if (add) add.onclick = function () { O.openSourceHub('import'); };
       return;
     }
     if (!O.S.favOpen && O.S.favSel && Object.keys(O.S.favSel).length) {
@@ -229,15 +208,32 @@ window.MHONLINE_HOME = function (O) {
       if (!h.querySelector('#onPickSrc')) { h.innerHTML = O.toolbarInnerHtml(); h.__onWired = 0; }
       O.wireToolbar(h);
       O.syncToolbar(h);
-      b.innerHTML = tabsHtml() + '<div class="onmain">' + mainHtml() + '</div>';
-    } else {
-      b.innerHTML = O.toolbarHtml() + tabsHtml() + '<div class="onmain">' + mainHtml() + '</div>';
-      var bh = b.querySelector('.onbar');
-      O.wireToolbar(bh);
-      O.syncToolbar(bh);
+    }
+    /* 正文骨架常驻：#onBody 里只维护 .ontabs 与 .onmain 两个槽，交互不再整体替换 innerHTML。 */
+    var mainEl = directChild(b, 'onmain');
+    if (!mainEl) {
+      b.innerHTML = (h ? '' : O.toolbarHtml()) + '<div class="onmain"></div>';
+      b.__tabsSig = null;
+      mainEl = directChild(b, 'onmain');
+      if (!h) {
+        var bh = b.querySelector('.onbar');
+        if (bh) { O.wireToolbar(bh); O.syncToolbar(bh); }
+      }
+    }
+    syncTabs(b);
+    var mh = mainHtml();
+    var mainChanged = false;
+    if (mainEl.__html !== mh) {
+      /* 浏览类单网格（浏览 / 搜索 / 分类）按 card key 复用已有卡片节点，只补/删变化的卡，
+         避免整片封面重新加载；收藏页副标随范围变化、卡片带勾选态，一律重建最稳妥。 */
+      var reuse = (!O.S.favOpen && O.S.view && O.S.view.kind === 'grid') ? keyedCells(mainEl) : null;
+      mainEl.innerHTML = mh;
+      mainEl.__html = mh;
+      mainChanged = true;
+      if (reuse) { applyReuse(mainEl, reuse); syncReusedFav(mainEl); }
     }
     wireHome();
-    paintCovers(b);
+    paintCovers(mainEl);
     if (h) syncSegs(h);
     syncSegs(b);
     O.bindFavDock();
@@ -248,24 +244,261 @@ window.MHONLINE_HOME = function (O) {
       if (O.S.favOpen || O.S.histOpen) eb.hidden = true;
       else if (O.S.err) eb.hidden = false;
     }
-    if (anim && window.ANIM && window.ANIM.paneIn) {
-      var m = b.querySelector('.onmain');
-      if (m) window.ANIM.paneIn(m, anim);
+    if (anim && mainChanged && window.ANIM && window.ANIM.paneIn) {
+      window.ANIM.paneIn(mainEl, anim);
     }
   }
 
-  function paintCovers(root) {
-    root.querySelectorAll('img[data-cover]').forEach(function (el) {
-      var id = el.getAttribute('data-cover');
-      var job = O.S.covers[id];
-      if (!job) return;
-      job.then(function (src) {
-        if (!el.isConnected) return;
-        var safe = window.safeImgUrl(O.onlineImgThumbUrl(src, 240));
-        if (safe) el.src = safe;
-        else el.classList.remove('skel');
-      }).catch(function () { if (el.isConnected) el.classList.remove('skel'); });
+  /* 取 #onBody 的直接子元素（避免误取嵌套同名节点）。 */
+  function directChild(b, cls) {
+    var kids = b.children;
+    for (var i = 0; i < kids.length; i++) {
+      if (kids[i].classList && kids[i].classList.contains(cls)) return kids[i];
+    }
+    return null;
+  }
+
+  /* 只重建 .ontabs 槽：内容签名不变就不动它。 */
+  function syncTabs(b) {
+    var html = tabsHtml();
+    if (b.__tabsSig === html) return;
+    b.__tabsSig = html;
+    var cur = directChild(b, 'ontabs');
+    if (!html) {
+      if (cur && cur.parentNode) cur.parentNode.removeChild(cur);
+      return;
+    }
+    var holder = document.createElement('div');
+    holder.innerHTML = html;
+    var node = holder.firstChild;
+    if (cur && cur.parentNode) cur.parentNode.replaceChild(node, cur);
+    else {
+      var mainEl = directChild(b, 'onmain');
+      if (mainEl) b.insertBefore(node, mainEl);
+      else b.appendChild(node);
+    }
+  }
+
+  /* 单网格视图下按 data-c / data-fk 建立旧卡片索引，用于 DOM 复用。 */
+  function keyedCells(mainEl) {
+    var grid = mainEl.querySelector('.ongrid');
+    if (!grid || mainEl.querySelectorAll('.ongrid').length !== 1) return null;
+    var map = {};
+    Array.prototype.forEach.call(grid.children, function (ch) {
+      if (!ch.getAttribute) return;
+      var k = ch.getAttribute('data-c');
+      if (k == null) k = ch.getAttribute('data-fk');
+      if (k != null) map[k] = ch;
     });
+    return map;
+  }
+
+  function applyReuse(mainEl, map) {
+    var grid = mainEl.querySelector('.ongrid');
+    if (!grid || mainEl.querySelectorAll('.ongrid').length !== 1) return;
+    Array.prototype.slice.call(grid.children).forEach(function (nch) {
+      if (!nch.getAttribute) return;
+      var k = nch.getAttribute('data-c');
+      if (k == null) k = nch.getAttribute('data-fk');
+      if (k != null && map[k]) grid.replaceChild(map[k], nch);
+    });
+  }
+
+  /* 复用旧卡后，收藏按钮文案按当前收藏真值重刷一遍，避免跨渲染残留旧状态。 */
+  function syncReusedFav(mainEl) {
+    mainEl.querySelectorAll('.oncell:not(.onfavcell) [data-fav]').forEach(function (btn) {
+      var cid = btn.getAttribute('data-fav');
+      var on = O.favHas(cid);
+      btn.textContent = on ? '已收藏' : '收藏';
+      btn.title = on ? '取消收藏' : '收藏';
+    });
+  }
+
+  /* ── 事件委托：一次性挂在 #onBody，按 data-* 属性分派，避免逐卡 onclick 闭包。 ── */
+  function ensureDelegation(b) {
+    if (!b || b.__onHomeDeleg) return;
+    b.__onHomeDeleg = 1;
+    b.addEventListener('click', onBodyClick);
+    b.addEventListener('change', onBodyChange);
+  }
+
+  function onBodyClick(ev) {
+    var t = ev.target;
+    if (!t || !t.closest) return;
+
+    var rd = t.closest('[data-read]');
+    if (rd) { O.openComic(rd.getAttribute('data-read'), true); return; }
+    var dlb = t.closest('[data-dl]');
+    if (dlb) {
+      var dcom = findComic(dlb.getAttribute('data-dl'));
+      if (typeof O.openDownloadDialog === 'function') {
+        O.openDownloadDialog({ id: dlb.getAttribute('data-dl'), title: (dcom && dcom.title) || '' });
+      }
+      return;
+    }
+    var fv = t.closest('[data-fav]');
+    if (fv) { toggleFavBtn(fv); return; }
+
+    var tab = t.closest('.ontab');
+    if (tab) {
+      O.S.tab = Number(tab.getAttribute('data-t'));
+      O.S.catOpen = false; O.S.favOpen = false; O.S.histOpen = false;
+      O.loadExplore(false);
+      return;
+    }
+    var more = t.closest('.onmore');
+    if (more) { expandSection(more); return; }
+    var cat = t.closest('[data-cat]');
+    if (cat) { O.loadCat(cat.getAttribute('data-cat'), cat.getAttribute('data-p'), 1); return; }
+
+    var prev = t.closest('#onPrev');
+    if (prev) { var pv = O.S.view || {}; O.pageTo(pv.page - 1); return; }
+    var next = t.closest('#onNext');
+    if (next) { var nv = O.S.view || {}; O.pageTo(nv.page + 1); return; }
+
+    var hc = t.closest('#onHistClear');
+    if (hc) { onHistClear(); return; }
+    var row = t.closest('.onhist-row');
+    if (row) { onHistRow(row, ev); return; }
+
+    var quick = t.closest('#onQuickRec');
+    if (quick) { onQuickRec(quick); return; }
+    var browse = t.closest('#onBrowseBuiltin');
+    if (browse) { O.openSourceHub('store'); return; }
+    var addBtn = t.closest('#onAdd');
+    if (addBtn) { O.openSourceHub('import'); return; }
+
+    var cell = t.closest('.oncell:not(.onfavcell)');
+    if (cell) { O.openComic(cell.getAttribute('data-c')); return; }
+  }
+
+  function onBodyChange(ev) {
+    var sel = ev.target;
+    if (!sel || !sel.closest) return;
+    if (sel.getAttribute && sel.getAttribute('data-fsel') != null) return;
+    var wrap = sel.closest('[data-opti]');
+    if (!wrap) return;
+    var v = O.S.view;
+    if (!v) return;
+    var owner = v.mode === 'search' ? (O.S.inst && O.S.inst.search) : (O.S.inst && O.S.inst.categoryComics);
+    var nextOpts = Array.isArray(v.opts) ? v.opts.slice() : O.optionsFrom(owner && owner.optionList);
+    nextOpts[Number(wrap.getAttribute('data-opti'))] = wrap.value;
+    if (v.mode === 'search') O.doSearch(v.q || O.S.q, nextOpts, 1);
+    else if (v.mode === 'cat') O.loadCat(v.cat, v.param, 1, nextOpts);
+  }
+
+  /* 收藏切换只改那一张卡的收藏按钮 + 顶栏计数，不重建整页。 */
+  function toggleFavBtn(btn) {
+    var cid = btn.getAttribute('data-fav');
+    O.favToggle(findComic(cid));
+    var on = O.favHas(cid);
+    btn.textContent = on ? '已收藏' : '收藏';
+    btn.title = on ? '取消收藏' : '收藏';
+    var h = O.headEl ? O.headEl() : null;
+    if (h) O.syncToolbar(h);
+    refreshMainSig();
+  }
+
+  /* 展开分区：把后 12 张之外的卡片追加进原网格后移除「展开全部」，复用已有卡片 DOM。 */
+  function expandSection(btn) {
+    var si = Number(btn.getAttribute('data-s'));
+    if (!O.S.expand) O.S.expand = {};
+    O.S.expand[si] = 1;
+    var sec = (O.S.view && O.S.view.sections || [])[si];
+    var section = btn.closest('.onsec');
+    var grid = section && section.querySelector('.ongrid');
+    if (!sec || !grid) { renderHome(); return; }
+    var rest = sec.comics.slice(12);
+    if (rest.length) {
+      var holder = document.createElement('div');
+      holder.innerHTML = rest.map(cardHtml).join('');
+      var newImgs = Array.prototype.slice.call(holder.querySelectorAll('img[data-cover]'));
+      while (holder.firstChild) grid.appendChild(holder.firstChild);
+      newImgs.forEach(paintCoverEl);
+    }
+    if (btn.parentNode) btn.parentNode.removeChild(btn);
+    refreshMainSig();
+  }
+
+  /* 局部改完 DOM 后同步 .onmain 的内容签名，避免下一次 render 误判为全新内容而整段重建。 */
+  function refreshMainSig() {
+    var b = O.bodyEl();
+    var mainEl = b && directChild(b, 'onmain');
+    if (mainEl) mainEl.__html = mainHtml();
+  }
+
+  function onHistClear() {
+    if (!O.histList(null).length) return;
+    if (deferUndo('已清空在线阅读历史',
+      function () { histPendingClear = false; O.histClear(); renderHome(); },
+      function () { histPendingClear = false; renderHome(); })) {
+      histPendingClear = true;
+      renderHome();
+      return;
+    }
+    appConfirm('确定清空所有在线阅读历史？', { title: '清空历史', okText: '清空', danger: true }).then(function (ok) {
+      if (!ok) return;
+      O.histClear();
+      renderHome();
+    });
+  }
+
+  function onHistRow(row, ev) {
+    var srcKey = row.getAttribute('data-hs');
+    var cid = row.getAttribute('data-hc');
+    if (ev.target.closest('[data-hdel]')) {
+      var hk = String(srcKey) + '#' + String(cid);
+      var titleEl = row.querySelector('.onhist-info b');
+      var hname = (titleEl && titleEl.textContent) || '这条记录';
+      if (deferUndo('已移除阅读记录《' + hname + '》',
+        function () { delete histPendingDel[hk]; O.histRemove(srcKey, cid); renderHome(); },
+        function () { delete histPendingDel[hk]; renderHome(); })) {
+        histPendingDel[hk] = 1;
+        renderHome();
+        return;
+      }
+      O.histRemove(srcKey, cid);
+      renderHome();
+      return;
+    }
+    O.openFav(srcKey, cid);
+  }
+
+  function onQuickRec(quick) {
+    quick.disabled = true; quick.textContent = '正在启用…';
+    post('/api/online/install_seed', { keys: O.RECOMMENDED_KEYS }).then(function (r) {
+      if (!r || r.ok === false) {
+        quick.disabled = false; quick.textContent = '启用常用源';
+        toast((r && r.error) || '启用失败', 3600);
+        return;
+      }
+      O.refresh().then(function () {
+        toast('已启用 ' + (r.installed || 0) + ' 个源', 2400);
+        if (O.S.cur) O.pickSource(O.S.cur);
+        else renderHome();
+      });
+    }).catch(function (e) {
+      quick.disabled = false; quick.textContent = '启用常用源';
+      toast('启用失败：' + ((e && e.message) || e), 3600);
+    });
+  }
+
+  function paintCovers(root) {
+    root.querySelectorAll('img[data-cover]').forEach(paintCoverEl);
+  }
+
+  /* 单张封面填充：成功即摘掉 data-cover 标记，后续 paint 不再重复挂同一 Promise。 */
+  function paintCoverEl(el) {
+    var id = el.getAttribute('data-cover');
+    if (id == null) return;
+    var job = O.S.covers[id];
+    if (!job) return;
+    job.then(function (src) {
+      if (!el.isConnected) return;
+      var safe = window.safeImgUrl(O.onlineImgThumbUrl(src, 240));
+      if (safe) { el.src = safe; el.removeAttribute('data-cover'); }
+      else { el.removeAttribute('data-cover'); el.classList.remove('skel'); }
+    }).catch(function () { if (el.isConnected) el.classList.remove('skel'); });
   }
 
   function deferUndo(msg, run, cancel) {
@@ -274,100 +507,13 @@ window.MHONLINE_HOME = function (O) {
     return true;
   }
 
+  /* 只做幂等接线：安装一次委托、补上库按钮、给当前收藏卡绑勾选/操作（属性赋值不叠加）。
+     逐卡点击一律改由 ensureDelegation 在 #onBody 上分派，不再每张卡挂 onclick。 */
   function wireHome() {
     var b = O.bodyEl();
-    var hc = document.getElementById('onHistClear');
-    if (hc) hc.onclick = function () {
-      if (!O.histList(null).length) return;
-      if (deferUndo('已清空在线阅读历史',
-        function () { histPendingClear = false; O.histClear(); renderHome(); },
-        function () { histPendingClear = false; renderHome(); })) {
-        histPendingClear = true;
-        renderHome();
-        return;
-      }
-      appConfirm('确定清空所有在线阅读历史？', { title: '清空历史', okText: '清空', danger: true }).then(function (ok) {
-        if (!ok) return;
-        O.histClear();
-        renderHome();
-      });
-    };
+    ensureDelegation(b);
     O.wireStoreBtn();
-
-    b.querySelectorAll('.ontab').forEach(function (el) {
-      el.onclick = function () {
-        O.S.tab = Number(el.getAttribute('data-t'));
-        O.S.catOpen = false; O.S.favOpen = false; O.S.histOpen = false;
-        O.loadExplore(false);
-      };
-    });
-    b.querySelectorAll('.onmore').forEach(function (el) {
-      el.onclick = function () { O.S.expand[Number(el.getAttribute('data-s'))] = 1; renderHome(); };
-    });
-    b.querySelectorAll('[data-opti]').forEach(function (sel) {
-      sel.onchange = function () {
-        var v = O.S.view;
-        if (!v) return;
-        var owner = v.mode === 'search' ? (O.S.inst && O.S.inst.search) : (O.S.inst && O.S.inst.categoryComics);
-        var nextOpts = Array.isArray(v.opts) ? v.opts.slice() : O.optionsFrom(owner && owner.optionList);
-        nextOpts[Number(sel.getAttribute('data-opti'))] = sel.value;
-        if (v.mode === 'search') O.doSearch(v.q || O.S.q, nextOpts, 1);
-        else if (v.mode === 'cat') O.loadCat(v.cat, v.param, 1, nextOpts);
-      };
-    });
-    b.querySelectorAll('.oncell:not(.onfavcell)').forEach(function (el) {
-      el.onclick = function (ev) {
-        var rd = ev.target.closest('[data-read]');
-        if (rd) { ev.stopPropagation(); O.openComic(rd.getAttribute('data-read'), true); return; }
-        var dlb = ev.target.closest('[data-dl]');
-        if (dlb) {
-          ev.stopPropagation();
-          var dcom = findComic(dlb.getAttribute('data-dl'));
-          if (typeof O.openDownloadDialog === 'function') O.openDownloadDialog({ id: dlb.getAttribute('data-dl'), title: (dcom && dcom.title) || '' });
-          return;
-        }
-        var fv2 = ev.target.closest('[data-fav]');
-        if (fv2) {
-          ev.stopPropagation();
-          O.favToggle(findComic(fv2.getAttribute('data-fav')));
-          renderHome();
-          return;
-        }
-        O.openComic(el.getAttribute('data-c'));
-      };
-    });
-    O.wireFavCells(b);
-    b.querySelectorAll('.onhist-row').forEach(function (row) {
-      var srcKey = row.getAttribute('data-hs');
-      var cid = row.getAttribute('data-hc');
-      row.onclick = function (ev) {
-        if (ev.target.closest('[data-hdel]')) {
-          ev.stopPropagation();
-          var hk = String(srcKey) + '#' + String(cid);
-          var titleEl = row.querySelector('.onhist-info b');
-          var hname = (titleEl && titleEl.textContent) || '这条记录';
-          if (deferUndo('已移除阅读记录《' + hname + '》',
-            function () { delete histPendingDel[hk]; O.histRemove(srcKey, cid); renderHome(); },
-            function () { delete histPendingDel[hk]; renderHome(); })) {
-            histPendingDel[hk] = 1;
-            renderHome();
-            return;
-          }
-          O.histRemove(srcKey, cid);
-          renderHome();
-          return;
-        }
-        O.openFav(srcKey, cid);
-      };
-    });
-    b.querySelectorAll('[data-cat]').forEach(function (el) {
-      el.onclick = function () { O.loadCat(el.getAttribute('data-cat'), el.getAttribute('data-p'), 1); };
-    });
-    var prev = document.getElementById('onPrev');
-    var next = document.getElementById('onNext');
-    var v = O.S.view || {};
-    if (prev) prev.onclick = function () { O.pageTo(v.page - 1); };
-    if (next) next.onclick = function () { O.pageTo(v.page + 1); };
+    if (b) O.wireFavCells(b);
   }
 
   function findComic(id) {

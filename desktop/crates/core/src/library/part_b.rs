@@ -1,5 +1,9 @@
 use super::*;
 
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+use std::sync::Mutex;
+
 /// Windows reparse point（junction/挂载点等）；其它平台视为 false。
 #[cfg(windows)]
 pub(super) fn is_reparse(e: &std::fs::DirEntry) -> bool {
@@ -60,23 +64,17 @@ fn count_images_tree(dirs: &[PathBuf], depth: usize) -> (usize, u64) {
     (count, bytes)
 }
 
-/// `walk` 的迭代主体：单次 `read_dir` 复用 `DirEntry::metadata()` 直接累加图片数与字节数，
-/// 消除旧实现「二次 read_dir + 二次自然序排序 + N 次独立 metadata 系统调用」的瓶颈；
-/// 顶层多子目录并发扫描以充分打满 SSD/多核。
-pub(super) fn walk(
-    folder: &Path,
-    root: &Path,
-    depth: usize,
-    books: &mut Vec<Book>,
-    ignored: &mut Vec<Ignored>,
-) {
-    if depth > MAX_DEPTH || books.len() >= MAX_BOOKS {
-        return;
-    }
-    let Ok(rd) = std::fs::read_dir(folder) else {
-        return;
-    };
+/// 单层目录的分类结果。
+pub(super) struct DirListing {
+    pub subdirs: Vec<PathBuf>,
+    pub archives: Vec<(String, PathBuf, String, u64)>,
+    pub img_count: usize,
+    pub img_bytes: u64,
+}
 
+/// 读一层目录并按扫描规则分流（隐藏项 / SKIP_DIRS / 链接与 reparse 跳过）。
+pub(super) fn read_dir_listing(folder: &Path) -> Option<DirListing> {
+    let rd = std::fs::read_dir(folder).ok()?;
     let mut subdirs: Vec<PathBuf> = Vec::new();
     let mut archives: Vec<(String, PathBuf, String, u64)> = Vec::new();
     let mut img_count: usize = 0;
@@ -121,34 +119,75 @@ pub(super) fn walk(
         }
     }
 
+    Some(DirListing {
+        subdirs,
+        archives,
+        img_count,
+        img_bytes,
+    })
+}
+
+/// 本目录直接有图 → 它就是一本，**不再往下走**；
+/// 例外：仅 1 张直接图（疑封面）且存在卷子目录 → 把子卷图片递归并入这本统计。
+fn emit_folder_book(
+    folder: &Path,
+    root: &Path,
+    img_count: usize,
+    img_bytes: u64,
+    subdirs: &[PathBuf],
+    books: &mut Vec<Book>,
+) {
+    let has_vol_sub = img_count == 1
+        && subdirs.iter().any(|d| {
+            let name = d
+                .file_name()
+                .map(|x| x.to_string_lossy().to_string())
+                .unwrap_or_default();
+            is_vol(&name)
+        });
+    if has_vol_sub {
+        let (dc, db) = count_images_tree(subdirs, 1);
+        books.push(make_book(
+            folder,
+            root,
+            false,
+            None,
+            None,
+            Some((img_count + dc, img_bytes + db)),
+        ));
+        return;
+    }
+    books.push(make_book(folder, root, false, None, None, Some((img_count, img_bytes))));
+}
+
+/// `walk` 的迭代主体：单次 `read_dir` 复用 `DirEntry::metadata()` 直接累加图片数与字节数，
+/// 消除旧实现「二次 read_dir + 二次自然序排序 + N 次独立 metadata 系统调用」的瓶颈；
+/// 顶层多子目录并发扫描以充分打满 SSD/多核。
+pub(super) fn walk(
+    folder: &Path,
+    root: &Path,
+    depth: usize,
+    books: &mut Vec<Book>,
+    ignored: &mut Vec<Ignored>,
+) {
+    if depth > MAX_DEPTH || books.len() >= MAX_BOOKS {
+        return;
+    }
+    let Some(DirListing {
+        subdirs,
+        archives,
+        img_count,
+        img_bytes,
+    }) = read_dir_listing(folder)
+    else {
+        return;
+    };
+
     if !archives.is_empty() {
         handle_archives(archives, root, books, ignored);
     }
-
-    // 本目录直接有图 → 它就是一本，**不再往下走**；
-    // 例外：仅 1 张直接图（疑封面）且存在卷子目录 → 把子卷图片递归并入这本统计。
     if img_count > 0 {
-        let has_vol_sub = img_count == 1
-            && subdirs.iter().any(|d| {
-                let name = d
-                    .file_name()
-                    .map(|x| x.to_string_lossy().to_string())
-                    .unwrap_or_default();
-                is_vol(&name)
-            });
-        if has_vol_sub {
-            let (dc, db) = count_images_tree(&subdirs, 1);
-            books.push(make_book(
-                folder,
-                root,
-                false,
-                None,
-                None,
-                Some((img_count + dc, img_bytes + db)),
-            ));
-            return;
-        }
-        books.push(make_book(folder, root, false, None, None, Some((img_count, img_bytes))));
+        emit_folder_book(folder, root, img_count, img_bytes, &subdirs, books);
         return;
     }
     if depth == 0 && subdirs.len() >= 4 {
@@ -157,6 +196,221 @@ pub(super) fn walk(
     }
     for d in subdirs {
         walk(&d, root, depth + 1, books, ignored);
+    }
+}
+
+/// 子目录扫描缓存上限（按目录条目数计，满后 LRU 淘汰）。
+pub const SUB_SCAN_CACHE_CAP: usize = 1024;
+
+struct SubScanEntry {
+    fp: u64,
+    books: Vec<Book>,
+    ignored: Vec<Ignored>,
+    used: u64,
+}
+
+#[derive(Default)]
+struct SubScanInner {
+    map: std::collections::HashMap<String, SubScanEntry>,
+    tick: u64,
+    hits: u64,
+    misses: u64,
+}
+
+/// 线程安全、有界的子目录扫描结果缓存：键含根与子目录归一化路径，值绑定目录指纹。
+#[derive(Default)]
+pub struct SubScanCache {
+    inner: Mutex<SubScanInner>,
+}
+
+impl SubScanCache {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn tick_up(g: &mut SubScanInner) -> u64 {
+        g.tick = g.tick.wrapping_add(1);
+        g.tick
+    }
+
+    fn lookup(&self, key: &str, fp: u64) -> Option<(Vec<Book>, Vec<Ignored>)> {
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let hit = match g.map.get(key) {
+            Some(e) if e.fp == fp => Some((e.books.clone(), e.ignored.clone())),
+            _ => None,
+        };
+        if let Some(found) = hit {
+            let t = Self::tick_up(&mut g);
+            if let Some(e) = g.map.get_mut(key) {
+                e.used = t;
+            }
+            g.hits += 1;
+            return Some(found);
+        }
+        g.misses += 1;
+        None
+    }
+
+    fn store(&self, key: String, fp: u64, books: Vec<Book>, ignored: Vec<Ignored>) {
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let t = Self::tick_up(&mut g);
+        if !g.map.contains_key(&key) && g.map.len() >= SUB_SCAN_CACHE_CAP {
+            let oldest = g
+                .map
+                .iter()
+                .min_by_key(|(_, e)| e.used)
+                .map(|(k, _)| k.clone());
+            if let Some(k) = oldest {
+                g.map.remove(&k);
+            }
+        }
+        g.map.insert(
+            key,
+            SubScanEntry {
+                fp,
+                books,
+                ignored,
+                used: t,
+            },
+        );
+    }
+
+    pub fn len(&self) -> usize {
+        match self.inner.lock() {
+            Ok(g) => g.map.len(),
+            Err(e) => e.into_inner().map.len(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// `(hits, misses)`，给诊断与测试用。
+    pub fn stats(&self) -> (u64, u64) {
+        let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        (g.hits, g.misses)
+    }
+
+    pub fn clear(&self) {
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        g.map.clear();
+    }
+}
+
+/// 递归目录指纹：路径名 + 类型 + 大小 + 修改时间（含直接项 mtime 与嵌套内容变化）。
+fn hash_path_meta(h: &mut DefaultHasher, path: &Path, depth: usize) {
+    path.to_string_lossy().replace('\\', "/").hash(h);
+    let Ok(meta) = std::fs::metadata(path) else {
+        0u8.hash(h);
+        return;
+    };
+    meta.is_dir().hash(h);
+    meta.len().hash(h);
+    match meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+    {
+        Some(d) => {
+            1u8.hash(h);
+            d.as_secs().hash(h);
+            d.subsec_nanos().hash(h);
+        }
+        None => 0u8.hash(h),
+    }
+    if !meta.is_dir() || depth > MAX_DEPTH {
+        return;
+    }
+    let Ok(rd) = std::fs::read_dir(path) else {
+        return;
+    };
+    let mut entries: Vec<_> = rd.flatten().collect();
+    entries.sort_by_key(|e| e.file_name());
+    for e in entries {
+        let name = e.file_name().to_string_lossy().to_string();
+        let low = name.to_lowercase();
+        if name.starts_with('.') || SKIP_DIRS.contains(&low.as_str()) {
+            continue;
+        }
+        let Ok(ft) = e.file_type() else {
+            continue;
+        };
+        if ft.is_symlink() || is_reparse(&e) {
+            continue;
+        }
+        hash_path_meta(h, &e.path(), depth + 1);
+    }
+}
+
+fn subtree_fingerprint(path: &Path, depth: usize) -> u64 {
+    let mut h = DefaultHasher::new();
+    hash_path_meta(&mut h, path, depth);
+    h.finish()
+}
+
+fn merge_cached_sub(
+    books: &mut Vec<Book>,
+    ignored: &mut Vec<Ignored>,
+    mut lb: Vec<Book>,
+    li: Vec<Ignored>,
+) {
+    let rem = MAX_BOOKS.saturating_sub(books.len());
+    if rem > 0 {
+        lb.truncate(rem);
+        books.extend(lb);
+    }
+    for ig in li {
+        if ignored.len() >= MAX_IGNORED {
+            break;
+        }
+        ignored.push(ig);
+    }
+}
+
+/// 根级增量扫描：根目录只读一层并比对直接子项指纹，未变子目录直接复用缓存结果。
+pub(super) fn walk_root_incremental(
+    root: &Path,
+    cache: &SubScanCache,
+    books: &mut Vec<Book>,
+    ignored: &mut Vec<Ignored>,
+) {
+    if books.len() >= MAX_BOOKS {
+        return;
+    }
+    let Some(DirListing {
+        subdirs,
+        archives,
+        img_count,
+        img_bytes,
+    }) = read_dir_listing(root)
+    else {
+        return;
+    };
+    if !archives.is_empty() {
+        handle_archives(archives, root, books, ignored);
+    }
+    if img_count > 0 {
+        emit_folder_book(root, root, img_count, img_bytes, &subdirs, books);
+        return;
+    }
+    let root_key = norm_path(&root.to_string_lossy());
+    for d in subdirs {
+        if books.len() >= MAX_BOOKS {
+            break;
+        }
+        let dir_key = norm_path(&d.to_string_lossy());
+        let key = format!("{root_key}\u{1f}{dir_key}");
+        let fp = subtree_fingerprint(&d, 1);
+        if let Some((lb, li)) = cache.lookup(&key, fp) {
+            merge_cached_sub(books, ignored, lb, li);
+            continue;
+        }
+        let mut lb = Vec::new();
+        let mut li = Vec::new();
+        walk(&d, root, 1, &mut lb, &mut li);
+        cache.store(key, fp, lb.clone(), li.clone());
+        merge_cached_sub(books, ignored, lb, li);
     }
 }
 
@@ -465,6 +719,53 @@ mod tests {
         // 平铺的条目（没有子目录）也不拆
         let flat: Vec<String> = vec!["000.jpg".into(), "001.jpg".into()];
         assert!(split_parts(&flat).is_empty());
+    }
+
+    #[test]
+    fn cached_scan_matches_full_scan_and_reuses_unchanged_subdirs() {
+        let root = tmp("cached");
+        for (cat, book) in [("分类甲", "书一"), ("分类乙", "书二")] {
+            let d = root.join(cat).join(book);
+            fs::create_dir_all(&d).unwrap();
+            fs::write(d.join("1.png"), png(1, 1)).unwrap();
+        }
+        let cache = SubScanCache::new();
+        let r1 = scan_cached(&root, &cache);
+        let r2 = scan_cached(&root, &cache);
+        let full = scan(&root);
+        assert_eq!(
+            serde_json::to_value(&r1.books).unwrap(),
+            serde_json::to_value(&full.books).unwrap()
+        );
+        assert_eq!(
+            serde_json::to_value(&r2.books).unwrap(),
+            serde_json::to_value(&full.books).unwrap()
+        );
+        assert_eq!(
+            serde_json::to_value(&r1.ignored).unwrap(),
+            serde_json::to_value(&full.ignored).unwrap()
+        );
+        assert_eq!(cache.stats(), (2, 2), "第二次扫描两个子目录均复用");
+
+        let extra = root.join("分类甲").join("书一").join("2.png");
+        fs::write(&extra, png(1, 1)).unwrap();
+        let r3 = scan_cached(&root, &cache);
+        assert_eq!(cache.stats(), (3, 3), "仅变化子目录重扫");
+        let b = r3.books.iter().find(|b| b.title == "书一").unwrap();
+        assert_eq!(b.total_images, 2);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn sub_scan_cache_is_bounded() {
+        let cache = SubScanCache::new();
+        for i in 0..(SUB_SCAN_CACHE_CAP + 5) {
+            cache.store(format!("k{i}"), i as u64, Vec::new(), Vec::new());
+        }
+        assert_eq!(cache.len(), SUB_SCAN_CACHE_CAP, "缓存容量必须封顶");
+        assert!(!cache.is_empty());
+        cache.clear();
+        assert!(cache.is_empty());
     }
 }
 

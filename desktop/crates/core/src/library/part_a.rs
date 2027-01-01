@@ -370,6 +370,15 @@ pub(super) fn make_book(
 
 /// 扫一遍盘（支持目录，也支持单个归档文件作为独立附加路径）。
 pub fn scan(root: &Path) -> ScanResult {
+    scan_impl(root, None)
+}
+
+/// 带目录级缓存的扫描：根只读一层，未变子目录复用缓存，输出与 `scan` 一致。
+pub fn scan_cached(root: &Path, cache: &SubScanCache) -> ScanResult {
+    scan_impl(root, Some(cache))
+}
+
+fn scan_impl(root: &Path, cache: Option<&SubScanCache>) -> ScanResult {
     // 绝对化：相对根会让 `category`/`path` 全飘（现版同样先 abspath）
     let root_buf = std::path::absolute(root).unwrap_or_else(|_| root.to_path_buf());
     let root = root_buf.as_path();
@@ -395,6 +404,8 @@ pub fn scan(root: &Path) -> ScanResult {
                 }
             }
         }
+    } else if let Some(c) = cache {
+        walk_root_incremental(root, c, &mut books, &mut ignored);
     } else {
         walk(root, root, 0, &mut books, &mut ignored);
     }

@@ -236,28 +236,29 @@ pub async fn post_start(
     let zip_name = chapter_zip_name(&comic_title, chapter_index, &chapter_title);
     let manga_root = root.unwrap_or_else(|| PathBuf::from("."));
 
-    let mut guard = state.online_dl.jobs.lock().unwrap_or_else(|e| e.into_inner());
-    match find_start_slot(&guard, &target, &zip_name, &manga_root) {
-        StartSlot::Conflict(msg) => return conflict_response(&msg),
-        StartSlot::Reuse(id) => {
-            if let Some(job) = guard.get_mut(&id) {
+    let reuse = {
+        let mut guard = state.online_dl.jobs.lock().unwrap_or_else(|e| e.into_inner());
+        match find_start_slot(&guard, &target, &zip_name, &manga_root) {
+            StartSlot::Conflict(msg) => return conflict_response(&msg),
+            StartSlot::Reuse(id) => guard.get_mut(&id).map(|job| {
                 job.total = total;
                 job.status = "running".into();
                 job.pages = scan_existing_pages(&job.pages_dir(), total);
-                let already: Vec<usize> = job.pages.keys().copied().collect();
-                if let Err(e) = write_meta(job) {
-                    return crate::json_fail(e);
-                }
-                return Json(json!({
-                    "ok": true, "taskId": id, "jobId": id, "zipName": zip_name,
-                    "alreadyDone": already, "total": total,
-                }))
-                .into_response();
-            }
+                (id, job.pages.keys().copied().collect::<Vec<usize>>())
+            }),
+            StartSlot::Fresh => None,
         }
-        StartSlot::Fresh => {}
+    };
+    if let Some((id, already)) = reuse {
+        if let Err(e) = persist_meta_latest(&state.online_dl, &id) {
+            return crate::json_fail(e);
+        }
+        return Json(json!({
+            "ok": true, "taskId": id, "jobId": id, "zipName": zip_name,
+            "alreadyDone": already, "total": total,
+        }))
+        .into_response();
     }
-    drop(guard);
 
     let adopt_dir = adopt_from_disk(
         &state.online_dl,

@@ -155,9 +155,13 @@
     }, 60);
   }, true);
 
-  /* ---------------- 4) DOM 变化合并处理 ---------------- */
+  /* ---------------- 4) DOM 变化合并处理（窄范围观察） ---------------- */
   var moRaf = 0;
   var freshRanges = [];
+  var libRoot = null;
+  var libObs = null;
+  var rangeObs = null;
+  var rangeRoots = [];
 
   function flushNewRanges() {
     moRaf = 0;
@@ -183,42 +187,74 @@
     return n;
   }
 
-  function targetInLib(node) {
-    var el = node && node.nodeType === 1 ? node : (node && node.parentElement);
-    return !!(el && el.closest && el.closest('#libContent'));
+  function containsNode(root, node) {
+    if (!root || !node) return false;
+    if (root === node) return true;
+    return !!(root.contains && root.contains(node));
   }
 
-  function onMutations(muts) {
-    /* Hidden window: nothing to paint or FLIP; visibilitychange repaints below. */
-    if (document.hidden) return;
+  function observeRangeRoot(node) {
+    if (!node || node.nodeType !== 1 || !rangeObs || node === document.body) return;
+    for (var i = 0; i < rangeRoots.length; i++) {
+      if (rangeRoots[i] === node) return;
+    }
+    rangeRoots.push(node);
+    try { rangeObs.observe(node, { childList: true, subtree: true }); } catch (e) { }
+  }
+
+  /* #libContent 单独观察，只做书架 FLIP 的单元格计数。 */
+  function onLibMutations(muts) {
+    if (document.hidden || !libRoot) return;
     var added = 0;
     var removed = 0;
     for (var i = 0; i < muts.length; i++) {
       var m = muts[i];
       if (m.type !== 'childList') continue;
-      var inLib = targetInLib(m.target);
+      if (!containsNode(libRoot, m.target)) continue;
       var j, n;
       for (j = 0; j < m.addedNodes.length; j++) {
         n = m.addedNodes[j];
         if (n.nodeType !== 1) continue;
-        collectRanges(n, freshRanges);
-        if (inLib) added += countCells(n);
+        added += countCells(n);
       }
-      if (inLib) {
-        for (j = 0; j < m.removedNodes.length; j++) {
-          n = m.removedNodes[j];
-          if (n.nodeType !== 1) continue;
-          removed += countCells(n);
-        }
+      for (j = 0; j < m.removedNodes.length; j++) {
+        n = m.removedNodes[j];
+        if (n.nodeType !== 1) continue;
+        removed += countCells(n);
       }
     }
-    if (freshRanges.length && !moRaf) moRaf = requestAnimationFrame(flushNewRanges);
     if (pendingBefore && (added >= 4 || removed >= 4)
         && Date.now() - pendingBefore.at <= FLIP_TTL) {
       var b = pendingBefore.map;
       pendingBefore = null;
       scheduleFlip(b);
     }
+  }
+
+  /* range 只在挂载容器与新挂到 body 的面板/弹层子树里找。 */
+  function onRangeMutations(muts) {
+    if (!muts || !rangeObs) return;
+    var hidden = !!document.hidden;
+    for (var i = 0; i < muts.length; i++) {
+      var m = muts[i];
+      if (m.type !== 'childList') continue;
+      var topLevel = m.target === document.body;
+      if (!topLevel) {
+        var inRoot = false;
+        for (var r = 0; r < rangeRoots.length; r++) {
+          if (containsNode(rangeRoots[r], m.target)) { inRoot = true; break; }
+        }
+        if (!inRoot) continue;
+      }
+      var j, n;
+      for (j = 0; j < m.addedNodes.length; j++) {
+        n = m.addedNodes[j];
+        if (n.nodeType !== 1) continue;
+        if (topLevel) observeRangeRoot(n);
+        if (!hidden) collectRanges(n, freshRanges);
+      }
+    }
+    if (!hidden && freshRanges.length && !moRaf) moRaf = requestAnimationFrame(flushNewRanges);
   }
 
   /* ---------------- 5) 启动 ---------------- */
@@ -228,14 +264,20 @@
     if (started) return;
     started = true;
     paintAllRanges(document);
-    if (document.body && window.MutationObserver) {
-      try {
-        new MutationObserver(onMutations).observe(document.body, {
-          childList: true,
-          subtree: true
-        });
-      } catch (err) { }
-    }
+    if (!document.body || !window.MutationObserver) return;
+    try {
+      libRoot = document.getElementById('libContent');
+      libObs = new MutationObserver(onLibMutations);
+      if (libRoot) libObs.observe(libRoot, { childList: true, subtree: true });
+      rangeObs = new MutationObserver(onRangeMutations);
+      /* body 只盯直系子节点：动态面板/弹层/播放器壳挂上来后再窄观察其子树。 */
+      rangeObs.observe(document.body, { childList: true, subtree: false });
+      /* 静态 range 实际挂载容器：外观滑块 / 设置 / 调色弹窗。 */
+      var ids = ['tab-look', 'tab-set', 'colorBox'];
+      for (var i = 0; i < ids.length; i++) {
+        observeRangeRoot(document.getElementById(ids[i]));
+      }
+    } catch (err) { }
   }
 
   if (document.readyState === 'loading') {

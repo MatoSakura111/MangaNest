@@ -58,6 +58,8 @@ pub struct LibraryService {
     inflight: Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>>,
     refreshing: Arc<Mutex<HashSet<String>>>,
     epoch: Arc<AtomicU64>,
+    /// 按直接子项指纹复用未变子目录扫描结果（跨 TTL / bust 保留，容量有界）。
+    subcache: Arc<library::SubScanCache>,
 }
 
 impl LibraryService {
@@ -78,7 +80,7 @@ impl LibraryService {
         }
         let epoch0 = self.epoch.load(Ordering::SeqCst);
         let t0 = Instant::now();
-        let r = library::scan(root);
+        let r = library::scan_cached(root, &self.subcache);
         let ms = t0.elapsed().as_millis();
         tracing::info!(root = %root.display(), books = r.books.len(), ms, "扫描完成");
 
@@ -317,6 +319,119 @@ mod tests {
         assert_eq!(s2.books.len(), 1, "过期路径不得同步重扫整个库");
         assert!(Arc::ptr_eq(&s1.books, &s2.books));
 
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    fn seed_two_books(tag: &str) -> PathBuf {
+        let root = tmp(tag);
+        for name in ["书一", "书二"] {
+            let d = root.join(name);
+            fs::create_dir_all(&d).unwrap();
+            fs::write(d.join("1.png"), png()).unwrap();
+        }
+        root
+    }
+
+    #[test]
+    fn unchanged_subdirs_reused_across_ttl() {
+        let root = seed_two_books("reuse");
+        let svc = LibraryService::new();
+        let s1 = svc.snapshot(&root, false);
+        assert_eq!(s1.books.len(), 2);
+        assert_eq!(svc.subcache.stats(), (0, 2), "首次扫描两个子目录都未命中");
+
+        svc.backdate_for_test(&root, TTL + Duration::from_secs(1));
+        let s2 = svc.snapshot(&root, false);
+        assert_eq!(s2.books.len(), 2);
+        assert_eq!(
+            svc.subcache.stats(),
+            (2, 2),
+            "未变子目录应直接复用缓存，不再重扫"
+        );
+        assert!(!Arc::ptr_eq(&s1.books, &s2.books), "根快照仍按 TTL 重建");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn changed_subdir_mtime_rescans_only_changed() {
+        let root = seed_two_books("mtime");
+        let svc = LibraryService::new();
+        assert_eq!(svc.snapshot(&root, false).books.len(), 2);
+        assert_eq!(svc.subcache.stats(), (0, 2));
+
+        // 只改动 书一 目录项（创建后删除临时文件），内容不变但 mtime 变化
+        let touch = root.join("书一").join("临时.tmp");
+        fs::write(&touch, b"x").unwrap();
+        fs::remove_file(&touch).unwrap();
+        svc.backdate_for_test(&root, TTL + Duration::from_secs(1));
+        let s2 = svc.snapshot(&root, false);
+        assert_eq!(s2.books.len(), 2);
+        assert_eq!(
+            svc.subcache.stats(),
+            (1, 3),
+            "仅 mtime 变化的子目录重扫，另一未变子目录复用"
+        );
+
+        // 修改图片内容（大小变化）也必须让该子目录失效重扫
+        let p = root.join("书一").join("1.png");
+        let mut bigger = png();
+        bigger.extend_from_slice(&[0u8; 16]);
+        fs::write(&p, &bigger).unwrap();
+        svc.backdate_for_test(&root, TTL + Duration::from_secs(1));
+        let s3 = svc.snapshot(&root, false);
+        assert_eq!(svc.subcache.stats(), (2, 4));
+        let b1 = s3.books.iter().find(|b| b.title == "书一").unwrap();
+        assert_eq!(b1.bytes, bigger.len() as u64, "修改后的图片字节数应生效");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn deleted_and_added_books_reflect_in_snapshot() {
+        let root = seed_two_books("addremove");
+        let svc = LibraryService::new();
+        assert_eq!(svc.snapshot(&root, false).books.len(), 2);
+
+        fs::remove_dir_all(root.join("书二")).unwrap();
+        let extra = root.join("书三");
+        fs::create_dir_all(&extra).unwrap();
+        fs::write(extra.join("1.png"), png()).unwrap();
+        svc.backdate_for_test(&root, TTL + Duration::from_secs(1));
+        let s = svc.snapshot(&root, false);
+        let titles: Vec<_> = s.books.iter().map(|b| b.title.as_str()).collect();
+        assert_eq!(titles, vec!["书一", "书三"], "删除书移除、新增书加入");
+        assert_eq!(svc.subcache.stats(), (1, 3), "未变的书一复用，新增书三扫描");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn incremental_root_matches_full_scan() {
+        let root = tmp("parity");
+        for (cat, book, pages) in [
+            ("分类甲", "作品一", 1),
+            ("分类甲", "作品二", 2),
+            ("分类乙", "作品三", 1),
+        ] {
+            let d = root.join(cat).join(book);
+            fs::create_dir_all(&d).unwrap();
+            for i in 0..pages {
+                fs::write(d.join(format!("{i}.png")), png()).unwrap();
+            }
+        }
+        fs::write(root.join("无法识别.lzh"), b"not-archive").unwrap();
+
+        let svc = LibraryService::new();
+        let s = svc.snapshot(&root, false);
+        let full = library::scan(&root);
+        assert_eq!(
+            serde_json::to_value(&*s.books).unwrap(),
+            serde_json::to_value(&full.books).unwrap(),
+            "增量扫描书目须与全量 scan 逐字段一致"
+        );
+        assert_eq!(
+            serde_json::to_value(&*s.ignored).unwrap(),
+            serde_json::to_value(&full.ignored).unwrap(),
+            "ignored 列表也须一致"
+        );
         let _ = fs::remove_dir_all(&root);
     }
 }

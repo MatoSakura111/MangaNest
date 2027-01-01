@@ -15,6 +15,9 @@
   var SYNC_HISTORY_PREFIX = 'manganest-sync/history/';
   var LEGACY_PROGRESS_FILE = 'manganest-progress.json';
   var LEGACY_FLAG_KEY = 'sync_legacy_progress_migrated';
+  var SYNC_LOCAL_META_KEY = 'sync_local_meta';
+  var LOCAL_STATE_KEY = 'sync_local_state';
+  var LOCAL_STATE_KEY = 'sync_local_state';
 
   function isObj(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }
   function isWebPath(p) { return /^(?:local|webdav|online|drop):\//i.test(String(p || '').trim()); }
@@ -36,8 +39,12 @@
     });
   }
 
-  /* IDB 本地结构 → 桌面 sync_snapshot v2 线格式 */
-  async function exportSnapshot() {
+  function snapshotEffectiveTs(snap) {
+    if (!isObj(snap)) return 0;
+    return CORE.parseTimeMs(snap.updatedAt !== undefined ? snap.updatedAt : snap.exportedAt);
+  }
+
+  async function collectLocalContent() {
     var cfg = (await MHWEB.idb.get('kv', 'config')) || {};
     var portableCfg = {};
     CORE.SNAPSHOT_CONFIG_KEYS.forEach(function (k) {
@@ -78,11 +85,6 @@
     var bookMeta = (await MHWEB.idb.get('kv', 'book_meta')) || {};
 
     return {
-      version: 2,
-      schemaVersion: 2,
-      app: 'manganest',
-      exportedAt: Date.now(),
-      updatedAt: Date.now(),
       config: portableCfg,
       progress: { progress: progMap, readerMode: String(prog.readerMode || 'scroll') },
       anime: { watch: watch, onlineWatch: ow, seen: seen, seriesDone: seriesDone },
@@ -91,6 +93,61 @@
       bookMeta: bookMeta,
       // 不导出 bookIndex：云端书籍清单与 pageFiles 归桌面 index.json 所有，网页不写入。
     };
+  }
+
+  function fnvFingerprint(text) {
+    var h1 = 0x811c9dc5;
+    var h2 = 0x9e3779b1;
+    for (var i = 0; i < text.length; i += 1) {
+      var ch = text.charCodeAt(i);
+      h1 ^= ch;
+      h1 = Math.imul(h1, 0x01000193) >>> 0;
+      h2 ^= (ch + i);
+      h2 = Math.imul(h2, 0x85ebca6b) >>> 0;
+    }
+    return h1.toString(16).padStart(8, '0') + h2.toString(16).padStart(8, '0') + ':' + text.length;
+  }
+
+  async function localContentFingerprint(content) {
+    var canon = CORE.semanticCanonical(content);
+    if (root.crypto && root.crypto.subtle && typeof root.crypto.subtle.digest === 'function') {
+      return sha256Hex(canon);
+    }
+    return fnvFingerprint(canon);
+  }
+
+  async function writeLocalSyncState(fingerprint, updatedAt) {
+    await MHWEB.idb.set('kv', LOCAL_STATE_KEY, {
+      fingerprint: String(fingerprint || ''),
+      updatedAt: Number(updatedAt) || 0,
+    });
+  }
+
+  async function rememberLocalContentTs(content, updatedAt) {
+    var fp = await localContentFingerprint(content);
+    await writeLocalSyncState(fp, updatedAt);
+  }
+
+  /* IDB 本地结构 → 桌面 sync_snapshot v2 线格式；updatedAt 沿用本地真实修改时间，未变更时重复导出保持不变。 */
+  async function exportSnapshot() {
+    var content = await collectLocalContent();
+    var fp = await localContentFingerprint(content);
+    var state = await MHWEB.idb.get('kv', LOCAL_STATE_KEY);
+    var updatedAt;
+    if (isObj(state) && state.fingerprint === fp) {
+      updatedAt = Number(state.updatedAt) || 0;
+    } else {
+      // 首次建立基线不把未改动本地盖成“现在”；此后仅在本地内容真正变化时推进时间戳。
+      updatedAt = isObj(state) ? Date.now() : 0;
+      await writeLocalSyncState(fp, updatedAt);
+    }
+    return Object.assign({
+      version: 2,
+      schemaVersion: 2,
+      app: 'manganest',
+      exportedAt: Date.now(),
+      updatedAt: updatedAt,
+    }, content);
   }
 
   /* 兼容旧版网页私有备份键（snake_case）与旧 manganest-progress.json 结构 → 规范线格式。
@@ -136,8 +193,9 @@
     });
   }
 
-  /* 规范线格式 → IDB 本地结构：合并进本机现有配置，不覆盖本机路径与挂载密码。 */
-  async function applyWireSnapshot(snap) {
+  /* 规范线格式 → IDB 本地结构：合并进本机现有配置，不覆盖本机路径与挂载密码。
+     opts.effectiveUpdatedAt 记录合并结果的有效时间（取两侧真实修改时间较大值，不把落盘时刻冒充修改时刻）。 */
+  async function applyWireSnapshot(snap, opts) {
     if (!isObj(snap)) throw new Error('无效的同步快照');
     if (isObj(snap.config)) {
       var curCfg = Object.assign({}, (await MHWEB.idb.get('kv', 'config')) || {});
@@ -220,6 +278,11 @@
     if (MHWEB.virtualApi && typeof MHWEB.virtualApi.invalidateConfigCache === 'function') {
       MHWEB.virtualApi.invalidateConfigCache();
     }
+
+    var effectiveTs = opts && typeof opts.effectiveUpdatedAt === 'number' && isFinite(opts.effectiveUpdatedAt)
+      ? opts.effectiveUpdatedAt
+      : snapshotEffectiveTs(snap);
+    await rememberLocalContentTs(await collectLocalContent(), effectiveTs);
   }
 
   async function importSnapshot(doc) {
@@ -232,7 +295,9 @@
     var wire = legacyDocToWire(doc);
     var local = await exportSnapshot();
     var merged = CORE.mergeSnapshots(local, wire);
-    await applyWireSnapshot(merged);
+    await applyWireSnapshot(merged, {
+      effectiveUpdatedAt: Math.max(snapshotEffectiveTs(local), snapshotEffectiveTs(wire)),
+    });
 
     /* 仅手动导入旧版私有备份时：本地合并挂载条目并保留原密码，绝不把密码写进快照。 */
     if (isLegacyMounts) {
@@ -264,7 +329,9 @@
         var wire = legacyDocToWire(legacy);
         var local = await exportSnapshot();
         var merged = CORE.mergeSnapshots(local, wire);
-        await applyWireSnapshot(merged);
+        await applyWireSnapshot(merged, {
+          effectiveUpdatedAt: Math.max(snapshotEffectiveTs(local), snapshotEffectiveTs(wire)),
+        });
       } catch (e) { /* 旧文件损坏不阻塞新契约同步 */ }
     }
     await MHWEB.idb.set('kv', LEGACY_FLAG_KEY, true);
@@ -313,7 +380,9 @@
       var local = await exportSnapshot();
       var merged = remoteNorm ? CORE.mergeSnapshots(local, remoteNorm) : local;
 
-      await applyWireSnapshot(merged);
+      await applyWireSnapshot(merged, {
+        effectiveUpdatedAt: Math.max(snapshotEffectiveTs(local), remoteNorm ? snapshotEffectiveTs(remoteNorm) : 0),
+      });
 
       var mergedHash = await sha256Hex(CORE.semanticCanonical(merged));
       var remoteHash = remoteNorm ? await sha256Hex(CORE.semanticCanonical(remoteNorm)) : '';

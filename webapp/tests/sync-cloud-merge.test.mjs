@@ -143,6 +143,34 @@ test('sync/cloud reads and writes canonical manganest-sync/snapshot.json with ET
   assert.equal(after.progress.progress.bLocal.page, 7, '桌面快照里也合并了网页进度（双向互通）');
 });
 
+test('webdav sync prefers remote config updated later when local data is unchanged', async () => {
+  const server = createDavServer();
+  const remoteUpdatedAt = Date.now() - 5000;
+  server.files.set('manganest-sync/snapshot.json', {
+    text: JSON.stringify({
+      version: 2, schemaVersion: 2, app: 'manganest', updatedAt: remoteUpdatedAt,
+      config: { startTab: 'anime', look: { bg: '#desktop' }, readingPref: 'dbl', libView: 'list' },
+      progress: { progress: { bDesk: { page: 3, at: '2024-02-01T00:00:00Z' } }, readerMode: 'scroll' },
+    }),
+    etag: '"remote-newer"',
+  });
+  const { handler, kv } = loadEnv({
+    localKv: {
+      config: { startTab: 'lib', look: { bg: '#web-old' }, readingPref: 'scroll', libView: 'card' },
+      progress: { progress: { bLocal: { page: 1, at: '2024-01-01T00:00:00Z' } }, readerMode: 'scroll' },
+    },
+    server,
+  });
+  const res = await handler('POST', '/api/sync/cloud', new URLSearchParams(), JSON.stringify({ target: 'webdav:wd1' }), {});
+  assert.equal(res.data.ok, true, JSON.stringify(res.data));
+  assert.equal(kv.config.startTab, 'anime', '桌面端较晚更新的配置同步到网页生效');
+  assert.equal(kv.config.look.bg, '#desktop');
+  assert.equal(kv.config.readingPref, 'dbl');
+  assert.equal(kv.config.libView, 'list');
+  assert.equal(kv.progress.progress.bLocal.page, 1, '本地进度不丢');
+  assert.equal(kv.progress.progress.bDesk.page, 3, '远端进度导入');
+});
+
 test('ETag 412 conflict triggers refetch, re-merge and conditional retry without losing concurrent writes', async () => {
   const server = createDavServer();
   server.files.set('manganest-sync/snapshot.json', {
@@ -168,6 +196,28 @@ test('ETag 412 conflict triggers refetch, re-merge and conditional retry without
   }
   const putIfMatchCalls = server.calls.filter((c) => c.method === 'PUT' && c.ifMatch);
   assert.ok(putIfMatchCalls.length >= 2, '首次 If-Match 失败后必须携带新 ETag 重试');
+});
+
+test('unchanged web export does not override newer desktop config during cloud sync', async () => {
+  const server = createDavServer();
+  const remoteUpdatedAt = Date.now() - 1000;
+  server.files.set('manganest-sync/snapshot.json', {
+    text: JSON.stringify({
+      version: 2, schemaVersion: 2, app: 'manganest', updatedAt: remoteUpdatedAt,
+      config: { startTab: 'anime', look: { bg: '#desktop' }, readingPref: 'page' },
+      progress: { progress: {}, readerMode: 'scroll' },
+    }),
+    etag: '"desk1"',
+  });
+  const { handler, kv } = loadEnv({
+    localKv: { config: { startTab: 'lib', look: { bg: '#web' }, readingPref: 'scroll' } },
+    server,
+  });
+  const res = await handler('POST', '/api/sync/cloud', new URLSearchParams(), '{}', {});
+  assert.equal(res.data.ok, true, JSON.stringify(res.data));
+  assert.equal(kv.config.startTab, 'anime', '桌面较新配置应同步到网页');
+  assert.equal(kv.config.look.bg, '#desktop');
+  assert.equal(kv.config.readingPref, 'page');
 });
 
 test('legacy manganest-progress.json is imported read-only once and never written again', async () => {

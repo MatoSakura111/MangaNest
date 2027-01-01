@@ -106,6 +106,7 @@
     this.paused = true;
     this.playSpeed = 1.0;
     this.timer = 0;
+    this._visHandler = null;
     this.w = 0;
     this.h = 0;
     this.fontPx = 22;
@@ -121,6 +122,36 @@
       this._applyStageVars();
     }
     this.resize();
+    this._bindVisibility();
+    this._syncLoop();
+  };
+
+  /** 窗口最小化/后台（音频继续播）时 document.hidden 为真。 */
+  Engine.prototype._hidden = function () {
+    return typeof document !== 'undefined' && !!document.hidden;
+  };
+
+  Engine.prototype._bindVisibility = function () {
+    if (typeof document === 'undefined' || !document.addEventListener || this._visHandler) return;
+    var self = this;
+    this._visHandler = function () { self._onVisibility(); };
+    document.addEventListener('visibilitychange', this._visHandler);
+  };
+
+  Engine.prototype._unbindVisibility = function () {
+    if (typeof document !== 'undefined' && document.removeEventListener && this._visHandler) {
+      document.removeEventListener('visibilitychange', this._visHandler);
+    }
+    this._visHandler = null;
+  };
+
+  /** 后台停调度；恢复可见按当前播放位置重对齐游标，丢弃隐藏期间积压的旧弹幕（不补发）。 */
+  Engine.prototype._onVisibility = function () {
+    if (typeof document === 'undefined') return;
+    if (document.hidden) { this._stopLoop(); return; }
+    if (!this.container || !this.cfg.enabled || !this.items.length || this.paused) return;
+    var nowPos = this.currentPos();
+    this.cursor = lowerBound(this.items, Math.max(0, nowPos - 0.12));
     this._syncLoop();
   };
 
@@ -469,7 +500,7 @@
   };
 
   Engine.prototype._syncLoop = function () {
-    var want = !!(this.container && this.cfg.enabled && this.items.length && !this.paused);
+    var want = !!(this.container && this.cfg.enabled && this.items.length && !this.paused && !this._hidden());
     if (want && !this.timer) {
       var self = this;
       this._tick();
@@ -487,6 +518,7 @@
   };
 
   Engine.prototype.destroy = function () {
+    this._unbindVisibility();
     this._stopLoop();
     this.clearData();
     for (var i = 0; i < this.pool.length; i += 1) {
@@ -509,6 +541,8 @@
 
   Engine.prototype._tick = function () {
     if (!this.container || !this.cfg.enabled || this.paused) return;
+    /* 窗口最小化/后台（音频仍在播）：不做布局读取与发射；恢复可见由 visibilitychange 重对齐。 */
+    if (this._hidden()) return;
     if (this.w < 4 || this.h < 4) this.resize();
     var nowPos = this.currentPos();
 

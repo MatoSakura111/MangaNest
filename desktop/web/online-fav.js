@@ -188,18 +188,38 @@ window.ONLINE_FAV = function (deps) {
     if (!list.length) return toast('收藏还是空的', 3000);
     var todo = list.slice(0, FAV_CHK_MAX);
     var btn = document.getElementById('onFavCheck');
+    var btnText0 = btn ? btn.textContent : '';
     if (btn) { btn.disabled = true; btn.textContent = '检查中 0/' + todo.length; }
-    /* 借用 loadInst 取实例：它只在 `S.cur` 和 key 相同时才写 S.inst，
-       所以跨源检查不会把当前界面的实例换掉。结束后原样还回去。 */
-    var keep = S.inst;
-    S.inst = null;
+    /* 不改全局 S.inst：用局部实例缓存逐个取源实例（当前源命中已加载实例，跨源只读实例化，
+       且 loadInst 只在 key===当前源时才写 S.inst），避免检查期间任何并发操作读到 S.inst==null，
+       也不会在结束时把用户新选的源/界面覆盖回去。 */
+    var gen0 = S.flowGen || 0;
+    var cur0 = S.cur;
+    var instCache = {};
+    function readInst(key) {
+      if (instCache[key]) return Promise.resolve(instCache[key]);
+      return Promise.resolve(loadInst(key)).then(function (inst) {
+        return window.DedupD2 ? window.DedupD2.waitInit(inst) : inst;
+      }).then(function (inst) {
+        if (inst) instCache[key] = inst;
+        return inst;
+      });
+    }
     var i = 0, up = 0, fail = 0;
 
     function tick() {
       if (i >= todo.length) {
-        S.inst = keep;
         favSave();
-        renderHome();
+        /* 结束回调：先校验流程代次、当前源与当前视图（仍停留在收藏页、未打开详情）再决定
+           是否重绘首页；否则用户已切走，重绘会覆盖其新界面。 */
+        var stillFav = !!S.favOpen && !S.detail
+          && (S.flowGen || 0) === gen0 && String(S.cur) === String(cur0);
+        /* 只恢复仍挂在页面上的检查按钮，避免它一直停在禁用态；已被重渲染替换的按钮无需处理。 */
+        if (btn && btn.isConnected !== false) {
+          btn.disabled = false;
+          if (btnText0) btn.textContent = btnText0;
+        }
+        if (stillFav) renderHome();
         toast(up ? (up + ' 本有新章节')
           : (fail ? ('没查到更新（' + fail + ' 本源站没回话）') : '没有更新'),
           fail ? 6000 : 4000);
@@ -207,7 +227,7 @@ window.ONLINE_FAV = function (deps) {
       }
       var f = todo[i++];
       if (btn) btn.textContent = '检查中 ' + i + '/' + todo.length;
-      loadInst(f.s).then(function (inst) {
+      readInst(f.s).then(function (inst) {
         return favInfoOf(inst, f.id).then(function (info) {
           var n = flatChapters(info && info.chapters).length;
           if (!n) return;                 // 单卷本没有章节：别拿 0 当"更新"

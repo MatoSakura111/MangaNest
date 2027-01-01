@@ -98,7 +98,8 @@ pub fn seal_with_secret(text: &str, secret: &str) -> String {
     }
     let mut nonce = [0u8; 16];
     if !random_bytes(&mut nonce) {
-        return String::new();
+        // 随机数取不到时原样返回明文，与 seal() 口径一致：绝不因加密失败丢凭据。
+        return text.to_string();
     }
     let (enc_key, mac_key) = sync_keys(secret.trim());
     let ct = sync_xor(&enc_key, &nonce, text.as_bytes());

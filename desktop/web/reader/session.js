@@ -18,6 +18,32 @@ function readerModeStored() {
   catch (e) { return ""; }
 }
 
+/* 按书记忆：每本书最近一次阅读模式存 `readerMode:<bookId>`（与后端 progress 的
+   bookId 同口径，在线源是 online:<源>:<id>）。打开时本书优先，未命中回退全局，
+   旧数据（只有全局 key）无缝兼容。 */
+function readerModeBookKey(bookId) {
+  var id = (bookId == null) ? "" : String(bookId);
+  return id ? (READER_MODE_LS + ":" + id) : "";
+}
+
+function readerModeBookStored(bookId) {
+  var key = readerModeBookKey(bookId);
+  if (!key) return "";
+  try { return readerNormMode(localStorage.getItem(key)) || ""; }
+  catch (e) { return ""; }
+}
+
+function readerModeBookSet(bookId, mode) {
+  var key = readerModeBookKey(bookId);
+  mode = readerNormMode(mode);
+  if (!key || !mode) return;
+  try { localStorage.setItem(key, mode); } catch (e) { }
+}
+
+function readerModeFor(bookId) {
+  return readerModeBookStored(bookId) || readerModeStored() || "";
+}
+
 var readerLastMode = readerModeStored() || "vertical";
 /* 阅读器会话租约：告诉后端"我还在看书，别回收"（后端 8 分钟过期，这里 3 分钟续一次）。
    为什么要有续租：漏掉一次关闭报告不能让回收永久失效 —— 那会变成另一个方向的 bug。 */
@@ -72,7 +98,7 @@ async function readerOpen(bookId, hint) {
   readerByteClear();
   resetReaderState({
     bookId: bookId, title: "", pages: [], total: 0, cur: 0,
-    mode: readerNormMode(readerLastMode) || "vertical",
+    mode: readerModeFor(bookId) || readerNormMode(readerLastMode) || "vertical",
     open: true,
     note: "正在打开…", pageUrl: "", source: "",
     zoom: 1, panX: 0, panY: 0,
@@ -121,7 +147,7 @@ async function readerOpen(bookId, hint) {
 
  /*：**本机优先**。localStorage 是"我刚在这儿切过的那档"，服务端那份是
      "换台机器也认"的备份 —— 反过来的话，本机刚切完、接口还没回，就会被旧值盖回去。 */
-  var mode = readerModeStored() || readerNormMode(saved.readerMode) || readerState.mode || "vertical";
+  var mode = readerModeFor(bookId) || readerNormMode(saved.readerMode) || readerState.mode || "vertical";
   readerLastMode = mode;
   /* 服务端有、本机没有（换机器 / 清过缓存）：把服务端那档写回本机，下次开第一帧就对 */
   try { if (!readerModeStored() && mode) localStorage.setItem(READER_MODE_LS, mode); } catch (e) { }
@@ -217,7 +243,7 @@ async function readerOpenRemote(opts) {
   readerByteClear();
   resetReaderState({
     bookId: key, title: opts.title || "", pages: [], total: 0, cur: 0,
-    mode: readerNormMode(readerLastMode) || "vertical",
+    mode: readerModeFor(key) || readerNormMode(readerLastMode) || "vertical",
     open: true, note: opts.note || "", pageUrl: "", source: "online",
     zoom: 1, panX: 0, panY: 0,
     sizes: (readerSizeCache[key] = readerSizeCache[key] || {}),

@@ -428,6 +428,8 @@ function readerSetMode(m) {
      （含 readerMode），这就是"切了双页、下次打开又变回条漫"的真正原因。
      同时写一份 localStorage：下一次打开的第一帧就能用对模式，不用等接口。 */
   try { localStorage.setItem(READER_MODE_LS, m); } catch (e) { }
+  /* 同时记本书最近模式：下一本未命中时仍回退全局，回到这本恢复它自己的模式。 */
+  if (typeof readerModeBookSet === "function") readerModeBookSet(readerState.bookId, m);
   /* 在线源的 bookId 是 `online:<源>:<id>`，本地书库里没有这本书。写进 /api/progress
  只会在账本里留一条点不开的记录（顺手补）。模式本身照旧记 localStorage，
      下次打开第一帧就能用对。 */

@@ -359,7 +359,8 @@ impl Downloads {
         std::fs::create_dir_all(&tmp).map_err(|e| Stop::Failed(format!("建临时目录失败：{e}")))?;
         self.patch(job_id, |it| it.out = out.to_string_lossy().to_string());
         let res = (|| -> Result<(), Stop> {
-            let list = pages::page_list(src, &[], &job.path).map_err(Stop::Failed)?;
+            let list = pages::blocking_io(|| pages::page_list(src, &[], &job.path))
+                .map_err(Stop::Failed)?;
             if list.is_empty() {
                 return Err(Stop::Failed("这本书里没有图片".to_string()));
             }
@@ -367,12 +368,14 @@ impl Downloads {
             let mut used: HashSet<String> = HashSet::new();
             for (n, p) in list.iter().enumerate() {
                 self.stop()?;
-                let data = pages::read_page(src, &p.src).ok_or_else(|| {
-                    Stop::Failed(format!("第 {} 页读不出来（文件可能坏了）", n + 1))
+                pages::blocking_io(|| -> Result<(), Stop> {
+                    let data = pages::read_page(src, &p.src).ok_or_else(|| {
+                        Stop::Failed(format!("第 {} 页读不出来（文件可能坏了）", n + 1))
+                    })?;
+                    let name = page_name(&mut used, &p.name, n, &data);
+                    std::fs::write(tmp.join(&name), &data)
+                        .map_err(|e| Stop::Failed(format!("写第 {} 页失败：{e}", n + 1)))
                 })?;
-                let name = page_name(&mut used, &p.name, n, &data);
-                std::fs::write(tmp.join(&name), &data)
-                    .map_err(|e| Stop::Failed(format!("写第 {} 页失败：{e}", n + 1)))?;
                 self.tick(job_id, job, n + 1);
             }
             Ok(())

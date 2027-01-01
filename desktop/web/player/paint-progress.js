@@ -247,6 +247,8 @@ window.MHPD_PAINT_PROGRESS = function (C) {
   function sendFinalSnapshot(reason, snap, doneOverride) {
     if (!snap) snap = makeSnapshot(true, doneOverride, reason);
     if (!snap || !snap.payload) return Promise.resolve(false);
+    /* 旧代次迟到快照（切集/换源后）不得覆盖当前会话进度。 */
+    if (snap.gen !== (S.mediaGen || 0)) return Promise.resolve(false);
     snap.seq = ++progressSeq;
     snap.payload.progressSeq = snap.seq;
     lastAppliedSeq = snap.seq;
@@ -334,9 +336,7 @@ window.MHPD_PAINT_PROGRESS = function (C) {
         return sendFinalSnapshot('close', opts.snap || null, doneOverride);
       }
       return collectHostState('close', doneOverride).then(function (snap) {
-        if (!snap || snap.gen !== (S.mediaGen || 0)) {
-          if (!snap) return false;
-        }
+        if (!snap || snap.gen !== (S.mediaGen || 0)) return false;
         return sendFinalSnapshot('close', snap, doneOverride);
       });
     }

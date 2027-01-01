@@ -15,7 +15,7 @@
 //!   `remove_trashed_by_path`）只读写 `recycle_state.json`，**不写配置**，供并行票 R2 调用。
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use axum::body::Bytes;
 use axum::extract::State;
@@ -80,6 +80,13 @@ fn item_from_json(v: &Value) -> Option<Item> {
 
 fn state_file(data_dir: &Path) -> PathBuf {
     data_dir.join(STATE_FILE)
+}
+
+/// 回收站 items 的进程内读改写互斥：`load→改→save` 并发会丢条目，各读写入口共用。
+/// 只裹纯 items 读写，别把 `store.save_config` 卷进来（防反向加锁顺序死锁）。
+fn items_lock() -> &'static Mutex<()> {
+    static L: std::sync::OnceLock<Mutex<()>> = std::sync::OnceLock::new();
+    L.get_or_init(|| Mutex::new(()))
 }
 
 /// 当前 Unix 秒（禁 unwrap：取不到就 0）。
@@ -238,8 +245,10 @@ fn merge_item(
 /// 这些路径不再并入回收站 items；陈旧记录（既不在 hiddenBooks 也不在 animeBlocked）自动剔除。
 fn sync_with_config(st: &AppState, cfg: &Map<String, Value>) -> Vec<Item> {
     let data_dir = &st.data_dir;
-    let mut items = load_items(data_dir);
-    let before = items_signature(&items);
+    let (items, hidden_keys, blocked_keys) = {
+        let _guard = items_lock().lock().unwrap_or_else(|e| e.into_inner());
+        let mut items = load_items(data_dir);
+        let before = items_signature(&items);
 
     let dismissed: std::collections::HashSet<String> = str_array(cfg, "recycleDismissed")
         .iter()
@@ -297,9 +306,11 @@ fn sync_with_config(st: &AppState, cfg: &Map<String, Value>) -> Vec<Item> {
         it.kind != "manga" || hidden_keys.contains(&key)
     });
 
-    if items_signature(&items) != before {
-        save_items(data_dir, &items);
-    }
+        if items_signature(&items) != before {
+            save_items(data_dir, &items);
+        }
+        (items, hidden_keys, blocked_keys)
+    };
 
     // 自动清理陈旧 dismissed：非 online: 条目若既不在 hiddenBooks 也不在 animeBlocked，剔除。
     let raw_dismissed = str_array(cfg, "recycleDismissed");
@@ -356,6 +367,7 @@ pub(crate) fn record_trashed(
     reason: &str,
 ) {
     let _ = cfg; // 契约上不写配置，只落 Store
+    let _guard = items_lock().lock().unwrap_or_else(|e| e.into_inner());
     let mut items = load_items(data_dir);
     merge_item(&mut items, kind, title, path, reason, true);
     save_items(data_dir, &items);
@@ -367,6 +379,7 @@ pub(crate) fn remove_trashed_by_path(data_dir: &Path, path: &str) {
     if key.is_empty() {
         return;
     }
+    let _guard = items_lock().lock().unwrap_or_else(|e| e.into_inner());
     let mut items = load_items(data_dir);
     let before = items.len();
     let by_id = format!("item:{key}");
@@ -1930,6 +1943,56 @@ mod tests {
         let k = mh_core::anime::name_key("在线番");
         let (_, tombs) = crate::anime_online::read_online_doc(&d);
         assert_eq!(tombs[&k]["rec"]["sid"], "s-d", "应保留原记录体");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// 并发 `record_trashed` / `remove_trashed_by_path` 必须串行化，不许后写覆盖先写丢条目。
+    /// 用同步屏障让所有线程同时起跑（不依赖真实 sleep / 墙钟）。
+    #[test]
+    fn concurrent_record_and_remove_do_not_lose_items() {
+        use std::sync::{Arc, Barrier};
+        let d = tmp("concurrent");
+        let n = 16usize;
+
+        // 16 线程同时 record，每条路径互不相同 → 最终必须一条不少。
+        let barrier = Arc::new(Barrier::new(n));
+        let mut handles = Vec::new();
+        for i in 0..n {
+            let dd = d.clone();
+            let b = barrier.clone();
+            handles.push(std::thread::spawn(move || {
+                b.wait();
+                record_trashed(
+                    &dd,
+                    &Map::new(),
+                    "anime",
+                    &format!("番{i}"),
+                    &format!("D:\\Anime\\番{i}"),
+                    "removed",
+                );
+            }));
+        }
+        for h in handles {
+            h.join().unwrap();
+        }
+        let items = load_items(&d);
+        assert_eq!(items.len(), n, "并发 record 不得丢条目：{items:?}");
+
+        // 再 16 线程同时 remove → 最终应为空（一条都不许残留）。
+        let barrier2 = Arc::new(Barrier::new(n));
+        let mut handles2 = Vec::new();
+        for i in 0..n {
+            let dd = d.clone();
+            let b = barrier2.clone();
+            handles2.push(std::thread::spawn(move || {
+                b.wait();
+                remove_trashed_by_path(&dd, &format!("D:\\Anime\\番{i}"));
+            }));
+        }
+        for h in handles2 {
+            h.join().unwrap();
+        }
+        assert!(load_items(&d).is_empty(), "并发 remove 后应为空：{:?}", load_items(&d));
         let _ = std::fs::remove_dir_all(&d);
     }
 }

@@ -256,10 +256,31 @@ def node_check_all(files: list[str]) -> tuple[bool, str]:
     return True, "检查 %d 个 JS，全部通过" % len(files)
 
 
+def parse_porcelain_z(raw: str) -> list[str]:
+    """解析 `git status --porcelain -uall -z` 输出，返回新增/修改文件相对路径。"""
+    tokens = raw.split("\0")
+    out: list[str] = []
+    i = 0
+    while i < len(tokens):
+        entry = tokens[i]
+        i += 1
+        if len(entry) < 4:
+            continue
+        code = entry[:2]
+        rel = entry[3:]
+        if "R" in code or "C" in code:
+            i += 1  # -z 下 rename/copy 的新旧路径分两个 NUL 字段，先新后旧
+        if "D" in code:
+            continue
+        if rel:
+            out.append(rel)
+    return out
+
+
 def changed_files() -> list[Path]:
     """返回工作区 + 暂存区中新增或修改的文件路径。"""
     p = subprocess.run(
-        ["git", "status", "--porcelain", "-uall"],
+        ["git", "-c", "core.quotepath=false", "status", "--porcelain", "-uall", "-z"],
         cwd=str(ROOT), capture_output=True, text=True,
         encoding="utf-8", errors="replace",
         creationflags=_CREATE_NO_WINDOW,
@@ -267,16 +288,7 @@ def changed_files() -> list[Path]:
     if p.returncode != 0:
         return []
     out: list[Path] = []
-    for line in p.stdout.splitlines():
-        if len(line) < 4:
-            continue
-        code = line[:2]
-        if "D" in code:
-            continue
-        rel = line[3:].strip()
-        if " -> " in rel:
-            rel = rel.split(" -> ", 1)[1].strip()
-        rel = rel.strip('"')
+    for rel in parse_porcelain_z(p.stdout):
         full = ROOT / rel
         if full.is_file():
             out.append(full)

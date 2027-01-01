@@ -22,6 +22,7 @@ const path = require('node:path');
 
 const SRC = fs.readFileSync(path.join(__dirname, 'source.js'), 'utf8');
 const SESSION_SRC = fs.readFileSync(path.join(__dirname, 'session.js'), 'utf8');
+const CHROME_SRC = fs.readFileSync(path.join(__dirname, 'chrome.js'), 'utf8');
 const RENDER_SRC = fs.readFileSync(path.join(__dirname, 'render.js'), 'utf8');
 const READER_SRC = fs.readFileSync(path.join(__dirname, '..', 'reader.js'), 'utf8');
 
@@ -310,6 +311,74 @@ test('T4 换书 / 在线切章前清空旧 blob 缓存', async () => {
 
   /* 测试 teardown：readerOpen 会启动会话租约（session.js 的 1 小时上限
      setTimeout 用的是本沙箱真实定时器），不停止会把 node --test 进程吊住。 */
+  ctx.readerLeaseStop();
+});
+
+test('F4 阅读模式按书记忆：本书优先、未命中回退全局、回本恢复本书模式', async () => {
+  const store = new Map();
+  const ls = {
+    getItem: (k) => (store.has(String(k)) ? store.get(String(k)) : null),
+    setItem: (k, v) => { store.set(String(k), String(v)); },
+    removeItem: (k) => { store.delete(String(k)); },
+  };
+  const MODES = ['vertical', 'ltr', 'rtl', 'dbl-ltr', 'dbl-rtl'];
+  const norm = (m) => {
+    const s = String(m || '').trim();
+    return MODES.indexOf(s) >= 0 ? s : '';
+  };
+  const ctx = makeModuleCtx({
+    localStorage: ls,
+    setTimeout: () => 1,
+    clearTimeout: () => { },
+    readerNormMode: norm,
+    readerEl: () => null,
+    readerPref: { enhance: false, bg: '', full: false },
+    readerSizeCache: {},
+    readerState: { pages: [], cur: 0, online: false, serial: false, open: false },
+    readerLocalBook: async () => ({ title: '书', pages: [{ local: 'b/1.jpg' }] }),
+    readerDedupePages: (ps) => ({ pages: ps, map: {} }),
+    api: async () => ({ progress: {} }),
+  }, [SRC, SESSION_SRC, CHROME_SRC]);
+
+  // 打开 bookA：无任何旧数据 → 默认 vertical
+  const pA = ctx.readerOpen('bookA');
+  assert.equal(ctx.readerState.mode, 'vertical');
+  await pA;
+  ctx.readerLeaseStop();
+
+  // 在 bookA 切到 rtl：全局与本书 key 同时落盘
+  ctx.READER_MODES = MODES;
+  ctx.readerSetMode('rtl');
+  assert.equal(ctx.readerState.mode, 'rtl');
+  assert.equal(store.get('readerMode'), 'rtl');
+  assert.equal(store.get('readerMode:bookA'), 'rtl');
+
+  // 打开 bookB（无本书记录）：第一帧与稳定态都回退全局 rtl，且不把全局钉进 bookB
+  const pB = ctx.readerOpen('bookB');
+  assert.equal(ctx.readerState.mode, 'rtl', '第一帧即回退全局模式');
+  await pB;
+  ctx.readerLeaseStop();
+  assert.equal(store.get('readerMode:bookB'), undefined, '未命中不得把全局值钉成 bookB 专属');
+
+  // 在 bookB 切到 dbl-ltr → 全局与 bookB 都变，bookA 不动
+  ctx.readerSetMode('dbl-ltr');
+  assert.equal(store.get('readerMode'), 'dbl-ltr');
+  assert.equal(store.get('readerMode:bookB'), 'dbl-ltr');
+  assert.equal(store.get('readerMode:bookA'), 'rtl');
+
+  // 再打开 bookA：恢复本书 rtl（压过全局 dbl-ltr），第一帧就正确
+  const pA2 = ctx.readerOpen('bookA');
+  assert.equal(ctx.readerState.mode, 'rtl', '第一帧即用本书模式');
+  await pA2;
+  assert.equal(ctx.readerState.mode, 'rtl');
+  ctx.readerLeaseStop();
+
+  // 在线源 key 同口径：online:<源>:<id> 也按书记忆
+  ctx.readerModeBookSet('online:src1:42', 'ltr');
+  assert.equal(ctx.readerModeBookStored('online:src1:42'), 'ltr');
+  const pOn = ctx.readerOpenRemote({ key: 'online:src1:42', title: '在线', pages: [{ url: 'http://a/1.jpg', ck: 'c1' }] });
+  assert.equal(ctx.readerState.mode, 'ltr');
+  await pOn;
   ctx.readerLeaseStop();
 });
 

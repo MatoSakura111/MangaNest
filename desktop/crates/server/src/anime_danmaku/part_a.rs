@@ -301,10 +301,16 @@ pub fn parse_dandan_json(v: &Value) -> Vec<DanmakuItem> {
     out
 }
 
-/// 合并多源弹幕：按时间排序，0.8 秒内同文本去重，封顶 MAX_COMMENTS。
+/// 合并多源弹幕：全量按时间升序（同刻按字段定序保证确定性）、0.8 秒内同文本去重；
+/// 超过 MAX_COMMENTS 时按序号等距抽稀，保留首尾并覆盖整条时间轴。
 pub fn merge_items(mut items: Vec<DanmakuItem>) -> Vec<Value> {
-    items.sort_by(|a, b| a.t.total_cmp(&b.t));
-    let mut out = Vec::with_capacity(items.len().min(MAX_COMMENTS));
+    items.sort_by(|a, b| {
+        a.t.total_cmp(&b.t)
+            .then_with(|| a.mode.cmp(&b.mode))
+            .then_with(|| a.color.cmp(&b.color))
+            .then_with(|| a.text.cmp(&b.text))
+    });
+    let mut deduped: Vec<DanmakuItem> = Vec::with_capacity(items.len());
     let mut seen: HashMap<String, f64> = HashMap::new();
     for it in items {
         if let Some(&prev) = seen.get(&it.text) {
@@ -313,12 +319,23 @@ pub fn merge_items(mut items: Vec<DanmakuItem>) -> Vec<Value> {
             }
         }
         seen.insert(it.text.clone(), it.t);
-        out.push(json!([it.t, it.mode, it.color, it.text]));
-        if out.len() >= MAX_COMMENTS {
-            break;
-        }
+        deduped.push(it);
     }
-    out
+    let picked: Vec<DanmakuItem> = if deduped.len() <= MAX_COMMENTS {
+        deduped
+    } else if MAX_COMMENTS <= 1 {
+        deduped.into_iter().take(MAX_COMMENTS).collect()
+    } else {
+        let last = deduped.len() - 1;
+        let denom = MAX_COMMENTS - 1;
+        (0..MAX_COMMENTS)
+            .map(|i| {
+                let idx = (i * last + denom / 2) / denom;
+                deduped[idx].clone()
+            })
+            .collect()
+    };
+    picked.into_iter().map(|it| json!([it.t, it.mode, it.color, it.text])).collect()
 }
 
 pub(super) fn inflate_maybe(bytes: &[u8]) -> String {
@@ -516,6 +533,63 @@ mod tests {
         assert_eq!(clean_series_title("某番 第14回"), "某番");
         assert_eq!(clean_series_title("水星领航员 · 第 5 话"), "水星领航员");
         assert_eq!(clean_series_title("某番 第三季"), "某番 第三季");
+    }
+
+    #[test]
+    fn dm03_merge_over_cap_spreads_across_full_timeline() {
+        let total = MAX_COMMENTS * 2;
+        let make = |rev: bool| -> Vec<DanmakuItem> {
+            let idxs: Vec<usize> = if rev { (0..total).rev().collect() } else { (0..total).collect() };
+            idxs.into_iter()
+                .map(|i| DanmakuItem {
+                    t: i as f64 * 0.5,
+                    mode: 1,
+                    color: 0xFFFFFF,
+                    text: format!("弹幕{i}"),
+                })
+                .collect()
+        };
+        let merged = merge_items(make(false));
+        assert_eq!(merged.len(), MAX_COMMENTS);
+        let times: Vec<f64> = merged.iter().map(|v| v[0].as_f64().unwrap_or(-1.0)).collect();
+        assert!(times.windows(2).all(|w| w[0] <= w[1]), "合并结果必须保持时间升序");
+        let max_t = (total - 1) as f64 * 0.5;
+        let tail_t = times.last().copied().unwrap_or(0.0);
+        assert!(tail_t >= max_t - 1.0, "末尾时间段弹幕不得被裁光：last={tail_t}");
+        assert!(times.iter().any(|t| *t >= max_t * 0.75), "后半集必须有代表性弹幕");
+        assert_eq!(merged[0][1], json!(1));
+        assert_eq!(merged[0][2], json!(0xFFFFFF));
+        assert!(merged[0][3].as_str().is_some(), "输出格式保持 [t, mode, color, text]");
+        assert_eq!(merged, merge_items(make(true)), "结果确定性与源顺序无关");
+    }
+
+    #[test]
+    fn dm04_merge_dedupes_same_text_within_window_even_over_cap() {
+        let total = MAX_COMMENTS * 3;
+        let items: Vec<DanmakuItem> = (0..total)
+            .map(|i| {
+                let base = (i / 2) as f64 * 2.0;
+                DanmakuItem {
+                    t: if i % 2 == 0 { base } else { base + 0.2 },
+                    mode: 1,
+                    color: 0xFFFFFF,
+                    text: format!("重复{}", i / 2),
+                }
+            })
+            .collect();
+        let merged = merge_items(items);
+        assert_eq!(merged.len(), MAX_COMMENTS);
+        let mut texts: Vec<&str> = merged.iter().filter_map(|v| v[3].as_str()).collect();
+        texts.sort_unstable();
+        texts.dedup();
+        assert_eq!(texts.len(), MAX_COMMENTS, "0.8 秒内同文本必须去重");
+
+        let small = vec![
+            DanmakuItem { t: 1.0, mode: 1, color: 0xFFFFFF, text: "同句".into() },
+            DanmakuItem { t: 1.3, mode: 1, color: 0xFFFFFF, text: "同句".into() },
+            DanmakuItem { t: 2.0, mode: 1, color: 0xFFFFFF, text: "同句".into() },
+        ];
+        assert_eq!(merge_items(small).len(), 2, "0.8 秒窗口内同文本去重，窗口外保留");
     }
 }
 

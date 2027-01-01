@@ -166,35 +166,94 @@ pub(crate) fn map_hit(
 
 pub(crate) use mh_core::clock::now_secs_f64 as now_secs;
 
+/// 线路历史成绩的半衰期（秒）：每周权重减半，旧战绩不再永久主导排序。
+pub(crate) const STATS_HALF_LIFE_SECS: f64 = 7.0 * 86400.0;
+
+fn decay_factor(dt_secs: f64) -> f64 {
+    if dt_secs <= 0.0 {
+        1.0
+    } else {
+        0.5f64.powf(dt_secs / STATS_HALF_LIFE_SECS)
+    }
+}
+
+fn stats_row_fields(row: Option<&Value>) -> (f64, f64, f64) {
+    match row {
+        Some(r) => (
+            r.get("ok").and_then(Value::as_f64).unwrap_or(0.0).max(0.0),
+            r.get("bad").and_then(Value::as_f64).unwrap_or(0.0).max(0.0),
+            r.get("at").and_then(Value::as_f64).unwrap_or(0.0),
+        ),
+        None => (0.0, 0.0, 0.0),
+    }
+}
+
+fn stats_row_for<'a>(doc: &'a Value, srcid: &str, key: &str) -> Option<&'a Value> {
+    doc.get(format!("{srcid}|{key}")).or_else(|| doc.get(key))
+}
+
+/// 把旧成绩按 `at` → `now` 衰减后再计入本次结果；`at <= 0` 的旧格式不衰减。
+pub(crate) fn stats_bump(ok: f64, bad: f64, at: f64, success: bool, now: f64) -> (f64, f64) {
+    let f = if at > 0.0 {
+        decay_factor(now - at)
+    } else {
+        1.0
+    };
+    let mut good = ok.max(0.0) * f;
+    let mut fail = bad.max(0.0) * f;
+    if success {
+        good += 1.0;
+    } else {
+        fail += 1.0;
+    }
+    (good, fail)
+}
+
+/// 衰减分：无历史或历史衰减殆尽 = 0.5；拉普拉斯平滑避免单次成败极端化，极小次数微调用于稳定同分。
+pub(crate) fn stats_score_fields(ok: f64, bad: f64, at: f64, now: f64) -> f64 {
+    let f = if at > 0.0 {
+        decay_factor(now - at)
+    } else {
+        1.0
+    };
+    let g = ok.max(0.0) * f;
+    let b = bad.max(0.0) * f;
+    if g + b <= 1e-9 {
+        return 0.5;
+    }
+    (g + 0.5) / (g + b + 1.0) + 0.0001 * g
+}
+
+/// 原始计数（兼容旧 `onsrc_stats.json` 的 ok/bad/at 结构），浮点衰减值四舍五入为整数。
 pub(crate) fn stats_of(state: &AppState, srcid: &str, key: &str) -> (u64, u64) {
     disk_read(stats_cell(), "onsrc_stats.json", state, |doc| {
-        let row = doc
-            .get(format!("{srcid}|{key}"))
-            .or_else(|| doc.get(key))
-            .cloned()
-            .unwrap_or_else(|| json!({}));
-        (
-            row.get("ok").and_then(Value::as_u64).unwrap_or(0),
-            row.get("bad").and_then(Value::as_u64).unwrap_or(0),
-        )
+        let (ok, bad, _) = stats_row_fields(stats_row_for(doc, srcid, key));
+        (ok.round() as u64, bad.round() as u64)
+    })
+}
+
+/// 给线路排序用的衰减分（`now` 注入便于测试）。
+pub(crate) fn stats_score_at(state: &AppState, srcid: &str, key: &str, now: f64) -> f64 {
+    disk_read(stats_cell(), "onsrc_stats.json", state, |doc| {
+        let (ok, bad, at) = stats_row_fields(stats_row_for(doc, srcid, key));
+        stats_score_fields(ok, bad, at, now)
     })
 }
 
 pub(crate) fn stats_add(state: &AppState, srcid: &str, key: &str, ok: bool) {
+    stats_add_at(state, srcid, key, ok, now_secs());
+}
+
+pub(crate) fn stats_add_at(state: &AppState, srcid: &str, key: &str, ok: bool, now: f64) {
     let key = key.trim();
     if key.is_empty() {
         return;
     }
     disk_with(stats_cell(), "onsrc_stats.json", state, |doc| {
         let full = format!("{srcid}|{key}");
-        let mut good = doc[&full].get("ok").and_then(Value::as_u64).unwrap_or(0);
-        let mut bad = doc[&full].get("bad").and_then(Value::as_u64).unwrap_or(0);
-        if ok {
-            good += 1;
-        } else {
-            bad += 1;
-        }
-        doc[&full] = json!({"ok": good, "bad": bad, "at": now_secs() as i64});
+        let (old_ok, old_bad, at) = stats_row_fields(doc.get(&full));
+        let (good, fail) = stats_bump(old_ok, old_bad, at, ok, now);
+        doc[&full] = json!({"ok": good, "bad": fail, "at": now});
     });
 }
 
@@ -432,6 +491,71 @@ mod tests {
         assert_eq!(stats_of(&st, "mxdm", "legacy.example"), (3, 1));
         assert_eq!(stats_of(&st, "mxdm", "missing"), (0, 0));
         assert!(tmp_files(&dir).is_empty());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stats_decay_pure_functions_use_injected_time() {
+        let half = STATS_HALF_LIFE_SECS;
+        let (ok, bad) = stats_bump(10.0, 4.0, 1000.0, false, 1000.0 + half);
+        assert!((ok - 5.0).abs() < 1e-9);
+        assert!((bad - 3.0).abs() < 1e-9);
+        // 无时间戳的旧版数据不衰减
+        assert_eq!(
+            stats_bump(3.0, 1.0, 0.0, true, 2_000_000_000.0),
+            (4.0, 1.0)
+        );
+        // 分数：无历史 0.5；近期失败低分；久远失败衰减回中性；近期成功高于中性
+        let now = 2_000_000_000.0;
+        assert_eq!(stats_score_fields(0.0, 0.0, 0.0, now), 0.5);
+        let recent_bad = stats_score_fields(0.0, 1.0, now - 60.0, now);
+        let old_bad = stats_score_fields(0.0, 1.0, now - 60.0 * 86400.0, now);
+        let recent_ok = stats_score_fields(1.0, 0.0, now - 60.0, now);
+        assert!(recent_bad < old_bad);
+        assert!((old_bad - 0.5).abs() < 0.05);
+        assert!(recent_ok > 0.5);
+        // 久到完全衰减后回到中性 0.5
+        assert_eq!(
+            stats_score_fields(0.0, 1000.0, now - 100.0 * half, now),
+            0.5
+        );
+    }
+
+    #[test]
+    fn stats_add_at_decays_previous_counts_and_reads_legacy_rows() {
+        let _g = global_store_lock();
+        let (st, dir) = tmp_state("stats-decay");
+        let base = 1_700_000_000.0;
+        std::fs::write(
+            dir.join("onsrc_stats.json"),
+            br#"{"legacy.example":{"ok":3,"bad":1}}"#,
+        )
+        .unwrap();
+        assert_eq!(stats_of(&st, "age", "legacy.example"), (3, 1));
+
+        stats_add_at(&st, "girigiri", "line-a", true, base);
+        stats_add_at(&st, "girigiri", "line-a", false, base + STATS_HALF_LIFE_SECS);
+        let doc: Value =
+            serde_json::from_slice(&std::fs::read(dir.join("onsrc_stats.json")).unwrap())
+                .unwrap();
+        let row = &doc["girigiri|line-a"];
+        assert!((row["ok"].as_f64().unwrap() - 0.5).abs() < 1e-9);
+        assert!((row["bad"].as_f64().unwrap() - 1.0).abs() < 1e-9);
+        assert_eq!(row["at"].as_f64(), Some(base + STATS_HALF_LIFE_SECS));
+
+        // 衰减分随注入时间滑向中性
+        let at = base + STATS_HALF_LIFE_SECS;
+        let score_then = stats_score_at(&st, "girigiri", "line-a", at);
+        let score_later = stats_score_at(&st, "girigiri", "line-a", at + 30.0 * STATS_HALF_LIFE_SECS);
+        assert!(score_then < score_later);
+        assert!((score_later - 0.5).abs() < 0.01);
+
+        // 同一时刻连续记两次 → 原始计数 (1,1)，旧版裸键仍可回退读取
+        stats_add_at(&st, "girigiri", "fresh", true, base);
+        stats_add_at(&st, "girigiri", "fresh", false, base);
+        assert_eq!(stats_of(&st, "girigiri", "fresh"), (1, 1));
+        assert_eq!(stats_of(&st, "mxdm", "legacy.example"), (3, 1));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

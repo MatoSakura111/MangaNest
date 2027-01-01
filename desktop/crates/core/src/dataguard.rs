@@ -382,14 +382,46 @@ fn note_suffix(note: &str) -> &'static str {
 /// DS-15/16：入包前对每个账本做解析 + 结构 + 条数骤降校验；读不出来/坏形状写进
 /// manifest `errors[]` 并标 `degraded`，**坏账本不入包**（不静默混入、不挤出好包）。
 pub fn make_backup(data: &Path, note: &str) -> Result<Value, String> {
+    make_backup_inner(data, note, None)
+}
+
+/// `make_backup` 的可注入故障实现（`fail_at` 在写第 N 个文件前返回错误，测试用）。
+///
+/// 先写同目录临时文件 `<最终名>.tmp`：`finish()` + 落盘成功后才原子 rename 到最终
+/// `.zip`；任何错误路径都删掉临时文件并返回 Err。这样中途失败/崩溃不会在备份目录
+/// 留下会被 `prune` 误当好包轮换的半截 `.zip`（`.tmp` 结尾也不被 `list_backups` /
+/// `prune` 认，它们只匹配 `mh-data-*.zip`）。成功路径的文件名 / manifest / 返回 JSON 不变。
+fn make_backup_inner(data: &Path, note: &str, fail_at: Option<usize>) -> Result<Value, String> {
     if !data.is_dir() {
         return Err("数据目录不存在".into());
     }
     let dir = data.join(BACKUP_DIR);
     std::fs::create_dir_all(&dir).map_err(|e| format!("建备份目录失败：{e}"))?;
     let prev = previous_counts(&dir);
-    // 同一秒可能打两份（比如"恢复前的安全备份"紧跟着手动备份）：
-    // 文件名撞了会**覆盖前一份**，所以撞了就加序号。
+    let (name, path, tmp) = next_backup_path(&dir, note);
+    let files = collect(data);
+    match write_backup_archive(data, note, &tmp, &path, &prev, &files, fail_at) {
+        Ok((manifest, degraded, errors)) => {
+            prune(&dir);
+            let bytes = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+            Ok(json!({
+                "name": name, "bytes": bytes, "files": manifest.len(), "at": file_stamp(&path),
+                "degraded": degraded, "errors": errors,
+            }))
+        }
+        Err(e) => {
+            // 任何失败路径都清掉临时文件，绝不留半截 zip 或残 tmp。
+            let _ = std::fs::remove_file(&tmp);
+            Err(e)
+        }
+    }
+}
+
+/// 选出不撞名的最终备份路径，并给出同目录临时文件路径。
+///
+/// 同一秒可能打两份（比如"恢复前的安全备份"紧跟着手动备份）：文件名撞了会**覆盖
+/// 前一份**，所以撞了就加序号。
+fn next_backup_path(dir: &Path, note: &str) -> (String, PathBuf, PathBuf) {
     let ts = stamp();
     let suffix = note_suffix(note);
     let mut name = format!("{BACKUP_PREFIX}{ts}{suffix}.zip");
@@ -399,10 +431,23 @@ pub fn make_backup(data: &Path, note: &str) -> Result<Value, String> {
         n += 1;
     }
     let path = dir.join(&name);
+    let tmp = dir.join(format!("{name}.tmp"));
+    (name, path, tmp)
+}
 
-    let files = collect(data);
+/// 把账本写进临时文件 `tmp`，`finish()` + 落盘成功后原子 rename 到 `path`。
+/// 返回 `(manifest, degraded, errors)`；任何错误原样返回 Err（临时文件由调用方清理）。
+fn write_backup_archive(
+    data: &Path,
+    note: &str,
+    tmp: &Path,
+    path: &Path,
+    prev: &HashMap<String, u64>,
+    files: &[PathBuf],
+    fail_at: Option<usize>,
+) -> Result<(Vec<Value>, bool, Vec<Value>), String> {
     let mut zf = zip::ZipWriter::new(
-        File::create(&path).map_err(|e| format!("建备份文件失败：{e}"))?,
+        File::create(tmp).map_err(|e| format!("建备份文件失败：{e}"))?,
     );
     let opts: zip::write::SimpleFileOptions = zip::write::SimpleFileOptions::default()
         .compression_method(zip::CompressionMethod::Deflated);
@@ -412,13 +457,19 @@ pub fn make_backup(data: &Path, note: &str) -> Result<Value, String> {
     let mut degraded = false;
     // DS-15/16：必需账本（当前仅 core 的 config.json）缺失即 degraded。可选账本缺失不算坏
     // （用户真实 data 里 meta.json 本就可能缺、首次运行部分账本尚未生成，别一刀切判 degraded）。
-    for (name, required) in MANAGED {
-        if *required && !data.join(*name).is_file() {
-            errors.push(json!({"name": *name, "reason": "必需账本缺失"}));
+    for (ledger, required) in MANAGED {
+        if *required && !data.join(*ledger).is_file() {
+            errors.push(json!({"name": *ledger, "reason": "必需账本缺失"}));
             degraded = true;
         }
     }
-    for p in &files {
+    let mut step = 0usize;
+    for p in files {
+        // 测试故障注入：在写第 `fail_at` 个文件前返回 Err（此时 tmp 里已有半截内容）。
+        if fail_at == Some(step) {
+            return Err("注入备份写入失败".to_string());
+        }
+        step += 1;
         let rel = p
             .strip_prefix(data)
             .map(|r| r.to_string_lossy().replace('\\', "/"))
@@ -473,14 +524,12 @@ pub fn make_backup(data: &Path, note: &str) -> Result<Value, String> {
         .map_err(|e| format!("写清单失败：{e}"))?;
     zf.write_all(meta.to_string().as_bytes())
         .map_err(|e| format!("写清单失败：{e}"))?;
-    zf.finish().map_err(|e| format!("收尾失败：{e}"))?;
-
-    prune(&dir);
-    let bytes = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-    Ok(json!({
-        "name": name, "bytes": bytes, "files": manifest.len(), "at": file_stamp(&path),
-        "degraded": degraded, "errors": errors,
-    }))
+    let file = zf.finish().map_err(|e| format!("收尾失败：{e}"))?;
+    file.sync_all().map_err(|e| format!("备份落盘失败：{e}"))?;
+    drop(file);
+    // 落盘完成 → 原子改名（统一走 atomic.rs），此后才是正式备份文件。
+    atomic::atomic_rename(tmp, path).map_err(|e| format!("备份落盘失败：{e}"))?;
+    Ok((manifest, degraded, errors))
 }
 
 /// 只留最新若干份，**按池分别管理**（DS-16）：
@@ -1360,6 +1409,60 @@ mod tests {
             !names.iter().any(|n| n.ends_with(".prev")),
             ".prev 临时回滚副本不得入包：{names:?}"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ---------- 备份半截 zip：先写 .tmp 再原子 rename ----------
+
+    fn backup_dir_entries(dir: &Path) -> Vec<String> {
+        std::fs::read_dir(dir.join(BACKUP_DIR))
+            .map(|rd| {
+                rd.flatten()
+                    .map(|e| e.file_name().to_string_lossy().to_string())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn backup_success_renames_tmp_to_zip_without_leftover() {
+        let dir = tmp("bak-tmp-ok");
+        seed(&dir);
+        let made = make_backup(&dir, "manual").unwrap();
+        let nm = made["name"].as_str().unwrap().to_string();
+        // 最终 .zip 存在且是有效 zip（manifest 可读）。
+        let final_path = dir.join(BACKUP_DIR).join(&nm);
+        assert!(final_path.is_file(), "成功应落最终 .zip：{nm}");
+        assert!(read_backup_manifest(&final_path).is_some(), "成功包应是有效 zip");
+        // 无残留 .tmp。
+        let entries = backup_dir_entries(&dir);
+        assert!(
+            entries.iter().all(|n| !n.ends_with(".tmp")),
+            "成功后不应残留 .tmp：{entries:?}"
+        );
+        // list_backups 只认 .zip，且能看到这份。
+        assert!(list_backups(&dir).iter().any(|v| v["name"] == json!(nm)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn backup_failure_leaves_no_half_zip_or_tmp() {
+        let dir = tmp("bak-tmp-fail");
+        seed(&dir);
+        // 注入：写第 2 个文件前失败（此时 tmp 里已有半截数据）。
+        let res = make_backup_inner(&dir, "manual", Some(1));
+        assert!(res.is_err(), "注入失败应返回 Err：{res:?}");
+        let entries = backup_dir_entries(&dir);
+        assert!(
+            entries.iter().all(|n| !n.ends_with(".zip")),
+            "失败不得留半截 .zip：{entries:?}"
+        );
+        assert!(
+            entries.iter().all(|n| !n.ends_with(".tmp")),
+            "失败不得残留 .tmp：{entries:?}"
+        );
+        // 半截 zip 不会被 prune/list 当正常备份。
+        assert!(list_backups(&dir).is_empty(), "失败不得产生可被识别的备份：{:?}", list_backups(&dir));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -82,6 +82,165 @@ test('import merges into local IDB instead of wiping local entries and keeps loc
   assert.equal(kv.get('anime_watch')['ep02.mp4'].pos, 50);
 });
 
+test('export reuses persisted local modification time and only advances when local content changes', async () => {
+  const { kv, sync } = setup({
+    config: { startTab: 'lib', look: { bg: '#111' } },
+    progress: { progress: { b1: { page: 4, at: '2026-12-16T00:00:00Z' } }, readerMode: 'scroll' },
+  });
+  const first = await sync.exportSnapshot();
+  assert.equal(first.updatedAt, 0, '首次建立基线不把未改动本地盖成导出时刻');
+  const unchanged = await sync.exportSnapshot();
+  assert.equal(unchanged.updatedAt, first.updatedAt, '未改动本地重复导出 updatedAt 保持稳定');
+
+  kv.set('config', { startTab: 'anime', look: { bg: '#222' } });
+  const changeStartedAt = Date.now();
+  const changed = await sync.exportSnapshot();
+  assert.ok(changed.updatedAt >= changeStartedAt, '本地数据实际变更后推进 updatedAt');
+  const changedAgain = await sync.exportSnapshot();
+  assert.equal(changedAgain.updatedAt, changed.updatedAt, '变更后未再改动导出沿用该时间');
+});
+
+test('remote config updated later wins merge over unchanged local export', async () => {
+  const { sync } = setup({
+    config: { startTab: 'lib', look: { bg: '#111' }, readingPref: 'scroll' },
+  });
+  const local = await sync.exportSnapshot();
+  const remoteUpdatedAt = Date.now() - 1000;
+  assert.ok(remoteUpdatedAt > local.updatedAt);
+  const remote = {
+    version: 2, schemaVersion: 2, app: 'manganest', updatedAt: remoteUpdatedAt,
+    config: { startTab: 'anime', look: { bg: '#222' }, readingPref: 'page' },
+    progress: { progress: {}, readerMode: 'scroll' },
+  };
+  const merged = sync.mergeSnapshots(local, remote);
+  assert.equal(merged.config.startTab, 'anime', '远端较晚配置应生效');
+  assert.equal(merged.config.look.bg, '#222');
+  assert.equal(merged.config.readingPref, 'page');
+});
+
+test('real local config change advances timestamp and beats older remote config', async () => {
+  const { kv, sync } = setup({
+    config: { startTab: 'lib', look: { bg: '#111' } },
+  });
+  const first = await sync.exportSnapshot();
+  kv.set('config', { startTab: 'anime', look: { bg: '#222' } });
+  const local = await sync.exportSnapshot();
+  assert.ok(local.updatedAt > first.updatedAt);
+  const remote = {
+    version: 2, schemaVersion: 2, app: 'manganest', updatedAt: first.updatedAt,
+    config: { startTab: 'lib', look: { bg: '#111' } },
+  };
+  const merged = sync.mergeSnapshots(local, remote);
+  assert.equal(merged.config.startTab, 'anime');
+  assert.equal(merged.config.look.bg, '#222');
+});
+
+test('imported snapshot config takes effect and merged baseline does not spoof newer local time', async () => {
+  const { kv, sync } = setup({
+    config: { startTab: 'lib', look: { bg: '#111' } },
+    progress: { progress: { localBook: { page: 8, at: '2026-12-17T00:00:00Z' } }, readerMode: 'scroll' },
+  });
+  const before = await sync.exportSnapshot();
+  const importedUpdatedAt = Date.now() - 1000;
+  await sync.importSnapshot({
+    version: 2, schemaVersion: 2, app: 'manganest', updatedAt: importedUpdatedAt,
+    config: { startTab: 'anime', look: { bg: '#333' }, readingPref: 'page', mangaRoot: 'E:/ShouldNotLand' },
+    progress: { progress: { deskBook: { page: 12, at: '2026-12-18T00:00:00Z' } }, readerMode: 'dbl' },
+  });
+  assert.equal(before.updatedAt, 0);
+  assert.equal(kv.get('config').startTab, 'anime', '导入快照较新的配置不被本地旧值盖掉');
+  assert.equal(kv.get('config').look.bg, '#333');
+  assert.equal(kv.get('config').readingPref, 'page');
+  assert.equal(kv.get('config').mangaRoot, undefined, '本机目录字段仍不落地');
+  assert.equal(kv.get('progress').progress.localBook.page, 8, '本地进度不丢');
+  assert.equal(kv.get('progress').progress.deskBook.page, 12);
+
+  const afterImport = await sync.exportSnapshot();
+  assert.equal(afterImport.updatedAt, importedUpdatedAt, '导入后的本地有效时间跟随导入快照时间');
+  const newerRemote = {
+    version: 2, schemaVersion: 2, app: 'manganest', updatedAt: importedUpdatedAt + 500,
+    config: { startTab: 'look', look: { bg: '#444' }, readingPref: 'scroll' },
+  };
+  const mergedLater = sync.mergeSnapshots(afterImport, newerRemote);
+  assert.equal(mergedLater.config.startTab, 'look', '导入后仍未改动的本地不应压过更晚的远端配置');
+  assert.equal(mergedLater.config.look.bg, '#444');
+});
+
+test('export keeps local modification time when unchanged and only advances after real local change', async () => {
+  const { kv, sync } = setup({ config: { startTab: 'lib', look: { bg: '#111' } } });
+  const first = await sync.exportSnapshot();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const second = await sync.exportSnapshot();
+  assert.equal(second.updatedAt, first.updatedAt, '未改动本地重复导出 updatedAt 不随导出时刻推进');
+  assert.ok(second.updatedAt <= Date.now());
+
+  // 模拟本地配置实际修改
+  kv.set('config', { startTab: 'anime', look: { bg: '#222' } });
+  const before = Date.now();
+  const changed = await sync.exportSnapshot();
+  assert.ok(changed.updatedAt >= before && changed.updatedAt <= Date.now(), '本地变更后 updatedAt 推进到真实修改时间');
+  const again = await sync.exportSnapshot();
+  assert.equal(again.updatedAt, changed.updatedAt, '变更后未再改动继续沿用同一修改时间');
+});
+
+test('remote config updated later wins when merging unchanged local export', async () => {
+  const { sync } = setup({
+    config: { startTab: 'lib', look: { bg: '#111' }, readingPref: 'scroll' },
+    progress: { progress: { b1: { page: 4, at: '2024-01-01T00:00:00Z' } }, readerMode: 'scroll' },
+  });
+  const local = await sync.exportSnapshot();
+  const remote = {
+    version: 2, schemaVersion: 2, app: 'manganest',
+    updatedAt: Date.now() - 5000,
+    config: { startTab: 'anime', look: { bg: '#222' }, readingPref: 'dbl', archiveMode: 'zip' },
+  };
+  assert.ok(local.updatedAt < remote.updatedAt, '未改动本地导出时间不应晚于远端配置更新时间');
+  const merged = sync.mergeSnapshots(local, remote);
+  assert.equal(merged.config.startTab, 'anime');
+  assert.equal(merged.config.look.bg, '#222');
+  assert.equal(merged.config.readingPref, 'dbl');
+  assert.equal(merged.config.archiveMode, 'zip');
+});
+
+test('imported snapshot with later update overrides older local config and keeps merge rules', async () => {
+  const { kv, sync } = setup({
+    config: { mangaRoot: 'local:/Keep', startTab: 'lib', look: { bg: '#111' }, readingPref: 'scroll' },
+    progress: { progress: { localBook: { page: 8, at: '2024-01-01T00:00:00Z' } }, readerMode: 'scroll' },
+    anime_watch: { 'local-ep1.mkv': { pos: 10, at: '2024-01-01T00:00:00Z' } },
+    online_data: { __mh_fav: { fLocal: { title: 'Local' } } },
+  });
+  await sync.exportSnapshot();
+  const importedUpdatedAt = Date.now() - 5000;
+  await sync.importSnapshot({
+    version: 2, schemaVersion: 2, app: 'manganest', updatedAt: importedUpdatedAt,
+    config: { startTab: 'anime', look: { bg: '#222' }, readingPref: 'dbl', mangaRoot: 'E:/Skip' },
+    progress: { progress: { deskBook: { page: 12, at: '2024-02-01T00:00:00Z' } }, readerMode: 'dbl' },
+    anime: { watch: { 'desk-ep2.mkv': { pos: 20, at: '2024-02-01T00:00:00Z' } }, onlineWatch: {}, seen: {}, seriesDone: {} },
+    online: { favs: { fDesk: { title: 'Desk' } }, favDeleted: {}, kv: {}, repos: [] },
+  });
+  assert.equal(kv.get('config').mangaRoot, 'local:/Keep', '本机路径不被导入覆盖');
+  assert.equal(kv.get('config').startTab, 'anime', '导入快照配置不被本地旧值覆盖');
+  assert.equal(kv.get('config').look.bg, '#222');
+  assert.equal(kv.get('config').readingPref, 'dbl');
+  assert.equal(kv.get('progress').progress.localBook.page, 8, '本地既有进度保留');
+  assert.equal(kv.get('progress').progress.deskBook.page, 12, '导入进度生效');
+  assert.equal(kv.get('progress').readerMode, 'dbl', '导入阅读模式生效');
+  assert.equal(kv.get('anime_watch')['local-ep1.mkv'].pos, 10, '本地番剧进度保留');
+  assert.equal(kv.get('anime_watch')['desk-ep2.mkv'].pos, 20, '导入番剧进度生效');
+  assert.equal(kv.get('online_data').__mh_fav.fLocal.title, 'Local', '本地收藏保留');
+  assert.equal(kv.get('online_data').__mh_fav.fDesk.title, 'Desk', '导入收藏生效');
+
+  const afterImport = await sync.exportSnapshot();
+  assert.equal(afterImport.updatedAt, importedUpdatedAt, '导入后导出沿用合并后的有效时间，不盖成导入时刻');
+  const newerRemote = {
+    version: 2, schemaVersion: 2, app: 'manganest', updatedAt: importedUpdatedAt + 1000,
+    config: { startTab: 'look', look: { bg: '#333' }, readingPref: 'scroll' },
+  };
+  const mergedNext = sync.mergeSnapshots(afterImport, newerRemote);
+  assert.equal(mergedNext.config.startTab, 'look', '导入后远端再次更新较晚仍能覆盖');
+  assert.equal(mergedNext.config.look.bg, '#333');
+});
+
 test('SNAPSHOT_CONFIG_KEYS stays in exact parity with Rust whitelist', () => {
   const { sync } = setup();
   void sync;

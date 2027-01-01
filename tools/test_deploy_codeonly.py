@@ -90,7 +90,7 @@ class DeployCodeOnlyTests(unittest.TestCase):
 
     def run_ps(self, script: Path, *args: str) -> subprocess.CompletedProcess:
         for i, a in enumerate(args[:-1]):
-            if a in ("-Target", "-FullTarget", "-CleanTarget"):
+            if a in ("-Target", "-FullTarget"):
                 resolved = Path(args[i + 1]).resolve()
                 if not resolved.is_relative_to(self.tmp.resolve()):
                     raise AssertionError(f"测试目标越界，不在 self.tmp 内：{resolved}")
@@ -181,7 +181,7 @@ class DeployCodeOnlyTests(unittest.TestCase):
     def test_update_fast_dryrun_plans(self) -> None:
         r_fe = self.run_ps(
             UPDATE, "-Fast", "-Kind", "frontend", "-DryRun", "-NoLaunch",
-            "-FullTarget", str(self.tmp / "full"), "-CleanTarget", str(self.tmp / "clean"),
+            "-FullTarget", str(self.tmp / "full"),
         )
         self.assertEqual(0, r_fe.returncode, r_fe.stdout + r_fe.stderr)
         self.assertIn("-CodeOnly", r_fe.stdout)
@@ -190,24 +190,31 @@ class DeployCodeOnlyTests(unittest.TestCase):
         self.assertIn("-SkipDataStage", r_fe.stdout)
         self.assertIn("-Release", r_fe.stdout, "纯前端快更必须复用 release profile 而非 dev-opt")
         self.assertIn("-SkipBuild", r_fe.stdout)
+        self.assertIn("-Edition full", r_fe.stdout, "Fast 只部署自用版 full")
         self.assertNotIn("dev-opt", r_fe.stdout, "纯前端快更（不重编）不应引用 dev-opt 二进制")
-        self.assertNotIn("-Clean -SkipBuild", r_fe.stdout, "Fast 默认不应组装纯净版")
+        self.assertNotIn("-Clean", r_fe.stdout, "Fast 不应再组装纯净版")
+        self.assertNotIn("-Edition clean", r_fe.stdout, "Fast 不应再部署纯净版")
 
         r_rs = self.run_ps(
             UPDATE, "-Fast", "-Kind", "rust", "-DryRun", "-NoLaunch",
-            "-FullTarget", str(self.tmp / "full"), "-CleanTarget", str(self.tmp / "clean"),
+            "-FullTarget", str(self.tmp / "full"),
         )
         self.assertEqual(0, r_rs.returncode, r_rs.stdout + r_rs.stderr)
         self.assertIn("dev-opt", r_rs.stdout)
         self.assertIn("-CodeOnly", r_rs.stdout)
+        self.assertIn("-Edition full", r_rs.stdout, "Fast 只部署自用版 full")
         self.assertNotIn("-NoExe", r_rs.stdout)
+        self.assertNotIn("-Clean", r_rs.stdout, "Fast 不应再组装纯净版")
+        self.assertNotIn("-Edition clean", r_rs.stdout, "Fast 不应再部署纯净版")
 
         r_rel = self.run_ps(
             UPDATE, "-DryRun", "-SkipBuild", "-NoLaunch",
-            "-FullTarget", str(self.tmp / "full"), "-CleanTarget", str(self.tmp / "clean"),
+            "-FullTarget", str(self.tmp / "full"),
         )
         self.assertEqual(0, r_rel.returncode, r_rel.stdout + r_rel.stderr)
-        self.assertIn("-Clean", r_rel.stdout, "标准模式仍须保持双版更新")
+        self.assertIn("-Edition full", r_rel.stdout, "标准模式只部署自用版 full")
+        self.assertNotIn("-Clean", r_rel.stdout, "标准模式不再组装纯净版")
+        self.assertNotIn("-Edition clean", r_rel.stdout, "标准模式不再部署纯净版")
 
     def test_full_deploy_prev_excludes_prebaked_and_keeps_single_rollback(self) -> None:
         """完整部署的回滚槽：只保留本次 1 份、先清旧再写入，且不把 342MB prebaked 塞进 _prev-deploy。"""

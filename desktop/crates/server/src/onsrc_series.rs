@@ -158,6 +158,23 @@ pub async fn suggest(q: &str) -> Value {
     json!({"ok": true, "items": items})
 }
 
+/// 解析一次搜索响应并决定是否写缓存：只有网络成功拿到响应才写（即使结果为空）。
+/// 网络失败不写缓存，避免一次抖动把空结果锁 6 小时；失败仍回空数组不拦搜索。
+fn store_search_result<E>(key: &str, resp: Result<String, E>) -> Value {
+    match resp {
+        Ok(t) => {
+            let list = serde_json::from_str::<Value>(&t)
+                .ok()
+                .and_then(|d| d.get("list").and_then(Value::as_array).cloned())
+                .unwrap_or_default();
+            let doc = Value::Array(list);
+            cache_put(key, &doc);
+            doc
+        }
+        Err(_) => Value::Array(Vec::new()),
+    }
+}
+
 /// 取一次候选：镜子回什么就按"标题里有没有这个词"筛，筛空了回空数组。
 /// `pub(crate)` 以便 `anime_aired` 的名称兜底复用同一搜索源（含 `name_cn` 中文别名）。
 pub(crate) async fn suggest_of(q: &str) -> Vec<Value> {
@@ -169,17 +186,8 @@ pub(crate) async fn suggest_of(q: &str) -> Vec<Value> {
                 "{BGM_MIRROR}/search/subject/{}?type=2&responseGroup=large&max_results=30",
                 crate::anime_onsrc::pct(q)
             );
-            let list = match crate::anime_onsrc::net_text(&url, None, 6).await {
-                Ok(t) => serde_json::from_str::<Value>(&t)
-                    .ok()
-                    .and_then(|d| d.get("list").and_then(Value::as_array).cloned())
-                    .unwrap_or_default(),
-                // 连不上就当没有候选：联想挂了不该拦住搜索本身
-                Err(_) => Vec::new(),
-            };
-            let doc = Value::Array(list);
-            cache_put(&key, &doc);
-            doc
+            let resp = crate::anime_onsrc::net_text(&url, None, 6).await;
+            store_search_result(&key, resp)
         }
     };
     let list = list.as_array().cloned().unwrap_or_default();
@@ -445,4 +453,24 @@ mod tests {
         assert_eq!(heat_score(&json!({})), 0);
     }
 
+    #[test]
+    fn search_failure_is_not_cached_but_empty_success_is() {
+        let fail_key = "test-suggest-fail-no-cache";
+        let got = store_search_result::<String>(fail_key, Err("timeout".to_string()));
+        assert_eq!(got, Value::Array(Vec::new()));
+        assert!(cache_get(fail_key).is_none(), "网络失败不能写缓存");
+
+        let empty_key = "test-suggest-empty-cached";
+        let got = store_search_result::<String>(empty_key, Ok(r#"{"list":[]}"#.to_string()));
+        assert_eq!(got, Value::Array(Vec::new()));
+        assert_eq!(cache_get(empty_key), Some(Value::Array(Vec::new())));
+
+        let hit_key = "test-suggest-hit-cached";
+        let got = store_search_result::<String>(
+            hit_key,
+            Ok(r#"{"list":[{"id":1,"name":"A","name_cn":"甲"}]}"#.to_string()),
+        );
+        assert_eq!(got.as_array().map(|a| a.len()), Some(1));
+        assert_eq!(cache_get(hit_key), Some(got));
+    }
 }

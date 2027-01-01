@@ -462,6 +462,22 @@ function _mhOpenShortcuts() {
   m.querySelectorAll('.sc-col[data-sc-scope]').forEach(function (c) {
     c.classList.toggle('on', c.getAttribute('data-sc-scope') === scope);
   });
+  /* 播放器已支持 PageUp/PageDown 切上一集/下一集，补齐速查表（幂等只插一次）。 */
+  var pcol = m.querySelector('.sc-col[data-sc-scope="player"]');
+  if (pcol && !pcol.querySelector('[data-sc-key="pageup"]')) {
+    [['上一集', 'PageUp', 'pageup'], ['下一集', 'PageDown', 'pagedown']].forEach(function (it) {
+      var row = document.createElement('div');
+      row.className = 'sc-row';
+      row.setAttribute('data-sc-key', it[2]);
+      var lab = document.createElement('span');
+      lab.textContent = it[0];
+      var kb = document.createElement('kbd');
+      kb.textContent = it[1];
+      row.appendChild(lab);
+      row.appendChild(kb);
+      pcol.appendChild(row);
+    });
+  }
   var cls = document.getElementById('shortcutClose');
   if (cls && !cls.__bound) {
     cls.__bound = true;

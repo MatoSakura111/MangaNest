@@ -156,7 +156,7 @@ pub(super) fn load_progress(
     let refs = if link_only {
         Vec::new()
     } else {
-        page_list(&root, &item.range, &src)?
+        crate::pages::blocking_io(|| page_list(&root, &item.range, &src))?
     };
     // 已有引用的最大**页号**（不是 max+1）：重跑时 pf 里是 1..n，页数就是 n
     let total = refs

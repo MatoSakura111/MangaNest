@@ -406,29 +406,6 @@
   justify-content:center;
   padding:4px 0 2px;
 }
-.lh-empty{
-  display:flex;
-  flex-direction:column;
-  align-items:center;
-  justify-content:center;
-  gap:6px;
-  padding:44px 20px;
-  text-align:center;
-  color:var(--sub);
-}
-.lh-empty b{
-  font-size:14px;
-  color:var(--ink);
-  text-wrap:balance;
-}
-.lh-empty p{
-  margin:0;
-  max-width:420px;
-  font-size:12.5px;
-  line-height:1.6;
-  text-wrap:pretty;
-}
-
 .modal.libhealth .mfoot{
   flex:0 0 auto;
   display:flex;

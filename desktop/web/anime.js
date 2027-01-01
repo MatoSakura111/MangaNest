@@ -283,9 +283,13 @@
 
   function fail(e) {
     setSum('读取失败', true);
-    body.innerHTML = '<div class="aniempty"><b>列不出动画</b><p class="hint bad">'
-      + esc((e && e.message) || e) + '</p>'
-      + '<button class="ghost small" type="button" data-ani="scan">重试</button></div>';
+    body.innerHTML = window.MHUI.empty({
+      state: 'error',
+      icon: 'info',
+      title: '列不出动画',
+      desc: (e && e.message) || e,
+      action: { label: '重试', cls: 'ghost small', attrs: 'data-ani="scan"' }
+    });
   }
 
   function stopPoll() {

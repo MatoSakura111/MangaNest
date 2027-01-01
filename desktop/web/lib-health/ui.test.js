@@ -122,6 +122,7 @@ function loadUi() {
   window.LIB = { books: [] };
 
   vm.createContext(sandbox);
+  vm.runInContext(read('ui-empty.js'), sandbox, { filename: 'ui-empty.js' });
   vm.runInContext(read('lib-health/audit.js'), sandbox, { filename: 'audit.js' });
   vm.runInContext(read('lib-health/export.js'), sandbox, { filename: 'export.js' });
   vm.runInContext(read('lib-health/ui.js'), sandbox, { filename: 'ui.js' });
@@ -215,4 +216,24 @@ test('切换范围不重建外框：box/toolRow/范围 .seg 节点保持同一�
   assert.equal(box.querySelector('.lh-chips'), chips, 'chips 容器节点不应重建（仅内部重排）');
   assert.equal(activeText(scopeSeg), '漫画', '切换后选中态应移到漫画');
   assert.ok(segCalls.length > before && segCalls[segCalls.length - 1] === scopeSeg, '切换后应 SEG.sync 同一 .seg 滑块');
+});
+
+test('空态统一走 MHUI.empty：空库打开体检输出统一组件并保留标题/说明', () => {
+  const ctx = loadUiTracked();
+  const calls = [];
+  const realEmpty = ctx.window.MHUI.empty;
+  ctx.window.MHUI.empty = function (opts) {
+    calls.push(opts);
+    return realEmpty(opts);
+  };
+  ctx.window.openLibHealth('manga');
+  assert.ok(calls.length >= 1, '渲染空态应调用 MHUI.empty');
+  assert.equal(calls[0].title, '尚未加载本地书库条目');
+  assert.ok(String(calls[0].desc).indexOf('请先进入漫画库') >= 0);
+  const box = ctx.window.__lastBox;
+  const host = box.querySelectorAll('div').find((n) => typeof n.innerHTML === 'string'
+    && n.innerHTML.indexOf('class="mh-empty"') >= 0);
+  assert.ok(host, 'body 内应挂入统一组件 HTML');
+  assert.ok(host.innerHTML.indexOf('data-state="empty"') >= 0);
+  assert.ok(host.innerHTML.indexOf('class="mh-empty-b"') >= 0);
 });

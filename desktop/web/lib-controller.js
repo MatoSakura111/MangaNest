@@ -129,8 +129,9 @@ function libWatchArm() {
     _libWatch = null;
     var c = stillEmpty();
     if (!c) return;
-    if (c.children.length && !c.querySelector('.libload')) return;
-    c.innerHTML = '<div class="libload">' + dotsHtml() + '<em>正在读漫画…</em></div>';
+    if (c.children.length && !c.querySelector('.libload')
+        && !c.querySelector('.mh-empty[data-state="loading"]')) return;
+    c.innerHTML = window.MHUI.loading('正在读漫画…');
   }, 3000);
 
   /* 第二段：25 秒还没有书 → 说清楚 + 重试。措辞不再吓人（"书没了"这种话
@@ -139,11 +140,14 @@ function libWatchArm() {
     _libWatchSlow = null;
     var c = stillEmpty();
     if (!c) return;
-    c.innerHTML = '<div class="libload bad">'
-      + '<b>书架还没有回应</b>'
-      + '<p>如果漫画主目录很大（几万张图），第一次读取本来就要一会儿；'
-      + '一直停在这儿的话，点下面重新加载。</p>'
-      + '<button class="btn" id="libWatchRetry" type="button">重新加载</button></div>';
+    c.innerHTML = window.MHUI.empty({
+      state: 'error',
+      icon: 'refresh',
+      title: '书架还没有回应',
+      desc: '如果漫画主目录很大（几万张图），第一次读取本来就要一会儿；'
+        + '一直停在这儿的话，点下面重新加载。',
+      action: { label: '重新加载', id: 'libWatchRetry', cls: 'btn' }
+    });
     var b = get('libWatchRetry');
     if (b) b.onclick = function () { loadLibrary(true); };
     try { if (window.BOOT) BOOT.libReady(); } catch (e) { }

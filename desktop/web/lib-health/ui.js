@@ -777,9 +777,8 @@
     }
 
     function renderEmpty(title, desc) {
-      var empty = el('div', 'lh-empty');
-      empty.appendChild(el('b', '', title));
-      empty.appendChild(el('p', '', desc));
+      var empty = el('div');
+      empty.innerHTML = window.MHUI.empty({ icon: 'info', title: title, desc: desc });
       body.appendChild(empty);
     }
 

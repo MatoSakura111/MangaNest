@@ -541,8 +541,9 @@ body.online-mode-on .railresume#railResume{display:none;}
 #tab-anime.active{display:flex;flex-direction:column;gap:0;min-height:0;}
 
 .anmlist{display:flex;flex-direction:column;gap:var(--sp-2)}
-.anmgt{font-size:11.5px;font-weight:600;letter-spacing:.06em;color:var(--ink-2);
-  opacity:.85;margin:2px 2px 6px}
+.anmgt{font-size:11px;font-weight:600;letter-spacing:.02em;color:var(--sub);
+  padding:6px 10px 4px;margin:0}
+.anmlist .anmgt:not(:first-child){margin-top:var(--sp-2)}
 .anmlist .anmrow{display:flex;align-items:center;gap:var(--sp-3);width:100%;
   padding:11px 13px;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface-1);
   box-shadow:var(--shadow-sm);color:var(--ink);font:inherit;text-align:left;cursor:pointer;

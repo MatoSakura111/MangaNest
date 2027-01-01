@@ -6,6 +6,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const SRC = fs.readFileSync(path.join(__dirname, 'panel.js'), 'utf8');
+const EMPTY_SRC = fs.readFileSync(path.join(__dirname, '..', 'ui-empty.js'), 'utf8');
 
 function escStub(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({
@@ -23,6 +24,8 @@ function load(extra) {
     esc: escStub,
   }, extra || {});
   sandbox.window = sandbox;
+  vm.runInNewContext(EMPTY_SRC, sandbox);
+  if (extra && extra.MHUI) Object.assign(sandbox.MHUI || (sandbox.MHUI = {}), extra.MHUI);
   vm.runInNewContext(SRC, sandbox);
   return sandbox;
 }
@@ -156,6 +159,10 @@ test('空数据渲染友好空态，不抛错', () => {
   const mh = s.window.MHSTATS.renderManga(ms, { libraryFailed: true, progressFailed: true });
   assert.ok(mh.includes('还没有阅读统计'));
   assert.ok(mh.includes('暂时读不到'));
+  assert.ok(mh.includes('class="mh-empty is-card"'), '空态统一走 MHUI.empty 卡片变体');
+  assert.ok(mh.includes('data-state="empty"'));
+  assert.ok(mh.includes('role="status"'));
+  assert.ok(mh.includes('class="mh-empty-b">还没有阅读统计</div>'));
 
   const as = s.window.MHSTATS.buildAnimeStats({ list: { series: [] }, resume: { items: [] } }, 0);
   assert.equal(as.empty, true);
@@ -199,6 +206,9 @@ test('open 按入口选中页签，数据加载后可切换页签并由关闭按
   assert.equal(segCalls.length, 1, '打开时同步一次 .seg 滑块');
   assert.equal(segCalls[0], fake.segEl, 'SEG.sync 收到页签分段容器');
   assert.ok(fake.pane.innerHTML.includes('正在读取统计'));
+  assert.ok(fake.pane.innerHTML.includes('class="mh-empty"'), '加载态使用统一 .mh-empty 组件');
+  assert.ok(fake.pane.innerHTML.includes('data-state="loading"'));
+  assert.ok(fake.pane.innerHTML.includes('aria-busy="true"'));
 
   const tabRefs = fake.tabs.slice();
   const paneRef = fake.pane;
@@ -244,6 +254,8 @@ test('接口失败或缺失时显示空态，页签切换仍可用', async () =>
   await flush();
   assert.ok(fake.pane.innerHTML.includes('还没有阅读统计'));
   assert.ok(fake.pane.innerHTML.includes('暂时读不到'));
+  assert.ok(fake.pane.innerHTML.includes('class="mh-empty is-card"'));
+  assert.ok(fake.pane.innerHTML.includes('class="mh-empty-p"'));
   fake.tabs[1].onclick();
   assert.ok(fake.pane.innerHTML.includes('还没有动画统计'));
 

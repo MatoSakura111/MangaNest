@@ -429,9 +429,13 @@ window.MHANIME_CARDS = function (AC) {
       if (all.length && AC.filter()) {
         setSum('筛出 0 部 · 共 ' + all.length + ' 部');
         paintScan(null);
-        body.innerHTML = '<div class="aniempty"><b>没有符合条件的番</b><p class="hint">'
-          + (AC.filter() === 'todo' ? '没有未看完的番。' : '还没有看完的番。')
-          + '</p><button class="ghost small" type="button" data-ani="clearfilter">显示全部</button></div>';
+        body.innerHTML = window.MHUI.empty({
+          icon: 'funnel',
+          compact: true,
+          title: '没有符合条件的番',
+          desc: AC.filter() === 'todo' ? '没有未看完的番。' : '还没有看完的番。',
+          action: { label: '显示全部', cls: 'ghost small', attrs: 'data-ani="clearfilter"' }
+        });
         syncSelUI();
         return;
       }
@@ -445,23 +449,15 @@ window.MHANIME_CARDS = function (AC) {
         ? (hasBlocked ? ('回收站里有 ' + d.blocked.length + ' 条已移除番剧记录，可前往恢复或点下方重新扫描') : '判定看文件名里的字幕组 / 汉化组标记')
         : ((d.sources && d.sources.length) ? ('附加目录 ' + d.sources.length + ' 个') : '');
       
-      body.innerHTML = '<div class="libdrop anidrop">'
-        + '<div class="re-drop flat">'
-        /* 放大镜里放一颗实心播放三角：一眼就是"在找番"，不是"在下载"。 */
-        + '<svg class="re-ico" viewBox="0 0 24 24" aria-hidden="true">'
-        + '<circle cx="10.6" cy="10.6" r="6.6"/>'
-        + '<path d="M15.6 15.6 20.4 20.4"/>'
-        + '<path d="M9 8 13.4 10.6 9 13.2Z" fill="currentColor" stroke="none"/>'
-        + '</svg>'
-        + '<b class="idxaccent">' + (d.indexed ? (hasBlocked ? '已扫到的番剧在回收站中' : '没有认出哪些是动画') : '还没有索引') + '</b>'
-        + (where ? ('<span>' + where + '</span>') : '')
-        + '</div>'
-        + '<div class="anidrop-acts">'
-        + '<button class="dropact" type="button" data-ani="pick">'
-        + (d.indexed ? '重新选择文件夹…' : '选择本地动画文件夹…') + '</button>'
-        + '<button class="dropact" type="button" data-ani="find">逛当季新番 / 在线看</button>'
-        + '</div>'
-        + '</div>';
+      body.innerHTML = window.MHUI.empty({
+        icon: 'folder',
+        title: d.indexed ? (hasBlocked ? '已扫到的番剧在回收站中' : '没有认出哪些是动画') : '还没有索引',
+        desc: where,
+        action: [
+          { label: d.indexed ? '重新选择文件夹…' : '选择本地动画文件夹…', cls: 'primary small', attrs: 'data-ani="pick"' },
+          { label: '逛当季新番 / 在线看', cls: 'ghost small', attrs: 'data-ani="find"' }
+        ]
+      });
       syncSelUI();
       return;
     }

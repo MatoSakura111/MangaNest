@@ -83,9 +83,13 @@ window.MHONLINE_PICKER_TABS = function (O) {
     var defKey = (O.uiRow && O.uiRow.def) || '';
     var selCount = Object.keys(st.del).filter(function (k) { return st.del[k]; }).length;
     if (!O.S.sources.length) {
-      return '<div class="onhub-empty"><b>还没有已装源</b>'
-        + '<p>切到上方「源库」，一键启用内置推荐源即可开始浏览。</p>'
-        + '<button class="primary small" type="button" data-go-tab="store">浏览内置源库</button></div>';
+      return window.MHUI.empty({
+        icon: 'folder',
+        compact: true,
+        title: '还没有已装源',
+        desc: '切到上方「源库」，一键启用内置推荐源即可开始浏览。',
+        action: { label: '浏览内置源库', cls: 'primary small', attrs: 'data-go-tab="store"' }
+      });
     }
     var top = '<div class="onhub-tools">'
       + '<div class="rtsearch onhub-search">' + O.iconSvg('search')
@@ -115,7 +119,8 @@ window.MHONLINE_PICKER_TABS = function (O) {
           + (st.del[s.key] ? ' checked' : '') + '></label></div>';
       }).join('');
       return top + batch + '<div class="onhub-scroll"><div class="onhub-mlist" id="onHubList">'
-        + (mrows || '<div class="onhub-empty"><p>没有匹配的源。</p></div>') + '</div></div>';
+        + (mrows || window.MHUI.empty({ icon: 'funnel', compact: true, title: '没有匹配的源。' }))
+        + '</div></div>';
     }
 
     var cards = list.length ? list.map(function (s, i) {
@@ -138,7 +143,12 @@ window.MHONLINE_PICKER_TABS = function (O) {
         + '<span>' + O.esc0(meta.catLabel) + (s.version ? (' · v' + O.esc0(s.version)) : '') + '</span>'
         + probeBadgeHtml(s.key, meta.cat)
         + '</div></div>';
-    }).join('') : '<div class="onhub-empty"><b>没找到匹配的源</b><p>试试别的关键词，或切到「源库」安装更多。</p></div>';
+    }).join('') : window.MHUI.empty({
+      icon: 'funnel',
+      compact: true,
+      title: '没找到匹配的源',
+      desc: '试试别的关键词，或切到「源库」安装更多。'
+    });
 
     return top + installedCatChipsHtml(st)
       + '<div class="onhub-scroll"><div class="onhub-grid" id="onHubList">' + cards + '</div></div>';
@@ -198,9 +208,19 @@ window.MHONLINE_PICKER_TABS = function (O) {
       }).join('') + '</div>';
 
     var seedBody = '';
-    if (st.seedBusy && !items.length) seedBody = '<div class="onhub-empty"><em>正在读取内置源库…</em></div>';
-    else if (st.seedErr) seedBody = '<div class="onhub-empty"><b>读取失败</b><p>' + O.esc0(st.seedErr) + '</p></div>';
-    else if (!shown.length) seedBody = '<div class="onhub-empty"><p>这个分类下没有匹配的源。</p></div>';
+    if (st.seedBusy && !items.length) seedBody = window.MHUI.loading('正在读取内置源库…');
+    else if (st.seedErr) seedBody = window.MHUI.empty({
+      state: 'error',
+      compact: true,
+      icon: 'info',
+      title: '读取失败',
+      desc: st.seedErr
+    });
+    else if (!shown.length) seedBody = window.MHUI.empty({
+      icon: 'funnel',
+      compact: true,
+      title: '这个分类下没有匹配的源。'
+    });
     else {
       seedBody = '<div class="onhub-grid">' + shown.map(function (it) {
         var meta = O.metaForSource(it), busy = !!st.installing[it.key];

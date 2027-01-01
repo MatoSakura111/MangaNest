@@ -29,8 +29,12 @@ window.MHONLINE_FAV = function (O) {
 
   function favListHtml(list, showAll) {
     if (!list.length) {
-      return '<div class="on-empty compact"><b>' + (showAll ? '还没有任何收藏' : '这个源还没有收藏') + '</b>'
-        + '<p>在漫画卡片或详情页点「收藏」，记录保存在本机。</p></div>';
+      return window.MHUI.empty({
+        icon: 'star',
+        compact: true,
+        title: showAll ? '还没有任何收藏' : '这个源还没有收藏',
+        desc: '在漫画卡片或详情页点「收藏」，记录保存在本机。'
+      });
     }
     var sel = O.S.favSel || {};
     return '<div class="thumbgrid ongrid">' + list.map(function (f) {

@@ -76,8 +76,12 @@ window.MHONLINE_HOME = function (O) {
       return !histPendingDel[String(h.s) + '#' + String(h.id)];
     });
     if (!list.length) {
-      return '<div class="on-empty compact"><b>还没有阅读记录</b>'
-        + '<p>打开任意在线漫画章节开始阅读，会自动记住看到第几话第几页。</p></div>';
+      return window.MHUI.empty({
+        icon: 'clock',
+        compact: true,
+        title: '还没有阅读记录',
+        desc: '打开任意在线漫画章节开始阅读，会自动记住看到第几话第几页。'
+      });
     }
     var bar = '<div class="onhistbar"><button type="button" class="ghost small" id="onHistClear">清空历史</button></div>';
     return '<div class="onhistwrap">' + bar + '<div class="onhist-list">' + list.map(function (h) {
@@ -98,7 +102,7 @@ window.MHONLINE_HOME = function (O) {
   }
 
   function gridHtml(list) {
-    if (!list.length) return '<p class="on-tip">这里没有内容。</p>';
+    if (!list.length) return window.MHUI.empty({ icon: 'info', compact: true, title: '这里没有内容。' });
     return '<div class="thumbgrid ongrid">' + list.map(cardHtml).join('') + '</div>';
   }
 
@@ -134,11 +138,20 @@ window.MHONLINE_HOME = function (O) {
   function mainHtml() {
     if (O.S.favOpen) return O.favHtml();
     if (O.S.histOpen) return histHtml();
-    if (O.S.loading) return '<div class="on-load">' + dotsHtml() + '<em>正在加载内容…</em></div>';
-    if (!O.S.inst) return '<p class="on-tip">点击左上角选源，或在源库中启用内置源。</p>';
+    if (O.S.loading) return window.MHUI.loading('正在加载内容…');
+    if (!O.S.inst) {
+      return window.MHUI.empty({
+        icon: 'info',
+        compact: true,
+        title: '还没有选择在线源',
+        desc: '点击左上角选源，或在源库中启用内置源。'
+      });
+    }
     if (O.S.catOpen) {
       var groups = O.categoryGroups();
-      if (!groups.length) return '<p class="on-tip">这个源没有可列出的分类。</p>';
+      if (!groups.length) {
+        return window.MHUI.empty({ icon: 'funnel', compact: true, title: '这个源没有可列出的分类。' });
+      }
       var byGroup = {};
       groups.forEach(function (g) { (byGroup[g.group] = byGroup[g.group] || []).push(g); });
       return '<div class="oncatbox">' + Object.keys(byGroup).map(function (name) {
@@ -151,7 +164,14 @@ window.MHONLINE_HOME = function (O) {
       }).join('') + '</div>';
     }
     var v = O.S.view;
-    if (!v || v.kind === 'none') return '<p class="on-tip">这个源没有探索页，直接用上方搜索框查找漫画。</p>';
+    if (!v || v.kind === 'none') {
+      return window.MHUI.empty({
+        icon: 'info',
+        compact: true,
+        title: '这个源没有探索页',
+        desc: '直接用上方搜索框查找漫画。'
+      });
+    }
     if (v.kind === 'grid') {
       return (v.title ? '<div class="shelfcap"><b>' + esc0(v.title) + '</b><i></i></div>' : '')
         + optionsBarHtml() + gridHtml(v.comics) + pagerHtml(v);
@@ -160,21 +180,17 @@ window.MHONLINE_HOME = function (O) {
   }
 
   function emptyStateHtml() {
-    return '<div class="on-empty">'
-      + '<div class="on-empty-head">'
-      + '<span class="on-empty-ico" aria-hidden="true">'
-      + '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"'
-      + ' stroke-linecap="round" stroke-linejoin="round">'
-      + '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2Z"/>'
-      + '</svg></span>'
-      + '<div><b>还没有启用在线源</b>'
-      + '<p>从内置源库挑选常用漫画站，启用后即可搜索、阅读，并自动记录历史与收藏。</p></div>'
-      + '</div>'
-      + '<div class="on-empty-acts">'
-      + '<button class="primary small" type="button" id="onQuickRec">启用常用源</button>'
-      + '<button class="ghost small" type="button" id="onBrowseBuiltin">浏览内置源库</button>'
-      + '<button class="ghost small" type="button" id="onAdd">从仓库 / 本地导入</button>'
-      + '</div></div>';
+    return window.MHUI.empty({
+      icon: 'read',
+      card: true,
+      title: '还没有启用在线源',
+      desc: '从内置源库挑选常用漫画站，启用后即可搜索、阅读，并自动记录历史与收藏。',
+      action: [
+        { label: '启用常用源', cls: 'primary small', attrs: 'id="onQuickRec"' },
+        { label: '浏览内置源库', cls: 'ghost small', attrs: 'id="onBrowseBuiltin"' },
+        { label: '从仓库 / 本地导入', cls: 'ghost small', attrs: 'id="onAdd"' }
+      ]
+    });
   }
 
   /* 对容器内所有 .seg 同步一次（首帧无过渡落位由 SEG 自己处理）。 */

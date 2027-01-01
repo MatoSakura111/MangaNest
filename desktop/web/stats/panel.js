@@ -207,7 +207,12 @@
       if (meta.libraryFailed && meta.progressFailed) why = '书库和阅读进度暂时读不到，稍后再试试。';
       else if (meta.libraryFailed || meta.progressFailed) why = '部分数据暂时读不到，稍后再试试。';
       else why = '打开一本书读几页，这里就会记下你的阅读足迹。';
-      return '<div class="stats-empty"><b>还没有阅读统计</b><p>' + escHtml(why) + '</p></div>';
+      return window.MHUI.empty({
+        icon: 'clock',
+        card: true,
+        title: '还没有阅读统计',
+        desc: why
+      });
     }
     var html = '<div class="stats-grid">'
       + statCard('藏书总数', stats.totalBooks + ' 本')
@@ -248,7 +253,12 @@
       if (meta.listFailed && meta.resumeFailed) why = '动画库和观看进度暂时读不到，稍后再试试。';
       else if (meta.listFailed || meta.resumeFailed) why = '部分数据暂时读不到，稍后再试试。';
       else why = '在动画库里看几集，这里就会记下你的观看足迹。';
-      return '<div class="stats-empty"><b>还没有动画统计</b><p>' + escHtml(why) + '</p></div>';
+      return window.MHUI.empty({
+        icon: 'clock',
+        card: true,
+        title: '还没有动画统计',
+        desc: why
+      });
     }
     var html = '<div class="stats-grid">'
       + statCard('动画库总部数', stats.totalSeries + ' 部')
@@ -275,7 +285,8 @@
       + '<button type="button" class="' + (cur === 'manga' ? 'on' : '') + '" role="tab" data-stab="manga" aria-selected="' + (cur === 'manga' ? 'true' : 'false') + '">漫画</button>'
       + '<button type="button" class="' + (cur === 'anime' ? 'on' : '') + '" role="tab" data-stab="anime" aria-selected="' + (cur === 'anime' ? 'true' : 'false') + '">动画</button>'
       + '</div>'
-      + '<div class="stats-pane" data-stats-pane role="tabpanel"><div class="stats-loading">正在读取统计…</div></div>'
+      + '<div class="stats-pane" data-stats-pane role="tabpanel">'
+      + window.MHUI.loading('正在读取统计…') + '</div>'
       + '</div>';
   }
 
@@ -343,7 +354,7 @@
     function paint() {
       if (!pane) return;
       if (state.loading) {
-        pane.innerHTML = '<div class="stats-loading">正在读取统计…</div>';
+        pane.innerHTML = window.MHUI.loading('正在读取统计…');
         return;
       }
       pane.innerHTML = state.tab === 'anime'

@@ -415,12 +415,12 @@ function openLibMore() {
       + row('addsrc', 'plus', '添加本地漫画')
       + row('recat', 'folder', '更改分类')
       + row('align', 'link', '对齐目录')
-      + '<div class="anmgt" style="margin-top:14px">上传</div>'
+      + '<div class="anmgt">上传</div>'
       + row('queue', 'queue', '选择漫画加入队列')
       + row('movestore', 'move', '选择漫画转移仓库')
-      + '<div class="anmgt" style="margin-top:14px">统计</div>'
+      + '<div class="anmgt">统计</div>'
       + row('stats', 'clock', '阅读统计')
-      + '<div class="anmgt" style="margin-top:14px">检查</div>'
+      + '<div class="anmgt">检查</div>'
       + row('health', 'check', '库体检')
       + '</div>',
  /* .3：原来这里还有一组「清理 → 回收站（N）」。回收站已经**置顶到左栏最上面**了

@@ -16,17 +16,21 @@ function emptyHint() {
      得告诉他**怎么放进来**（两条路：拖进窗口 / 「更多 ⋯」里的添加本地漫画）。
 ：纯净版 + 老 Token 的人，库里一本都没有而云端有 34 本 —— 光教他拖文件
      等于让他重传。云端探到有可进书库的书，就在这儿直接挂一颗按钮。 */
-  if (LIB.books.length) return '<p class="hint">这个分类下没有书。</p>';
+  if (LIB.books.length) {
+    return window.MHUI.empty({ icon: 'funnel', compact: true, title: '这个分类下没有书。' });
+  }
   /* 根目录还没定（盘符 / 主目录）→ 只留一句占位。
      问话本身是**弹层**（和「只看哪个库」同一套 .modal），不再往页面里堆卡片 ——
      「这个页面不要这种，要类似（只看哪个库）这种形式的」。
      ⚠ 也不摆拖拽区：没确认之前拖进来的书会直接落进 D:// 根。 */
   if (typeof window !== 'undefined' && window.__mhRootNeed) {
-    return '<div class="librootwait">'
-      + '<b>还没有确定漫画主目录</b>'
-      + '<p>当前指向 <code>' + esc(window.__mhRootPath || '') + '</code>，确认之后才会开始扫。</p>'
-      + '<button class="ghost small" type="button" data-lib-ask="1">选择根目录…</button>'
-      + '</div>';
+    return window.MHUI.empty({
+      className: 'librootwait',
+      icon: 'folder',
+      title: '还没有确定漫画主目录',
+      descHtml: '当前指向 <code>' + esc(window.__mhRootPath || '') + '</code>，确认之后才会开始扫。',
+      action: { label: '选择根目录…', cls: 'ghost small', attrs: 'data-lib-ask="1"' }
+    });
   }
   var warn = '';
   var n = 0;
@@ -51,16 +55,13 @@ function emptyHint() {
      外观直接复用 `.re-drop`（同一份 CSS，两个页签共用），不另画一套。
      下面那颗按钮是退路：不想拖、或者拖不动的时候还有一条明确的路。 */
   var drop = '<div class="libdrop">'
-    + '<div class="re-drop">'
-    + '<svg class="re-ico" viewBox="0 0 24 24" aria-hidden="true">'
-    + '<path d="M12 3.6v10.6"/><path d="M12 14.2 8.3 10.5"/><path d="M12 14.2l3.7-3.7"/>'
-    + '<path d="M4.5 15.2v3.2A1.6 1.6 0 0 0 6.1 20h11.8a1.6 1.6 0 0 0 1.6-1.6v-3.2"/>'
-    + '</svg>'
-    + '<b>拖动漫画至此</b>'
-    + '<span>文件夹 / .zip / .rar / .7z / .tar / .pdf 都行 · 拖到窗口任意位置都算</span>'
-    + '</div>'
-    
-    + '<button class="dropact" type="button" data-lib-drop="1">或者选一个文件夹…</button>'
+    + window.MHUI.empty({
+      className: 're-drop',
+      icon: 'upload',
+      title: '拖动漫画至此',
+      desc: '文件夹 / .zip / .rar / .7z / .tar / .pdf 都行 · 拖到窗口任意位置都算',
+      action: { label: '或者选一个文件夹…', cls: 'dropact', attrs: 'data-lib-drop="1"' }
+    })
     + '</div>';
   return warn + drop + cloud;
 }

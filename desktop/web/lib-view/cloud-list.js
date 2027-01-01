@@ -20,9 +20,9 @@ var _cloudDelPollBusy = false;
 /* 上一次云端清单外层分组结构的签名：相同则原地 patch 各分组卡片，不重写整块 innerHTML。 */
 var _cloudLayoutSig = '';
 
-/** 云端清单的加载态（三点 + 一句），与书库 `.libload` 同一套。 */
+/** 云端清单的加载态（三点 + 一句），与书库同一套统一组件。 */
 function cloudLoadingHtml() {
-  return '<div class="libload">' + dotsHtml() + '<em>正在读取云端清单…</em></div>';
+  return window.MHUI.loading('正在读取云端清单…');
 }
 
 /*：这里原来的 已并入 core.js 的 fmtBytes（全站一份）。 */
@@ -53,10 +53,13 @@ async function renderCloudList(box, fresh) {
     drawCloud(box);
   } catch (e) {
     if (seq !== _cloudSeq || !LIB.cloudMode) return;
-    box.innerHTML = '<div class="libload bad">'
-      + '<b>读取云端清单失败</b>'
-      + '<p>' + escText((e && e.message) || e) + '</p>'
-      + '<button class="ghost small" type="button" data-cloudop="retry">重试</button></div>';
+    box.innerHTML = window.MHUI.empty({
+      state: 'error',
+      icon: 'info',
+      title: '读取云端清单失败',
+      desc: (e && e.message) || e,
+      action: { label: '重试', cls: 'ghost small', attrs: 'data-cloudop="retry"' }
+    });
     bindCloudOps(box);
   } finally {
     /* 复位必须在 finally：写在 catch 之后，一旦 catch 里再抛，_cloudBusy 永远 true，
@@ -144,10 +147,17 @@ function cloudStoreBlock(s) {
     + '<span class="csmeta" data-cloud-meta="s:' + escAttr(s.key) + '">'
     + escText(cloudStoreMeta(s)) + '</span></div>';
   if (s.state === 'error') {
-    return head + '<p class="hint bad">' + escText(s.error || '这个库连不上')
-      + ' <button class="ghost small" data-cloudop="retry">重试</button></p>';
+    return head + window.MHUI.empty({
+      state: 'error',
+      compact: true,
+      icon: 'info',
+      title: s.error || '这个库连不上',
+      action: { label: '重试', cls: 'ghost small', attrs: 'data-cloudop="retry"' }
+    });
   }
-  if (!s.books || !s.books.length) return head + '<p class="hint">这个库里还没有书。</p>';
+  if (!s.books || !s.books.length) {
+    return head + window.MHUI.empty({ compact: true, icon: 'read', title: '这个库里还没有书。' });
+  }
   /* PREF.libView 的口径与本机库一致：'card' = 详细列表，其余 = 缩略图网格。
  这里 第一版写反过 —— 网格里出现列表行、切换按钮看着像没反应。 */
   var map = function (b) {
@@ -412,9 +422,14 @@ function drawCloud(box) {
   if (!patched) {
     var html = '';
     if (!all.length) {
-      html = '<p class="hint">还没有配置云端库，请先到设置里添加。</p>';
+      html = window.MHUI.empty({
+        compact: true,
+        icon: 'folder',
+        title: '还没有配置云端库',
+        desc: '请先到设置里添加。'
+      });
     } else if (!shown.length && !legacy.length) {
-      html = '<p class="hint">云端库里还没有书。</p>';
+      html = window.MHUI.empty({ compact: true, icon: 'read', title: '云端库里还没有书。' });
     } else {
       html = cloudOnboardHtml(shown) + cloudTabs(all, legacy)
         + shown.map(cloudStoreBlock).join('')

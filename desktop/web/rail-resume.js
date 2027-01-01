@@ -11,6 +11,188 @@
   var railSeq = { m: 0, a: 0 };   // 漫画 / 动画请求序号（防乱序）
   var ANI_ITEMS = [];           // 最近一次成功渲染的继续观看列表（供点击/右键按 key 回查）
 
+  /* ---------------- 可折叠标题条：漫画/动画各自独立记忆 ---------------- */
+  var COLLAPSE_KEY = 'resumeCollapsed';
+  var collapse = { lib: false, anime: false };
+  var collapseSeq = 0;      /* 本地切换意图序号：只认最后一次点击 */
+  var collapsePending = 0;  /* 自身保存挂起数：期间忽略外部配置回写 */
+
+  function railMeta(target) {
+    if (target === aniBox) return { key: 'anime', scrollId: 'aniResumeScroll' };
+    return { key: 'lib', scrollId: 'railResumeScroll' };
+  }
+  function railTitleOf(target) {
+    return target === aniBox ? '继续观看' : '继续阅读';
+  }
+  function syncTitleState(title, label, collapsed) {
+    if (!title || typeof title.setAttribute !== 'function') return;
+    title.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+    title.setAttribute('data-state', collapsed ? 'closed' : 'open');
+    title.setAttribute('title', (collapsed ? '展开' : '收起') + label);
+  }
+  function normCollapsed(raw) {
+    var o = (raw && typeof raw === 'object') ? raw : {};
+    return { lib: o.lib === true, anime: o.anime === true };
+  }
+  function prefersReduced() {
+    try {
+      return !!(typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+        && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    } catch (e) { return false; }
+  }
+  function foldBox(el) {
+    var cs = null;
+    try {
+      var gcs = (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function')
+        ? window.getComputedStyle
+        : (typeof getComputedStyle === 'function' ? getComputedStyle : null);
+      if (gcs) cs = gcs(el);
+    } catch (e) { }
+    var r = (el && typeof el.getBoundingClientRect === 'function') ? el.getBoundingClientRect() : null;
+    var h = 0;
+    if (r) h = (typeof r.height === 'number') ? r.height : ((Number(r.bottom) || 0) - (Number(r.top) || 0));
+    return {
+      height: Math.max(0, Math.round(h || 0)),
+      pb: (cs && cs.paddingBottom) || '0px'
+    };
+  }
+  function foldApply(el, box) {
+    if (!el || !el.style) return;
+    el.style.height = box.height + 'px';
+    el.style.paddingBottom = box.pb;
+  }
+  function foldCancel(target) {
+    var a = target && target._rrFoldAnim;
+    if (!a) return;
+    target._rrFoldAnim = null;
+    if (a.timer && typeof clearTimeout === 'function') clearTimeout(a.timer);
+    if (a.el && typeof a.el.removeEventListener === 'function') a.el.removeEventListener('transitionend', a.end);
+  }
+  function foldSettle(target) {
+    if (!target) return;
+    var a = target._rrFoldAnim;
+    var sc = (a && a.el) ? a.el
+      : ((typeof target.querySelector === 'function') ? target.querySelector('.rrscroll') : null);
+    foldCancel(target);
+    if (!sc) return;
+    if (sc.classList && typeof sc.classList.remove === 'function') sc.classList.remove('rrfold-anim');
+    if (sc.style) { sc.style.height = ''; sc.style.paddingBottom = ''; }
+  }
+  function startFoldAnim(target, sc) {
+    var finish = function (e) {
+      if (e && (e.target !== sc || e.propertyName !== 'height')) return;
+      foldCancel(target);
+      if (sc.classList && typeof sc.classList.remove === 'function') sc.classList.remove('rrfold-anim');
+      if (sc.style) { sc.style.height = ''; sc.style.paddingBottom = ''; }
+    };
+    var a = { el: sc, end: finish, timer: 0 };
+    if (typeof setTimeout === 'function') {
+      a.timer = setTimeout(finish, 320);
+      if (a.timer && typeof a.timer.unref === 'function') a.timer.unref();
+    }
+    target._rrFoldAnim = a;
+    if (typeof sc.addEventListener === 'function') sc.addEventListener('transitionend', finish);
+  }
+  function applyCollapse(target, key, collapsed, animate) {
+    collapse[key] = !!collapsed;
+    if (!target) return;
+    var next = !!collapsed;
+    var sc = (typeof target.querySelector === 'function') ? target.querySelector('.rrscroll') : null;
+    var title = (typeof target.querySelector === 'function') ? target.querySelector('.rrtitle') : null;
+    if (title) syncTitleState(title, railTitleOf(target), next);
+    if (!animate || !sc || prefersReduced()) {
+      foldSettle(target);
+      if (target.classList && typeof target.classList.toggle === 'function') target.classList.toggle('is-collapsed', next);
+      return;
+    }
+    foldSettle(target);
+    if (next) {
+      var from = foldBox(sc);
+      if (target.classList && typeof target.classList.add === 'function') target.classList.add('is-collapsed');
+      foldApply(sc, from);
+      void sc.offsetHeight;
+      if (sc.classList && typeof sc.classList.add === 'function') sc.classList.add('rrfold-anim');
+      foldApply(sc, { height: 0, pb: '0px' });
+      startFoldAnim(target, sc);
+    } else {
+      if (target.classList && typeof target.classList.remove === 'function') target.classList.remove('is-collapsed');
+      var full = foldBox(sc);
+      foldApply(sc, { height: 0, pb: '0px' });
+      void sc.offsetHeight;
+      if (sc.classList && typeof sc.classList.add === 'function') sc.classList.add('rrfold-anim');
+      foldApply(sc, full);
+      startFoldAnim(target, sc);
+    }
+  }
+  function applyCollapseFromConfig(raw) {
+    var next = normCollapsed(raw);
+    if (collapse.lib !== next.lib) applyCollapse(libBox, 'lib', next.lib, false);
+    if (collapse.anime !== next.anime) applyCollapse(aniBox, 'anime', next.anime, false);
+  }
+  function syncCollapseFromConfig(detail) {
+    var seq = collapseSeq;
+    if (detail && typeof detail === 'object') {
+      if (detail[COLLAPSE_KEY] && typeof detail[COLLAPSE_KEY] === 'object') {
+        applyCollapseFromConfig(detail[COLLAPSE_KEY]);
+        return;
+      }
+      if (detail.config && typeof detail.config === 'object'
+        && detail.config[COLLAPSE_KEY] && typeof detail.config[COLLAPSE_KEY] === 'object') {
+        applyCollapseFromConfig(detail.config[COLLAPSE_KEY]);
+        return;
+      }
+    }
+    if (window.MHCFG && typeof window.MHCFG.get === 'function') {
+      try {
+        Promise.resolve(window.MHCFG.get()).then(function (d) {
+          if (seq !== collapseSeq) return;
+          applyCollapseFromConfig(d && d.config ? d.config[COLLAPSE_KEY] : null);
+        }).catch(function () { });
+      } catch (e) { }
+    }
+  }
+  function initCollapseConfig() {
+    if (!window.MHCFG || typeof window.MHCFG.get !== 'function') return;
+    var seq = collapseSeq;
+    try {
+      Promise.resolve(window.MHCFG.get()).then(function (d) {
+        if (seq !== collapseSeq || collapsePending > 0) return;
+        applyCollapseFromConfig(d && d.config ? d.config[COLLAPSE_KEY] : null);
+      }).catch(function () { });
+    } catch (e) { }
+  }
+  function saveCollapse() {
+    var seq = ++collapseSeq;
+    if (typeof post !== 'function') return;
+    var body = {};
+    body[COLLAPSE_KEY] = { lib: !!collapse.lib, anime: !!collapse.anime };
+    collapsePending += 1;
+    var p;
+    try {
+      p = post('/api/config', body);
+    } catch (e) {
+      collapsePending = Math.max(0, collapsePending - 1);
+      return;
+    }
+    if (!p || typeof p.then !== 'function') {
+      collapsePending = Math.max(0, collapsePending - 1);
+      return;
+    }
+    p.then(function (res) {
+      collapsePending = Math.max(0, collapsePending - 1);
+      if (seq !== collapseSeq) return;
+      syncCollapseFromConfig(res);
+    }, function () {
+      collapsePending = Math.max(0, collapsePending - 1);
+    });
+  }
+  function toggleRail(target) {
+    if (!target) return;
+    var meta = railMeta(target);
+    applyCollapse(target, meta.key, !collapse[meta.key], true);
+    saveCollapse();
+  }
+
   /* ---------------- 漫画：继续阅读 ---------------- */
   function rrCardHtml(cls, attrs, title, picHtml, pct, bodyHtml) {
     return '<button class="rrcard' + cls + '" type="button"' + attrs
@@ -641,6 +823,7 @@
     var sig = title + '\u0001' + cards.join('\u0001');
     if (!cards.length) {
       if (target.__rrSig === '' && target.hidden) return;
+      foldSettle(target);
       target.__rrSig = '';
       target.hidden = true; target.innerHTML = ''; return;
     }
@@ -650,9 +833,18 @@
     /* 重绘前先取消旧 .rrscroll 上仍在跑的 rAF/定时器，防泄漏 */
     var prevSc = (typeof target.querySelector === 'function') ? target.querySelector('.rrscroll') : null;
     if (prevSc && typeof prevSc.__rrCleanup === 'function') { try { prevSc.__rrCleanup(); } catch (err) { } }
-    target.innerHTML = '<div class="rrtitle">' + esc(title) + '</div>'
-      + '<div class="rrscroll">' + cards.join('') + '</div>';
+    foldSettle(target);
+    var meta = railMeta(target);
+    var collapsed = !!collapse[meta.key];
+    var label = railTitleOf(target);
+    target.innerHTML = '<button type="button" class="rrtitle" aria-expanded="' + (collapsed ? 'false' : 'true')
+      + '" aria-controls="' + meta.scrollId + '" data-state="' + (collapsed ? 'closed' : 'open')
+      + '" title="' + (collapsed ? '展开' : '收起') + label + '"><span class="rrtitle-t">' + esc(title)
+      + '</span><span class="rrchev" aria-hidden="true"><svg viewBox="0 0 16 16" aria-hidden="true">'
+      + '<path d="M4 6.5 8 10.5 12 6.5"/></svg></span></button>'
+      + '<div class="rrscroll" id="' + meta.scrollId + '">' + cards.join('') + '</div>';
     target.hidden = false;
+    if (target.classList && typeof target.classList.toggle === 'function') target.classList.toggle('is-collapsed', collapsed);
     bindRailScroll(railScrollOf(target));
     // 渲染后巡检一次：凡已 complete 但 naturalWidth===0 的坏图立即触发一次自愈重拉（不依赖用户手动刷新）。
     if (typeof target.querySelectorAll === 'function') {
@@ -1120,6 +1312,15 @@
   }
 
   function onClick(ev) {
+    var ttl = ev.target && ev.target.closest ? ev.target.closest('.rrtitle') : null;
+    if (ttl) {
+      if (typeof ev.preventDefault === 'function') ev.preventDefault();
+      var host = null;
+      if (libBox && libBox.contains && libBox.contains(ttl)) host = libBox;
+      else if (aniBox && aniBox.contains && aniBox.contains(ttl)) host = aniBox;
+      if (host) toggleRail(host);
+      return;
+    }
     var retry = ev.target && ev.target.closest ? ev.target.closest('[data-rrretry]') : null;
     if (retry) { ev.preventDefault(); reload(); return; }
     var b = ev.target && ev.target.closest ? ev.target.closest('.rrcard') : null;
@@ -1181,6 +1382,12 @@
     loadManga();
     loadAnime();
   }
+
+  initCollapseConfig();
+  window.addEventListener('mh:configchange', function (ev) {
+    if (collapsePending > 0) return;
+    syncCollapseFromConfig(ev && ev.detail);
+  });
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', reload);

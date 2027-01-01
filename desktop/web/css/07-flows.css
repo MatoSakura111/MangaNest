@@ -393,16 +393,38 @@ body:not(.dark) .pickdot>.dot{
   min-height:0;
   background:transparent;border:0;box-shadow:none;
   user-select:none;-webkit-user-select:none;
+  transition:margin-bottom var(--t-fold) var(--ease-fold),gap var(--t-fold) var(--ease-fold);
 }
 .railresume[hidden]{display:none;}
 body:not([data-tab="lib"]) #railResume{display:none;}
 body:not([data-tab="anime"]) #aniResume{display:none;}
 body.online-mode-on .railresume#railResume{display:none;}
+.railresume.is-collapsed{margin-bottom:0;gap:0;}
 
 .railresume .rrtitle{
-  font-size:12.5px;font-weight:600;line-height:1.3;color:var(--ink-2);
-  margin:0 0 10px;letter-spacing:.02em;
+  display:inline-flex;align-items:center;justify-content:flex-start;gap:4px;
+  align-self:flex-start;width:auto;max-width:100%;height:auto;min-height:0;
+  padding:3px 6px 3px 4px;margin:-3px 0 7px -4px;
+  background:transparent;border:0;border-radius:var(--radius-xs);box-shadow:none;
+  font:inherit;font-size:12.5px;font-weight:600;line-height:1.3;color:var(--ink-2);
+  letter-spacing:.02em;text-align:left;cursor:pointer;
+  transition:background-color var(--t-fast) var(--ease-out),color var(--t-fast) var(--ease-out),margin-bottom var(--t-fold) var(--ease-fold);
 }
+.railresume .rrtitle:hover{background:var(--row-hover);color:var(--ink);}
+.railresume .rrtitle:hover .rrchev{color:var(--ink);}
+.railresume .rrtitle:active{background:var(--press-bg);color:var(--ink);transition-duration:0s;}
+.railresume .rrtitle:active .rrchev{color:var(--ink);}
+.railresume .rrtitle:focus{outline:none;}
+.railresume .rrtitle:focus-visible{outline:1.5px solid var(--accent);outline-offset:-1.5px;box-shadow:none;}
+.railresume .rrchev{
+  display:inline-flex;align-items:center;justify-content:center;
+  width:16px;height:16px;flex:none;color:var(--sub);
+  transform:rotate(0deg);transform-origin:center;
+  transition:transform var(--t-fold) var(--ease-fold),color var(--t-fast) var(--ease-out);
+}
+.railresume .rrchev svg{display:block;width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;}
+.railresume.is-collapsed .rrtitle{margin-bottom:0;}
+.railresume.is-collapsed .rrchev{transform:rotate(-90deg);}
 
 .railresume .rrscroll{
   display:flex;flex-direction:row;flex-wrap:nowrap;
@@ -415,12 +437,19 @@ body.online-mode-on .railresume#railResume{display:none;}
   background-size:var(--rr-w,0%) 3px,var(--rr-track,100%) 3px;
   transition:background-size var(--t-mid) var(--ease-out);
 }
+.railresume .rrscroll.rrfold-anim{
+  overflow:hidden;
+  transition:height var(--t-fold) var(--ease-fold),padding-bottom var(--t-fold) var(--ease-fold),background-size var(--t-mid) var(--ease-out);
+}
+.railresume.is-collapsed .rrscroll{
+  height:0;padding-bottom:0;overflow:hidden;pointer-events:none;
+}
 .railresume .rrscroll.is-scrolling-x{background-image:linear-gradient(var(--thumb-h, rgba(15,17,21,.34)),var(--thumb-h, rgba(15,17,21,.34))),linear-gradient(var(--track, rgba(128,140,155,.16)),var(--track, rgba(128,140,155,.16)));background-size:var(--rr-w,0%) 3px,var(--rr-track,100%) 3px;}
 /* 底部提示条可交互反馈：hover/拖动时略微加粗并给可拖光标（保持细巧，颜色走原 token） */
 .railresume .rrscroll.is-rr-hover{background-size:var(--rr-w,0%) 5px,var(--rr-track,100%) 5px;cursor:grab;}
 .railresume .rrscroll.is-rr-drag{background-size:var(--rr-w,0%) 6px,var(--rr-track,100%) 6px;cursor:grabbing;}
 @media (prefers-reduced-motion: reduce){
-  .railresume .rrscroll{transition:none;}
+  .railresume,.railresume .rrtitle,.railresume .rrchev,.railresume .rrscroll,.railresume .rrscroll.rrfold-anim{transition:none;}
 }
 
 

@@ -53,6 +53,8 @@ function makeEl(tag, id) {
     offsetHeight: 320,
     style: {
       _props: {},
+      height: '',
+      paddingBottom: '',
       setProperty(k, v) { this._props[k] = v; },
     },
     classList: makeClassList(),
@@ -127,9 +129,27 @@ function makeEl(tag, id) {
     set(v) {
       el._html = String(v);
       el.children = [];
+      const tm = el._html.match(/<button[^>]*class="rrtitle"[^>]*>/);
+      if (tm) {
+        const tag = tm[0];
+        const t = makeEl('button');
+        t.className = 'rrtitle';
+        const ae = tag.match(/aria-expanded="([^"]*)"/);
+        if (ae) t.setAttribute('aria-expanded', ae[1]);
+        const ac = tag.match(/aria-controls="([^"]*)"/);
+        if (ac) t.setAttribute('aria-controls', ac[1]);
+        const ds = tag.match(/data-state="([^"]*)"/);
+        if (ds) t.setAttribute('data-state', ds[1]);
+        const tt = tag.match(/title="([^"]*)"/);
+        if (tt) t.setAttribute('title', tt[1]);
+        t.parentNode = el;
+        el.children.push(t);
+      }
       if (el._html.indexOf('rrscroll') !== -1) {
         const sc = makeEl('div');
         sc.className = 'rrscroll';
+        const sid = el._html.match(/class="rrscroll"[^>]*id="([^"]+)"/);
+        if (sid) sc.id = sid[1];
         sc.parentNode = el;
         el.children.push(sc);
       }
@@ -156,7 +176,7 @@ async function flush(n) {
   for (let i = 0; i < (n || 10); i += 1) await Promise.resolve();
 }
 
-function createEnv() {
+function createEnv(opts) {
   const libBox = makeEl('div', 'railResume');
   const aniBox = makeEl('div', 'aniResume');
   const body = makeEl('body');
@@ -170,6 +190,8 @@ function createEnv() {
   const toastCalls = [];
   const events = [];
   const resumeOnlineCalls = [];
+  const timers = new Map();
+  let timerSeq = 0;
   let mhReloadCalls = 0;
 
   const state = {
@@ -206,8 +228,22 @@ function createEnv() {
     Error,
     WeakMap,
     WeakSet,
-    setTimeout() { return 0; },
-    clearTimeout() {},
+    setTimeout(fn, ms) {
+      const id = ++timerSeq;
+      timers.set(id, { fn, ms });
+      return id;
+    },
+    clearTimeout(id) { timers.delete(id); },
+    getComputedStyle(el) {
+      const cls = (el && el.className) || '';
+      return {
+        paddingTop: '0px',
+        paddingBottom: /rrscroll/.test(cls) ? '12px' : '0px',
+        borderTopWidth: '0px',
+        borderBottomWidth: '0px',
+      };
+    },
+    matchMedia() { return { matches: false }; },
     esc(s) { return String(s == null ? '' : s); },
     escAttr(s) { return String(s == null ? '' : s); },
     coverImgHtml(src) { return '<img src="' + src + '">'; },
@@ -246,8 +282,14 @@ function createEnv() {
   };
   sandbox.post = function post(url, body) {
     postCalls.push({ url, body });
-    if (state.postImpl) return state.postImpl(url, body);
-    return Promise.resolve({ ok: true });
+    const raw = state.postImpl ? state.postImpl(url, body) : Promise.resolve({ ok: true });
+    if (url === '/api/config' && sandbox.MHCFG && typeof sandbox.MHCFG.notify === 'function') {
+      return Promise.resolve(raw).then((res) => {
+        sandbox.MHCFG.notify(res);
+        return res;
+      });
+    }
+    return raw;
   };
   sandbox.addEventListener = function addEventListener(type, fn) {
     (winListeners[type] = winListeners[type] || []).push(fn);
@@ -262,6 +304,8 @@ function createEnv() {
   sandbox._winListeners = winListeners;
   sandbox.window = sandbox;
   sandbox.globalThis = sandbox;
+  if (opts && typeof opts.mhcfg === 'function') sandbox.MHCFG = opts.mhcfg(sandbox);
+  else if (opts && opts.mhcfg) sandbox.MHCFG = opts.mhcfg;
 
   const ctx = vm.createContext(sandbox);
   const NAV_SRC = fs.readFileSync(path.join(__dirname, 'core', 'nav.js'), 'utf8');
@@ -279,6 +323,12 @@ function createEnv() {
     toastCalls,
     events,
     resumeOnlineCalls,
+    flushTimers() {
+      const list = Array.from(timers.values());
+      timers.clear();
+      list.forEach((t) => { try { t.fn(); } catch (e) { } });
+    },
+    timerCount() { return timers.size; },
     get mhReloadCalls() { return mhReloadCalls; },
   };
 }
@@ -1047,5 +1097,371 @@ test('设备像素对齐：DPR 1.25/1.5 下滚轮写入均落设备像素网格�
     env.stepFrame(16);
     assert.strictEqual(sc.style._props['--rr-pos'], '0.00%', `dpr=${dpr} 滑条原点精确 0%`);
   }
+});
+
+/* ---------------- 继续阅读/继续观看：可折叠标题条 ---------------- */
+function mangaBook(id, title) {
+  return { id, title, page: 5, total: 10 };
+}
+
+async function paintBoth(env, book, item) {
+  env.state.apiImpl = (url) => Promise.resolve(
+    url === '/api/anime/resume'
+      ? { ok: true, items: item ? [item] : [] }
+      : { ok: true, items: book ? [book] : [] }
+  );
+  env.sandbox.MHRESUME.reload();
+  await flush(20);
+}
+
+function clickTitle(box) {
+  const title = box.querySelector('.rrtitle');
+  assert.ok(title, '.rrtitle should exist');
+  box.dispatch('click', {
+    target: title,
+    preventDefault() {},
+    stopPropagation() {},
+  });
+  return title;
+}
+
+function finishFold(sc) {
+  sc.dispatch('transitionend', { target: sc, propertyName: 'height' });
+}
+
+function createCfgEnv(initial, postImpl) {
+  const info = { getCalls: 0, cfg: { resumeCollapsed: Object.assign({ lib: false, anime: false }, initial || {}) } };
+  const env = createEnv({
+    mhcfg: (sandbox) => ({
+      get() {
+        info.getCalls += 1;
+        return Promise.resolve({ config: JSON.parse(JSON.stringify(info.cfg)) });
+      },
+      invalidate() {},
+      notify(res) {
+        sandbox.dispatchEvent(new sandbox.CustomEvent('mh:configchange', { detail: res === undefined ? null : res }));
+      },
+    }),
+  });
+  env.cfgInfo = info;
+  env.state.postImpl = postImpl || ((url, body) => {
+    if (url === '/api/config' && body && body.resumeCollapsed) {
+      info.cfg.resumeCollapsed = Object.assign({}, body.resumeCollapsed);
+    }
+    return Promise.resolve({ ok: true });
+  });
+  return env;
+}
+
+test('折叠：默认展开，标题行是按钮且 aria-expanded/aria-controls 指向 .rrscroll id', async () => {
+  const env = createEnv();
+  await paintBoth(env, mangaBook('b1', '漫画A'), simpleCard('bgm:1', '番A'));
+  for (const [box, scrollId] of [[env.libBox, 'railResumeScroll'], [env.aniBox, 'aniResumeScroll']]) {
+    const title = box.querySelector('.rrtitle');
+    assert.ok(title, '.rrtitle exists');
+    assert.equal(title.tagName, 'BUTTON');
+    assert.equal(title.getAttribute('aria-expanded'), 'true');
+    assert.equal(title.getAttribute('aria-controls'), scrollId);
+    assert.equal(title.getAttribute('data-state'), 'open');
+    assert.equal(title.getAttribute('title'), box === env.libBox ? '收起继续阅读' : '收起继续观看');
+    const sc = box.querySelector('.rrscroll');
+    assert.ok(sc, '.rrscroll exists');
+    assert.equal(sc.id, scrollId);
+    assert.equal(box.classList.contains('is-collapsed'), false);
+  }
+});
+
+test('折叠：点击标题行切换收起/展开，两栏互不影响，不误触卡片打开，保存两键完整', async () => {
+  const env = createEnv();
+  let opened = 0;
+  env.sandbox.readerOpen = () => { opened += 1; };
+  await paintBoth(env, mangaBook('b1', '漫画A'), simpleCard('bgm:1', '番A'));
+  const libTitle = clickTitle(env.libBox);
+  assert.equal(env.libBox.classList.contains('is-collapsed'), true);
+  assert.equal(libTitle.getAttribute('aria-expanded'), 'false');
+  assert.equal(libTitle.getAttribute('data-state'), 'closed');
+  assert.equal(libTitle.getAttribute('title'), '展开继续阅读');
+  assert.equal(env.aniBox.classList.contains('is-collapsed'), false);
+  assert.equal(env.aniBox.querySelector('.rrtitle').getAttribute('aria-expanded'), 'true');
+  assert.equal(opened, 0, '点击标题不得打开漫画阅读器');
+  assert.equal(env.resumeOnlineCalls.length, 0, '点击标题不得触发动画播放');
+  assert.equal(env.postCalls.length, 1);
+  assert.equal(env.postCalls[0].url, '/api/config');
+  assert.equal(JSON.stringify(env.postCalls[0].body), JSON.stringify({ resumeCollapsed: { lib: true, anime: false } }));
+
+  const libSc = env.libBox.querySelector('.rrscroll');
+  assert.equal(libSc.classList.contains('rrfold-anim'), true, '收起播高度折叠动画');
+  finishFold(libSc);
+  assert.equal(libSc.classList.contains('rrfold-anim'), false, 'transitionend 清理动画类');
+  assert.equal(libSc.style.height, '');
+  assert.equal(libSc.style.paddingBottom, '');
+  assert.equal(env.libBox.classList.contains('is-collapsed'), true);
+
+  const aniTitle = clickTitle(env.aniBox);
+  assert.equal(env.aniBox.classList.contains('is-collapsed'), true);
+  assert.equal(aniTitle.getAttribute('aria-expanded'), 'false');
+  assert.equal(aniTitle.getAttribute('data-state'), 'closed');
+  assert.equal(aniTitle.getAttribute('title'), '展开继续观看');
+  assert.equal(env.libBox.classList.contains('is-collapsed'), true, '两栏状态独立');
+  assert.equal(JSON.stringify(env.postCalls[1].body), JSON.stringify({ resumeCollapsed: { lib: true, anime: true } }));
+  const aniSc = env.aniBox.querySelector('.rrscroll');
+  env.flushTimers();
+  assert.equal(aniSc.classList.contains('rrfold-anim'), false, '320ms 兜底清理动画类');
+  assert.equal(aniSc.style.height, '');
+
+  const libTitle2 = clickTitle(env.libBox);
+  assert.equal(env.libBox.classList.contains('is-collapsed'), false);
+  assert.equal(libTitle2.getAttribute('aria-expanded'), 'true');
+  assert.equal(libTitle2.getAttribute('data-state'), 'open');
+  assert.equal(libTitle2.getAttribute('title'), '收起继续阅读');
+  assert.equal(env.aniBox.classList.contains('is-collapsed'), true);
+  assert.equal(JSON.stringify(env.postCalls[2].body), JSON.stringify({ resumeCollapsed: { lib: false, anime: true } }));
+  const libSc2 = env.libBox.querySelector('.rrscroll');
+  finishFold(libSc2);
+  assert.equal(libSc2.classList.contains('rrfold-anim'), false);
+  assert.equal(libSc2.style.height, '');
+});
+
+test('折叠：MHCFG.get() 读取 config.resumeCollapsed（漫画收起/动画展开），脏值按 false 容错', async () => {
+  const env = createCfgEnv({ lib: true, anime: false });
+  await paintBoth(env, mangaBook('b1', '漫画A'), simpleCard('bgm:1', '番A'));
+  assert.ok(env.cfgInfo.getCalls >= 1);
+  assert.equal(env.libBox.classList.contains('is-collapsed'), true);
+  assert.equal(env.libBox.querySelector('.rrtitle').getAttribute('aria-expanded'), 'false');
+  assert.equal(env.aniBox.classList.contains('is-collapsed'), false);
+  assert.equal(env.aniBox.querySelector('.rrtitle').getAttribute('aria-expanded'), 'true');
+
+  const env2 = createCfgEnv({ lib: 'yes', anime: 1 });
+  await paintBoth(env2, mangaBook('b1', '漫画A'), simpleCard('bgm:1', '番A'));
+  assert.equal(env2.libBox.classList.contains('is-collapsed'), false);
+  assert.equal(env2.aniBox.classList.contains('is-collapsed'), false);
+});
+
+test('折叠：点击保存写 /api/config 两键完整，广播 detail 缺该键时回读 MHCFG.get() 且同状态无操作不循环', async () => {
+  const env = createCfgEnv({ lib: false, anime: false }, (url, body) => {
+    if (url === '/api/config' && body && body.resumeCollapsed) {
+      env.cfgInfo.cfg.resumeCollapsed = Object.assign({}, body.resumeCollapsed);
+    }
+    return Promise.resolve({ ok: true });
+  });
+  await paintBoth(env, mangaBook('b1', '漫画A'), simpleCard('bgm:1', '番A'));
+  const beforeGet = env.cfgInfo.getCalls;
+  clickTitle(env.libBox);
+  await flush(30);
+  const cfgPosts = env.postCalls.filter((c) => c.url === '/api/config');
+  assert.equal(cfgPosts.length, 1, '只保存一次，不因广播循环请求');
+  assert.equal(JSON.stringify(cfgPosts[0].body), JSON.stringify({ resumeCollapsed: { lib: true, anime: false } }));
+  assert.ok(env.cfgInfo.getCalls > beforeGet, 'detail 无 resumeCollapsed 时回读 MHCFG.get()');
+  assert.equal(env.libBox.classList.contains('is-collapsed'), true);
+  const sc = env.libBox.querySelector('.rrscroll');
+  finishFold(sc);
+  assert.equal(sc.classList.contains('rrfold-anim'), false);
+  assert.equal(env.postCalls.filter((c) => c.url === '/api/config').length, 1);
+});
+
+test('折叠：保存失败不弹错、不回滚本次会话状态', async () => {
+  const env = createEnv();
+  env.state.postImpl = (url) => (url === '/api/config' ? Promise.reject(new Error('save failed')) : Promise.resolve({ ok: true }));
+  await paintBoth(env, mangaBook('b1', '漫画A'), simpleCard('bgm:1', '番A'));
+  clickTitle(env.libBox);
+  await flush(20);
+  assert.equal(env.libBox.classList.contains('is-collapsed'), true);
+  assert.equal(env.toastCalls.length, 0);
+});
+
+test('折叠：重绘/切页/进度事件后保持收起且不重播动画，空数据隐藏，错误条不被折叠吞掉', async () => {
+  const env = createCfgEnv({ lib: false, anime: false });
+  await paintBoth(env, mangaBook('b1', '漫画A'), simpleCard('bgm:1', '番A'));
+  clickTitle(env.libBox);
+  await flush(20);
+  finishFold(env.libBox.querySelector('.rrscroll'));
+  assert.equal(env.libBox.classList.contains('is-collapsed'), true);
+
+  // 新数据重绘：保持收起，无动画类/无残留内联高度
+  env.state.apiImpl = (url) => Promise.resolve(
+    url === '/api/anime/resume'
+      ? { ok: true, items: [simpleCard('bgm:2', '番B')] }
+      : { ok: true, items: [mangaBook('b2', '漫画B')] }
+  );
+  env.sandbox.MHRESUME.reload();
+  await flush(20);
+  assert.equal(env.libBox.classList.contains('is-collapsed'), true);
+  assert.equal(env.libBox.querySelector('.rrtitle').getAttribute('aria-expanded'), 'false');
+  const scNew = env.libBox.querySelector('.rrscroll');
+  assert.equal(scNew.classList.contains('rrfold-anim'), false, '重绘不得重播折叠动画');
+  assert.equal(scNew.style.height, '');
+
+  // 切页 / 进度事件：同数据早退或新数据重绘都保持收起
+  env.sandbox.dispatchEvent(new env.sandbox.CustomEvent('mh:tabchange', { detail: 'lib' }));
+  env.sandbox.dispatchEvent(new env.sandbox.CustomEvent('mh:anime-progress', { detail: {} }));
+  await flush(20);
+  assert.equal(env.libBox.classList.contains('is-collapsed'), true);
+
+  // 收起态加载失败：错误条保持可见，不被折叠吞掉
+  env.state.apiImpl = (url) => (url === '/api/reading/resume'
+    ? Promise.reject(new Error('network down'))
+    : Promise.resolve({ ok: true, items: [] }));
+  env.sandbox.MHRESUME.reload();
+  await flush(20);
+  const err = env.libBox.querySelector('.rrerr');
+  assert.ok(err, '错误条仍显示');
+  assert.equal(err.hidden, false);
+  assert.equal(env.libBox.hidden, false);
+  assert.equal(env.libBox.classList.contains('is-collapsed'), true);
+
+  // 空数据整栏 hidden（不显示标题行）
+  env.state.apiImpl = () => Promise.resolve({ ok: true, items: [] });
+  env.sandbox.MHRESUME.reload();
+  await flush(20);
+  assert.equal(env.libBox.hidden, true);
+  assert.equal(env.libBox.innerHTML, '');
+
+  // 数据恢复后仍记住收起
+  env.state.apiImpl = (url) => Promise.resolve(
+    url === '/api/anime/resume'
+      ? { ok: true, items: [simpleCard('bgm:3', '番C')] }
+      : { ok: true, items: [mangaBook('b3', '漫画C')] }
+  );
+  env.sandbox.MHRESUME.reload();
+  await flush(20);
+  assert.equal(env.libBox.hidden, false);
+  assert.equal(env.libBox.classList.contains('is-collapsed'), true);
+  assert.equal(env.libBox.querySelector('.rrtitle').getAttribute('aria-expanded'), 'false');
+  assert.equal(env.libBox.querySelector('.rrscroll').classList.contains('rrfold-anim'), false);
+});
+
+test('折叠：mh:configchange 外部同步（detail 空回读 MHCFG.get）无动画，同状态不重绘', async () => {
+  const env = createCfgEnv({ lib: false, anime: false });
+  await paintBoth(env, mangaBook('b1', '漫画A'), simpleCard('bgm:1', '番A'));
+  env.cfgInfo.cfg.resumeCollapsed = { lib: true, anime: false };
+  env.sandbox.dispatchEvent(new env.sandbox.CustomEvent('mh:configchange', { detail: null }));
+  await flush(20);
+  assert.equal(env.libBox.classList.contains('is-collapsed'), true);
+  assert.equal(env.libBox.querySelector('.rrtitle').getAttribute('aria-expanded'), 'false');
+  const sc = env.libBox.querySelector('.rrscroll');
+  assert.equal(sc.classList.contains('rrfold-anim'), false, '配置同步不播动画');
+  assert.equal(sc.style.height, '');
+  const gets = env.cfgInfo.getCalls;
+  env.sandbox.dispatchEvent(new env.sandbox.CustomEvent('mh:configchange', { detail: {} }));
+  await flush(20);
+  assert.ok(env.cfgInfo.getCalls > gets);
+  assert.equal(env.libBox.classList.contains('is-collapsed'), true);
+  assert.equal(sc.classList.contains('rrfold-anim'), false);
+});
+
+test('折叠：reduced-motion 直接落位不播高度动画', async () => {
+  const env = createEnv();
+  env.sandbox.matchMedia = () => ({ matches: true });
+  await paintBoth(env, mangaBook('b1', '漫画A'), simpleCard('bgm:1', '番A'));
+  clickTitle(env.libBox);
+  const sc = env.libBox.querySelector('.rrscroll');
+  assert.equal(env.libBox.classList.contains('is-collapsed'), true);
+  assert.equal(sc.classList.contains('rrfold-anim'), false);
+  assert.equal(sc.style.height, '');
+  assert.equal(env.postCalls[0].url, '/api/config');
+});
+
+function deferredResult() {
+  let resolve;
+  let reject;
+  const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+  return { promise, resolve, reject };
+}
+
+test('折叠：连点两次最终等于最后一次点击，首个旧响应/旧 mh:configchange 不翻回 UI', async () => {
+  const posts = [];
+  const env = createCfgEnv({ lib: false, anime: false }, (url, body) => {
+    const d = deferredResult();
+    posts.push({ url, body: JSON.parse(JSON.stringify(body)), d });
+    return d.promise;
+  });
+  await paintBoth(env, mangaBook('b1', '漫画A'), simpleCard('bgm:1', '番A'));
+
+  clickTitle(env.libBox);
+  clickTitle(env.libBox);
+  assert.equal(posts.length, 2, '两次点击各保存一次');
+  assert.deepEqual(posts[0].body.resumeCollapsed, { lib: true, anime: false });
+  assert.deepEqual(posts[1].body.resumeCollapsed, { lib: false, anime: false });
+  assert.equal(env.libBox.classList.contains('is-collapsed'), false);
+
+  // 首个旧响应回来（带旧 resumeCollapsed），不得把 UI 翻回旧值 true
+  posts[0].d.resolve({ ok: true, resumeCollapsed: { lib: true, anime: false } });
+  await flush(20);
+  assert.equal(env.libBox.classList.contains('is-collapsed'), false, '旧响应不得覆盖最后一次点击');
+  assert.equal(env.libBox.querySelector('.rrtitle').getAttribute('aria-expanded'), 'true');
+
+  // 保存仍挂起期间外部旧 mh:configchange 也必须忽略
+  env.sandbox.dispatchEvent(new env.sandbox.CustomEvent('mh:configchange', {
+    detail: { resumeCollapsed: { lib: true, anime: false } },
+  }));
+  await flush(10);
+  assert.equal(env.libBox.classList.contains('is-collapsed'), false, '挂起期间忽略旧配置广播');
+
+  posts[1].d.resolve({ ok: true, resumeCollapsed: { lib: false, anime: false } });
+  await flush(20);
+  assert.equal(env.libBox.classList.contains('is-collapsed'), false, '最终等于最后一次点击');
+  assert.equal(env.postCalls.filter((c) => c.url === '/api/config').length, 2, '不因同步循环多发请求');
+});
+
+test('折叠：乱序响应（先发后回/后发先回）最终状态都等于最后一次点击', async () => {
+  for (const order of ['fifo', 'lifo']) {
+    const posts = [];
+    const env = createCfgEnv({ lib: false, anime: false }, (url, body) => {
+      const d = deferredResult();
+      posts.push({ url, body: JSON.parse(JSON.stringify(body)), d });
+      return d.promise;
+    });
+    await paintBoth(env, mangaBook('b1', '漫画A'), simpleCard('bgm:1', '番A'));
+
+    clickTitle(env.libBox);
+    clickTitle(env.libBox);
+    assert.equal(posts.length, 2);
+    const oldRes = { ok: true, resumeCollapsed: { lib: true, anime: false } };
+    const newRes = { ok: true, resumeCollapsed: { lib: false, anime: false } };
+    if (order === 'fifo') {
+      posts[0].d.resolve(oldRes);
+      await flush(20);
+      posts[1].d.resolve(newRes);
+    } else {
+      posts[1].d.resolve(newRes);
+      await flush(20);
+      posts[0].d.resolve(oldRes);
+    }
+    await flush(20);
+    assert.equal(env.libBox.classList.contains('is-collapsed'), false, order + ' 最终等于最后一次点击');
+    assert.equal(env.libBox.querySelector('.rrtitle').getAttribute('aria-expanded'), 'true');
+  }
+});
+
+test('折叠：启动 MHCFG.get() 晚于首次点击返回时不覆盖本地切换结果', async () => {
+  const gets = [];
+  const env = createEnv({
+    mhcfg: () => ({
+      get() {
+        const d = deferredResult();
+        gets.push(d);
+        return d.promise;
+      },
+      invalidate() {},
+      notify() {},
+    }),
+  });
+  env.state.postImpl = (url, body) => Promise.resolve({
+    ok: true,
+    resumeCollapsed: body && body.resumeCollapsed ? Object.assign({}, body.resumeCollapsed) : undefined,
+  });
+  await paintBoth(env, mangaBook('b1', '漫画A'), simpleCard('bgm:1', '番A'));
+  assert.equal(gets.length, 1, '启动读取一次');
+
+  clickTitle(env.libBox);
+  await flush(20);
+  assert.equal(env.libBox.classList.contains('is-collapsed'), true, '本地切换立即生效');
+
+  // 启动时发出的旧读取此刻才回来（旧配置 lib=false），不得覆盖本地切换
+  gets[0].resolve({ config: { resumeCollapsed: { lib: false, anime: false } } });
+  await flush(20);
+  assert.equal(env.libBox.classList.contains('is-collapsed'), true, '晚到启动读取不得覆盖本地状态');
+  assert.equal(env.libBox.querySelector('.rrtitle').getAttribute('aria-expanded'), 'false');
+  assert.equal(gets.length, 1, '保存回包含完整配置，不额外回读');
 });
 

@@ -7,6 +7,7 @@
 
   var FILTERS = ['all', 'live', 'done', 'error'];
   var curFilter = 'all';
+  var errorCount = 0;
   var timer = 0, statusInflight = false, lastStatusAt = 0, dlApi = null;
 
   function isOpen() {
@@ -31,6 +32,48 @@
     }
   }
 
+  function errorStatBtn() {
+    var root = window.get('tab-dl') || document;
+    if (!root || typeof root.querySelector !== 'function') return null;
+    try { return root.querySelector('.dlh-stats [data-dlf="error"]'); } catch (e) { return null; }
+  }
+
+  function syncRetryUi() {
+    var btn = errorStatBtn();
+    if (!btn) return;
+    var canRetry = errorCount > 0;
+    if (btn.classList && typeof btn.classList.toggle === 'function') {
+      btn.classList.toggle('has-retry', canRetry);
+    }
+    if (canRetry) {
+      if (typeof btn.setAttribute === 'function') {
+        btn.setAttribute('aria-label', '重试失败文件');
+        btn.setAttribute('title', '重试失败文件');
+      }
+    } else if (typeof btn.removeAttribute === 'function') {
+      btn.removeAttribute('aria-label');
+      btn.removeAttribute('title');
+    }
+  }
+
+  function isErrorStat(btn) {
+    return !!(btn && btn.classList && typeof btn.classList.contains === 'function'
+      && btn.classList.contains('dlh-stat')
+      && typeof btn.getAttribute === 'function'
+      && btn.getAttribute('data-dlf') === 'error');
+  }
+
+  function triggerRetry() {
+    if (typeof window.retryMissing === 'function') {
+      try { return window.retryMissing(); } catch (e) { /* 回退下一入口 */ }
+    }
+    if (typeof window.retryFailedInQueue === 'function') {
+      try { return window.retryFailedInQueue(); } catch (e) { /* 回退提示 */ }
+    }
+    if (typeof window.toast === 'function') window.toast('重试失败：没有可用的重试入口', 3600);
+    return null;
+  }
+
   function setFilter(f) {
     if (FILTERS.indexOf(f) < 0) f = 'all';
     curFilter = f;
@@ -47,6 +90,8 @@
     set('dlStatLive', s.live || 0);
     set('dlStatDone', s.done || 0);
     set('dlStatError', s.error || 0);
+    errorCount = Math.max(0, Number(s.error) || 0);
+    syncRetryUi();
     var parts = [];
     if (s.live) parts.push(s.live + ' 项进行中');
     if (s.error) parts.push(s.error + ' 项失败');
@@ -120,7 +165,13 @@
   if (tabRoot && tabRoot.addEventListener) {
     tabRoot.addEventListener('click', function (ev) {
       var b = ev.target && ev.target.closest ? ev.target.closest('[data-dlf]') : null;
-      if (b) setFilter(b.getAttribute('data-dlf') || 'all');
+      if (!b) return;
+      if (isErrorStat(b) && errorCount > 0) {
+        if (typeof ev.preventDefault === 'function') ev.preventDefault();
+        triggerRetry();
+        return;
+      }
+      setFilter(b.getAttribute('data-dlf') || 'all');
     });
   }
 
@@ -144,5 +195,6 @@
     dlApi = window.MHQ_DOWNLOADS(C);
   }
   syncFilterUi();
+  syncRetryUi();
   ensureTick();
 })();

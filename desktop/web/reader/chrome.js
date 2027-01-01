@@ -235,6 +235,16 @@ function readerBuildMenu() {
   m.innerHTML = [
     '<div class="rmenu-sec"><div class="rmenu-title">阅读模式</div>',
       '<div class="rmenu-modes">' + modeBtns + '</div></div>',
+    '<div class="rmenu-sec"><div class="rmenu-title">自动阅读</div>',
+      '<div class="rmenu-modes">',
+        '<button type="button" id="readerAutoPageToggle" class="rmode">自动翻页</button>',
+        '<button type="button" id="readerAutoScrollToggle" class="rmode">自动滚动</button>',
+      '</div>',
+      '<div class="rmenu-speed" role="group" aria-label="自动阅读速度">',
+        '<button type="button" class="rmode" data-autospeed="slow">' + READER_AUTO_SPEED_LABEL.slow + '</button>',
+        '<button type="button" class="rmode" data-autospeed="medium">' + READER_AUTO_SPEED_LABEL.medium + '</button>',
+        '<button type="button" class="rmode" data-autospeed="fast">' + READER_AUTO_SPEED_LABEL.fast + '</button>',
+      '</div></div>',
     '<div class="rmenu-sec"><div class="rmenu-inline">',
       '<span class="rmenu-lab">底色</span>',
       '<div class="rbgpicker">' + READER_BGS.map(function (b) {
@@ -261,6 +271,27 @@ function readerBuildMenu() {
       readerPrefSave("readerBg", readerPref.bg);
     };
   });
+  var autoPageBtn = readerEl("readerAutoPageToggle");
+  if (autoPageBtn) {
+    autoPageBtn.onclick = function (ev) {
+      ev.stopPropagation();
+      if (typeof readerAutoTogglePage === "function") readerAutoTogglePage();
+    };
+  }
+  var autoScrollBtn = readerEl("readerAutoScrollToggle");
+  if (autoScrollBtn) {
+    autoScrollBtn.onclick = function (ev) {
+      ev.stopPropagation();
+      if (typeof readerAutoToggleScroll === "function") readerAutoToggleScroll();
+    };
+  }
+  m.querySelectorAll("[data-autospeed]").forEach(function (b) {
+    b.onclick = function (ev) {
+      ev.stopPropagation();
+      if (typeof readerAutoSetSpeed === "function") readerAutoSetSpeed(b.getAttribute("data-autospeed"));
+    };
+  });
+  if (typeof readerAutoMenuSync === "function") readerAutoMenuSync();
   readerApplyBg(readerPref.bg);        // 菜单是后建的，圆点的 .on 要在这里补一次
   readerBindZoomRange();
   readerBindZoomReset();
@@ -329,7 +360,37 @@ function readerToggleMenu(force) {
       b.classList.toggle("on", b.dataset.mode === readerState.mode);
     });
     readerApplyZoom();
+    if (typeof readerAutoMenuSync === "function") readerAutoMenuSync();
     var j = readerEl("readerJump"); if (j) j.value = "";   /* 点开即清空，不保留上次数字 */
+  }
+}
+
+/* 自动翻页/自动滚动菜单状态投影（真源在 nav.js 的 readerAutoCtl）。 */
+function readerAutoMenuSync() {
+  var pageBtn = readerEl("readerAutoPageToggle");
+  var scrollBtn = readerEl("readerAutoScrollToggle");
+  var ctl = (typeof readerAutoCtl !== "undefined" && readerAutoCtl) ? readerAutoCtl : null;
+  var vertical = typeof readerIsVertical === "function" && !!readerIsVertical();
+  var speed = (ctl && ctl.speed) || "medium";
+  if (pageBtn) {
+    var pOn = !!(ctl && ctl.page);
+    pageBtn.classList.toggle("on", pOn);
+    pageBtn.setAttribute("aria-pressed", pOn ? "true" : "false");
+  }
+  if (scrollBtn) {
+    var sOn = !!(ctl && ctl.scroll);
+    scrollBtn.classList.toggle("on", sOn);
+    scrollBtn.setAttribute("aria-pressed", sOn ? "true" : "false");
+    scrollBtn.disabled = !vertical;
+    scrollBtn.setAttribute("aria-label", vertical ? "自动滚动" : "自动滚动（仅连续条漫可用）");
+  }
+  var menu = readerEl("readerMenu");
+  if (menu) {
+    menu.querySelectorAll("[data-autospeed]").forEach(function (b) {
+      var on = b.getAttribute("data-autospeed") === speed;
+      b.classList.toggle("on", on);
+      b.setAttribute("aria-pressed", on ? "true" : "false");
+    });
   }
 }
 
@@ -420,6 +481,7 @@ function readerRefreshEnhanceNow() {
 function readerSetMode(m) {
   m = readerNormMode(m);
   if (!m || m === readerState.mode) return;
+  if (typeof readerAutoStop === "function") readerAutoStop("mode");
   var keepPage = readerState.cur;
   setReaderMode(m);
   setReaderZoom(1);
@@ -457,5 +519,6 @@ function readerSetMode(m) {
       b.classList.toggle("on", b.dataset.mode === m);
     });
   }
+  if (typeof readerAutoMenuSync === "function") readerAutoMenuSync();
 }
 

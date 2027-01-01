@@ -252,6 +252,11 @@ mod tests {
         assert_eq!(snap["provider"], "s3");
         assert_eq!(snap["store"], "r2");
         assert_eq!(snap["storeLabel"], "测试桶");
+        assert_eq!(snap["allOk"], true, "skip 视为已测通过，汇总应为 true：{snap}");
+        assert!(
+            snap.get("ok").is_none(),
+            "顶层不能有 ok 字段（前端 api() 会当成 ok:false 业务失败）：{snap}"
+        );
         let checks = snap["checks"].as_array().unwrap();
         assert_eq!(checks.len(), 1, "{snap}");
         let c = &checks[0];
@@ -376,6 +381,8 @@ mod tests {
         };
         let snap = get(Arc::clone(&st)).await;
         assert!(snap["checks"].is_array(), "{snap}");
+        assert!(snap.get("ok").is_none(), "GET 快照不能把 ok 当信封键：{snap}");
+        assert!(snap["allOk"].is_boolean(), "{snap}");
 
         let resp = crate::app(Arc::clone(&st))
             .oneshot(
@@ -394,6 +401,8 @@ mod tests {
         let v: Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(v["started"], true, "{v}");
         assert_eq!(v["checks"][0]["key"], "link", "{v}");
+        assert!(v.get("ok").is_none(), "POST 启动中快照不能带 ok:false 被 api() 拒绝：{v}");
+        assert_eq!(v["allOk"], false, "{v}");
         // 等它收尾，别把 running=true 留给下一个测试
         for _ in 0..50 {
             if !snapshot()["running"].as_bool().unwrap_or(false) {

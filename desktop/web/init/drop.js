@@ -272,7 +272,7 @@ async function mhRecategorize(books) {
   var v = await mhCopyDialog(rc.root, rc.cats, list.length, {
     title: '更改分类 · ' + list.length + ' 本',
     primary: '放进去',
-    secondary: null,
+    secondary: '取消',
     note: '已经在漫画目录里的书会**直接移动**（瞬间完成、不占额外空间）；'
       + '在库外的书会**复制**一份进来，原位置的登记随之取消。',
   });

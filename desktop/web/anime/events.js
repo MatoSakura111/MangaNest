@@ -389,6 +389,14 @@ window.MHANIME_EVENTS = function (AC) {
         + '<button class="anmrow" data-am="scan" type="button">'
         + '<span class="anmicobox">' + (window.ICON ? ICON.svg('refresh', 17) : '') + '</span>'
         + '<b>重新扫描</b><span class="anmarr">›</span></button>'
+        + '<div class="anmgt" style="margin-top:14px">统计</div>'
+        + '<button class="anmrow" data-am="stats" type="button">'
+        + '<span class="anmicobox">' + (window.ICON ? ICON.svg('clock', 17) : '') + '</span>'
+        + '<b>观看统计</b><span class="anmarr">›</span></button>'
+        + '<div class="anmgt" style="margin-top:14px">检查</div>'
+        + '<button class="anmrow" data-am="health" type="button">'
+        + '<span class="anmicobox">' + (window.ICON ? ICON.svg('check', 17) : '') + '</span>'
+        + '<b>库体检</b><span class="anmarr">›</span></button>'
         + '</div>',
       onMount: function (box) {
         /* 侧边栏 body 是复用的同一个节点：这里必须用 onclick 覆盖。
@@ -400,6 +408,12 @@ window.MHANIME_EVENTS = function (AC) {
           PANEL.close();
           if (a === 'update') AC.openUpdates();
           else if (a === 'scan') AC.startScan();
+          else if (a === 'stats') {
+            if (window.MHSTATS && typeof window.MHSTATS.open === 'function') window.MHSTATS.open('anime');
+          }
+          else if (a === 'health') {
+            if (typeof window.openLibHealth === 'function') window.openLibHealth('anime');
+          }
         };
       }
     });

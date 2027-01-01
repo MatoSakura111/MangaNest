@@ -84,19 +84,27 @@
 .lh-toolbar{
   flex:0 0 auto;
   display:flex;
+  flex-direction:column;
+  gap:8px;
+  padding:6px 16px 10px;
+  box-shadow:inset 0 -1px 0 var(--hair);
+}
+.lh-toolrow{
+  display:flex;
   align-items:center;
   justify-content:space-between;
   gap:10px;
-  padding:6px 16px 10px;
-  box-shadow:inset 0 -1px 0 var(--hair);
-  flex-wrap:wrap;
+  min-width:0;
 }
 .lh-chips{
   display:flex;
   align-items:center;
   gap:6px;
-  flex-wrap:wrap;
+  flex-wrap:nowrap;
+  overflow-x:auto;
+  overflow-y:hidden;
   min-width:0;
+  padding-bottom:2px;
 }
 .lh-chip{
   height:28px;
@@ -382,6 +390,24 @@
   white-space:nowrap;
 }
 
+/* 范围切换复用全站 .seg 分段控件（.seg-thumb + button.on），只约束占位，不自定义皮肤/焦点框 */
+.lh-scope.seg{
+  flex:0 0 auto;
+}
+.lh-sec-acts{
+  display:flex;
+  align-items:center;
+  gap:8px;
+  flex-wrap:wrap;
+  justify-content:flex-end;
+}
+.lh-group-acts{
+  display:flex;
+  align-items:center;
+  gap:6px;
+  flex:0 0 auto;
+}
+
 .lh-more-wrap{
   display:flex;
   justify-content:center;
@@ -435,6 +461,9 @@
 @media (max-width:640px){
   .lh-summary{
     grid-template-columns:repeat(2,minmax(0,1fr));
+  }
+  .lh-toolrow{
+    flex-wrap:wrap;
   }
   .lh-search{
     flex:1 1 100%;

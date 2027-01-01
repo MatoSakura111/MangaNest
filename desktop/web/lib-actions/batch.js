@@ -2,6 +2,12 @@
 
 var RECATGUIDE = (function () {
   var on = false;
+  var act = 'recat';
+  var ACTS = {
+    recat: { title: '选书改分类' },
+    queue: { title: '选书加入队列' },
+    movestore: { title: '选书转移仓库' }
+  };
 
   function el() { return document.getElementById('recatGuide'); }
 
@@ -16,10 +22,14 @@ var RECATGUIDE = (function () {
       : '这个分类下没有书 —— 先切到「全部」或别的分类。';
   }
 
+  function titleText() {
+    return (ACTS[act] || ACTS.recat).title;
+  }
+
   function build() {
     var box = el();
     if (!box) return;
-    box.innerHTML = '<b>选书改分类</b>'
+    box.innerHTML = '<b>' + titleText() + '</b>'
       + '<span id="recatGuideHint">' + hintText() + '</span>'
       + '<span class="recatguideacts">'
       + '<em id="recatGuideN">0</em>'
@@ -57,17 +67,30 @@ var RECATGUIDE = (function () {
     if (typeof mhRecategorize !== 'function') return toast('「更改分类」没加载出来，刷新一下试试');
     return mhRecategorize(picked);
   }
-  async function continueFlow() {
-    var picked = (typeof SEL !== 'undefined' && SEL.selectedBooks) ? SEL.selectedBooks() : [];
-    if (!picked.length) return;        // 按钮本来是灰的，这只是兜底
-    exit(false);                       // 先收条；勾选留着，分类对话框要用
+
+  function runAct(picked) {
+    if (act === 'queue') return batchQueueRun();
+    if (act === 'movestore') return batchMoveStoreRun();
     return openRecat(picked);
   }
 
-  function enter() {
+  async function continueFlow() {
+    var picked = (typeof SEL !== 'undefined' && SEL.selectedBooks) ? SEL.selectedBooks() : [];
+    if (!picked.length) {
+      // 按钮本来是灰的，这只是兜底；没选书时按各动作原有提示且不执行。
+      if (act === 'queue') return toast('选中的书没有本地文件，无法加入队列', 5000);
+      if (act === 'movestore') return toast('先在书架上勾选要搬的书', 5000);
+      return;
+    }
+    exit(false);                       // 先收条；勾选留着，后续动作要用
+    return runAct(picked);
+  }
+
+  function enter(action) {
+    act = ACTS[action] ? action : 'recat';
     if (typeof SEL !== 'undefined' && SEL.size) {
       exit(false);
-      return openRecat(SEL.selectedBooks());
+      return runAct(SEL.selectedBooks());
     }
     /* 云端清单里勾不到本机书 → 先切回本机库。走同一个收口（点那颗按钮），
        别自己改 LIB.cloudMode：那个函数还要重画分类条和列表。 */
@@ -152,6 +175,59 @@ async function batchEnqueue(storeKey, label) {
   } catch (e) {
     toast((label ? ('加入队列到「' + label + '」') : '加入队列') + '失败：' + ((e && e.message) || e));
   }
+}
+
+/** 加入队列（默认上传库）：RECATGUIDE 选书继续或已有勾选时执行。 */
+function batchQueueRun() {
+  return batchEnqueue((window.RUNSTORE ? ((typeof RUNSTORE.defaultKey === 'function' ? RUNSTORE.defaultKey() : RUNSTORE.key()) || '') : ''), '');
+}
+
+/** 整本搬到另一个云端库（原来的批量搬家实现；选书入口在 RECATGUIDE）。 */
+async function batchMoveStoreRun() {
+  var picked = SEL.selectedBooks();
+  if (!picked.length) return toast('先在书架上勾选要搬的书', 5000);
+  if (typeof RUNSTORE === 'undefined' || !RUNSTORE.pick) {
+    return toast('库列表还没加载出来，等一下再点', 5000);
+  }
+  await RUNSTORE.load(true);
+  var list = RUNSTORE.stores();
+  if (list.length < 2) return toast('只有一个云端库，没得搬（设置页「多仓库」里再加一条）', 6500);
+  var to = await RUNSTORE.pick({
+    title: '转移到哪个仓库'
+  });
+  if (!to) return;
+  var ids = picked.map(function (b) { return b.id; })
+    .filter(function (x) { return x != null; });
+  if (!ids.length) return toast('选中的书没有上传记录，没东西可搬', 6000);
+  if (!await ask('把选中的 ' + ids.length + ' 本整本搬到「' + to.label + '」？\n\n'
+    + '· 盘上还有文件的书：直接重传，只花一次上传\n'
+    + '· 盘上没了的书：从源库把图下回来再传（慢一倍）\n'
+    + '· 搬完之前源库那份不动；没搬成会自动退回原来的库\n\n'
+    + '这一步是把图**真的再传一遍**，页数多的话要等一会儿。')) return;
+  try {
+    var r = await post('/api/library/move_store', { ids: ids, to: to.key });
+    if (!r || r.ok === false) return toast((r && r.error) || '没能开始搬', 6000);
+    var skip = r.skipped || [];
+    var re = r.retargeted || [];
+    var msg = r.added
+      ? ('已加入队列 ' + r.added + ' 本，开始搬到「' + to.label + '」')
+      : (re.length
+        ? ('这 ' + re.length + ' 本还没传过，已直接把目标库改成「' + to.label + '」')
+        : '没有可搬的书');
+    if (re.length && r.added) {
+      msg += '；另有 ' + re.length + ' 本还没传过，已直接改目标库';
+    }
+    if (skip.length) {
+      msg += '；跳过 ' + skip.length + ' 本（' + skip[0].title + '：' + skip[0].why
+        + (skip.length > 1 ? ' 等' : '') + '）';
+    }
+    toast(msg, 8000);
+    if (r.added) {
+      await callDep('queueStartRun');
+      queueShowRunning();
+      SEL.clear();
+    }
+  } catch (e) { toast('搬家失败：' + ((e && e.message) || e), 6000); }
 }
 
 var BATCH = {
@@ -304,7 +380,7 @@ var BATCH = {
     toast(ok ? ('已复制 ' + lines.length + ' 条（每条都带分类话题）') : '复制失败，请手动选择');
   },
   batchQueue: function () {
-    return batchEnqueue((window.RUNSTORE ? ((typeof RUNSTORE.defaultKey === 'function' ? RUNSTORE.defaultKey() : RUNSTORE.key()) || '') : ''), '');
+    return RECATGUIDE.enter('queue');
   },
   /** 批量「加入队列到…」：先让用户选目标库；取消不发 add、不启动。 */
   batchQueueTo: async function () {
@@ -324,50 +400,7 @@ var BATCH = {
      传完改账本、再清源库（Telegram 删不掉，会留在频道里）。
      真正的活在后端 jobs._one_move，这里只负责问清楚、把队列跑起来。 */
   batchMoveStore: async function () {
-    var picked = SEL.selectedBooks();
-    if (!picked.length) return toast('先在书架上勾选要搬的书', 5000);
-    if (typeof RUNSTORE === 'undefined' || !RUNSTORE.pick) {
-      return toast('库列表还没加载出来，等一下再点', 5000);
-    }
-    await RUNSTORE.load(true);
-    var list = RUNSTORE.stores();
-    if (list.length < 2) return toast('只有一个云端库，没得搬（设置页「多仓库」里再加一条）', 6500);
-    var to = await RUNSTORE.pick({
-      title: '转移到哪个仓库'
-    });
-    if (!to) return;
-    var ids = picked.map(function (b) { return b.id; })
-      .filter(function (x) { return x != null; });
-    if (!ids.length) return toast('选中的书没有上传记录，没东西可搬', 6000);
-    if (!await ask('把选中的 ' + ids.length + ' 本整本搬到「' + to.label + '」？\n\n'
-      + '· 盘上还有文件的书：直接重传，只花一次上传\n'
-      + '· 盘上没了的书：从源库把图下回来再传（慢一倍）\n'
-      + '· 搬完之前源库那份不动；没搬成会自动退回原来的库\n\n'
-      + '这一步是把图**真的再传一遍**，页数多的话要等一会儿。')) return;
-    try {
-      var r = await post('/api/library/move_store', { ids: ids, to: to.key });
-      if (!r || r.ok === false) return toast((r && r.error) || '没能开始搬', 6000);
-      var skip = r.skipped || [];
-      var re = r.retargeted || [];
-      var msg = r.added
-        ? ('已加入队列 ' + r.added + ' 本，开始搬到「' + to.label + '」')
-        : (re.length
-          ? ('这 ' + re.length + ' 本还没传过，已直接把目标库改成「' + to.label + '」')
-          : '没有可搬的书');
-      if (re.length && r.added) {
-        msg += '；另有 ' + re.length + ' 本还没传过，已直接改目标库';
-      }
-      if (skip.length) {
-        msg += '；跳过 ' + skip.length + ' 本（' + skip[0].title + '：' + skip[0].why
-          + (skip.length > 1 ? ' 等' : '') + '）';
-      }
-      toast(msg, 8000);
-      if (r.added) {
-        await callDep('queueStartRun');
-        queueShowRunning();
-        SEL.clear();
-      }
-    } catch (e) { toast('搬家失败：' + ((e && e.message) || e), 6000); }
+    return RECATGUIDE.enter('movestore');
   },
  /* 历史（.6， 报「批量删离线书没反应」）：这条以前只认"有上传
      记录"的书，离线书被整批过滤掉，于是弹「没有记录可删」；后来的补丁改成"离线书

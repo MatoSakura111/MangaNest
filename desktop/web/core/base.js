@@ -394,7 +394,9 @@ window.MHESC = (function () {
   function dispatchEsc(ev) {
     if (ev && ev.isComposing) return false;
     var ae = document && document.activeElement;
-    if (isEditableTarget(ae)) return false;
+    /* 焦点在弹层内输入/选择控件时：若当前标签最上层是真弹层，先把 Esc 交给弹层关闭，
+       不被全局输入焦点守卫吞掉；普通页面输入框内仍放行原生 Esc（不弹页面栈）。 */
+    if (isEditableTarget(ae) && !findLast(function (it) { return it.modal; })) return false;
     if (!backAction()) return false;
     ev.preventDefault();
     ev.stopImmediatePropagation();

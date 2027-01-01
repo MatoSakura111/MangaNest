@@ -226,6 +226,13 @@ if ($('colorYes')) {
   $('colorNo').onclick = () => _closeColor('');
   ['hue', 'sat', 'lig'].forEach(id => { $(id).oninput = _syncColorPreview; });
 }
+/* 确认框 / 取色器统一退出：右上角 × 关闭（取消语义），取色器再补点遮罩关闭。 */
+if ($('confirmClose')) $('confirmClose').onclick = () => _closeConfirm(false);
+if ($('colorClose')) $('colorClose').onclick = () => _closeColor('');
+(function () {
+  const cbox = $('colorBox');
+  if (cbox) cbox.addEventListener('click', function (ev) { if (ev.target === cbox) _closeColor(''); });
+})();
 
 let _dirResolve = null, _dirCur = '', _dirKey = null;
 
@@ -240,11 +247,12 @@ let _dirAllowFiles = false;
 window.MHUI = window.MHUI || {};
 MHUI.askText = function (opts) {
   opts = opts || {};
-  return new Promise(function (resolve) {
-    const wrap = document.createElement('div');
-    wrap.className = 'modal';
-    wrap.innerHTML = '<div class="modalbox" style="width:min(440px,94vw)">'
-      + '<div class="mhead"><b>' + esc(opts.title || '输入') + '</b></div>'
+  /* 统一走 modalShell：默认 ×、Esc、点遮罩都能退出；输入框内 Esc 由 MHESC 关弹层（见 base.js）。 */
+  var shell = MHUI.modalShell({
+    boxStyle: 'width:min(440px,94vw)',
+    escValue: null,
+    closeValue: null,
+    html: '<div class="mhead"><b>' + esc(opts.title || '输入') + '</b></div>'
       + '<div class="mbody"><div class="field"><label>' + esc(opts.label || '名字') + '</label>'
       + '<input id="mhAskText" type="text" autocomplete="off" spellcheck="false"'
       + ' placeholder="' + esc(opts.placeholder || '') + '"'
@@ -252,42 +260,35 @@ MHUI.askText = function (opts) {
       + (opts.note ? '<p class="hint">' + opts.note + '</p>' : '') + '</div>'
       + '<div class="mfoot"><button class="ghost" type="button" data-v="no">取消</button>'
       + '<button class="primary" type="button" data-v="yes">'
-      + esc(opts.ok || '确定') + '</button></div></div>';
-    document.body.appendChild(wrap);
-    const inp = wrap.querySelector('#mhAskText');
-    let closed = false;
-    var escPop = null;
-    function close(v) {
-      if (closed) return;
-      closed = true;
-      if (escPop) { escPop(); escPop = null; }
-      if (window.MHFOCUS) window.MHFOCUS.leave(wrap);
-      MHMOTION.leave(wrap);
-      resolve(v);
-    }
-    escPop = window.MHESC.push(function () { close(null); }, { modal: true });
-    if (inp) {
-      inp.addEventListener('keydown', function (e) {
-        if (e.isComposing) return;
-        if (e.key === 'Enter') {
-          e.stopPropagation();
-          close(((inp && inp.value) || '').trim() || null);
-        }
-      });
-    }
-    wrap.querySelectorAll('[data-v]').forEach(function (b) {
-      b.onclick = function () {
-        close(b.dataset.v === 'yes' ? (((inp && inp.value) || '').trim() || null) : null);
-      };
-    });
-    if (window.MHFOCUS) window.MHFOCUS.enter(wrap, inp);
-    if (inp) { if (!window.MHFOCUS) inp.focus(); inp.select(); }
+      + esc(opts.ok || '确定') + '</button></div>'
   });
+  var wrap = shell.wrap;
+  var inp = wrap.querySelector('#mhAskText');
+  if (inp) {
+    inp.addEventListener('keydown', function (e) {
+      if (e.isComposing) return;
+      if (e.key === 'Enter') {
+        e.stopPropagation();
+        shell.close(((inp && inp.value) || '').trim() || null);
+      }
+    });
+  }
+  wrap.querySelectorAll('[data-v]').forEach(function (b) {
+    b.onclick = function () {
+      shell.close(b.dataset.v === 'yes' ? (((inp && inp.value) || '').trim() || null) : null);
+    };
+  });
+  if (inp) { try { inp.focus(); inp.select(); } catch (e) { } }
+  return shell.promise;
 };
 
 /* 通用模态壳：创建并挂载 `.modal` 壳，统一走 MHMOTION 入场/退场、MHFOCUS 焦点与
    MHESC 注册；`close(val)` 幂等，只清理一次（注销 Esc、释放焦点、退场摘节点）并 resolve。
-   返回 `{ wrap, box, close, promise }`；opts: { className, boxClass, boxStyle, html, focus, escValue, backdrop }。 */
+   统一退出方式（默认）：右上角 × 关闭按钮 + Esc + 点遮罩关闭；三者关闭值默认同 `escValue`
+   （`closeValue` 可单独指定 × 返回值）。`closeButton:false` 去掉 ×、`backdrop:false` 关掉
+   点遮罩（防误触的确认类可这样配），Esc 始终保留。
+   返回 `{ wrap, box, close, promise }`；
+   opts: { className, boxClass, boxStyle, html, focus, escValue, closeValue, closeButton, backdrop }。 */
 MHUI.modalShell = function (opts) {
   opts = opts || {};
   var wrap = document.createElement('div');
@@ -301,6 +302,7 @@ MHUI.modalShell = function (opts) {
   var resolveFn = null;
   var promise = new Promise(function (resolve) { resolveFn = resolve; });
   var escVal = opts.escValue === undefined ? null : opts.escValue;
+  var closeVal = opts.closeValue === undefined ? escVal : opts.closeValue;
   function close(v) {
     if (closed) return;
     closed = true;
@@ -309,13 +311,36 @@ MHUI.modalShell = function (opts) {
     MHMOTION.leave(wrap);
     resolveFn(v);
   }
+  /* 右上角 × 关闭按钮：默认注入到 `.mhead` 右侧，复用 .mhead .iconbtn 现有皮肤与 focus-visible。 */
+  if (opts.closeButton !== false) {
+    var head = box.querySelector('.mhead');
+    if (head) {
+      var xb = document.createElement('button');
+      xb.type = 'button';
+      xb.className = 'iconbtn mclose';
+      xb.setAttribute('aria-label', '关闭');
+      xb.setAttribute('title', '关闭（Esc）');
+      if (window.ICON && typeof window.ICON.svg === 'function') xb.innerHTML = window.ICON.svg('close', 16);
+      else xb.textContent = '×';
+      xb.onclick = function () { close(closeVal); };
+      head.appendChild(xb);
+    }
+  }
   document.body.appendChild(wrap);
   MHMOTION.enter(wrap);
-  if (opts.backdrop) {
+  /* 点遮罩关闭默认开启（`backdrop:false` 可关）。 */
+  if (opts.backdrop !== false) {
     wrap.onclick = function (ev) { if (ev.target === wrap) close(escVal); };
   }
   escPop = window.MHESC ? window.MHESC.push(function () { close(escVal); }, { modal: true }) : null;
-  if (window.MHFOCUS) window.MHFOCUS.enter(wrap, opts.focus || null);
+  if (window.MHFOCUS) {
+    var preferred = opts.focus || null;
+    if (!preferred) {
+      /* 默认聚焦第一个真实控件，避开刚注入的 × 按钮，保持各弹层原有初始焦点。 */
+      preferred = box.querySelector('button:not([disabled]):not(.mclose), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), a[href]');
+    }
+    window.MHFOCUS.enter(wrap, preferred);
+  }
   return { wrap: wrap, box: box, close: close, promise: promise };
 };
 

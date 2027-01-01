@@ -215,6 +215,11 @@ function readerScrollCancel() {
     try { cancelAnimationFrame(readerScrollAnim.raf); } catch (e) { }
     readerScrollAnim.raf = 0;
   }
+  /* 退出阅读器（readerState.open 已置 false）时顺手收掉自动滚动/自动翻页的 timer/rAF；
+     阅读中由翻页补间触发的取消不能停自动翻页，所以只在已关闭时收。 */
+  if (typeof readerAutoStop === "function" && typeof readerState !== "undefined" && !readerState.open) {
+    readerAutoStop("close");
+  }
 }
 
 function readerScrollToY(body, y, ms) {
@@ -253,6 +258,181 @@ function readerScrollToY(body, y, ms) {
     }
   };
   readerScrollAnim.raf = requestAnimationFrame(tick);
+}
+
+/* ---------------------------------------------------------------- 自动翻页 / 自动滚动
+   速度档映射（慢/中/快）：
+     · 自动翻页 = 每屏停留毫秒（到点 readerTurn(1)，不跨卷）；
+     · 自动滚动 = 每秒滚动像素（仅连续条漫，rAF 匀速推进 scrollTop）。
+   状态收在 readerAutoCtl 一个对象里，不新增全局轮询：
+     · 自动翻页用单条 setTimeout 链，hidden 时清掉、可见时续排；
+     · 自动滚动用 rAF，hidden 时 cancel、可见时续帧；
+     · 菜单开关、真实滚轮/滑动/翻页键/触发翻页的点击、缩放、切模式、退出阅读器才调用
+       readerAutoStop 清理；关菜单不停止（持久开关）。 */
+var READER_AUTO_SPEEDS = ["slow", "medium", "fast"];
+var READER_AUTO_SPEED_LABEL = { slow: "慢", medium: "中", fast: "快" };
+var READER_AUTO_PAGE_MS = { slow: 6000, medium: 4000, fast: 2500 };
+var READER_AUTO_SCROLL_PPS = { slow: 45, medium: 90, fast: 150 };
+var readerAutoCtl = {
+  page: false, scroll: false, speed: "medium",
+  timer: 0, raf: 0, lastTs: 0, carry: 0, visBound: false
+};
+
+function readerAutoSpeedKey(k) {
+  return READER_AUTO_SPEEDS.indexOf(k) >= 0 ? k : "medium";
+}
+function readerAutoCanScroll() {
+  return typeof readerIsVertical === "function" && !!readerIsVertical();
+}
+function readerAutoActive() {
+  return !!(readerAutoCtl.page || readerAutoCtl.scroll);
+}
+function readerAutoSyncMenu() {
+  if (typeof readerAutoMenuSync === "function") readerAutoMenuSync();
+}
+function readerAutoOnVisibility() {
+  if (!readerAutoActive()) return;
+  if (typeof document !== "undefined" && document.hidden) {
+    if (readerAutoCtl.timer) { clearTimeout(readerAutoCtl.timer); readerAutoCtl.timer = 0; }
+    if (readerAutoCtl.raf) {
+      try { cancelAnimationFrame(readerAutoCtl.raf); } catch (e) { }
+      readerAutoCtl.raf = 0;
+    }
+    return;
+  }
+  if (readerAutoCtl.page && !readerAutoCtl.timer) readerAutoSchedulePage();
+  if (readerAutoCtl.scroll && !readerAutoCtl.raf) {
+    readerAutoCtl.lastTs = 0;
+    readerAutoCtl.raf = requestAnimationFrame(readerAutoScrollTick);
+  }
+}
+function readerAutoBindVisibility() {
+  if (readerAutoCtl.visBound) return;
+  readerAutoCtl.visBound = true;
+  try { document.addEventListener("visibilitychange", readerAutoOnVisibility); } catch (e) { }
+}
+function readerAutoUnbindVisibility() {
+  if (!readerAutoCtl.visBound) return;
+  readerAutoCtl.visBound = false;
+  try { document.removeEventListener("visibilitychange", readerAutoOnVisibility); } catch (e) { }
+}
+function readerAutoStop(reason) {
+  if (readerAutoCtl.timer) { clearTimeout(readerAutoCtl.timer); readerAutoCtl.timer = 0; }
+  if (readerAutoCtl.raf) {
+    try { cancelAnimationFrame(readerAutoCtl.raf); } catch (e) { }
+    readerAutoCtl.raf = 0;
+  }
+  readerAutoCtl.page = false;
+  readerAutoCtl.scroll = false;
+  readerAutoCtl.lastTs = 0;
+  readerAutoCtl.carry = 0;
+  readerAutoUnbindVisibility();
+  readerAutoSyncMenu();
+  return reason || "";
+}
+function readerAutoFinishEnd() {
+  readerAutoStop("end");
+  if (typeof readerSyncVolUI === "function") { try { readerSyncVolUI(); } catch (e) { } }
+  var hasNext = false;
+  try {
+    hasNext = !!(typeof readerSetCtx !== "undefined" && readerSetCtx
+      && typeof readerVolHas === "function" && readerVolHas(1));
+  } catch (e) { hasNext = false; }
+  if (!hasNext && typeof toast === "function") {
+    try { toast("已经是最后一页了"); } catch (e) { }
+  }
+}
+function readerAutoSchedulePage() {
+  if (readerAutoCtl.timer) { clearTimeout(readerAutoCtl.timer); readerAutoCtl.timer = 0; }
+  if (!readerAutoCtl.page || !readerState.open) return;
+  if (typeof document !== "undefined" && document.hidden) return;
+  var ms = READER_AUTO_PAGE_MS[readerAutoCtl.speed] || READER_AUTO_PAGE_MS.medium;
+  readerAutoCtl.timer = setTimeout(function () {
+    readerAutoCtl.timer = 0;
+    readerAutoPageStep();
+  }, ms);
+}
+function readerAutoPageStep() {
+  if (!readerAutoCtl.page || !readerState.open) return;
+  if (typeof document !== "undefined" && document.hidden) return;
+  if (!readerState.pages || !readerState.pages.length) { readerAutoStop("empty"); return; }
+  if (typeof readerAtLastScreen === "function" && readerAtLastScreen()) { readerAutoFinishEnd(); return; }
+  var beforeCur = readerState.cur;
+  if (typeof readerTurn === "function") readerTurn(1);
+  if (typeof readerAtLastScreen === "function" && readerAtLastScreen()) { readerAutoFinishEnd(); return; }
+  /* 非条漫翻页没前进（同屏/无下一页）：收住，避免空转 */
+  if (!readerAutoCanScroll() && readerState.cur === beforeCur) { readerAutoFinishEnd(); return; }
+  readerAutoSchedulePage();
+}
+function readerAutoScrollTick(ts) {
+  readerAutoCtl.raf = 0;
+  if (!readerAutoCtl.scroll || !readerState.open) return;
+  if (typeof document !== "undefined" && document.hidden) return;
+  if (!readerAutoCanScroll()) { readerAutoStop("mode"); return; }
+  var body = typeof readerEl === "function" ? readerEl("readerBody") : null;
+  if (!body) { readerAutoStop("nobody"); return; }
+  if (typeof readerAtLastScreen === "function" && readerAtLastScreen()) { readerAutoFinishEnd(); return; }
+  var now = (typeof ts === "number" && isFinite(ts)) ? ts : Date.now();
+  if (!readerAutoCtl.lastTs) readerAutoCtl.lastTs = now;
+  var dt = Math.max(0, Math.min(100, now - readerAutoCtl.lastTs));
+  readerAutoCtl.lastTs = now;
+  var pps = READER_AUTO_SCROLL_PPS[readerAutoCtl.speed] || READER_AUTO_SCROLL_PPS.medium;
+  readerAutoCtl.carry += pps * dt / 1000;
+  var step = Math.floor(readerAutoCtl.carry);
+  if (step >= 1) {
+    readerAutoCtl.carry -= step;
+    var before = body.scrollTop;
+    body.scrollTop = before + step;
+    if (body.scrollTop <= before && body.scrollTop + body.clientHeight >= body.scrollHeight - 2) {
+      readerAutoFinishEnd();
+      return;
+    }
+  }
+  if (typeof readerAtLastScreen === "function" && readerAtLastScreen()) { readerAutoFinishEnd(); return; }
+  readerAutoCtl.raf = requestAnimationFrame(readerAutoScrollTick);
+}
+function readerAutoStartPage() {
+  if (typeof readerState === "undefined" || !readerState.open
+      || !readerState.pages || !readerState.pages.length) return false;
+  readerAutoStop("restart");
+  if (typeof readerAtLastScreen === "function" && readerAtLastScreen()) { readerAutoFinishEnd(); return false; }
+  readerAutoCtl.page = true;
+  readerAutoCtl.scroll = false;
+  readerAutoBindVisibility();
+  readerAutoSchedulePage();
+  readerAutoSyncMenu();
+  return true;
+}
+function readerAutoStartScroll() {
+  if (typeof readerState === "undefined" || !readerState.open
+      || !readerState.pages || !readerState.pages.length) return false;
+  if (!readerAutoCanScroll()) return false;
+  readerAutoStop("restart");
+  if (typeof readerAtLastScreen === "function" && readerAtLastScreen()) { readerAutoFinishEnd(); return false; }
+  readerAutoCtl.scroll = true;
+  readerAutoCtl.page = false;
+  readerAutoCtl.lastTs = 0;
+  readerAutoCtl.carry = 0;
+  readerAutoBindVisibility();
+  readerAutoCtl.raf = requestAnimationFrame(readerAutoScrollTick);
+  readerAutoSyncMenu();
+  return true;
+}
+function readerAutoTogglePage() {
+  if (readerAutoCtl.page) { readerAutoStop("toggle"); return false; }
+  return readerAutoStartPage();
+}
+function readerAutoToggleScroll() {
+  if (readerAutoCtl.scroll) { readerAutoStop("toggle"); return false; }
+  return readerAutoStartScroll();
+}
+function readerAutoSetSpeed(k) {
+  var key = READER_AUTO_SPEEDS.indexOf(k) >= 0 ? k : "";
+  if (!key) return readerAutoCtl.speed;
+  readerAutoCtl.speed = key;
+  if (readerAutoCtl.page) readerAutoSchedulePage();
+  readerAutoSyncMenu();
+  return key;
 }
 
 /* ---------------------------------------------------------------- 定位显示 */

@@ -189,6 +189,8 @@ window.MHPLAYER = (function () {
     /* 章节 / 跳过 OP-ED / 轨道记忆 / 弹幕 / 悬停预览状态 */
     chapSig: '',
     skipAct: null,
+    /* 自动跳过片头/片尾每集状态机（按 mediaGen/epKey 隔离，切集/换源自动重置） */
+    autoSkip: null,
     prefAppliedKey: '',
     dm: null,
     dmKey: '',
@@ -230,6 +232,66 @@ window.MHPLAYER = (function () {
     closeMenu: C.closeMenu, renderMenu: C.renderMenu
   });
   C.SRC = SRC;
+  C.resetAutoSkip = autoSkipReset;
+
+  /* 自动跳过片头/片尾：复用每拍 paint 的章节绘制钩子（300ms 可见 tick / 宿主推送），
+     不新增轮询；开关按番记忆在 MHPlayerExtras，默认关闭。 */
+  var basePaintChaptersAndSkip = C.paintChaptersAndSkip;
+  C.paintChaptersAndSkip = function (s, pos, dur) {
+    basePaintChaptersAndSkip(s, pos, dur);
+    autoSkipOnPaint(s, pos, dur);
+  };
+
+  function autoSkipReset() {
+    if (S.autoSkip && window.MHPlayerExtras) {
+      window.MHPlayerExtras.resetAutoSkipState(S.autoSkip, -1, '');
+    }
+    S.autoSkip = null;
+  }
+
+  function autoSkipUndoAction(gen) {
+    var EX = window.MHPlayerExtras;
+    if (!EX || !S.open || !S.autoSkip) return;
+    if ((Number(S.mediaGen) || 0) !== gen) return;
+    var u = EX.takeAutoSkipUndo(S.autoSkip, gen);
+    if (!u) return;
+    optimisticSeek(u.from);
+    osd(ICON.rew, '已回到跳过前');
+    sendCmd('seek', u.from, { sync: true });
+  }
+
+  function autoSkipOnPaint(s, pos, dur) {
+    var EX = window.MHPlayerExtras;
+    if (!EX || !S.open || !s || S.closing) return;
+    if (typeof document !== 'undefined' && document.hidden) return;
+    if (!S.autoSkip) S.autoSkip = EX.createAutoSkipState();
+    var gen = Number(S.mediaGen) || 0;
+    var epKey = String(s.media || s.path || s.url || s.title || '')
+      + '|' + (S.queue ? S.queue.index : 0);
+    var key = currentSeriesKey();
+    var pref = key ? EX.getSeriesPref(key) : {};
+    var playing = s.phase === 'playing' && !s.ended
+      && s.buffering !== true && s.switching !== true
+      && !S.dragSeek && !S.menu && !(C.ctxOpen && C.ctxOpen());
+    var act = EX.autoSkipStep(S.autoSkip, {
+      gen: gen, epKey: epKey, pos: pos, dur: dur,
+      chapters: s.chapters, pref: pref, playing: playing,
+      hidden: typeof document !== 'undefined' && !!document.hidden
+    });
+    if (!act) return;
+    optimisticSeek(act.target);
+    var kindLabel = act.kind === 'op' ? '片头' : '片尾';
+    osd(ICON.ff, '已跳过' + kindLabel + ' · 可撤回(Ctrl+Z)');
+    sendCmd('seek', act.target, { sync: true });
+    if (window.MHUNDO && typeof window.MHUNDO.push === 'function') {
+      var undoGen = gen;
+      var msg = '已自动跳过' + kindLabel;
+      window.MHUNDO.push({
+        msg: msg, label: msg, duration: 6000,
+        undo: function () { autoSkipUndoAction(undoGen); }
+      });
+    }
+  }
 
   var host = C.host, mount = C.mount, paintUnder = C.paintUnder, clearUnder = C.clearUnder,
       releaseDock = C.releaseDock, setQueue = C.setQueue;
@@ -461,6 +523,7 @@ host.appendChild(root);
     S.optPos = -1;
     S.chapSig = '';
     S.skipAct = null;
+    autoSkipReset();
     S.prefAppliedKey = '';
     S.dmReqSeq += 1;
     S.dmKey = '';

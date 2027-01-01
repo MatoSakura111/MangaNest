@@ -97,6 +97,16 @@ window.MHPD_CTX = function (C) {
 
     el.appendChild(ctxItem('媒体信息', '', function () { C.openMenu('info'); }));
     el.appendChild(ctxItem('跳过片头 (+85s)', 'S', function () { C.manualSkip(); }));
+    var ex = window.MHPlayerExtras;
+    var seriesKey = (C.currentSeriesKey && C.currentSeriesKey()) || '';
+    var autoOn = !!(ex && seriesKey && ex.autoSkipEnabled(ex.getSeriesPref(seriesKey)));
+    el.appendChild(ctxItem('自动跳过片头/片尾', '按番记忆', function () {
+      if (!ex || !seriesKey) { C.say('当前剧集无法记忆自动跳过', 2400); return; }
+      var next = !ex.autoSkipEnabled(ex.getSeriesPref(seriesKey));
+      ex.setAutoSkipPref(seriesKey, next);
+      if (typeof C.resetAutoSkip === 'function') C.resetAutoSkip();
+      C.say(next ? '已开启自动跳过片头/片尾（按番记忆）' : '已关闭自动跳过片头/片尾', 2400);
+    }, autoOn));
     var chaps = Array.isArray(st.chapters) ? st.chapters : [];
     if (chaps.length > 1) {
       el.appendChild(ctxSub('章节跳转', chaps.map(function (c, ci) {

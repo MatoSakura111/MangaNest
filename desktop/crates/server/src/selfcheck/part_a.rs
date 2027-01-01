@@ -62,7 +62,8 @@ pub fn snapshot() -> Value {
         "store": g.store,
         "storeLabel": g.label,
         "provider": g.provider,
-        "ok": ok,
+        // 不能叫 ok：前端 api() 把顶层 ok:false 当失败信封，检查进行中/有异常会被直接抛掉。
+        "allOk": ok,
         "checks": g.checks.iter().map(|c| json!({
             "key": c.key, "name": c.name, "state": c.state,
             "detail": c.detail, "fix": c.fix,

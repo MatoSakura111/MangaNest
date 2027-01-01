@@ -219,6 +219,7 @@
 .rmenu-sec:last-child{margin-bottom:0}
 .rmenu-title{font-size:11.5px;font-weight:600;letter-spacing:.03em;color:var(--rdim);margin-bottom:7px}
 .rmenu-modes{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.rmenu-speed{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:6px}
 #readerMenu .rmenu-modes .rmode[data-mode="vertical"]{grid-column:1 / -1}
 #readerMenu .rmode{
   height:30px;padding:0 10px;font:inherit;font-size:12px;font-weight:500;
@@ -235,6 +236,7 @@
   background:color-mix(in srgb, var(--rfg) 18%, transparent);
   color:var(--rfg);font-weight:600;border-color:transparent;box-shadow:none;
 }
+#readerMenu .rmode:disabled{opacity:.4;cursor:default}
 #readerMenu .rmenu-inline{display:flex;align-items:center;gap:8px}
 #readerMenu .rmenu-lab{font-size:11px;color:var(--rdim);flex:0 0 22px}
 #readerMenu .rmenu-inline .rbgpicker{flex:1;display:grid;grid-template-columns:repeat(6,1fr);gap:4px}

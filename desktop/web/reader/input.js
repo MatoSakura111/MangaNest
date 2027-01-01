@@ -157,6 +157,7 @@ function readerVertKeepAnchor(a) {
 
 function readerZoomTo(z, cx, cy) {
   z = readerClampZoom(z);
+  if (typeof readerAutoStop === "function") readerAutoStop("zoom");
   var old = readerState.zoom;
   if (Math.abs(z - old) < 0.001) return;
   readerScrollCancel();
@@ -184,9 +185,14 @@ function readerBindInput() {
   layer.dataset.bound = "1";
 
  /* .9：跳页补间还在跑时用户自己滚轮 → 立刻让位（否则会"我滚半天没反应"） */
-  layer.addEventListener("wheel", readerScrollCancel, { passive: true });
+  layer.addEventListener("wheel", function () {
+    readerScrollCancel();
+    if (typeof readerAutoStop === "function") readerAutoStop("user");
+  }, { passive: true });
   layer.addEventListener("pointerdown", function (ev) {
     if (readerInChrome(ev.target)) return;
+    /* 指针按下可能是「关菜单/拖拽/普通点击」，不在这里停自动阅读；
+       只有真正触发翻页的点击或真实滚动才停。 */
     readerTapAt = { x: ev.clientX, y: ev.clientY };
     if (readerState.zoom > 1.001) {
       readerDrag = { x: ev.clientX, y: ev.clientY, px: readerState.panX, py: readerState.panY };
@@ -259,6 +265,8 @@ function readerBindTouchGestures(layer) {
     var t = ev.touches;
     if (!t || !t.length) return;
     if (readerInChrome(ev.target)) return;
+    /* 触摸按下本身不代表滚动/翻页（单指点击可能只是关菜单），
+       真正滑动/捏合缩放时再停自动阅读。 */
     readerGesture.moved = false;
     readerGesture.swipe = { x: t[0].clientX, y: t[0].clientY };
     if (t.length >= 2) {
@@ -288,6 +296,7 @@ function readerBindTouchGestures(layer) {
     var sw = readerGesture.swipe;
     if (sw && t.length === 1) {
       if (Math.abs(t[0].clientX - sw.x) > 8 || Math.abs(t[0].clientY - sw.y) > 8) {
+        if (!readerGesture.moved && typeof readerAutoStop === "function") readerAutoStop("user");
         readerGesture.moved = true;
       }
     }
@@ -313,6 +322,7 @@ function readerBindTouchGestures(layer) {
          条漫要留给原生滚动 —— 往上滑一屏不能变成翻页。 */
       if (readerState.zoom <= 1.001 && !readerIsVertical()
           && Math.abs(dx) > 52 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+        if (typeof readerAutoStop === "function") readerAutoStop("user");
         readerTurn(dx < 0 ? readerRightDir() : readerLeftDir());
         readerGesture.suppressUntil = Date.now() + 350;
       }
@@ -393,8 +403,11 @@ function readerOnClick(ev) {
     if (!layer) return;
     var r = layer.getBoundingClientRect();
     var dx2 = x - r.left;
-    if (dx2 < r.width * READER_TAP_SIDE) readerTurn(readerLeftDir());
-    else if (dx2 > r.width * (1 - READER_TAP_SIDE)) readerTurn(readerRightDir());
+    var side = dx2 < r.width * READER_TAP_SIDE ? readerLeftDir()
+      : (dx2 > r.width * (1 - READER_TAP_SIDE) ? readerRightDir() : 0);
+    if (!side) return;
+    if (typeof readerAutoStop === "function") readerAutoStop("user");
+    readerTurn(side);
   }, READER_TAP_DBL_MS);
 }
 
@@ -459,6 +472,10 @@ function readerKeys(ev) {
     return;
   }
   var k = ev.key;
+  /* 只有真正的翻页/跳页/缩放键才停自动阅读；M 菜单、F 全屏、Esc 关菜单不算阅读操作。 */
+  var stopAuto = function () {
+    if (typeof readerAutoStop === "function") readerAutoStop("key");
+  };
   if (k === "Escape") {
     if (readerVolPopOpen) { readerVolPopShow(false); return; }
     if (readerMenuOpen) { readerToggleMenu(false); return; }
@@ -467,13 +484,13 @@ function readerKeys(ev) {
   }
   if (k === "m" || k === "M") { ev.preventDefault(); readerToggleMenu(); return; }
   if (k === "f" || k === "F") { ev.preventDefault(); readerToggleFull(); return; }
-  if (k === "ArrowRight") { ev.preventDefault(); readerTurn(readerRightDir()); return; }
-  if (k === "ArrowLeft") { ev.preventDefault(); readerTurn(readerLeftDir()); return; }
+  if (k === "ArrowRight") { ev.preventDefault(); stopAuto(); readerTurn(readerRightDir()); return; }
+  if (k === "ArrowLeft") { ev.preventDefault(); stopAuto(); readerTurn(readerLeftDir()); return; }
   /* Space / PageDown / PageUp 表达的是"往后读 / 往回翻"，与左右无关，不随镜像翻转 */
-  if (k === "PageDown" || k === " ") { ev.preventDefault(); readerTurn(1); return; }
-  if (k === "PageUp") { ev.preventDefault(); readerTurn(-1); return; }
-  if (k === "Home") { ev.preventDefault(); readerGoPage(0); return; }
-  if (k === "End") { ev.preventDefault(); readerGoPage(Math.max(0, readerState.pages.length - 1)); return; }
+  if (k === "PageDown" || k === " ") { ev.preventDefault(); stopAuto(); readerTurn(1); return; }
+  if (k === "PageUp") { ev.preventDefault(); stopAuto(); readerTurn(-1); return; }
+  if (k === "Home") { ev.preventDefault(); stopAuto(); readerGoPage(0); return; }
+  if (k === "End") { ev.preventDefault(); stopAuto(); readerGoPage(Math.max(0, readerState.pages.length - 1)); return; }
   if (k === "?" || (k === "/" && ev.shiftKey)) {
     ev.preventDefault();
     if (window.MHSHORTCUTS && typeof window.MHSHORTCUTS.open === "function") window.MHSHORTCUTS.open();
@@ -482,6 +499,7 @@ function readerKeys(ev) {
   }
   if (k === "ArrowDown" || k === "ArrowUp") {
     ev.preventDefault();
+    stopAuto();
     readerTurn(k === "ArrowDown" ? 1 : -1); return;
   }
   if (k === "+" || k === "=") { ev.preventDefault(); readerZoomBy(1.25); return; }

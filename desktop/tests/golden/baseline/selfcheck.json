@@ -2,9 +2,9 @@
  "content_type": "application/json; charset=utf-8",
  "id": "selfcheck",
  "json": {
+  "allOk": false,
   "checks": [],
   "ms": 0,
-  "ok": false,
   "provider": "",
   "running": false,
   "store": "",

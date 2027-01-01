@@ -64,6 +64,7 @@ GROUPS: dict[str, tuple[str, str, str | None]] = {
     "lib-actions": ("lib-actions.js", "lib-actions", None),
     "lib-controller": ("lib-controller.js", "lib-controller", None),
     "lib-health": ("lib-health/ui.js", "lib-health", None),
+    "stats": ("stats/panel.js", "stats", None),
     "lib-view": ("lib-view.js", "lib-view", None),
     "ui-generate": ("ui-generate.js", "ui-generate", None),
 }

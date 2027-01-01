@@ -396,10 +396,6 @@
                     title="连接自检：机器人 / 频道 / 网络 / 取图 / 链接，五项一次跑完">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg>
             </button>
-            <button id="libHealthBtn" class="ghost iconbtn" type="button"
-                    title="库体检与合集建议（离线只读）">
-              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 8h2.5l1.6-3.6 2.6 7.2 1.8-3.6H14"/></svg>
-            </button>
             <button id="alignLib" class="ghost iconbtn" type="button" hidden
                     title="对齐目录：目录搬动/改名后，把上传记录对齐到新位置">
               <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 2.6v10.8"/><path d="M3 11.4 5 13.4l2-2"/><path d="M11 13.4V2.6"/><path d="M13 4.6 11 2.6l-2 2"/></svg>
@@ -1739,7 +1735,7 @@
 
 <div class="modal" id="confirmBox" role="dialog" aria-modal="true" hidden>
     <div class="modalbox modalbox-narrow">
-      <div class="mhead"><b>请确认</b></div>
+      <div class="mhead"><b>请确认</b><button class="iconbtn" id="confirmClose" type="button" data-icon="close" title="关闭（Esc）" aria-label="关闭"></button></div>
       <div class="mbody" id="confirmMsg"></div>
       <div class="mfoot">
         <button class="ghost" id="confirmNo">取消</button>
@@ -1750,7 +1746,7 @@
 
   <div class="modal" id="colorBox" role="dialog" aria-modal="true" hidden>
     <div class="modalbox modalbox-narrow">
-      <div class="mhead"><b>选择颜色</b><span class="muted" id="colorHex">#FFFFFF</span></div>
+      <div class="mhead"><b>选择颜色</b><span class="muted" id="colorHex">#FFFFFF</span><button class="iconbtn" id="colorClose" type="button" data-icon="close" title="关闭（Esc）" aria-label="关闭"></button></div>
       <div class="mbody">
         <div class="slider-row"><label>色相</label>
           <input type="range" id="hue" min="0" max="360" step="1" value="0">
@@ -2008,6 +2004,7 @@
 <script src="/lib-health/audit.js"></script>
 <script src="/lib-health/export.js"></script>
 <script src="/lib-health/ui.js"></script>
+<script src="/stats/panel.js"></script>
 <script src="/ui-polish.js"></script>
 <script src="/init.js"></script>
 <script src="/init/drop.js"></script>

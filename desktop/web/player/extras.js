@@ -225,6 +225,169 @@
     };
   }
 
+  var AUTO_SKIP_LEAD = 1.5;    // 允许在区间起点前 1.5s 内触发
+  var AUTO_SKIP_WINDOW = 8;    // 起点后 8s 内仍算“刚进入起点附近”
+  var AUTO_SKIP_JUMP = 4;      // 单拍位置跳变超过 4s 视为外部 seek / 手动跳过
+
+  /** 自动跳过开关按番记忆：默认关闭，只有明确存了 true 才开启。 */
+  function autoSkipEnabled(pref) {
+    return !!(pref && typeof pref === 'object' && pref.autoSkip === true);
+  }
+
+  function setAutoSkipPref(key, on) {
+    var next = !!on;
+    if (key) patchSeriesPref(key, { autoSkip: next });
+    return next;
+  }
+
+  /** 收集本集明确的 OP/ED 区间：章节边界优先，无章节时用按番记忆的 opStart/opDur。 */
+  function autoSkipIntervals(dur, chapters, pref) {
+    dur = Number(dur) || 0;
+    if (dur <= 60) return [];
+    var list = Array.isArray(chapters) ? chapters : [];
+    var out = [];
+    var hasOp = false;
+    var hasEd = false;
+    for (var i = 0; i < list.length; i += 1) {
+      var cur = list[i];
+      if (!cur) continue;
+      var kind = classifyChapter(cur.title);
+      if (!kind) continue;
+      var start = Number(cur.time) || 0;
+      var end = (i + 1 < list.length && list[i + 1] && isFinite(Number(list[i + 1].time)))
+        ? Number(list[i + 1].time)
+        : dur;
+      var span = end - start;
+      if (span < 25 || span > 210) continue;
+      if (kind === 'op') {
+        hasOp = true;
+        out.push({
+          kind: 'op', start: start, end: end,
+          target: Math.min(dur - 1, end), source: 'chapter'
+        });
+      } else {
+        hasEd = true;
+        // 片尾章节若直接顶到片尾（无后续内容），不自动跳过，交给现有片尾连播卡/ended。
+        if (end > dur - 8) continue;
+        out.push({
+          kind: 'ed', start: start, end: end,
+          target: Math.min(dur - 1, end), source: 'chapter'
+        });
+      }
+    }
+    if (!hasOp && pref && typeof pref.opStart === 'number' && isFinite(pref.opStart) && dur >= 480) {
+      var opDur = Math.max(30, Math.min(180, Number(pref.opDur) || DEFAULT_OP_DUR));
+      var os = Math.max(0, pref.opStart);
+      var oe = Math.min(dur, os + opDur);
+      if (os + opDur < dur - 30 && oe - os >= 25) {
+        out.push({
+          kind: 'op', start: os, end: oe,
+          target: Math.min(dur - 1, oe), source: 'memory'
+        });
+      }
+    }
+    if (!hasEd && pref && typeof pref.edStart === 'number' && isFinite(pref.edStart)) {
+      var edDur = Math.max(25, Math.min(210, Number(pref.edDur) || 0));
+      var es = Math.max(0, pref.edStart);
+      var ee = Math.min(dur, es + edDur);
+      if (edDur >= 25 && ee <= dur - 8 && ee - es >= 25) {
+        out.push({
+          kind: 'ed', start: es, end: ee,
+          target: Math.min(dur - 1, ee), source: 'memory'
+        });
+      }
+    }
+    return out;
+  }
+
+  /** 自动跳过每集状态机：按 mediaGen/epKey 隔离，每区间只触发一次。 */
+  function createAutoSkipState() {
+    return { gen: null, epKey: '', fired: {}, undo: null, pending: null, lastPos: -1 };
+  }
+
+  function resetAutoSkipState(st, gen, epKey) {
+    if (!st) return null;
+    st.gen = (gen === undefined) ? null : gen;
+    st.epKey = String(epKey || '');
+    st.fired = {};
+    st.undo = null;
+    st.pending = null;
+    st.lastPos = -1;
+    return st;
+  }
+
+  /** 每次 paint 调一次：返回要执行的自动跳过动作，否则 null。 */
+  function autoSkipStep(st, opts) {
+    if (!st) return null;
+    opts = opts || {};
+    var gen = (opts.gen === undefined) ? null : opts.gen;
+    var epKey = String(opts.epKey || '');
+    if (st.gen !== gen || st.epKey !== epKey) resetAutoSkipState(st, gen, epKey);
+    if (opts.hidden) return null;
+    var pos = Number(opts.pos) || 0;
+    var dur = Number(opts.dur) || 0;
+    var now = (typeof opts.now === 'number' && isFinite(opts.now)) ? opts.now : Date.now();
+
+    var ownLanding = false;
+    if (st.pending) {
+      if (Math.abs(pos - st.pending.target) <= 3) {
+        st.pending = null;
+        st.lastPos = pos;
+        ownLanding = true;
+      } else if (now < (st.pending.expire || 0)) {
+        st.lastPos = pos;
+        return null;
+      } else {
+        st.pending = null;
+      }
+    }
+    if (!ownLanding) {
+      var prev = st.lastPos;
+      if (prev >= 0 && Math.abs(pos - prev) > AUTO_SKIP_JUMP) {
+        /* 外部 seek / 手动 S 跳过：清掉本集已触发与旧撤销，回到新区间可重新触发。 */
+        st.fired = {};
+        st.undo = null;
+      }
+      st.lastPos = pos;
+    }
+    if (!autoSkipEnabled(opts.pref)) return null;
+    if (!opts.playing) return null;
+    if (dur <= 60) return null;
+    var list = autoSkipIntervals(dur, opts.chapters, opts.pref);
+    for (var i = 0; i < list.length; i += 1) {
+      var it = list[i];
+      var key = it.kind + ':' + Math.round(it.start);
+      if (st.fired[key]) continue;
+      if (pos < it.start - AUTO_SKIP_LEAD || pos > it.start + AUTO_SKIP_WINDOW) continue;
+      if (pos >= it.end - 4) continue;
+      if (it.target <= pos + 1) continue;
+      st.fired[key] = true;
+      st.pending = { target: it.target, expire: now + 4000, kind: it.kind };
+      st.undo = { from: pos, to: it.target, kind: it.kind, key: key, gen: gen };
+      return {
+        kind: it.kind,
+        label: it.kind === 'op' ? '跳过片头' : '跳过片尾',
+        target: it.target,
+        delta: Math.max(0, it.target - pos),
+        from: pos,
+        source: it.source
+      };
+    }
+    return null;
+  }
+
+  /** 一次性取出自动跳过撤销信息（同代次有效）；保留 fired 防止撤销回到起点后再次触发。 */
+  function takeAutoSkipUndo(st, gen, now) {
+    if (!st || !st.undo) return null;
+    if (gen !== undefined && st.undo.gen !== gen) return null;
+    var u = st.undo;
+    st.undo = null;
+    st.fired[u.key] = true;
+    var t = (typeof now === 'number' && isFinite(now)) ? now : Date.now();
+    st.pending = { target: u.from, expire: t + 4000, kind: 'undo' };
+    return { from: u.from, to: u.to, kind: u.kind, key: u.key, gen: u.gen };
+  }
+
   /** 进度条悬停预览时间戳量化（2s 一格，既跟手又极大提高帧缓存命中率）。 */
   function quantizePreviewSec(sec, dur) {
     var d = Math.max(0, Number(dur) || 0);
@@ -244,6 +407,13 @@
     classifyChapter: classifyChapter,
     findSkipAction: findSkipAction,
     manualSkipAction: manualSkipAction,
+    autoSkipEnabled: autoSkipEnabled,
+    setAutoSkipPref: setAutoSkipPref,
+    autoSkipIntervals: autoSkipIntervals,
+    createAutoSkipState: createAutoSkipState,
+    resetAutoSkipState: resetAutoSkipState,
+    autoSkipStep: autoSkipStep,
+    takeAutoSkipUndo: takeAutoSkipUndo,
     quantizePreviewSec: quantizePreviewSec
   };
 });

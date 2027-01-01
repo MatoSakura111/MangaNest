@@ -1,4 +1,4 @@
-/* 离线库体检与智能合集建议：只读分析内存书单，零磁盘写入与网络请求。 */
+/* 库体检与智能合集建议：纯函数分析内存书单与动画索引；写操作由 ui.js 确认后执行。 */
 (function () {
   'use strict';
 
@@ -222,7 +222,7 @@
     return b.cover || b.thumb || '';
   }
 
-  function runAudit(rawBooks) {
+  function runAudit(rawBooks, opts) {
     var t0 = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
     var all = Array.isArray(rawBooks) ? rawBooks : [];
     var books = [];
@@ -249,7 +249,8 @@
         missingCover: false,
         titleIssue: false,
         missingTags: false,
-        metaIssue: false
+        metaIssue: false,
+        missingPages: false
       };
 
       /* 缺封面 / 封面不可用 */
@@ -309,7 +310,8 @@
       var firstPageUrl = (Array.isArray(b.pages) && b.pages[0] && b.pages[0].url) ? b.pages[0].url : '';
       if (!b.diskOnly && Number(b.uploaded) > 0 && !firstPageUrl && b.store !== 'r2') {
         flags.metaIssue = true;
-        reasons.push({ type: 'metaIssue', sev: 'info', text: '已上传但缺阅读页链接' });
+        flags.missingPages = true;
+        reasons.push({ type: 'missingPages', sev: 'info', text: '已上传但缺阅读页链接' });
       }
 
       /* 重复归一化标题索引 */
@@ -443,6 +445,7 @@
       titleIssue: 0,
       missingTags: 0,
       metaIssue: 0,
+      missingPages: 0,
       sets: setSuggestions.length
     };
     for (var r = 0; r < recByIdx.length; r++) {
@@ -454,6 +457,7 @@
       if (item.flags.titleIssue) counts.titleIssue++;
       if (item.flags.missingTags) counts.missingTags++;
       if (item.flags.metaIssue) counts.metaIssue++;
+      if (item.flags.missingPages) counts.missingPages++;
     }
 
     var total = books.length;
@@ -465,6 +469,8 @@
         animeInfo = window.MHANIME.info();
       }
     } catch (e) { animeInfo = null; }
+    var animeAudit = auditAnime(opts && opts.anime);
+    var animeCount = animeAudit.hasData ? animeAudit.total : ((animeInfo && Number(animeInfo.series)) || 0);
 
     return {
       generatedAt: new Date().toISOString(),
@@ -475,9 +481,212 @@
       issues: issues,
       setSuggestions: setSuggestions,
       elapsedMs: Math.max(0, Math.round((t1 - t0) * 10) / 10),
-      animeCount: (animeInfo && Number(animeInfo.series)) || 0
+      animeCount: animeCount,
+      anime: animeAudit
+    };
+  }
+
+  /* ---------------- 动画库离线体检（纯函数） ---------------- */
+
+  function animeEmptyResult() {
+    return {
+      hasData: false,
+      total: 0,
+      localCount: 0,
+      onlineCount: 0,
+      issueEntries: 0,
+      counts: { all: 0, missingEpisodes: 0, brokenPath: 0, onlineCard: 0, duplicate: 0 },
+      issues: []
+    };
+  }
+
+  function uniqueNums(list) {
+    var out = [], seen = {};
+    (list || []).forEach(function (n) {
+      var v = Number(n);
+      if (!isFinite(v) || v <= 0) return;
+      v = Math.floor(v);
+      if (seen[v]) return;
+      seen[v] = 1;
+      out.push(v);
+    });
+    return out;
+  }
+
+  function normAnimeTitle(s) {
+    return cleanText(s).replace(/\s+/g, ' ').toLowerCase();
+  }
+
+  function auditAnime(animeData) {
+    var list = Array.isArray(animeData)
+      ? animeData
+      : (animeData && Array.isArray(animeData.series) ? animeData.series : null);
+    if (!list) return animeEmptyResult();
+
+    var counts = { all: 0, missingEpisodes: 0, brokenPath: 0, onlineCard: 0, duplicate: 0 };
+    var recs = [];
+    var titleMap = new Map();
+    var pathMap = new Map();
+    var localCount = 0, onlineCount = 0;
+
+    for (var i = 0; i < list.length; i++) {
+      var s = list[i] || {};
+      var online = !!s.online;
+      if (online) onlineCount++; else localCount++;
+      var name = cleanText(s.name || s.displayTitle || s.folder || s.dir || s.path) || '（未命名）';
+      var dir = cleanText(s.dir || s.path || '');
+      var flags = { missingEpisodes: false, brokenPath: false, onlineCard: false, duplicate: false };
+      var reasons = [];
+      var missingNums = [];
+
+      if (online) {
+        flags.onlineCard = true;
+        var src = cleanText(s.source || '');
+        var sid = cleanText(s.sid || '');
+        var cnt = Number(s.count) || 0;
+        var bits = [];
+        if (!src && !sid) bits.push('在线源信息缺失');
+        else if (src) bits.push('来源 ' + src);
+        if (cnt > 0) bits.push('记录 ' + cnt + ' 集');
+        reasons.push({
+          type: 'onlineCard',
+          sev: (!src && !sid) ? 'warn' : 'info',
+          text: '在线卡' + (bits.length ? (' · ' + bits.join(' · ')) : '（仅在线源）')
+        });
+      } else {
+        var eps = Array.isArray(s.eps) ? s.eps : [];
+        var brokenEp = 0;
+        for (var ei = 0; ei < eps.length; ei++) {
+          var ep = eps[ei] || {};
+          if (ep.exists === false || ep.missing === true || ep.gone === true || ep.localExists === false) brokenEp++;
+        }
+        var pathGone = s.localExists === false || s.dirExists === false || s.pathMissing === true
+          || s.broken === true || s.stale === true || s.dirGone === true;
+        if (pathGone) {
+          flags.brokenPath = true;
+          reasons.push({ type: 'brokenPath', sev: 'danger', text: '目录或文件路径失效' });
+        }
+        if (brokenEp > 0) {
+          flags.brokenPath = true;
+          reasons.push({ type: 'brokenPath', sev: 'danger', text: '剧集文件失效 ×' + brokenEp });
+        }
+        if (!dir && !eps.length) {
+          flags.brokenPath = true;
+          reasons.push({ type: 'brokenPath', sev: 'warn', text: '缺少本地目录与剧集' });
+        } else if (!eps.length && !s.pending) {
+          flags.brokenPath = true;
+          reasons.push({ type: 'brokenPath', sev: 'warn', text: '本地无可用剧集文件（目录可能已失效）' });
+        }
+
+        var nums = [];
+        for (var ni = 0; ni < eps.length; ni++) {
+          var epObj = eps[ni] || {};
+          var ev = Number(epObj.e);
+          if (!(ev > 0) && epObj.e == null) ev = ni + 1;
+          if (ev > 0) nums.push(ev);
+        }
+        nums = uniqueNums(nums);
+        var maxNum = nums.length ? Math.max.apply(null, nums) : 0;
+        var expected = 0;
+        var aired = Number(s.bgmAired) || 0;
+        var totalEps = Number(s.bgmEps) || 0;
+        if (aired > 0) expected = aired;
+        else if (s.bgmFinished === true && totalEps > 0) expected = totalEps;
+        else if (Number(s.count) > nums.length) expected = Number(s.count);
+        if (expected > 0) {
+          for (var n = 1; n <= expected; n++) {
+            if (nums.indexOf(n) < 0) missingNums.push(n);
+          }
+        } else if (maxNum > nums.length) {
+          for (var m = 1; m <= maxNum; m++) {
+            if (nums.indexOf(m) < 0) missingNums.push(m);
+          }
+        }
+        if (Array.isArray(s.missing)) {
+          missingNums = uniqueNums(missingNums.concat(s.missing));
+        }
+        if (missingNums.length) {
+          flags.missingEpisodes = true;
+          var haveTxt = nums.length ? ('，本地已有 ' + nums.length + ' 集') : '';
+          reasons.push({
+            type: 'missingEpisodes',
+            sev: 'warn',
+            text: '缺 ' + missingNums.length + ' 集' + haveTxt
+          });
+        }
+      }
+
+      var rec = {
+        kind: 'anime',
+        title: name,
+        name: name,
+        dir: dir,
+        path: dir,
+        online: online,
+        series: s,
+        flags: flags,
+        reasons: reasons,
+        missingEpisodes: missingNums,
+        searchText: (name + ' ' + dir + ' ' + cleanText(s.source || '') + ' ' + cleanText(s.tag || '')).toLowerCase()
+      };
+      recs.push(rec);
+      var tk = normAnimeTitle(name);
+      if (tk) {
+        var tl = titleMap.get(tk);
+        if (!tl) { tl = []; titleMap.set(tk, tl); }
+        tl.push(rec);
+      }
+      var pk = normPath(dir);
+      if (pk) {
+        var pl = pathMap.get(pk);
+        if (!pl) { pl = []; pathMap.set(pk, pl); }
+        pl.push(rec);
+      }
+    }
+
+    function markDup(map, label) {
+      map.forEach(function (group) {
+        if (group.length < 2) return;
+        var text = label + '重复 ×' + group.length;
+        for (var i = 0; i < group.length; i++) {
+          var r = group[i];
+          if (r.__dupLabels && r.__dupLabels[text]) continue;
+          r.__dupLabels = r.__dupLabels || {};
+          r.__dupLabels[text] = 1;
+          r.flags.duplicate = true;
+          r.reasons.push({ type: 'duplicate', sev: 'warn', text: text });
+        }
+      });
+    }
+    markDup(titleMap, '标题');
+    markDup(pathMap, '路径');
+
+    var issues = [];
+    for (var r = 0; r < recs.length; r++) {
+      var item = recs[r];
+      delete item.__dupLabels;
+      if (!item.reasons.length) continue;
+      issues.push(item);
+      counts.all++;
+      if (item.flags.missingEpisodes) counts.missingEpisodes++;
+      if (item.flags.brokenPath) counts.brokenPath++;
+      if (item.flags.onlineCard) counts.onlineCard++;
+      if (item.flags.duplicate) counts.duplicate++;
+    }
+
+    return {
+      hasData: true,
+      total: list.length,
+      localCount: localCount,
+      onlineCount: onlineCount,
+      issueEntries: issues.length,
+      counts: counts,
+      issues: issues
     };
   }
 
   LH.audit = runAudit;
+  LH.auditAnime = auditAnime;
+  LH._ = LH._ || {};
+  LH._.bookKeyOf = bookKeyOf;
 })();

@@ -415,9 +415,12 @@ function openLibMore() {
       + row('recat', 'folder', '更改分类')
       + row('align', 'link', '对齐目录')
       + '<div class="anmgt" style="margin-top:14px">上传</div>'
-      + row('retry', 'upload', '重新传送失败文件')
       + row('queue', 'queue', '选择漫画加入队列')
       + row('movestore', 'move', '选择漫画转移仓库')
+      + '<div class="anmgt" style="margin-top:14px">统计</div>'
+      + row('stats', 'clock', '阅读统计')
+      + '<div class="anmgt" style="margin-top:14px">检查</div>'
+      + row('health', 'check', '库体检')
       + '</div>',
  /* .3：原来这里还有一组「清理 → 回收站（N）」。回收站已经**置顶到左栏最上面**了
        （「置顶在侧边栏的上面，换位置懂吗」），抽屉里不再留第二条入口 ——
@@ -437,9 +440,17 @@ function openLibMore() {
           }
           if (a === 'queue') return BATCH.batchQueue();
           if (a === 'movestore') return BATCH.batchMoveStore();
-          if (a === 'retry') {
-            return (typeof retryMissing === 'function') ? retryMissing()
-              : toast('这条只在桌面程序里可用');
+          if (a === 'stats') {
+            if (window.MHSTATS && typeof window.MHSTATS.open === 'function') {
+              return window.MHSTATS.open('manga');
+            }
+            return toast('统计模块没加载出来');
+          }
+          if (a === 'health') {
+            if (typeof window.openLibHealth === 'function') {
+              return window.openLibHealth('manga');
+            }
+            return toast('库体检模块没加载出来');
           }
         };
       });

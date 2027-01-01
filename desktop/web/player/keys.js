@@ -238,6 +238,20 @@ window.MHPD_KEYS = function (C) {
       if (!S.open) return;
       if (isEditableTarget(e.target)) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
+      /* 空格唯一语义 = 切换播放/暂停：抽屉/右键菜单/连播卡打开时也由播放器吃掉，
+         不落到焦点按钮上触发 click（否则会误关侧边栏或误点抽屉内按钮）。 */
+      if (e.key === ' ' || e.code === 'Space') {
+        if (e.isComposing || S.dragSeek || S.volDragging) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (!e.repeat) {
+          stopHold();
+          clickDrop();
+          var spIcon = C.isPaused() ? ICON.pause : ICON.play;
+          sendCmd('toggle', undefined, { sync: true, onOk: function () { C.osd(spIcon); } });
+        }
+        return;
+      }
       if (keysBlocked(e)) return;
       /* 片尾连播卡：Enter 立即播放（不抢焦点，也不叫出上下栏）。
          焦点在连播卡（.pdnext）按钮上时让按钮自己处理 Enter，不误切下一集。 */
@@ -266,7 +280,7 @@ window.MHPD_KEYS = function (C) {
       }
       var handled = true;
       var k = e.key;
-      if (k === ' ' || e.code === 'Space' || k === 'k' || k === 'K') {
+      if (k === 'k' || k === 'K') {
         if (!e.repeat) {
           stopHold();
           clickDrop();
@@ -351,7 +365,15 @@ window.MHPD_KEYS = function (C) {
     };
     window.addEventListener('keydown', S.keyHandler, true);
     S.upHandler = function (e) {
-      if (!S.open || !INPUT) return;
+      if (!S.open) return;
+      /* 空格 keyup 也不许激活当前焦点按钮（浏览器在按钮上 keyup 触发 click）。 */
+      if ((e.key === ' ' || e.code === 'Space')
+          && !isEditableTarget(e.target) && !e.ctrlKey && !e.metaKey && !e.altKey && !e.isComposing) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        return;
+      }
+      if (!INPUT) return;
       if (keysBlocked(e)) { fireInput(INPUT.reset()); return; }
       if (!window.MHInput.dirOf(e.key)) return;
       e.preventDefault();

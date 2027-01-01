@@ -403,7 +403,7 @@ body.online-mode-on .railresume#railResume{display:none;}
 /* 模块顺序：工具头 → 继续观看/继续阅读 → 卡片（三个独立模块）。
    紧跟工具头时留出模块间距；折叠态也保留下方与卡片列表的间距。 */
 .libhead + .railresume,
-.anihead + .railresume{margin-top:6px;}
+.anihead + .railresume{margin-top:0;}
 .libhead + .railresume .rrtitle,
 .anihead + .railresume .rrtitle{margin-top:0;}
 .libhead + .railresume.is-collapsed,

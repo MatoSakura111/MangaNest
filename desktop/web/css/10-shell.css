@@ -134,6 +134,8 @@ body.shelled[data-tab="lib"] #libContent{padding-bottom:24px}
    内容永远在工具头下方滚动，工具头后面只有页面背景。 */
 body[data-tab="lib"] main,
 body[data-tab="anime"] main{margin-top:var(--tool-head-h, 32px);}
+body[data-tab="lib"]:not(.online-mode-on) main,
+body[data-tab="anime"] main{padding-top:8px;}
 body[data-tab="lib"].online-mode-on main{margin-top:0;}
 /* 滚动态：上栏与工具头是同一块玻璃，上栏底线隐藏，只由工具头下沿留一条 hairline。 */
 body[data-tab="lib"]:not(.online-mode-on).tool-head-scrolled .rail.scrolled,

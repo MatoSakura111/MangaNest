@@ -117,7 +117,9 @@ test('CSS：工具头常驻固定、与上栏同材质，只有背景/底线淡�
   assert.ok(!/is-pinned|toolHeadPin/.test(controls + anime + shell), '不应有吸附位移/重现动画');
   assert.ok(shell.includes('body[data-tab="lib"] main') && shell.includes('body[data-tab="anime"] main')
     && shell.includes('margin-top:var(--tool-head-h, 32px)'), '漫画库/动画页 main 顶部固定让出工具头高度');
+  assert.ok(shell.includes('body[data-tab="lib"]:not(.online-mode-on) main') && shell.includes('padding-top:8px'), '工具头与下方内容贴紧');
   assert.ok(shell.includes('body[data-tab="lib"].online-mode-on main{margin-top:0;}'), '在线源模式无工具头时还原');
+  assert.ok(/\.libhead \+ \.railresume,\s*\.anihead \+ \.railresume\{margin-top:0;\}/.test(read('css/07-flows.css')), '继续观看栏紧跟工具头时不再额外加间距');
   assert.ok(shell.includes('body[data-tab="lib"]:not(.online-mode-on).tool-head-scrolled .rail.scrolled'), '拼接时隐藏上栏底线');
 });
 

@@ -71,6 +71,8 @@ var PANEL = (function () {
     wrap = document.createElement('div');
     wrap.className = 'spdrawer';
     wrap.id = 'spdrawer';
+    wrap.setAttribute('role', 'dialog');
+    wrap.setAttribute('aria-modal', 'true');
     wrap.setAttribute('aria-hidden', 'true');
     wrap.innerHTML =
       '<div class="spdrawer-in">'
@@ -211,6 +213,8 @@ var PANEL = (function () {
     if (!wasOpen) void wrap.offsetWidth;
     wrap.classList.add('open');
     if (scrim) scrim.classList.add('on');
+    /* 焦点契约：冷开时把焦点落到抽屉内首个真实控件（关闭钮），关闭时回焦触发按钮。 */
+    if (!wasOpen && window.MHFOCUS) window.MHFOCUS.enter(wrap, closeBtn);
     openedAt = Date.now();
     syncBottomLock();
     requestAnimationFrame(syncBottomLock);
@@ -239,6 +243,7 @@ var PANEL = (function () {
       wrap.classList.remove('open');
       wrap.setAttribute('aria-hidden', 'true');
     }
+    if (window.MHFOCUS) window.MHFOCUS.leave(wrap);
     if (scrim) scrim.classList.remove('on');
     syncBottomLock();
 

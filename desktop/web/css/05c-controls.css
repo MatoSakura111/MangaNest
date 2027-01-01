@@ -104,7 +104,7 @@ button{
   appearance:none;-webkit-appearance:none;
   transition:background var(--t-fast) var(--ease-out), border-color var(--t-fast) var(--ease-out), color var(--t-fast) var(--ease-out), box-shadow var(--t-fast) var(--ease-out);
 }
-/* 按钮体系：全站统一 squircle；次级按钮回退为弱底无阴影，主按钮走奶白胶囊深字 */
+/* 按钮尺寸表：mini 24 / small 28 / 默认 32；ghost/primary/danger 共享三档，iconbtn 单一底座 32×32 */
 button, button.ghost, label.filebtn{
   display:inline-flex;align-items:center;justify-content:center;gap:6px;
   height:32px;padding:0 13px;border-radius:var(--radius-sm);corner-shape:squircle;
@@ -169,21 +169,21 @@ button:focus-visible, label.filebtn:focus-visible{border-color:transparent;box-s
 .ws-actbar button.primary:hover:not(:disabled){background:rgba(128,140,155,.28);color:var(--ink)}
 body.dark .ws-actbar button.primary:hover:not(:disabled){background:rgba(128,140,155,.28);color:var(--ink)}
 
-/* 设置行内按钮：与操作条同规格，禁用态统一降噪 */
-.ws-row-ctl button.small{height:32px;padding:0 13px;border-radius:var(--radius-sm);corner-shape:squircle;font-size:12px}
+/* 设置行内按钮：禁用态统一降噪 */
 .ws-row-ctl button:disabled{background:rgba(128,140,155,.08);color:var(--ink-2);opacity:.45;box-shadow:none;border-color:transparent}
 .ws-row-ctl button.primary:disabled{background:rgba(128,140,155,.12);color:var(--ink-2)}
 
 button.primary{
-  background:rgba(248,248,250,.94);color:#161618;border:1px solid transparent;
-  box-shadow:0 1px 2px rgba(0,0,0,.18);border-radius:999px;font-weight:600;
+  background:var(--pri-bg);color:var(--pri-ink);border:1px solid var(--pri-edge);
+  box-shadow:var(--pri-shadow);border-radius:var(--radius-sm);corner-shape:squircle;font-weight:600;
 }
 button.primary:hover:not(:disabled){
-  background:#ffffff;color:#161618;border-color:transparent;
-  filter:none;box-shadow:0 2px 8px rgba(0,0,0,.22);
+  background:var(--pri-bg-h);color:var(--pri-ink);border-color:var(--pri-edge-h);
+  filter:none;box-shadow:var(--pri-shadow-h);
 }
 button.primary:active:not(:disabled){
-  background:rgba(210,218,230,.96);color:#161618;box-shadow:none;transition-duration:0s;
+  background:var(--pri-bg);color:var(--pri-ink);border-color:var(--pri-edge);
+  box-shadow:none;filter:brightness(.9);transition-duration:0s;
 }
 button.primary.wide{width:100%;}
 button.danger{
@@ -207,13 +207,20 @@ button.mini{
 }
 button.mini:hover:not(:disabled){background:var(--pill-hover);border-color:transparent;color:var(--ink);box-shadow:none}
 button.mini:active:not(:disabled){background:var(--press-bg);border-color:transparent;box-shadow:none;transition-duration:0s}
-button.iconbtn{
-  width:32px;height:32px;padding:0;display:grid;place-items:center;
+button.iconbtn, .iconbtn, button.ghost.iconbtn{
+  width:32px;height:32px;min-height:32px;padding:0;display:grid;place-items:center;
   border-radius:var(--radius-sm);corner-shape:squircle;
   border:1px solid transparent;background:transparent;color:var(--ink-2);box-shadow:none;
+  -webkit-backdrop-filter:none;backdrop-filter:none;
 }
-button.iconbtn:hover:not(:disabled){background:var(--pill-hover);border-color:transparent;color:var(--ink);box-shadow:none}
-button.iconbtn:active:not(:disabled){background:var(--press-bg);border-color:transparent;box-shadow:none;transition-duration:0s}
+button.iconbtn:hover:not(:disabled), .iconbtn:hover:not(:disabled), button.ghost.iconbtn:hover:not(:disabled){
+  background:var(--hover);border-color:transparent;color:var(--ink);box-shadow:none;
+}
+button.iconbtn:active:not(:disabled),
+.iconbtn:not(.on):not(.is-open):active:not(:disabled),
+button.ghost.iconbtn:not(.on):not(.is-open):active:not(:disabled){
+  background:var(--press-bg);border-color:transparent;box-shadow:none;transition-duration:0s;
+}
 
 label{display:block;color:var(--ink);font-weight:600;font-size:12.5px;margin-bottom:6px;}
 input[type=text], input[type=password], input[type=number], select, textarea {
@@ -451,7 +458,7 @@ body:not(.dark) .ctxmenu{background:rgba(250,251,253,.94);box-shadow:inset 0 1px
 #saveBar.show{display:flex;animation:sbIn var(--t-mid) ease-out both}
 #saveBar .sbtext{font-size:13px;font-weight:600;color:var(--ink);flex:1;min-width:160px}
 #saveBar .sbtext b{color:var(--warn)}
-#saveBar button{height:34px;padding:0 16px;font-size:12.5px}
+#saveBar button{height:32px;padding:0 13px;font-size:12.5px}
 #saveBar .dismiss{border-color:transparent;background:transparent;color:var(--ink-2);box-shadow:none;}
 #saveBar .dismiss:hover{background:var(--hover);color:var(--ink)}
 
@@ -497,8 +504,14 @@ input.dirty{border-color:var(--warn);box-shadow:0 0 0 3px var(--warn-soft)}
   width:14px;height:14px;flex:0 0 auto;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;
 }
 .libhead .cloudtab.on, .libhead .storetab.on {
-  border-color:var(--accent);color:var(--accent);background:var(--accent-soft);
+  border-color:var(--nav-active-edge);color:var(--ink);background:var(--nav-active-bg);box-shadow:var(--nav-active-shadow);
 }
+.libhead button.ghost{
+  background:transparent;border-color:transparent;box-shadow:none;
+  -webkit-backdrop-filter:none;backdrop-filter:none;
+}
+.libhead button.ghost:hover:not(:disabled){background:var(--hover);border-color:transparent;box-shadow:none}
+.libhead button.ghost:not(.on):not(.is-open):active:not(:disabled){background:var(--press-bg);transition-duration:0s}
 .libhead .storetab[hidden] {display:none}
 #libStoreName{display:inline-block;max-width:5.5em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
@@ -506,9 +519,7 @@ input.dirty{border-color:var(--warn);box-shadow:0 0 0 3px var(--warn-soft)}
 .libhead .libbar {margin-left:auto;display:flex;align-items:center;gap:var(--sp-2);flex-wrap:nowrap;flex:0 0 auto;}
 
 .libicons {display:flex;align-items:center;gap:6px;}
-.libicons .iconbtn {
-  flex:0 0 auto;width:32px;height:32px;padding:0;border:0;border-radius:var(--radius-sm);background:transparent;color:var(--ink-2);box-shadow:none;display:grid;place-items:center;
-}
+.libicons .iconbtn {flex:0 0 auto;}
 .libicons .iconbtn:hover {background:var(--hover);color:var(--ink);}
 .libicons .iconbtn.is-open {color:var(--accent);background:var(--accent-soft);}
 .libicons .iconbtn svg {width:16px;height:16px;display:block;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;}

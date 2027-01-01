@@ -230,6 +230,7 @@ function openImportBox() {
   var list = get('importList'); if (list) list.innerHTML = '';
   var sum = get('importSum'); if (sum) sum.textContent = '';
   var ta = get('importLinks');
+  if (window.MHFOCUS) window.MHFOCUS.enter(box, ta || undefined);
   if (ta && !(document.body && document.body.classList.contains('mh-mobile'))) {
     setTimeout(function () { ta.focus(); }, 60);
   }
@@ -333,12 +334,20 @@ async function applyImport() {
   } catch (e) { toast('导入失败：' + ((e && e.message) || e), 5000); }
 }
 
+/* 导入弹层统一退出：隐藏 + 焦点回触发按钮。Esc 由 base.js backAction 走同一 hide/leave。 */
+function closeImportBox() {
+  var b = get('importBox');
+  if (!b) return;
+  MHMOTION.hide(b);
+  if (window.MHFOCUS) window.MHFOCUS.leave(b);
+}
+
 function setupImportBox() {
-  on('importClose', function () { var b = get('importBox'); if (b) MHMOTION.hide(b); });
+  on('importClose', closeImportBox);
   on('importReload', previewImport);
   on('importApply', applyImport);
   var box = get('importBox');
-  if (box) box.onclick = function (ev) { if (ev.target === box) MHMOTION.hide(box); };
+  if (box) box.onclick = function (ev) { if (ev.target === box) closeImportBox(); };
   var btn = get('chanImport');
   if (btn) btn.onclick = openImportBox;
 }

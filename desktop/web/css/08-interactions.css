@@ -257,7 +257,6 @@ body.dark .wz-note.warn{border-color:rgba(240,180,41,.45);background:rgba(240,18
 body.marquee-drag,body.marquee-drag *{user-select:none;cursor:crosshair}
 body.marquee-drag .book:hover,body.marquee-drag .thumbcell:hover{transform:none}
 
-.guardbox .mfoot{justify-content:flex-end;gap:var(--sp-2)}
 .guard-list{margin:10px 0 0;padding:0;list-style:none;max-height:34vh;overflow:auto;
   border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--hover)}
 .guard-list li{display:flex;align-items:baseline;justify-content:space-between;gap:var(--sp-3);
@@ -396,9 +395,9 @@ body.marquee-drag .book:hover,body.marquee-drag .thumbcell:hover{transform:none}
 #readerStage.volin-right #readerBody{animation:volinRight .42s cubic-bezier(.2,.7,.3,1)}
 #readerStage.volin-left #readerBody{animation:volinLeft .42s cubic-bezier(.2,.7,.3,1)}
 
-.setdlg .mfoot{justify-content:flex-end;gap:var(--sp-2)}
-
 .spdrawer{z-index:var(--z-drawer);position:fixed;top:14px;right:12px;bottom:auto;width:var(--qd-w);max-height:calc(100vh - 28px - var(--dock-rise,0px));overflow:hidden;border-radius:var(--radius);transform:translateX(calc(100% + 24px));visibility:hidden;pointer-events:none;transition:transform var(--t-mid) var(--ease-out),visibility 0s linear var(--t-mid)}
+/* 焦点环由内部真实控件（关闭钮/列表项）的 :focus-visible 承担；容器仅在无控件兜底聚焦时不出描边。 */
+.spdrawer:focus,.spdrawer:focus-visible{outline:none}
 @media (prefers-reduced-motion:reduce){.spdrawer{transition:none}}
 .sp-scrim{position:fixed;inset:0;z-index:var(--z-drawer-scrim);background:rgba(6,9,14,.62);
   backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);
@@ -456,7 +455,6 @@ body.marquee-drag .book:hover,body.marquee-drag .thumbcell:hover{transform:none}
 .akcard:hover{border-color:var(--line-strong);background:var(--row-hover);box-shadow:none}
 .akcard:focus-visible{outline:1px solid var(--accent);outline-offset:1px}
 .akcard:active{background:var(--press-bg);transition-duration:0s}
-.addkind .mfoot{justify-content:flex-end}
 
 body[data-tab="lib"] #libContent{padding-bottom:112px;}
 

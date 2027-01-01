@@ -305,3 +305,20 @@ test('真实 PANEL 接口 toggle/isOpen 驱动开合', () => {
   assert.equal(h.PANEL.isOpen(), false);
   assert.equal(h.wrapEl().classList.contains('open'), false);
 });
+
+test('抽屉：容器声明 dialog 语义，打开进入焦点、关闭释放焦点（MHFOCUS 契约）', () => {
+  const h = load();
+  const calls = [];
+  h.sandbox.MHFOCUS = {
+    enter(c) { calls.push(['enter', c]); },
+    leave(c) { calls.push(['leave', c]); },
+  };
+  h.PANEL.open('a', { node: h.node('A') });
+  const w = h.wrapEl();
+  assert.equal(w.getAttribute('role'), 'dialog', 'role=dialog');
+  assert.equal(w.getAttribute('aria-modal'), 'true', 'aria-modal=true');
+  assert.equal(calls.filter((x) => x[0] === 'enter').length, 1, '冷开进入焦点一次');
+  assert.equal(calls[0][1], w, 'enter 传入抽屉外壳');
+  h.PANEL.close();
+  assert.equal(calls.filter((x) => x[0] === 'leave').length, 1, '关闭释放焦点一次');
+});

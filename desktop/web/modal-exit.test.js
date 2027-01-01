@@ -321,3 +321,88 @@ test('mhRecategorize「更改分类」弹层保留可见取消按钮（secondary
   assert.equal(captured.secondary, '取消', '「更改分类」弹层带可见取消入口');
   assert.equal(captured.title.indexOf('更改分类') >= 0, true);
 });
+
+/* ---------------- 6) 统一尺寸档 + 焦点进入/返回契约 ---------------- */
+test('modalShell：size 四档映射到统一宽度类（sm/md/lg/xl），boxClass/boxStyle 兼容', () => {
+  const { sandbox } = loadDialog();
+  const mk = (o) => sandbox.window.MHUI.modalShell(Object.assign(
+    { html: '<div class="mhead"><b>t</b></div>' }, o)).wrap.innerHTML;
+  assert.ok(/class="modalbox modalbox-sm"/.test(mk({ size: 'sm' })), 'sm → modalbox-sm(440)');
+  assert.ok(/modalbox-narrow/.test(mk({ size: 'md' })), 'md → modalbox-narrow(520)');
+  const lg = mk({ size: 'lg' });
+  assert.ok(/class="modalbox"/.test(lg), 'lg → 默认宽度类(680)');
+  assert.ok(!/modalbox-sm|modalbox-narrow|modalbox-wide/.test(lg), 'lg 不叠加其它宽度档');
+  assert.ok(/modalbox-wide/.test(mk({ size: 'xl' })), 'xl → modalbox-wide(760)');
+  assert.ok(/custom-box/.test(mk({ boxClass: 'custom-box' })), 'boxClass 兼容');
+  assert.ok(/style="width:min\(500px,96vw\)"/.test(mk({ boxStyle: 'width:min(500px,96vw)' })), 'boxStyle 兼容');
+});
+
+test('modalShell：打开调用 MHFOCUS.enter，关闭调用 MHFOCUS.leave（焦点进入/返回契约）', async () => {
+  const { sandbox } = loadDialog();
+  const calls = [];
+  sandbox.window.MHFOCUS = {
+    enter(c) { calls.push(['enter', c]); },
+    leave(c) { calls.push(['leave', c]); },
+  };
+  const shell = sandbox.window.MHUI.modalShell({
+    html: '<div class="mhead"><b>t</b></div><div class="mbody"><input id="x"></div>',
+  });
+  const enters = calls.filter((x) => x[0] === 'enter');
+  assert.equal(enters.length, 1, '打开时进入焦点一次');
+  assert.equal(enters[0][1], shell.wrap, 'enter 传入 wrap');
+  shell.close(null);
+  await flush();
+  assert.equal(calls.filter((x) => x[0] === 'leave').length, 1, '关闭时释放焦点一次');
+});
+
+/* MHFOCUS 语义直测：enter 聚焦容器内首个真实控件、leave 回焦触发按钮。
+   从 dialog.js 抽出 MHFOCUS IIFE 在独立沙箱里跑。 */
+function loadFocus() {
+  const src = read('core/dialog.js');
+  const start = src.indexOf('window.MHFOCUS = (function () {');
+  const end = src.indexOf('let _confirmResolve', start);
+  assert.ok(start >= 0 && end > start, '应能定位 dialog.js 的 MHFOCUS IIFE');
+  const code = src.slice(start, end);
+  const doc = { activeElement: null };
+  const sandbox = {
+    console, Object, Array, String, Number, Math, Promise,
+    document: doc,
+    getComputedStyle: () => ({ visibility: 'visible' }),
+  };
+  sandbox.window = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(code, sandbox, { filename: 'dialog-focus' });
+  return { MHFOCUS: sandbox.window.MHFOCUS, doc };
+}
+function makeFocusable(doc, tag) {
+  return {
+    tagName: String(tag || 'button').toUpperCase(),
+    disabled: false,
+    isConnected: true,
+    getClientRects() { return [{}]; },
+    closest() { return null; },
+    hasAttribute() { return false; },
+    setAttribute() { },
+    focus() { doc.activeElement = this; },
+  };
+}
+test('MHFOCUS：enter 聚焦容器内首个真实控件，leave 回焦触发按钮（栈顶）', () => {
+  const { MHFOCUS, doc } = loadFocus();
+  const b1 = makeFocusable(doc, 'button');
+  const b2 = makeFocusable(doc, 'input');
+  const opener = makeFocusable(doc, 'button');
+  const container = {
+    isConnected: true,
+    hidden: false,
+    style: {},
+    contains(n) { return n === b1 || n === b2 || n === container; },
+    querySelectorAll() { return [b1, b2]; },
+    hasAttribute() { return true; },
+    setAttribute() { },
+  };
+  doc.activeElement = opener;
+  MHFOCUS.enter(container);
+  assert.equal(doc.activeElement, b1, 'enter 聚焦第一个真实控件');
+  MHFOCUS.leave(container);
+  assert.equal(doc.activeElement, opener, 'leave 回焦触发按钮');
+});

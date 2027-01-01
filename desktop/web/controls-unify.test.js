@@ -341,14 +341,18 @@ test('6) B3 按钮关键契约仍成立：danger 无实底红框，ghost/filebtn
     /\bborder\s*:\s*1px\s+solid\s+transparent\b/.test(r.body)
   ), '次级按钮皮肤应保留 32px / var(--radius-sm) / squircle / 1px solid transparent');
 
-  const iconShell = inter.filter((r) =>
+  const iconShell = controls.filter((r) =>
     ruleHasSel(r, '.iconbtn') && ruleHasSel(r, 'button.ghost.iconbtn'));
-  assert.ok(iconShell.length >= 1, '08b 应保留 iconbtn 无壳规则');
+  assert.ok(iconShell.length >= 1, '05c 应保留 iconbtn 无壳规则（单一底座真源）');
   for (const r of iconShell) {
     assertDecl(r, 'background', 'transparent');
     assertDecl(r, 'box-shadow', 'none');
     assertDecl(r, 'border', '1px solid transparent');
   }
+  const interIcon = inter.filter((r) => anySel(r, /(?:^|\s)\.iconbtn(?:$|[\s:.#>])/));
+  assert.equal(interIcon.length, 0,
+    '08b 不得再重复定义 .iconbtn 尺寸/皮肤（以 05c 为真源）：' +
+    interIcon.map((r) => r.selector).join(' | '));
 });
 
 test('7) 审计补充：状态栏路径框/mfoot提示条/onsrc/详情开态环统一', () => {
@@ -523,6 +527,107 @@ test('9) 07-flows .csel-pop 为 Catalyst 玻璃分组，选项/选中/分组为�
   assertDecl(grp[0], 'font-weight', '600');
   assertDecl(grp[0], 'color', 'var(--sub)');
   assertDecl(grp[0], 'letter-spacing', '.02em');
+});
+
+test('9) 按钮三档尺寸表（24/28/32）与焦点环 token 收敛', () => {
+  const controls = rulesOf('css/05c-controls.css');
+  const inter = rulesOf('css/08b-interactions2.css');
+  const hasAll = (r, sels) => sels.every((s) => ruleHasSel(r, s));
+
+  const base = controls.filter((r) => hasAll(r, ['button', 'button.ghost', 'label.filebtn']) &&
+    declValue(r.body, 'height') !== null);
+  assert.equal(base.length, 1, '05c 应有且仅有 1 条 button/ghost/filebtn 默认 32 档基础规则');
+  noForce(base[0]);
+  assertDecl(base[0], 'height', '32px', '默认档高度');
+  assertDecl(base[0], 'padding', '0 13px', '默认档内边距');
+  assertDecl(base[0], 'font-size', '12.5px', '默认档字号');
+  assertDecl(base[0], 'font-weight', '600', '默认档字重');
+  assertDecl(base[0], 'border-radius', 'var(--radius-sm)', '默认档圆角');
+  assertDecl(base[0], 'corner-shape', 'squircle', '默认档 squircle');
+  assertDecl(base[0], 'color', 'var(--ink)', '默认档字色');
+
+  const small = findRules(controls, 'button.small');
+  assert.equal(small.length, 1, '05c 应有且仅有 1 条 button.small 28 档规则');
+  noForce(small[0]);
+  assertDecl(small[0], 'height', '28px', 'small 档高度');
+  assertDecl(small[0], 'padding', '0 11px', 'small 档内边距');
+  assertDecl(small[0], 'font-size', '12px', 'small 档字号');
+  assertDecl(small[0], 'border-radius', 'var(--radius-sm)');
+  assertDecl(small[0], 'corner-shape', 'squircle');
+  const wsSmall = controls.filter((r) => anySel(r, /^\.ws-row-ctl button\.small$/));
+  assert.equal(wsSmall.length, 0, '.ws-row-ctl button.small 不得再写死 32px 覆盖 small 档');
+
+  const mini = findRules(controls, 'button.mini');
+  assert.equal(mini.length, 1, '05c 应有且仅有 1 条 button.mini 24 档规则');
+  noForce(mini[0]);
+  assertDecl(mini[0], 'height', '24px', 'mini 档高度');
+  assertDecl(mini[0], 'padding', '0 9px', 'mini 档内边距');
+  assertDecl(mini[0], 'font-size', '11.5px', 'mini 档字号');
+  assertDecl(mini[0], 'border-radius', 'var(--radius-sm)');
+  assertDecl(mini[0], 'corner-shape', 'squircle');
+
+  const iconBase = controls.filter((r) => ruleHasSel(r, 'button.iconbtn') && ruleHasSel(r, '.iconbtn'));
+  assert.equal(iconBase.length, 1, '05c 应有且仅有 1 条 iconbtn 单一底座规则');
+  noForce(iconBase[0]);
+  assertDecl(iconBase[0], 'width', '32px', 'iconbtn 宽度');
+  assertDecl(iconBase[0], 'height', '32px', 'iconbtn 高度');
+  assertDecl(iconBase[0], 'padding', '0', 'iconbtn 无横向内边距');
+  assertDecl(iconBase[0], 'border-radius', 'var(--radius-sm)');
+  assertDecl(iconBase[0], 'corner-shape', 'squircle');
+  assertDecl(iconBase[0], 'color', 'var(--ink-2)', 'iconbtn 静止字色');
+
+  const primaryRules = controls.filter((r) => anySel(r, /^button\.primary(?:$|:)/));
+  assert.ok(primaryRules.length >= 3, '05c 应保留 primary 基础/hover/active 规则');
+  for (const r of primaryRules) {
+    noForce(r);
+    assert.equal(/\b999px\b/.test(r.body), false, 'primary 不再使用胶囊圆角：' + r.selector);
+    assert.equal(/#[0-9a-fA-F]{3,8}\b/.test(r.body), false, 'primary 不得写死 hex 色值：' + r.selector);
+  }
+  const primaryBase = findRules(controls, 'button.primary');
+  assert.equal(primaryBase.length, 1, '05c 应恰好有 1 条 button.primary 基础规则');
+  assertDecl(primaryBase[0], 'background', 'var(--pri-bg)');
+  assertDecl(primaryBase[0], 'color', 'var(--pri-ink)');
+  assertDecl(primaryBase[0], 'border-radius', 'var(--radius-sm)');
+  assertDecl(primaryBase[0], 'corner-shape', 'squircle');
+  const primaryActive = findRules(controls, 'button.primary:active:not(:disabled)');
+  assert.equal(primaryActive.length, 1, '05c 应保留 primary 按压态');
+  assertDecl(primaryActive[0], 'transition-duration', '0s');
+  assert.equal(/\btransform\s*:/.test(primaryActive[0].body), false, 'primary :active 不得位移');
+
+  const dangerBase = findRules(controls, 'button.danger');
+  assert.equal(dangerBase.length, 1, '05c 应恰好有 1 条 button.danger 基础规则');
+  assertDecl(dangerBase[0], 'border-radius', 'var(--radius-sm)');
+  assertDecl(dangerBase[0], 'corner-shape', 'squircle');
+  assertDecl(dangerBase[0], 'color', 'var(--danger)');
+
+  const saveBarBtn = controls.filter((r) => anySel(r, /^#saveBar button$/));
+  assert.equal(saveBarBtn.length, 1, '05c 应保留 #saveBar button 尺寸规则');
+  assertDecl(saveBarBtn[0], 'height', '32px', '#saveBar button 收回 32 档');
+  assertDecl(saveBarBtn[0], 'padding', '0 13px', '#saveBar button 与默认档一致');
+
+  for (const sel of ['.seg button:focus-visible', '.dlm-vol:focus-visible', '.dlm-fmt:focus-visible']) {
+    const focus = findRules(inter, sel);
+    assert.equal(focus.length, 1, '08b 应恰好有 1 条 ' + sel);
+    noForce(focus[0]);
+    assertDecl(focus[0], 'box-shadow', 'var(--focus-ring)', sel + ' 焦点环');
+    assert.equal(/\boutline\s*:\s*\d/.test(focus[0].body), false, sel + ' 不得自造 outline 焦点环');
+  }
+  const rtFocus = findRules(inter, '.rtsearch:focus-within');
+  assert.equal(rtFocus.length, 1, '08b 应恰好有 1 条 .rtsearch:focus-within');
+  assertDecl(rtFocus[0], 'box-shadow', 'var(--focus-ring)', '.rtsearch:focus-within 焦点环');
+  for (const r of inter) {
+    noForce(r);
+    if (/:focus-visible/.test(r.selector)) {
+      assert.equal(/\boutline\s*:\s*\d/.test(r.body), false, '08b focus-visible 不得自造 outline：' + r.selector);
+    }
+  }
+
+  const tabOn = findRules(controls, '.libhead .cloudtab.on').concat(findRules(controls, '.libhead .storetab.on'));
+  assert.ok(tabOn.length >= 2, '05c 应保留 cloudtab/storetab 选中态皮肤');
+  for (const r of rulesOf('css/08b-interactions2.css')) {
+    assert.equal(anySel(r, /^\.libhead \.(?:cloudtab|storetab)\.on$/), false,
+      '08b 不得再重复定义 libhead 页签选中态皮肤：' + r.selector);
+  }
 });
 
 test('8) 变更 CSS 与本测试文件均不含层叠强制词', () => {

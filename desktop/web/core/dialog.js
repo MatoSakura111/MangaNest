@@ -249,7 +249,7 @@ MHUI.askText = function (opts) {
   opts = opts || {};
   /* 统一走 modalShell：默认 ×、Esc、点遮罩都能退出；输入框内 Esc 由 MHESC 关弹层（见 base.js）。 */
   var shell = MHUI.modalShell({
-    boxStyle: 'width:min(440px,94vw)',
+    size: 'sm',
     escValue: null,
     closeValue: null,
     html: '<div class="mhead"><b>' + esc(opts.title || '输入') + '</b></div>'
@@ -288,12 +288,20 @@ MHUI.askText = function (opts) {
    （`closeValue` 可单独指定 × 返回值）。`closeButton:false` 去掉 ×、`backdrop:false` 关掉
    点遮罩（防误触的确认类可这样配），Esc 始终保留。
    返回 `{ wrap, box, close, promise }`；
-   opts: { className, boxClass, boxStyle, html, focus, escValue, closeValue, closeButton, backdrop }。 */
+   opts: { className, size, boxClass, boxStyle, html, focus, escValue, closeValue, closeButton, backdrop }。
+   `size` 走统一四档宽度（见 MHUI.MODAL_SIZE），`boxClass`/`boxStyle` 保留给一次性特例。 */
+(function () {
+  /* 统一弹层宽度四档，和 css/03-appearance.css 的 .modalbox 宽度块一一对应：
+     sm=440 / md=520 / lg=680（默认，无需额外类）/ xl=760。 */
+  MHUI.MODAL_SIZE = { sm: 'modalbox-sm', md: 'modalbox-narrow', lg: '', xl: 'modalbox-wide' };
+})();
 MHUI.modalShell = function (opts) {
   opts = opts || {};
   var wrap = document.createElement('div');
   wrap.className = 'modal' + (opts.className ? (' ' + opts.className) : '');
-  wrap.innerHTML = '<div class="modalbox' + (opts.boxClass ? (' ' + opts.boxClass) : '') + '"'
+  var sizeCls = (opts.size && MHUI.MODAL_SIZE[opts.size]) || '';
+  wrap.innerHTML = '<div class="modalbox' + (sizeCls ? (' ' + sizeCls) : '')
+    + (opts.boxClass ? (' ' + opts.boxClass) : '') + '"'
     + (opts.boxStyle ? ' style="' + opts.boxStyle + '"' : '') + '>'
     + (opts.html || '') + '</div>';
   var box = wrap.querySelector('.modalbox');

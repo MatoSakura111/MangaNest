@@ -137,22 +137,33 @@ test('折叠每次展开/收起都同步过渡高度和滚动，且反复多次�
   }
 });
 
-test('摘要里的按钮/全选控件不触发折叠；全选标签手动切换并回调 onchange', () => {
+test('摘要里的按钮/全选控件：点击先自动展开折叠体，再执行自身动作（全选仍切勾选并回调）', () => {
   const h = harness();
   const btn = { closest: (sel) => (sel.indexOf('button') >= 0 && sel.indexOf(',') >= 0 ? btn : null) };
   const evBtn = summaryClick(h.det, btn);
   h.click(evBtn);
-  assert.equal(evBtn.prevented, true);
-  assert.equal(h.det.open, false, '点摘要内的按钮不应展开/收起面板');
+  assert.equal(evBtn.prevented, true, '仍要挡住 summary 原生 toggle');
+  assert.equal(h.det.open, true, '点摘要内的按钮应自动展开面板（控件本就是为下方内容服务）');
 
+  const h2 = harness();
   const input = { checked: false, disabled: false, onchange() { this.changed = true; } };
   const label = {
     querySelector: () => input,
     closest: (sel) => (sel.indexOf(',') >= 0 || sel === 'label.cacheall' ? label : null),
   };
-  const evAll = summaryClick(h.det, label);
-  h.click(evAll);
-  assert.equal(input.checked, true, '点全选标签应手动切换勾选');
+  const evAll = summaryClick(h2.det, label);
+  h2.click(evAll);
+  assert.equal(input.checked, true, '点全选标签应切换原始 checkbox');
   assert.equal(input.changed, true, '并触发既有 onchange 同步子项');
-  assert.equal(h.det.open, false, '全选不应触发展开');
+  assert.equal(h2.det.open, true, '点全选控件也应自动展开面板');
+});
+
+test('折叠头控件点击：未展开时展开一次，已展开时保持展开不反向折叠', () => {
+  const h = harness();
+  const btn = { closest: (sel) => (sel.indexOf('button') >= 0 && sel.indexOf(',') >= 0 ? btn : null) };
+  h.click(summaryClick(h.det, btn));
+  assert.equal(h.det.open, true, '未展开时点控件应展开');
+  h.det.open = true;
+  h.click(summaryClick(h.det, btn));
+  assert.equal(h.det.open, true, '已展开时再点控件仍保持展开（不重复切换）');
 });

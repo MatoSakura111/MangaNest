@@ -169,9 +169,11 @@ body.android #viewSw{display:none}
 .modalbox .mfoot button.danger:active:not(:disabled){background:var(--press-bg);color:var(--danger);
   border-color:transparent;box-shadow:none}
 .modalbox .mfoot > button:only-child{margin-left:auto}
-/* 底栏左侧摘要（如 #importSum）靠左，动作组靠右；避免 flex-end 把摘要也挤到右侧。 */
+/* 底栏左侧摘要（如 #importSum）、站外链接块（如动画详情 .andfootlinks）靠左，动作组靠右；
+   避免 flex-end 把左侧块也挤到右侧、与动作按钮贴在一起。 */
 .modalbox .mfoot > .mfoot-lead,
-.modalbox .mfoot > .muted{margin-right:auto}
+.modalbox .mfoot > .muted,
+.modalbox .mfoot > .andfootlinks{margin-right:auto}
 .modalbox .crumbs{padding:8px 14px;font-size:12.5px;color:var(--sub);
   word-break:break-all;font-family:ui-monospace,Consolas,monospace}
 .modalbox .shortcuts{display:flex;flex-wrap:wrap;gap:6px;padding:0 14px 8px}

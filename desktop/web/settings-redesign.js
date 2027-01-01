@@ -173,6 +173,49 @@
     det._foldAnim = a;
     content.addEventListener('transitionend', finish);
   }
+  /* 展开一个折叠块（含「收起动画进行中反向展开」）：复用同一套 height 过渡与滚动同步。 */
+  function revealFold(det) {
+    var sc = foldScroller(det);
+    var reduced = !!(root.matchMedia && root.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    var content = foldContent(det);
+    if (det.classList.contains('ws-fold-closing')) {
+      det.classList.remove('ws-fold-closing');
+      if (!content) return;
+      foldScrollTween(det, sc, foldComfortTop(det, sc), reduced);
+      if (reduced) {
+        foldCancel(det);
+        content.classList.remove('mh-fold-anim');
+        foldClear(content);
+        return;
+      }
+      var fromClose = foldBox(content);
+      var fullBox = det._foldFull || fromClose;
+      foldAnimate(det, content, fromClose, fullBox, null);
+      return;
+    }
+    if (sc) det._foldReturnScroll = sc.scrollTop || 0;
+    det.setAttribute('open', '');
+    if (reduced || !content) {
+      if (content) { foldCancel(det); content.classList.remove('mh-fold-anim'); foldClear(content); }
+      foldScrollTween(det, sc, foldComfortTop(det, sc), reduced);
+      return;
+    }
+    var openFull = foldBox(content);
+    det._foldFull = openFull;
+    foldScrollTween(det, sc, foldComfortTop(det, sc), false);
+    foldAnimate(det, content, FOLD_ZERO, openFull, null);
+  }
+
+  /* 折叠摘要里的 checkbox 归一：input 本身，或 label.cacheall 包住的 input；其余控件返回 null。 */
+  function controlCheckbox(ctrl) {
+    if (!ctrl) return null;
+    var tag = ctrl.tagName ? String(ctrl.tagName).toUpperCase() : '';
+    if (tag === 'INPUT') return ctrl;
+    var allLabel = ctrl.closest ? ctrl.closest('label.cacheall') : null;
+    if (allLabel && allLabel.querySelector) return allLabel.querySelector('input');
+    return null;
+  }
+
   function bindFoldAnimation(tabSet) {
     if (tabSet.__mhFoldBound) return;
     tabSet.__mhFoldBound = true;
@@ -183,36 +226,32 @@
       if (!det || !det.matches || !(det.matches('details.ws-fold') || det.matches('details.exp'))) return;
       var ctrl = ev.target && ev.target.closest ? ev.target.closest('button,input,label,select,textarea,a') : null;
       if (ctrl && sum.contains(ctrl)) {
+        /* summary 内交互控件：浏览器不会自动 toggle details（这里 preventDefault 只为挡住
+           原生 toggle 免双重触发，不影响控件自身的 click 监听）。控件本就是给下方内容服务的，
+           所以未展开时先复用同一套折叠展开逻辑把它展开，再让控件自身行为正常执行。 */
         ev.preventDefault();
-        var allLabel = ctrl.closest ? ctrl.closest('label.cacheall') : null;
-        if (allLabel) {
-          var cb = allLabel.querySelector ? allLabel.querySelector('input') : null;
-          if (cb && !cb.disabled) {
-            cb.checked = !cb.checked;
-            if (typeof cb.onchange === 'function') cb.onchange();
+        if (!det.hasAttribute('open') || det.classList.contains('ws-fold-closing')) revealFold(det);
+        /* 复选框/全选标签：原生 label→input 已被 preventDefault 取消，这里补一次切换，
+           点标签与直接点框都只切换一次（不重复触发），并派发 change 走既有同步逻辑。 */
+        var cb = controlCheckbox(ctrl);
+        if (cb && !cb.disabled) {
+          cb.checked = !cb.checked;
+          if (typeof root.Event === 'function' && cb.dispatchEvent) {
+            cb.dispatchEvent(new root.Event('change', { bubbles: true }));
+          } else if (typeof cb.onchange === 'function') {
+            cb.onchange();
           }
         }
         return;
       }
       ev.preventDefault();
+      if (det.classList.contains('ws-fold-closing')) {
+        revealFold(det);
+        return;
+      }
       var sc = foldScroller(det);
       var reduced = !!(root.matchMedia && root.matchMedia('(prefers-reduced-motion: reduce)').matches);
       var content = foldContent(det);
-      if (det.classList.contains('ws-fold-closing')) {
-        det.classList.remove('ws-fold-closing');
-        if (!content) return;
-        foldScrollTween(det, sc, foldComfortTop(det, sc), reduced);
-        if (reduced) {
-          foldCancel(det);
-          content.classList.remove('mh-fold-anim');
-          foldClear(content);
-          return;
-        }
-        var fromClose = foldBox(content);
-        var fullBox = det._foldFull || fromClose;
-        foldAnimate(det, content, fromClose, fullBox, null);
-        return;
-      }
       if (det.hasAttribute('open')) {
         if (det._foldReturnScroll != null) foldScrollTween(det, sc, det._foldReturnScroll, reduced);
         if (reduced || !content) {
@@ -230,17 +269,7 @@
           det._foldReturnScroll = null;
         });
       } else {
-        if (sc) det._foldReturnScroll = sc.scrollTop || 0;
-        det.setAttribute('open', '');
-        if (reduced || !content) {
-          if (content) { foldCancel(det); content.classList.remove('mh-fold-anim'); foldClear(content); }
-          foldScrollTween(det, sc, foldComfortTop(det, sc), reduced);
-          return;
-        }
-        var openFull = foldBox(content);
-        det._foldFull = openFull;
-        foldScrollTween(det, sc, foldComfortTop(det, sc), false);
-        foldAnimate(det, content, FOLD_ZERO, openFull, null);
+        revealFold(det);
       }
     });
   }

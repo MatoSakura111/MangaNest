@@ -117,12 +117,14 @@ main{overflow-x:clip}
 #tab-recycle .rc-lost{color:var(--danger);font-size:11.5px;white-space:nowrap;}
 #tab-recycle .rowact.rcdel{color:var(--danger);}
 #tab-recycle .rowact.rcdel:hover{background:var(--danger-soft);border-color:transparent;color:var(--danger);}
-#tab-recycle .aniempty .hint{margin:0;}
+#tab-recycle #rcEmpty{padding:0;}
+#tab-recycle #rcEmpty .mh-empty{margin-top:8px;padding-top:24px;padding-bottom:24px;}
+#tab-recycle .libicons.is-empty{display:none;}
 body.rc-dock-on #tab-recycle{padding-bottom:110px;}
 
 @media (max-width:1240px){
   #tab-recycle .libhead{flex-wrap:wrap;row-gap:8px;}
-  #tab-recycle .libbar{flex:1 1 100%;flex-wrap:wrap;justify-content:space-between;margin-left:0;}
+  #tab-recycle .libbar{flex:1 1 100%;flex-wrap:wrap;justify-content:flex-end;margin-left:0;}
   #tab-recycle .rtsearch.rc-search{flex:0 0 200px;width:200px;}
 }
 

@@ -68,8 +68,8 @@ function loadRecycle(opts) {
   ['tab-recycle', 'rcHead', 'rcList', 'rcEmpty', 'rcCount', 'rcSearch', 'rcFilters', 'rcClearLost', 'rcBatchActs',
     'rcSelAll', 'rcSelN', 'rcRestore', 'rcDismiss', 'rcPurge', 'rcClearSel'].forEach((id) => { els[id] = makeEl(id); });
 
-  const emptyB = makeEl('rcEmptyB');
-  els.rcEmpty.querySelector = (sel) => (sel === 'b' ? emptyB : null);
+  const libIcons = makeEl('rcLibIcons');
+  els.rcClearLost.parentNode = libIcons;
 
   const body = makeEl('body');
 
@@ -185,6 +185,9 @@ function loadRecycle(opts) {
 
   vm.createContext(sandbox);
   vm.runInContext(fs.readFileSync(path.join(WEB, 'lib-cover.js'), 'utf8'), sandbox, { filename: 'lib-cover.js' });
+  if (!opts.noMHUI) {
+    vm.runInContext(fs.readFileSync(path.join(WEB, 'ui-empty.js'), 'utf8'), sandbox, { filename: 'ui-empty.js' });
+  }
   vm.runInContext(slice, sandbox, { filename: 'manage.js#RECYCLE' });
   assert.ok(sandbox.RECYCLE && typeof sandbox.RECYCLE.render === 'function', '导出 render');
   assert.equal(typeof sandbox.RECYCLE.refresh, 'function', '导出 refresh');
@@ -193,7 +196,7 @@ function loadRecycle(opts) {
   const flush = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)); };
 
   return {
-    sandbox, RECYCLE: sandbox.RECYCLE, els, filterBtns, calls, body, emptyB, rowOf,
+    sandbox, RECYCLE: sandbox.RECYCLE, els, filterBtns, calls, body, libIcons, rowOf,
     setNow: (t) => { clock.now = t; },
     setAskResult: (v) => { state.askResult = !!v; },
     flush,
@@ -586,28 +589,53 @@ test('⑩ refresh 2 秒节流复用 Promise，拨快假钟后重拉；无 syncBa
   assert.equal(h.calls.selectors.some((s) => s.includes('data-tab="recycle"')), false, '不触碰导航按钮 has-any');
 });
 
-test('⑪ 空态：空数据清空列表、显示 rcEmpty、只改内部 <b> 不覆写 rcEmpty.textContent', async () => {
+test('⑪ 空态：空数据清空列表、rcEmpty 用 MHUI.empty 渲染分层空态、hidden 随筛选切换', async () => {
   const h = loadRecycle({ getData: () => ({ ok: true, items: [], counts: { total: 0, anime: 0, manga: 0, online: 0, lost: 0 } }) });
   h.RECYCLE.render();
   await h.flush();
   assert.equal(h.els.rcList.innerHTML, '', '空列表不渲染卡片');
   assert.equal(h.els.rcEmpty.hidden, false, '显示空态');
-  assert.equal(h.els.rcEmpty.textContent, '', '不得用 textContent 覆写 rcEmpty 容器破坏静态标题');
-  assert.ok(h.emptyB.textContent.includes('回收站是空的'), '空态文案写进内部 <b>');
+  const emptyHtml = h.els.rcEmpty.innerHTML;
+  assert.ok(emptyHtml.includes('class="mh-empty"'), '空态走统一 .mh-empty 组件');
+  assert.ok(emptyHtml.includes('class="mh-empty-ico"'), '空态含图标槽');
+  assert.ok(emptyHtml.includes('<div class="mh-empty-b">回收站是空的</div>'), '标题单独一层，不再拼进说明');
+  assert.ok(emptyHtml.includes('<p class="mh-empty-p">'), '说明单独一段');
+  assert.ok(emptyHtml.includes('漫画「只移出」、动画「从库里移除」的条目会出现在这里。'), '说明含来源文案');
+  assert.ok(emptyHtml.includes('可放回书架、只删除卡片（保留文件），或彻底删除到 Windows 回收站。'), '说明含操作解释');
+  assert.equal(emptyHtml.includes('mh-empty-acts'), false, '空回收站不显示操作按钮');
   assert.equal(h.els.rcCount.textContent, '共 0 项');
   assert.equal(h.els.rcClearLost.hidden, true, '无失效隐藏清理失效');
+  assert.equal(h.libIcons.classList.contains('is-empty'), true, '无失效时 .libicons 标记 is-empty 隐藏占位');
 
-  const items = [{ id: 'm1', kind: 'manga', title: '匹配项', path: 'D:/m1', deletedAt: 1700000000, cover: '', count: 0, bytes: 0, lost: false }];
+  const items = [{ id: 'm1', kind: 'manga', title: '匹配项', path: 'D:/m1', deletedAt: 1700000000, cover: '', count: 0, bytes: 0, lost: true }];
   const h2 = loadRecycle({ getData: () => ({ ok: true, items, counts: fullCounts(items) }) });
   h2.RECYCLE.render();
   await h2.flush();
   assert.equal(h2.els.rcEmpty.hidden, true, '有匹配隐藏空态');
+  assert.equal(h2.els.rcEmpty.innerHTML, '', '有匹配清空空态内容');
+  assert.equal(h2.libIcons.classList.contains('is-empty'), false, '有数据时 .libicons 正常占位');
+
   h2.els.rcSearch.value = '没有这个词';
   h2.els.rcSearch.fire('input');
   assert.equal(rowCount(h2.els.rcList.innerHTML), 0, '搜索无匹配 0 行');
   assert.equal(h2.els.rcEmpty.hidden, false, '搜索无匹配显示空态');
-  assert.ok(h2.emptyB.textContent.includes('没有匹配'), '无匹配文案写进内部 <b>');
-  assert.equal(h2.els.rcEmpty.textContent, '', '仍不覆写容器 textContent');
+  const noMatchHtml = h2.els.rcEmpty.innerHTML;
+  assert.ok(noMatchHtml.includes('class="mh-empty"'), '无匹配同样走统一空态组件');
+  assert.ok(noMatchHtml.includes('<div class="mh-empty-b">没有匹配的条目</div>'), '无匹配标题分层');
+  assert.ok(noMatchHtml.includes('<p class="mh-empty-p">换个关键词或筛选条件试试。</p>'), '无匹配说明分层');
+  assert.equal(noMatchHtml.includes('mh-empty-acts'), false, '无匹配不显示操作按钮');
+});
+
+test('⑪b 空态兜底：MHUI 缺失时退回静态 <b> + .hint，不抛错', async () => {
+  const h = loadRecycle({
+    noMHUI: true,
+    getData: () => ({ ok: true, items: [], counts: { total: 0, anime: 0, manga: 0, online: 0, lost: 0 } }),
+  });
+  h.RECYCLE.render();
+  await h.flush();
+  assert.equal(h.els.rcEmpty.hidden, false, '显示空态');
+  assert.ok(h.els.rcEmpty.innerHTML.includes('<b>回收站是空的</b>'), '兜底保留静态标题');
+  assert.ok(h.els.rcEmpty.innerHTML.includes('<p class="hint">'), '兜底保留说明 hint');
 });
 
 test('⑫ leave()：detach 被调、dataset.mq 清理、dock 隐藏、body 类移除', async () => {
@@ -663,5 +691,14 @@ test('⑬ 回收站头部 DOM/布局：计数移入 .libbar 紧邻筛选左侧�
   assert.ok(/#tab-recycle #rcCount\{[^}]*text-align:right/.test(css2), '计数右对齐');
   assert.ok(/#tab-recycle #rcCount\{[^}]*font-variant-numeric:tabular-nums/.test(css2), '计数等宽数字');
   assert.ok(/#rcList,#rcHead\{user-select:none/.test(interCss), '#rcList/#rcHead 禁用原生选字');
+  assert.ok(/#tab-recycle #rcEmpty\{[^}]*padding:0/.test(css2), '#rcEmpty 清掉旧 .aniempty 内边距');
+  assert.ok(/#tab-recycle #rcEmpty \.mh-empty\{[^}]*margin-top/.test(css2), '#rcEmpty 内 .mh-empty 与顶栏留间距');
+  assert.ok(/#tab-recycle \.libicons\.is-empty\{display:none;\}/.test(css2), '空 .libicons 隐藏不占位');
+  const mqStart = css2.indexOf('@media (max-width:1240px){');
+  const mqEnd = css2.indexOf('\n}', mqStart);
+  const mq1240 = css2.slice(mqStart, mqEnd);
+  assert.ok(/#tab-recycle \.libbar\{[^}]*justify-content:flex-end/.test(mq1240), '窄窗 .libbar 右对齐而非 space-between 悬空');
+  assert.equal(mq1240.includes('space-between'), false, '窄窗顶栏不再用 space-between 把筛选悬到中间');
+  assert.equal(css2.includes('#tab-recycle .aniempty'), false, '旧回收站 .aniempty 规则已清理');
   assert.ok(!css2.includes('!' + 'important'), '08b 不引入层叠强制词');
 });

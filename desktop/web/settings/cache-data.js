@@ -35,6 +35,14 @@ function cacheMsg(text) {
   window.DedupD4.mark($('cacheMsg'), text || '');
 }
 
+/* 全选/行勾选后的可见反馈：已选 N 项 / 未选择清理项。 */
+function cacheSelMsg() {
+  var boxes = cacheBoxes();
+  if (!boxes.length) { cacheMsg(''); return; }
+  var n = boxes.filter(function (b) { return b.checked; }).length;
+  cacheMsg(n ? ('已选 ' + n + ' 项') : '未选择清理项');
+}
+
 /* 划选复用书库那一套（MARQUEE.attach），不另造轮子。
    只在设置页可见时占用单实例；异步统计回来时若已切走，由 mh:tabchange 回设置页再挂。 */
 function wireCacheMarquee() {
@@ -55,19 +63,22 @@ function wireCacheMarquee() {
   return CACHE_MQ;
 }
 
-async function loadCaches() {
-  var box = $('cacheList'), total = $('cacheTotal'), all = $('cacheAll');
+async function loadCaches(quiet) {
+  var box = $('cacheList'), total = $('cacheTotal'), all = $('cacheAll'), btn = $('cacheRefresh');
   if (!box) return;
   cacheMsg('');
   box.innerHTML = '<p class="afload">' + dotsHtml() + '<em>正在统计…</em></p>';
   if (total) total.textContent = '统计中…';
   if (all) { all.checked = false; all.indeterminate = false; all.disabled = true; }
+  if (btn) { btn.disabled = true; btn.textContent = '统计中…'; }
+  var okDone = false;
   try {
     var r = await api('/api/cache/list');
     CACHE_ROWS = (r && r.items) || [];
     if (!CACHE_ROWS.length) {
       box.innerHTML = '<p class="hint">没有可统计的缓存</p>';
       if (total) total.textContent = '共 0 B';
+      okDone = true;
       return;
     }
     box.innerHTML = CACHE_ROWS.map(function (x) {
@@ -101,9 +112,14 @@ async function loadCaches() {
     /* 8 行一起淡入（240ms，和书库同一个 ANIM）；第一次展开才播。 */
     if (window.ANIM) { ANIM.armList(); ANIM.listIn(box, '.cacherow'); }
     wireCacheMarquee();
+    okDone = true;
   } catch (e) {
     box.innerHTML = '<p class="hint">统计失败：' + esc(((e && e.message) || e)) + '</p>';
     if (total) total.textContent = '统计失败';
+    cacheMsg('统计失败：' + ((e && e.message) || e));
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '重新统计'; }
+    if (okDone && !quiet) cacheMsg('已重新统计');
   }
 }
 
@@ -123,12 +139,12 @@ async function purgeCaches() {
   try {
     var r = await post('/api/cache/purge', { ids: ids });
     var freed = (r && r.freed) || 0;
+    await loadCaches(true);
     cacheMsg('已清理 ' + ((r && r.files) || 0) + ' 个文件，释放 ' + cacheSizeText(freed));
     toast('已清理缓存，释放 ' + cacheSizeText(freed), 5000);
-    await loadCaches();
   } catch (e) {
     cacheMsg('清理失败：' + ((e && e.message) || e));
-    toast('清理失败：' + ((e && e.message) || e), 6000);
+    toast('清理失败：' + ((e && e.message) || e), 6000, true);
   } finally {
     if (btn) { btn.disabled = false; btn.textContent = '清理选中…'; }
   }
@@ -210,6 +226,28 @@ async function loadDataHealth() {
   }
 }
 
+/* 备份列表单独刷新：只更列表与数量（不重跑整份体检），带自己的进行中态与空态提示。 */
+async function loadDataBackups() {
+  var btn = $('dataBackupRefresh');
+  dataMsg('正在刷新备份列表…');
+  if (btn) { btn.disabled = true; btn.textContent = '刷新中…'; }
+  try {
+    var r = await api('/api/data/health');
+    var backups = (r && r.backups) || [];
+    renderDataBackups(backups);
+    var count = $('dataBackupCount');
+    var n = (r && r.backupCount != null) ? r.backupCount : backups.length;
+    if (count) count.textContent = n + ' 份';
+    if (DATA_HEALTH && r) { DATA_HEALTH.backups = backups; DATA_HEALTH.backupCount = n; }
+    dataMsg(n ? ('备份列表已刷新，共 ' + n + ' 份') : '备份列表已刷新：还没有本地备份');
+  } catch (e) {
+    dataMsg('刷新备份失败：' + ((e && e.message) || e));
+    toast('刷新备份失败：' + ((e && e.message) || e), 6000, true);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '刷新备份'; }
+  }
+}
+
 async function dataBackupNow() {
   var btn = $('dataBackupNow');
   if (btn) { btn.disabled = true; btn.textContent = '备份中…'; }
@@ -225,7 +263,7 @@ async function dataBackupNow() {
     }
   } catch (e) {
     dataMsg('备份失败：' + ((e && e.message) || e));
-    toast('备份失败：' + ((e && e.message) || e), 6000);
+    toast('备份失败：' + ((e && e.message) || e), 6000, true);
   } finally {
     if (btn) { btn.disabled = false; btn.textContent = '立即备份'; }
   }
@@ -254,9 +292,10 @@ async function copyDiagnostics() {
     var r = await api('/api/diagnostics');
     var txt = JSON.stringify(r, null, 2);
     var ok = await copyText(txt);
-    toast(ok ? '诊断信息已复制（不含请求正文和密钥）' : '复制失败，请检查剪贴板权限', 5000);
+    if (ok) toast('已复制诊断信息（不含请求正文和密钥）', 5000, 'ok');
+    else toast('复制失败，请检查剪贴板权限', 5000, true);
   } catch (e) {
-    toast('诊断失败：' + ((e && e.message) || e), 6000);
+    toast('诊断失败：' + ((e && e.message) || e), 6000, true);
   } finally {
     if (btn) { btn.disabled = false; btn.textContent = '复制诊断'; }
   }
@@ -267,7 +306,7 @@ async function copyDiagnostics() {
    之所以不写进 init.js：设置页的这套 UI 归这个文件管，挪出去就会分叉。 */
 (function chanBindUI() {
   /* 缓存：同一页的 UI 归同一个文件管（和下面的频道绑定在一起） */
-  on('cacheRefresh', loadCaches);
+  on('cacheRefresh', function () { return loadCaches(); });
   on('cachePurge', purgeCaches);
   window.addEventListener('mh:tabchange', function (ev) {
     if (ev && ev.detail === 'set') wireCacheMarquee();
@@ -283,11 +322,15 @@ async function copyDiagnostics() {
       var on = cacheAll.checked;
       cacheBoxes().forEach(function (b) { b.checked = on; });
       syncCacheAll();
+      cacheSelMsg();
     };
   }
   if (cacheListBox) {
     cacheListBox.addEventListener('change', function (ev) {
-      if (ev.target && ev.target.getAttribute && ev.target.getAttribute('data-cache')) syncCacheAll();
+      if (ev.target && ev.target.getAttribute && ev.target.getAttribute('data-cache')) {
+        syncCacheAll();
+        cacheSelMsg();
+      }
     });
   }
   /* ⚠ 不在启动时统计：缓存目录动辄上千个分片，扫一遍要好几秒。
@@ -300,7 +343,7 @@ async function copyDiagnostics() {
   window.MHCACHE = { reload: function () { loadCaches(); } };
   /* 维护 · 数据安全：首次展开才算，和缓存面板一样不在启动时扫盘。 */
   on('dataHealthRefresh', loadDataHealth);
-  on('dataBackupRefresh', loadDataHealth);
+  on('dataBackupRefresh', function () { return loadDataBackups(); });
   on('dataBackupNow', dataBackupNow);
   on('dataDiagCopy', copyDiagnostics);
   const dataSec = $('dataSec'), dataBackupList = $('dataBackups');

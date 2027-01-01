@@ -677,8 +677,15 @@ body:not(.dark) .ws-shell .ws-group{background:rgba(15,23,42,.045);box-shadow:in
 .ws-fold-body.ws-fold-list{padding:0;gap:0}
 .ws-fold-acts{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap;flex:0 1 auto;min-width:0;flex-shrink:0}
 .ws-fold-acts label.check{margin:0;display:inline-flex;align-items:center;height:32px;min-height:32px}
-.ws-fold-acts label.cacheall input{pointer-events:none}
+/* 全选=行内 .check：原生 checkbox 与 .cacherow/.check 同一套 16px squircle 方框，可点可聚焦；
+   点它时由 settings-redesign.js 委托先展开折叠头（原生 label→input 不再被禁用指针事件挡住）。 */
+.ws-fold-acts label.cacheall{cursor:pointer}
+.ws-fold-acts label.cacheall input{width:16px;height:16px;border-radius:5px;corner-shape:squircle;
+  border:1.5px solid var(--line-strong);background:var(--input);box-shadow:none;pointer-events:auto}
+.ws-fold-acts label.cacheall input:focus-visible{outline:none;box-shadow:var(--focus-ring)}
 .ws-fold-list>.hint,.ws-fold-list .cacherows>.hint{margin:0;padding:8px 18px 12px}
+/* 空状态提示不占行：内容为空时彻底收起，避免折叠体底部残留多余空白。 */
+#cacheMsg:empty,#dataMsg:empty{display:none;padding:0;margin:0}
 .ws-fold-list>.ws-row:not(.ws-chanblock){padding:11px 18px}
 .ws-fold-list>.ws-fold{padding:0}
 .ws-fold-list>.ws-fold>.ws-fold-sum{padding:13px 18px}

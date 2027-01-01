@@ -490,6 +490,8 @@ var RECYCLE = (function () {
       var lost = Number(counts.lost) || 0;
       cl.hidden = lost <= 0;
       cl.textContent = lost > 0 ? ('清理失效 ' + lost) : '清理失效';
+      var lb = cl.parentNode;
+      if (lb && lb.classList) lb.classList.toggle('is-empty', cl.hidden);
     }
 
     var dockShow = active && nSel > 0;
@@ -532,10 +534,25 @@ var RECYCLE = (function () {
     return bits.join('');
   }
 
-  function setEmptyText(empty, text) {
-    if (!empty) return;
-    var b = (typeof empty.querySelector === 'function') ? empty.querySelector('b') : null;
-    if (b) b.textContent = text;
+  var EMPTY_COPY = {
+    none: {
+      icon: 'trash',
+      title: '回收站是空的',
+      desc: '漫画「只移出」、动画「从库里移除」的条目会出现在这里。移出书架的卡片会暂存在这里：可放回书架、只删除卡片（保留文件），或彻底删除到 Windows 回收站。'
+    },
+    nomatch: {
+      icon: 'funnel',
+      title: '没有匹配的条目',
+      desc: '换个关键词或筛选条件试试。'
+    }
+  };
+
+  /* 空态统一走 MHUI.empty；组件缺失时退回静态标题 + hint 兜底。 */
+  function emptyHtml(kind) {
+    var ui = window.MHUI;
+    if (ui && typeof ui.empty === 'function') return ui.empty(EMPTY_COPY[kind]);
+    var c = EMPTY_COPY[kind];
+    return '<b>' + esc(c.title) + '</b><p class="hint">' + esc(c.desc) + '</p>';
   }
 
   function paint() {
@@ -573,12 +590,13 @@ var RECYCLE = (function () {
     if (empty) {
       if (!items.length) {
         empty.hidden = false;
-        setEmptyText(empty, '回收站是空的 —— 漫画「只移出」、动画「从库里移除」的条目会出现在这里。');
+        empty.innerHTML = emptyHtml('none');
       } else if (!vis.length) {
         empty.hidden = false;
-        setEmptyText(empty, '没有匹配的条目，换个关键词或筛选条件试试。');
+        empty.innerHTML = emptyHtml('nomatch');
       } else {
         empty.hidden = true;
+        empty.innerHTML = '';
       }
     }
     syncSel();

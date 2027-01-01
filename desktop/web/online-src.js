@@ -67,8 +67,7 @@ var ONLINE = (function () {
   }
 
   function storeBtnHtml() {
-    return '<button class="ghost small storetab" type="button" id="onStoreBtn"'
-      + ' title="换库：本机库 / 云端 / 在线源，都在这一张表里">'
+    return '<button class="ghost small storetab" type="button" id="onStoreBtn">'
       + '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.4 5.4 8 2.5l5.6 2.9L8 8.3 2.4 5.4Z"/>'
       + '<path d="M2.4 8.3 8 11.2l5.6-2.9"/><path d="M2.4 11.2 8 14.1l5.6-2.9"/></svg>'
       + '库</button>';

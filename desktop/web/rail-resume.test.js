@@ -1163,7 +1163,7 @@ test('折叠：默认展开，标题行是按钮且 aria-expanded/aria-controls 
     assert.equal(title.getAttribute('aria-expanded'), 'true');
     assert.equal(title.getAttribute('aria-controls'), scrollId);
     assert.equal(title.getAttribute('data-state'), 'open');
-    assert.equal(title.getAttribute('title'), box === env.libBox ? '收起继续阅读' : '收起继续观看');
+    assert.ok(!title.getAttribute('title'), '.rrtitle 不使用 title 浮签');
     const sc = box.querySelector('.rrscroll');
     assert.ok(sc, '.rrscroll exists');
     assert.equal(sc.id, scrollId);
@@ -1180,7 +1180,7 @@ test('折叠：点击标题行切换收起/展开，两栏互不影响，不误�
   assert.equal(env.libBox.classList.contains('is-collapsed'), true);
   assert.equal(libTitle.getAttribute('aria-expanded'), 'false');
   assert.equal(libTitle.getAttribute('data-state'), 'closed');
-  assert.equal(libTitle.getAttribute('title'), '展开继续阅读');
+  assert.ok(!libTitle.getAttribute('title'));
   assert.equal(env.aniBox.classList.contains('is-collapsed'), false);
   assert.equal(env.aniBox.querySelector('.rrtitle').getAttribute('aria-expanded'), 'true');
   assert.equal(opened, 0, '点击标题不得打开漫画阅读器');
@@ -1201,7 +1201,7 @@ test('折叠：点击标题行切换收起/展开，两栏互不影响，不误�
   assert.equal(env.aniBox.classList.contains('is-collapsed'), true);
   assert.equal(aniTitle.getAttribute('aria-expanded'), 'false');
   assert.equal(aniTitle.getAttribute('data-state'), 'closed');
-  assert.equal(aniTitle.getAttribute('title'), '展开继续观看');
+  assert.ok(!aniTitle.getAttribute('title'));
   assert.equal(env.libBox.classList.contains('is-collapsed'), true, '两栏状态独立');
   assert.equal(JSON.stringify(env.postCalls[1].body), JSON.stringify({ resumeCollapsed: { lib: true, anime: true } }));
   const aniSc = env.aniBox.querySelector('.rrscroll');
@@ -1213,7 +1213,7 @@ test('折叠：点击标题行切换收起/展开，两栏互不影响，不误�
   assert.equal(env.libBox.classList.contains('is-collapsed'), false);
   assert.equal(libTitle2.getAttribute('aria-expanded'), 'true');
   assert.equal(libTitle2.getAttribute('data-state'), 'open');
-  assert.equal(libTitle2.getAttribute('title'), '收起继续阅读');
+  assert.ok(!libTitle2.getAttribute('title'));
   assert.equal(env.aniBox.classList.contains('is-collapsed'), true);
   assert.equal(JSON.stringify(env.postCalls[2].body), JSON.stringify({ resumeCollapsed: { lib: false, anime: true } }));
   const libSc2 = env.libBox.querySelector('.rrscroll');

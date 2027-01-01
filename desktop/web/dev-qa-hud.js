@@ -205,7 +205,6 @@
     if (refs.hud && refs.collapseBtn) {
       refs.hud.classList.toggle('qa-collapsed', state.collapsed);
       refs.collapseBtn.textContent = state.collapsed ? '+' : '−';
-      refs.collapseBtn.title = state.collapsed ? 'Expand HUD' : 'Collapse HUD';
     }
   }
 
@@ -402,7 +401,6 @@
       syncButtons();
     });
     var closeBtn = makeBtn('×', 'qa-icon-btn', null, function () { unmountHud(); });
-    closeBtn.title = 'Reset & Close';
     headActs.appendChild(collapseBtn);
     headActs.appendChild(closeBtn);
     head.appendChild(title);

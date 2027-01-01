@@ -42,7 +42,7 @@ function readerFullSync(on) {
   var b = readerEl("readerFull");
   if (!b) return;
   b.classList.toggle("on", !!on);
-  b.title = on ? "退出全屏（F）" : "全屏（F）";
+  b.setAttribute("aria-label", on ? "退出全屏（F）" : "全屏（F）");
   b.textContent = on ? "⤡" : "⛶";
 }
 
@@ -53,7 +53,6 @@ function readerFullBindState() {
   var api = readerFullApi();
   b.disabled = !api;
   if (!api) {
-    b.title = "全屏要宿主支持窗口全屏接口（当前宿主没有）";
     b.classList.add("rbtn-off");
   } else {
     b.classList.remove("rbtn-off");

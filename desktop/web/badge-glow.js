@@ -43,17 +43,13 @@
       var v = i < pad ? -1 : hist[i - pad];
       if (v === 0) {
         b.className = 'sc-up-bar ok';
-        b.title = '通过';
         okN++;
       } else if (v === 1) {
         b.className = 'sc-up-bar warn';
-        b.title = '注意';
       } else if (v === 2) {
         b.className = 'sc-up-bar bad';
-        b.title = '失败';
       } else {
         b.className = 'sc-up-bar idle';
-        b.title = '暂无记录';
       }
       bars.appendChild(b);
     }

@@ -295,8 +295,8 @@ function readerVolCanTurn(dir) {
   return readerAtFirstScreen() && readerVolHas(-1);
 }
 
-/* 圆钮的可用态与 title 每次都在这里刷新 —— 切换模式不重建 DOM，
-   写在 readerRender 里的话切完模式 title 会留着上一套语义（假 DOM 抓出来的）。 */
+/* 圆钮的可用态与 aria-label 每次都在这里刷新 —— 切换模式不重建 DOM，
+   写在 readerRender 里的话切完模式语义会留着上一套（假 DOM 抓出来的）。 */
 function readerUpdateNav() {
   var prev = readerEl("readerPrev");
   var next = readerEl("readerNext");
@@ -306,15 +306,11 @@ function readerUpdateNav() {
     var ld = readerLeftDir();
     prev.disabled = !readerCanTurn(ld) && !readerVolCanTurn(ld);
     prev.setAttribute("aria-label", ld > 0 ? "下一页" : "上一页");
-    prev.title = (ld > 0 ? "下一页" : "上一页") + "（←）"
-      + (readerVolCanTurn(ld) ? " · 或翻到相邻的一卷" : "");
   }
   if (next) {
     var rd = readerRightDir();
     next.disabled = !readerCanTurn(rd) && !readerVolCanTurn(rd);
     next.setAttribute("aria-label", rd > 0 ? "下一页" : "上一页");
-    next.title = (rd > 0 ? "下一页" : "上一页") + "（→）"
-      + (readerVolCanTurn(rd) ? " · 或翻到相邻的一卷" : "");
   }
 }
 

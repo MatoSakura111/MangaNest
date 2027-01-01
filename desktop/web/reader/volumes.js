@@ -185,7 +185,6 @@ function readerVolTipShow() {
     }
   }
   var go = readerEl("readerVolGo");
-  if (go) go.title = "读「" + (nm.title || ("卷 " + (nx + 1))) + "」";
   if (tip.hidden) readerVolTipAt = Date.now();
   tip.hidden = false;
   tip.classList.add("show");
@@ -215,7 +214,6 @@ function readerSyncVolUI() {
     var unit = c.unit || "卷";
     btn.hidden = false;
     btn.textContent = unit + " " + (c.idx + 1) + "/" + c.members.length;
-    btn.title = c.set.name + " · 跳到这一套的其他" + unit;
   }
   /* 卷尾浮条：**只在真的最后一屏**出现（"首页就提示已读完"就修在这里）；
      「留在这」按过之后本次不再弹。 */
@@ -246,7 +244,7 @@ function readerVolPopBuild() {
   var unit = c.unit || "卷";
   var head = '<div class="rvp-head"><b>' + escText(c.set.name) + '</b>'
     + '<span>' + c.members.length + ' ' + unit + '</span>'
-    + '<button class="rvp-x" type="button" title="关闭（Esc）" aria-label="关闭">'
+    + '<button class="rvp-x" type="button" aria-label="关闭">'
     + ICON.svg('close', 13) + '</button></div>';
   var rows = c.members.map(function (m, i) {
     var cur = (i === c.idx);

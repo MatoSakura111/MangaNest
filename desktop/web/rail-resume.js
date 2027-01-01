@@ -28,7 +28,6 @@
     if (!title || typeof title.setAttribute !== 'function') return;
     title.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
     title.setAttribute('data-state', collapsed ? 'closed' : 'open');
-    title.setAttribute('title', (collapsed ? '展开' : '收起') + label);
   }
   function normCollapsed(raw) {
     var o = (raw && typeof raw === 'object') ? raw : {};
@@ -836,10 +835,9 @@
     foldSettle(target);
     var meta = railMeta(target);
     var collapsed = !!collapse[meta.key];
-    var label = railTitleOf(target);
     target.innerHTML = '<button type="button" class="rrtitle" aria-expanded="' + (collapsed ? 'false' : 'true')
       + '" aria-controls="' + meta.scrollId + '" data-state="' + (collapsed ? 'closed' : 'open')
-      + '" title="' + (collapsed ? '展开' : '收起') + label + '"><span class="rrtitle-t">' + esc(title)
+      + '"><span class="rrtitle-t">' + esc(title)
       + '</span><span class="rrchev" aria-hidden="true"><svg viewBox="0 0 16 16" aria-hidden="true">'
       + '<path d="M4 6.5 8 10.5 12 6.5"/></svg></span></button>'
       + '<div class="rrscroll" id="' + meta.scrollId + '">' + cards.join('') + '</div>';

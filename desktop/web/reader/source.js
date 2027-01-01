@@ -309,7 +309,7 @@ function readerRetryPageImg(im, p) {
     if (!im.parentNode) return;
     im.classList.remove("rpending");
     im.classList.add("rfail");
-    im.title = "点击重试";
+    
     im.style.cursor = "pointer";
     im.src = readerFailSrc();
   };

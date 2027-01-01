@@ -370,11 +370,16 @@ test('5) 静态契约：返回/首页槽位、圆环、毛玻璃 token、子页�
 
   const brand = html.match(/<div class="railbrand">[\s\S]*?<\/div>/);
   assert.ok(brand && brand[0].includes('id="railBack"') && brand[0].includes('class="railback"'));
-  assert.ok(brand[0].includes('title="返回（Esc）"') && brand[0].includes('<span>返回</span>'));
+  const backTag = brand[0].match(/<button[^>]*id="railBack"[^>]*>/);
+  assert.ok(backTag && backTag[0].includes('aria-label="返回（Esc）"') && !/\stitle=/.test(backTag[0]),
+    '返回键用 aria-label 无障碍名且无 title 浮签');
+  assert.ok(brand[0].includes('<span>返回</span>'));
   assert.ok(brand[0].includes('id="railHome"') && brand[0].includes('class="railback railhome"'),
     '首页键与返回键同源 .railback 且同处品牌槽位');
-  assert.ok(brand[0].includes('title="长按回到首页"') && brand[0].includes('<span>首页</span>'),
-    '首页键需两字标签与长按提示');
+  const homeTag = brand[0].match(/<button[^>]*id="railHome"[^>]*>/);
+  assert.ok(homeTag && homeTag[0].includes('aria-label="长按回到首页"') && !/\stitle=/.test(homeTag[0]),
+    '首页键用 aria-label 无障碍名且无 title 浮签');
+  assert.ok(brand[0].includes('<span>首页</span>'), '首页键需两字标签');
   assert.ok(brand[0].includes('viewBox="0 0 24 24"') && brand[0].includes('railhome-ring'),
     '首页键沿用同源 24×24 线性图标并带进度环');
   assert.ok(brand[0].includes('pathLength="100"') && brand[0].includes('rotate(-90 12 12)'),

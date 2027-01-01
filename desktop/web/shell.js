@@ -98,8 +98,7 @@ var SHELL = (function () {
   function syncMax() {
     var b = $id('shMax');
     if (!b) return;
-    b.title = S.maxed ? '还原' : '最大化';
-    b.setAttribute('aria-label', b.title);
+    b.setAttribute('aria-label', S.maxed ? '还原' : '最大化');
     b.classList.toggle('maxed', !!S.maxed);
   }
 

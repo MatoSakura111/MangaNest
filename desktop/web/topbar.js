@@ -79,7 +79,6 @@
     var grid = v === 'thumb';
     btn.innerHTML = grid ? SVG_GRID : SVG_LIST;
     var tip = grid ? '当前：缩略图网格 · 点击切换列表' : '当前：详细列表 · 点击切换网格';
-    btn.title = tip;
     btn.setAttribute('aria-label', tip);
   }
 

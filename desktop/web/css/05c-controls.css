@@ -470,6 +470,29 @@ input.dirty{border-color:var(--warn);box-shadow:0 0 0 3px var(--warn-soft)}
   margin:0 0 12px;padding:0;
   border:0;border-bottom:0;background:transparent;box-shadow:none;
 }
+/* 工具头拼接吸顶（仅漫画库根页 #tab-lib）：先随内容正常滚出（top = -自身高度），
+   完全被上栏遮住后由 tool-head-sticky.js 加 .is-pinned 吸附到上栏下沿；
+   材质与 .rail.scrolled 完全一致，通栏贴边，只在最底留一条 hairline。 */
+#tab-lib .libhead{
+  position:sticky;
+  top:calc(-1 * var(--tool-head-h, 0px));
+  transition:top var(--t-mid) var(--ease-out), background-color var(--t-mid) var(--ease-out), box-shadow var(--t-mid) var(--ease-out);
+}
+#tab-lib .libhead.is-pinned{
+  top:0;
+  z-index:var(--z-float);
+  background:var(--chrome-bg);
+  -webkit-backdrop-filter:blur(var(--glass-blur,0px)) saturate(1.4);
+  backdrop-filter:blur(var(--glass-blur,0px)) saturate(1.4);
+  box-shadow:inset 0 -1px 0 var(--hair);
+  margin-left:calc(-1 * var(--tool-head-pl, 24px));
+  margin-right:calc(-1 * var(--tool-head-pr, 24px));
+  padding-left:var(--tool-head-pl, 24px);
+  padding-right:var(--tool-head-pr, 24px);
+}
+@media (prefers-reduced-motion:reduce){
+  #tab-lib .libhead{transition:none}
+}
 .libhead > .storetab,.libhead > .cloudtab,.libhead > #libCatBtn{flex:0 0 auto}
 
 #tab-lib .libhead #libCount {

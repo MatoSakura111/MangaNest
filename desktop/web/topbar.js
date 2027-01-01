@@ -19,6 +19,14 @@
   var scrollRaf = 0, lastSub = null;
 
   /* 顶栏吸附态只反映当前可见根页滚动：进入子页（body.page-sub）时一律视为未吸附，不回写滚动位置。 */
+  /* 漫画库/动画页存在工具头时，上栏毛玻璃延后到工具头完全被遮住并拼接的那一刻才亮
+     （由 tool-head-sticky.js 的 MHToolHead.railPending() 回答）；其它页仍按 >8px 触发。 */
+  function toolRailPending() {
+    try {
+      return !!(window.MHToolHead && typeof window.MHToolHead.railPending === 'function'
+        && window.MHToolHead.railPending());
+    } catch (e) { return false; }
+  }
   function syncScrolled() {
     scrollRaf = 0;
     if (!rail) rail = document.querySelector('.rail');
@@ -26,7 +34,8 @@
     var mainEl = document.querySelector('main');
     var sub = !!(document.body && document.body.classList && document.body.classList.contains('page-sub'));
     lastSub = sub;
-    var on = !sub && !!((mainEl && mainEl.scrollTop > 8) || (window.scrollY || 0) > 8);
+    var pending = !sub && toolRailPending();
+    var on = !sub && !pending && !!((mainEl && mainEl.scrollTop > 8) || (window.scrollY || 0) > 8);
     rail.classList.toggle('scrolled', on);
   }
   function onScroll() {
@@ -184,6 +193,7 @@
       syncOnlineMode();
       syncViewIcon();
     });
+    window.addEventListener('mh:toolsticky', syncScrolled);
     if (typeof MutationObserver === 'function') {
       /* 只在 page-sub 投影翻转时补算，普通 body class 变化（如播放器栏显隐）不读 scrollTop 触发布局。 */
       new MutationObserver(function () {

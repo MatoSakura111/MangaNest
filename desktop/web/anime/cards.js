@@ -192,16 +192,41 @@ window.MHANIME_CARDS = function (AC) {
       + '</div>';
   }
 
-  /** 排序：最近（按番最新一集的 mtime）/ 名称 / 集数。 */
+  /** 排序：最近（按番最新一集的 mtime）/ 名称 / 集数 / BGM 评分 / 年份。
+      方向由 AC.sortDir() 决定（默认自然方向），缺失值始终沉底，同值按 recent 降序兜底。 */
   function sortSeries(list) {
     var out = list.slice();
-    if (AC.sort() === 'name') {
-      out.sort(function (a, b) { return String(a.name).localeCompare(String(b.name), 'zh'); });
-    } else if (AC.sort() === 'count') {
-      out.sort(function (a, b) { return (b.count || 0) - (a.count || 0); });
-    } else {
-      out.sort(function (a, b) { return (b.latest || 0) - (a.latest || 0); });
+    var key = (typeof AC.sort === 'function') ? AC.sort() : 'recent';
+    if (key !== 'name' && key !== 'count' && key !== 'score' && key !== 'year') key = 'recent';
+    var dir = (typeof AC.sortDir === 'function') ? AC.sortDir() : (key === 'name' ? 'asc' : 'desc');
+    if (dir !== 'asc' && dir !== 'desc') dir = (key === 'name' ? 'asc' : 'desc');
+    var sign = dir === 'asc' ? 1 : -1;
+    function rawVal(s, k) {
+      s = s || {};
+      if (k === 'name') return String(s.name || '');
+      if (k === 'count') return Number(s.count) || 0;
+      if (k === 'score') return Number(s.score) || 0;
+      if (k === 'year') return Number(s.year) || 0;
+      return Number(s.latest) || 0;
     }
+    function isMissing(s, k) {
+      if (k === 'name') return !String((s && s.name) || '').trim();
+      return !(rawVal(s, k) > 0);
+    }
+    function recentTie(a, b) {
+      return (Number(b && b.latest) || 0) - (Number(a && a.latest) || 0);
+    }
+    out.sort(function (a, b) {
+      var am = isMissing(a, key), bm = isMissing(b, key);
+      if (am && bm) return recentTie(a, b);
+      if (am) return 1;
+      if (bm) return -1;
+      var d = key === 'name'
+        ? String(rawVal(a, 'name')).localeCompare(String(rawVal(b, 'name')), 'zh')
+        : rawVal(a, key) - rawVal(b, key);
+      if (d) return d * sign;
+      return recentTie(a, b);
+    });
     return out;
   }
 

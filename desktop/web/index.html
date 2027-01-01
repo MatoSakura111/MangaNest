@@ -422,18 +422,25 @@
             <button data-aview="card" type="button">详细列表</button>
           </div>
           <div class="anisortgroup" role="group" aria-label="筛选与排序">
-            <div class="seg" id="aniFilterSw" role="group" aria-label="筛选">
-              <span class="seg-thumb" aria-hidden="true"></span>
-              <button type="button" data-afil="" class="on">全部</button>
-              <button type="button" data-afil="todo">未看完</button>
-              <button type="button" data-afil="done">已看完</button>
-            </div>
-            <span class="anisep" aria-hidden="true"></span>
-            <div class="seg" id="aniSortSw" role="group" aria-label="排序">
-              <span class="seg-thumb" aria-hidden="true"></span>
-              <button data-asort="recent" class="on" type="button">最近</button>
-              <button data-asort="name" type="button">名称</button>
-              <button data-asort="count" type="button">集数</button>
+            <div class="seg">
+              <select id="aniFilterSel" aria-label="筛选">
+                <option value="">全部</option>
+                <option value="todo">未看完</option>
+                <option value="done">已看完</option>
+              </select>
+              <select id="aniSortSel" aria-label="排序">
+                <option value="recent" data-hint="高→低" selected>最近</option>
+                <option value="name" data-hint="低→高">名称</option>
+                <option value="count" data-hint="高→低">集数</option>
+                <option value="score" data-hint="高→低">BGM 评分</option>
+                <option value="year" data-hint="高→低">年份</option>
+              </select>
+              <button type="button" class="anisortdir" id="aniSortDir" data-dir="desc"
+                      aria-pressed="true" aria-label="排序方向：降序（点击切换升序）"
+                      title="当前降序，点击切换为升序">
+                <svg class="ad-up" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>
+                <svg class="ad-down" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg>
+              </button>
             </div>
           </div>
         </div>

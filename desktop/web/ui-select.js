@@ -65,6 +65,8 @@
     face.setAttribute('role', 'combobox');
     face.setAttribute('aria-haspopup', 'listbox');
     face.setAttribute('aria-expanded', 'false');
+    var faceLabel = sel.getAttribute && sel.getAttribute('aria-label');
+    if (faceLabel) face.setAttribute('aria-label', faceLabel);
     face.innerHTML = '<span class="lab"></span>'
       + '<svg class="cv" viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4"'
       + ' fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"'
@@ -138,11 +140,14 @@
 
   function itemHtml(o, i, selIdx, idPrefix) {
     var t = String(o.textContent || '').replace(/\s+/g, ' ').trim();
+    var hint = o.getAttribute && o.getAttribute('data-hint');
     var on = i === selIdx;
     return '<button type="button" id="' + esc(idPrefix + i) + '" class="csel-opt' + (on ? ' sel' : '')
       + '" role="option" aria-selected="' + (on ? 'true' : 'false')
       + '" data-i="' + i + '"' + (o.disabled ? ' aria-disabled="true"' : '') + '>'
-      + '<span class="t">' + esc(t) + '</span><span class="tick" aria-hidden="true"></span></button>';
+      + '<span class="t">' + esc(t) + '</span>'
+      + (hint ? '<span class="csel-hint">' + esc(String(hint)) + '</span>' : '')
+      + '<span class="tick" aria-hidden="true"></span></button>';
   }
 
   function buildOptionsHtml(sel, selIdx) {

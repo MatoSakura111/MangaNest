@@ -330,6 +330,7 @@ function createEnv() {
   function makeSelect(spec) {
     const sel = makeEl('select');
     if (spec.id) sel.id = spec.id;
+    if (spec.label) sel.setAttribute('aria-label', spec.label);
     sel.selectedIndex = spec.selectedIndex || 0;
     for (const raw of spec.options) {
       const o = typeof raw === 'string' ? { text: raw, value: raw } : raw;
@@ -337,6 +338,7 @@ function createEnv() {
       opt.textContent = o.text;
       opt.value = o.value !== undefined ? o.value : o.text;
       opt.disabled = !!o.disabled;
+      if (o.hint != null) opt.setAttribute('data-hint', String(o.hint));
       sel.appendChild(opt);
     }
     const host = makeEl('div');
@@ -500,6 +502,34 @@ test('读屏语义：唯一 option id、aria-activedescendant 维护与清除、
   assert.equal(facePlain.getAttribute('aria-activedescendant'), plainItems[0].id);
   env.fire(facePlain, 'keydown', { key: 'Escape', bubbles: true });
   assert.equal(facePlain.getAttribute('aria-activedescendant'), null);
+});
+
+test('选项 hint 与无障碍标签：data-hint 渲染右侧文本、无 hint 不渲染；select aria-label 转给触发面', () => {
+  const env = createEnv();
+  const sel = env.makeSelect({
+    id: 'hinted',
+    label: '筛选',
+    options: [
+      { text: '全部', value: '', hint: '15' },
+      { text: '未看完', value: 'todo', hint: '3' },
+      '无提示',
+    ],
+    selectedIndex: 0,
+  });
+  const face = sel.__csel.face;
+  assert.equal(face.getAttribute('aria-label'), '筛选', '触发面继承 select 的 aria-label');
+  env.openPop(sel);
+  const pop = env.currentPop();
+  const items = pop.querySelectorAll('.csel-opt');
+  assert.equal(items.length, 3);
+  const hints = items.map((it) => {
+    const h = it.querySelector('.csel-hint');
+    return h ? h.textContent : null;
+  });
+  assert.deepEqual(hints, ['15', '3', null], '有 data-hint 的项带右侧计数/方向提示，没有的不渲染');
+  assert.equal(items[0].querySelector('.t').textContent, '全部');
+  assert.ok(items[0].classList.contains('sel'), '当前项带选中态（对勾）');
+  env.fire(face, 'keydown', { key: 'Escape', bubbles: true });
 });
 
 test('type-ahead：首字符跳到下一个匹配的可用项，Enter 确认', () => {

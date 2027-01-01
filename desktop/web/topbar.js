@@ -28,6 +28,12 @@
     lastSub = sub;
     var on = !sub && !!((mainEl && mainEl.scrollTop > 8) || (window.scrollY || 0) > 8);
     rail.classList.toggle('scrolled', on);
+    if (document.body && document.body.classList) {
+      var tab = document.body.getAttribute('data-tab') || '';
+      var toolTab = (tab === 'lib' || tab === 'anime')
+        && !document.body.classList.contains('online-mode-on');
+      document.body.classList.toggle('tool-head-scrolled', !!on && toolTab);
+    }
   }
   function onScroll() {
     if (scrollRaf) return;

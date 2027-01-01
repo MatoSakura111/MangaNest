@@ -470,6 +470,28 @@ input.dirty{border-color:var(--warn);box-shadow:0 0 0 3px var(--warn-soft)}
   margin:0 0 12px;padding:0;
   border:0;border-bottom:0;background:transparent;box-shadow:none;
 }
+/* 工具头常驻第二行（漫画库 #tab-lib）：固定在顶栏正下方，不随滚动移动/隐藏/重现；
+   滚动态毛玻璃由 body.tool-head-scrolled 与顶栏同步切换，只做背景与底线淡入淡出。 */
+#tab-lib .libhead{
+  position:fixed;
+  top:var(--tool-head-top, var(--rail-h, 50px));
+  left:0;right:0;
+  margin:0;
+  z-index:var(--z-float);
+  padding-left:var(--tool-head-pl, 24px);
+  padding-right:var(--tool-head-pr, 24px);
+  background:transparent;
+  transition:background-color var(--t-mid) var(--ease-out), box-shadow var(--t-mid) var(--ease-out);
+}
+body.tool-head-scrolled #tab-lib .libhead{
+  background:var(--chrome-bg);
+  -webkit-backdrop-filter:blur(var(--glass-blur,0px)) saturate(1.4);
+  backdrop-filter:blur(var(--glass-blur,0px)) saturate(1.4);
+  box-shadow:inset 0 -1px 0 var(--hair);
+}
+@media (prefers-reduced-motion:reduce){
+  #tab-lib .libhead{transition:none}
+}
 .libhead > .storetab,.libhead > .cloudtab,.libhead > #libCatBtn{flex:0 0 auto}
 
 #tab-lib .libhead #libCount {

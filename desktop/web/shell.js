@@ -220,9 +220,23 @@ var SHELL = (function () {
      「光标都远离一小部分距离了还能拉伸」，
      指的就是那 10px：人离窗口边还有一小段，箭头已经变成双向箭头了。
 
-     现在：边界就是**窗口真正的右沿**（innerWidth）。贴边那 EDGE 像素由
-     `#shEdgeR` 这个真元素盖住（连滚动条一起盖），命中就是我们的；
-     再往里就是滚动条的，点它照样滚页面 —— 一条边只有一种手感。 */
+     现在：边界就是**窗口真正的右沿**（innerWidth）；但主内容区最右侧是原生滚动条
+     （全局 6px + scrollbar-gutter:stable），右侧命中条会把它整条盖住导致窗口化时点不到/拖不动，
+     所以不再创建 #shEdgeR；edgeAt 也会跳过滚动条区。右侧缩放仍可在顶栏/状态栏/上下角触发。 */
+
+  /* 主内容区最右侧是原生滚动条（全局 6px + scrollbar-gutter:stable）。右侧不再盖命中条，
+     否则窗口化时滚动条会被整条盖住、点不到也拖不动（最大化时命中条隐藏所以正常）。
+     右侧缩放仍可在顶栏 / 状态栏 / 上下角（这些区域没有滚动条）触发；主内容区右侧让给滚动条。 */
+  function inScrollbarZone(x, y) {
+    var main = document.querySelector('main');
+    if (!main || typeof main.getBoundingClientRect !== 'function') return false;
+    var r = main.getBoundingClientRect();
+    if (!r || y < r.top || y > r.bottom) return false;
+    var sw = (typeof main.offsetWidth === 'number' && typeof main.clientWidth === 'number')
+      ? (main.offsetWidth - main.clientWidth) : 6;
+    if (!(sw > 0)) sw = 6;
+    return x >= r.right - sw - 1;
+  }
 
   function edgeAt(x, y) {
     var h = window.innerHeight;
@@ -230,6 +244,7 @@ var SHELL = (function () {
     var w = iw;                       // 真正的窗口右沿，不再按滚动条往内缩
     if (!w || !h) return '';
     var l = x <= EDGE, r = x >= w - EDGE, t = y <= EDGE, b = y >= h - EDGE;
+    if (r && inScrollbarZone(x, y)) r = false;
     if (t && l) return 'tl';
     if (t && r) return 'tr';
     if (b && l) return 'bl';
@@ -293,25 +308,20 @@ var SHELL = (function () {
   }
 
   /* ------------------------------------------------------------ 边缘命中条 */
-  /** 左 / 右 / 下三条 4px 的"真元素"，专门接管**最外面那几像素**。
+  /** 左 / 下两条 6px 的"真元素"，专门接管**最外面那几像素**。
    *
    *  为什么光有 pointermove 不够：
-   *  书架右侧的滚动条是贴着窗口右边的（10px）。Chromium 在滚动条上
+   *  书架右侧的滚动条是贴着窗口右边的（6px）。Chromium 在滚动条上
    *  **既不派发 pointermove，也不派发 pointerdown** —— 于是把鼠标怼到最边上时：
    *    · 光标还是普通箭头（认不出边缘）；
    *    · 按下那一下被滚动条吃掉，变成滚页面而不是拉伸。
-   *  指针稍微往里挪几像素就正常了，所以用户会拍出"这个位置能拉、那个位置不能"。
    *
-   *  现在放真的 DOM 元素盖在最外面 4px 上（z 10055：压住页面，但让开自绘栏
-   *  的 10060 和阅读器的 10070），命中就一定是我们的：
-   *    · 光标由元素自己的 CSS 给（`ew-resize` / `ns-resize`），不用等 pointermove；
-   *    · 按下照旧冒泡到 window 上的捕获监听 → `mh_shell_drag('r')`。
-   *  4px 是折中：滚动条还剩 6px 可以拖，滚轮更是一点不受影响；
-   *  150% 缩放下等于 6 物理 px，和 Windows 自己的缩放边框差不多宽。
+   *  ⚠ 右侧不能放命中条：之前有 #shEdgeR 盖住最右 6px，正好把整条滚动条盖死，
+   *  窗口化时滚动条完全点不到（最大化时命中条隐藏所以正常）。现在右侧让给滚动条，
+   *  右边缘缩放只在没有滚动条的顶栏/状态栏/上下角生效。
    */
   var EDGE_STRIP = [
     ['shEdgeL', 'position:fixed;left:0;top:0;bottom:0;width:' + EDGE + 'px;z-index:10055'],
-    ['shEdgeR', 'position:fixed;right:0;top:50px;bottom:0;width:' + EDGE + 'px;z-index:10055'],
     ['shEdgeB', 'position:fixed;left:0;right:0;bottom:0;height:' + EDGE + 'px;z-index:10055']
   ];
 

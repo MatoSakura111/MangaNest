@@ -46,6 +46,13 @@ $DesktopLnk = Join-Path ([Environment]::GetFolderPath("Desktop")) "MangaNest.lnk
 $OldDir = $Sandbox + "-old"
 $NewDir = $Sandbox + "-new"
 
+# 比较快捷方式目标与期望路径时统一成短路径：$env:TEMP 可能是 8.3 短名（ADMINI~1），
+# WScript.Shell 读回的是长名，直接字符串比较会误判。
+function Get-ShortPath([string]$p) {
+    try { return (New-Object -ComObject Scripting.FileSystemObject).GetFile($p).ShortPath }
+    catch { return [System.IO.Path]::GetFullPath($p) }
+}
+
 function Remove-DirSafe([string]$p) {
     if (Test-Path $p) {
         $un = Join-Path $p "uninstall.exe"
@@ -169,7 +176,7 @@ Check "旧目录 data 保留" (Test-Path $oldMarker) ""
 $ws = New-Object -ComObject WScript.Shell
 $sc = $ws.CreateShortcut($DesktopLnk)
 $want = Join-Path $NewDir "MangaNest.exe"
-Check "桌面快捷方式指向新目录" ($sc.TargetPath -eq $want) $sc.TargetPath
+Check "桌面快捷方式指向新目录" ((Get-ShortPath $sc.TargetPath) -eq (Get-ShortPath $want)) $sc.TargetPath
 $un3 = Join-Path $NewDir "uninstall.exe"
 $p8 = Start-Process -FilePath $un3 -ArgumentList "/S" -Wait -PassThru
 Start-Sleep -Seconds 3

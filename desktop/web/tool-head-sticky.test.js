@@ -102,6 +102,9 @@ test('CSS：工具头为独立 grid 行、按页签显示、与上栏同材质�
   assert.ok(read('css/05c-controls.css').includes('body.has-page .stage > .toolrow'), '详情子页隐藏工具头行');
   assert.ok(read('css/12-player-dock.css').includes('body.pd-vid .stage > .toolrow'), '播放器模式隐藏工具头行');
   assert.ok(/#tab-lib > \.railresume,\s*#tab-anime > \.railresume\{margin-top:0;\}/.test(read('css/07-flows.css')), '继续观看栏紧跟工具头');
+  const animeCss = read('css/07c-anime-panels.css');
+  assert.ok(/\.toolrow \.anisortgroup \.seg\{[^}]*background:transparent;padding:0;border:0;box-shadow:none/.test(animeCss),
+    '筛选/排序内层 seg 去掉外壳（工具头移到 toolrow 后选择器仍要命中）');
 });
 
 test('接线：topbar 同步切换 tool-head-scrolled；脚本在 topbar 之前注册', () => {

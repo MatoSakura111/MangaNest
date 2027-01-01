@@ -219,7 +219,7 @@
   padding:4px;border-radius:12px;corner-shape:squircle;
   background:rgba(128,140,155,.14);overflow:hidden;
 }
-#tab-anime .anisortgroup .seg{
+.toolrow .anisortgroup .seg{
   background:transparent;padding:0;border:0;box-shadow:none;--seg-pad:0px;
 }
 .anisep{

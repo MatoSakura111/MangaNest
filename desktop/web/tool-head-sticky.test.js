@@ -134,6 +134,15 @@ test('接线：topbar 同步切换 tool-head-scrolled；脚本在 topbar 之前�
   assert.equal(html.split('src="/tool-head-sticky.js"').length - 1, 1, '脚本只注册一次');
 });
 
+test('主内容区滚动条命中区扩大但视觉滑块不变宽', () => {
+  const css = read('css/05d-chrome.css');
+  assert.ok(/main::-webkit-scrollbar\{width:16px;\}/.test(css), 'main 滚动条命中区应扩到 16px');
+  const m = css.match(/main::-webkit-scrollbar-thumb\{([^}]*)\}/);
+  assert.ok(m && /border-left:11\.5px solid transparent/.test(m[1])
+    && /border-right:1\.5px solid transparent/.test(m[1]),
+    '滑块用透明左边框扩大命中盒，content-box 视觉宽度保持 3px');
+});
+
 test('右侧滚动条修复：不再有覆盖滚动条的 shEdgeR 命中条，edgeAt 跳过滚动条区', () => {
   const shell = read('shell.js');
   assert.ok(!shell.includes("['shEdgeR'"), '不应再创建覆盖滚动条的 shEdgeR');

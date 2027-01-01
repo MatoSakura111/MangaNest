@@ -353,6 +353,13 @@ body.dark .statusbar .sbpathbox { background: var(--surface-2); border-color: va
 ::-webkit-scrollbar-thumb:hover{
   background-color:var(--thumb-h);
 }
+/* 主内容区滚动条：视觉仍是 3px 细胶囊（左右透明边框 + content-box 裁色，宽度不变），
+   但可点/可拖命中区扩到 16px —— 点在滑块左侧透明区域也能抓住滑块或轨道滚动。 */
+main::-webkit-scrollbar{width:16px;}
+main::-webkit-scrollbar-thumb{
+  border-left:11.5px solid transparent;
+  border-right:1.5px solid transparent;
+}
 
 /* 按压反馈唯一归属 05c-controls.css：只切底色不切 transform，卡片/剧集行不抖动 */
 .epplay svg{transform:translateX(1px);}

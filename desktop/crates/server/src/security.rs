@@ -26,6 +26,44 @@ pub fn note_bind_ip(ip: IpAddr) {
     let _ = BIND_IP.set(ip);
 }
 
+/// 当前绑定 IP：生产读 `BIND_IP`；测试下允许线程本地覆盖，隔离并发测试对全局态的影响。
+fn current_bind_ip() -> Option<IpAddr> {
+    #[cfg(test)]
+    if let Some(ip) = TEST_BIND_IP.with(|c| c.get()) {
+        return Some(ip);
+    }
+    BIND_IP.get().copied()
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_BIND_IP: std::cell::Cell<Option<IpAddr>> = std::cell::Cell::new(None);
+}
+
+/// 测试用：在本线程把绑定 IP 强制成 `ip`，Drop 时还原（线程本地，不污染并发测试）。
+#[cfg(test)]
+pub(crate) struct TestBindIp;
+
+#[cfg(test)]
+impl TestBindIp {
+    pub(crate) fn set(ip: IpAddr) -> Self {
+        TEST_BIND_IP.with(|c| c.set(Some(ip)));
+        Self
+    }
+}
+
+#[cfg(test)]
+impl Drop for TestBindIp {
+    fn drop(&mut self) {
+        TEST_BIND_IP.with(|c| c.set(None));
+    }
+}
+
+/// 当前是否 LAN/非回环监听模式（未记录绑定 IP 时按回环严格模式处理）。
+pub(crate) fn lan_mode() -> bool {
+    current_bind_ip().map(|ip| !ip.is_loopback()).unwrap_or(false)
+}
+
 fn is_tauri_origin(o: &str) -> bool {
     matches!(
         o.trim().to_ascii_lowercase().as_str(),
@@ -86,7 +124,7 @@ pub async fn request_guard(req: Request, next: Next) -> Response {
     let path = req.uri().path();
     // 单元测试 oneshot 构造的 URI 通常没有 Host 头：没有就不按域名规则拦。
     if let Some(host) = req.headers().get(header::HOST).and_then(|v| v.to_str().ok()) {
-        if !host_header_allowed(host, BIND_IP.get().copied()) {
+        if !host_header_allowed(host, current_bind_ip()) {
             return json_err(StatusCode::FORBIDDEN, "禁止非本机 Host 访问");
         }
     }
@@ -111,7 +149,10 @@ pub async fn request_guard(req: Request, next: Next) -> Response {
         );
         if mutating {
             if let Some(raw) = req.headers().get(header::ORIGIN).and_then(|v| v.to_str().ok()) {
-                if !is_allowed_origin(raw) {
+                let host = req.headers().get(header::HOST).and_then(|v| v.to_str().ok());
+                let allowed = is_allowed_origin(raw)
+                    || (lan_mode() && crate::host_api::is_lan_same_origin(raw, host));
+                if !allowed {
                     return json_err(StatusCode::FORBIDDEN, "禁止跨站写操作");
                 }
             }
@@ -178,5 +219,213 @@ mod tests {
         assert!(host_header_allowed("192.168.1.20:8790", Some(IpAddr::V4(Ipv4Addr::UNSPECIFIED))));
         assert!(host_header_allowed("nas.local:8790", Some(IpAddr::V4(Ipv4Addr::UNSPECIFIED))));
         assert_eq!(split_host_header("[::1]:8790"), Some(("::1".to_string(), Some(8790))));
+    }
+}
+
+/// R5-1：LAN 认证模式与默认回环模式下写/登录 Origin 校验的端到端行为。
+/// 迁自原 `tests/lan_origin_lan.rs` 与 `tests/lan_origin_loopback.rs`（rs_panic 门禁要求内联）。
+/// 用线程本地的绑定 IP / 主端口覆盖注入监听模式，避免与并发单测争用进程全局态。
+#[cfg(test)]
+mod lan_origin_tests {
+    use std::net::IpAddr;
+    use std::sync::Arc;
+
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use tower::ServiceExt;
+
+    use crate::host::NullHost;
+
+    const TOKEN: &str = "lan-token-123";
+    const LAN_HOST: &str = "192.168.1.20:8790";
+    const LAN_ORIGIN: &str = "http://192.168.1.20:8790";
+
+    fn app_with_lan_auth(tag: &str) -> (axum::Router, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!(
+            "mh-lan-origin-lan-{tag}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let data = dir.join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        let auth = crate::auth::Auth::load(&data, Some(TOKEN)).unwrap();
+        let state = crate::state::AppState::with_auth(
+            std::path::PathBuf::from("web"),
+            data,
+            Arc::new(NullHost),
+            crate::cloud::Hub::real(),
+            dir.join("online-home"),
+            auth,
+        );
+        (crate::app(state), dir)
+    }
+
+    fn app_with_temp_state(tag: &str) -> (axum::Router, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!(
+            "mh-lan-origin-loopback-{tag}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let state = crate::state::AppState::with_home(
+            std::path::PathBuf::from("web"),
+            dir.join("data"),
+            Arc::new(NullHost),
+            crate::cloud::Hub::real(),
+            dir.join("online-home"),
+        );
+        (crate::app(state), dir)
+    }
+
+    fn post_login(host: &str, origin: &str) -> Request<Body> {
+        Request::builder()
+            .method("POST")
+            .uri("/api/auth/login")
+            .header("host", host)
+            .header("origin", origin)
+            .header("content-type", "application/json")
+            .body(Body::from(format!(r#"{{"token":"{TOKEN}"}}"#)))
+            .unwrap()
+    }
+
+    fn post_write_auth(host: &str, origin: &str, cookie: &str) -> Request<Body> {
+        Request::builder()
+            .method("POST")
+            .uri("/api/library/move_store")
+            .header("host", host)
+            .header("origin", origin)
+            .header("cookie", cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"to":"","ids":[]}"#))
+            .unwrap()
+    }
+
+    fn post_write(host: &str, origin: &str) -> Request<Body> {
+        Request::builder()
+            .method("POST")
+            .uri("/api/library/move_store")
+            .header("host", host)
+            .header("origin", origin)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"to":"","ids":[]}"#))
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn lan_same_origin_login_and_write_pass() {
+        let _bind = crate::security::TestBindIp::set(IpAddr::from([0, 0, 0, 0]));
+        let _port = crate::host_api::TestMainPort::set(8790);
+        let (router, dir) = app_with_lan_auth("ok");
+
+        let login = router
+            .clone()
+            .oneshot(post_login(LAN_HOST, LAN_ORIGIN))
+            .await
+            .unwrap();
+        assert_eq!(login.status(), StatusCode::OK, "LAN 同源登录 POST 必须通过");
+        let cookie = login
+            .headers()
+            .get("set-cookie")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_string();
+        assert!(cookie.contains(&format!("mh_at={TOKEN}")), "登录应种下令牌 cookie：{cookie}");
+
+        let write = router
+            .clone()
+            .oneshot(post_write_auth(LAN_HOST, LAN_ORIGIN, &format!("mh_at={TOKEN}")))
+            .await
+            .unwrap();
+        assert_eq!(write.status(), StatusCode::OK, "LAN 同源普通写 POST 必须通过");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn lan_cross_origin_and_cross_site_still_rejected() {
+        let _bind = crate::security::TestBindIp::set(IpAddr::from([0, 0, 0, 0]));
+        let _port = crate::host_api::TestMainPort::set(8790);
+        let (router, dir) = app_with_lan_auth("reject");
+
+        let evil_login = router
+            .clone()
+            .oneshot(post_login(LAN_HOST, "http://evil.example"))
+            .await
+            .unwrap();
+        assert_eq!(evil_login.status(), StatusCode::FORBIDDEN, "跨站登录必须被拒");
+
+        let evil_write = router
+            .clone()
+            .oneshot(post_write_auth(LAN_HOST, "http://evil.example", &format!("mh_at={TOKEN}")))
+            .await
+            .unwrap();
+        assert_eq!(evil_write.status(), StatusCode::FORBIDDEN, "跨站写必须被拒");
+
+        let wrong_port = router
+            .clone()
+            .oneshot(post_write_auth(LAN_HOST, "http://192.168.1.20:8791", &format!("mh_at={TOKEN}")))
+            .await
+            .unwrap();
+        assert_eq!(wrong_port.status(), StatusCode::FORBIDDEN, "端口不匹配必须被拒");
+
+        let cross_site = Request::builder()
+            .method("POST")
+            .uri("/api/library/move_store")
+            .header("host", LAN_HOST)
+            .header("origin", LAN_ORIGIN)
+            .header("sec-fetch-site", "cross-site")
+            .header("cookie", format!("mh_at={TOKEN}"))
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"to":"","ids":[]}"#))
+            .unwrap();
+        let resp = router.oneshot(cross_site).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN, "Sec-Fetch-Site 跨站拦截必须保留");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn loopback_mode_allows_loopback_origin_and_rejects_cross_origin() {
+        let _bind = crate::security::TestBindIp::set(IpAddr::from([127, 0, 0, 1]));
+        let _port = crate::host_api::TestMainPort::set(8790);
+        let (router, dir) = app_with_temp_state("loopback");
+
+        let ok = router
+            .clone()
+            .oneshot(post_write("127.0.0.1:8790", "http://127.0.0.1:8790"))
+            .await
+            .unwrap();
+        assert_eq!(ok.status(), StatusCode::OK, "回环同源写应放行");
+
+        for (host, origin) in [
+            ("127.0.0.1:8790", "http://evil.example"),
+            ("127.0.0.1:8790", "http://192.168.1.20:8790"),
+            // 默认回环模式下非回环 Host 本身就被 Host 白名单拦下
+            ("192.168.1.20:8790", "http://192.168.1.20:8790"),
+        ] {
+            let resp = router
+                .clone()
+                .oneshot(post_write(host, origin))
+                .await
+                .unwrap();
+            assert_eq!(
+                resp.status(),
+                StatusCode::FORBIDDEN,
+                "host={host} origin={origin} 必须被拒"
+            );
+        }
+
+        let login_evil = Request::builder()
+            .method("POST")
+            .uri("/api/auth/login")
+            .header("host", "127.0.0.1:8790")
+            .header("origin", "http://evil.example")
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"token":"whatever"}"#))
+            .unwrap();
+        let resp = router.oneshot(login_evil).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN, "跨站登录 POST 必须被拒");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

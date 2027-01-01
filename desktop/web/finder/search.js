@@ -527,10 +527,20 @@ window.MHFINDER_SEARCH = function (C) {
 
       input.addEventListener('input', function () {
         if (input.value.trim()) return;
+        /* R2-6：删空只清理联想 / 在途请求 / 结果缓存，保留结果页外壳与输入框，
+           让用户就地改词重搜；回发现页只由 Esc / 返回 显式触发，不再一删空就被弹走。 */
         resetSearchBusy();
-        filtersEl.hidden = true;
-        S.rows = [];
-        C.home.showHome();
+        hideSuggest();
+        if (S.TOPIC !== 'result') return;
+        resetRows();
+        S.SEARCH_Q = '';
+        S.RES_Q = '';
+        if (filtersEl) filtersEl.hidden = true;
+        if (worksEl) worksEl.hidden = true;
+        if (afsubEl) afsubEl.hidden = true;
+        if (pageBar) { pageBar.hidden = true; pageBar.innerHTML = ''; }
+        if (listEl) listEl.innerHTML = '';
+        C.topic.say('输入番名开始搜索。');
       });
 
       /* 悬停预热委托：整页只挂一次（见文件顶部 PREWARM_* 注释）。 */

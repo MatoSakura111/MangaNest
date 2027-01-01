@@ -18,6 +18,7 @@
 //!   GET  /api/update/progress   → { phase, received, total, done, path, error }
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -438,10 +439,39 @@ pub async fn get_progress(State(state): State<Arc<AppState>>) -> Response {
     axum::Json(json!({ "ok": true, "job": job_json(&g) })).into_response()
 }
 
+/// 占坑结果：同一把锁内完成「检查 + 置 phase=download」，防并发请求同时通过检查。
+enum ClaimResult {
+    Claimed,
+    Busy,
+    Reuse(Value),
+}
+
+fn claim_download_slot(slot: &JobSlot, version: &str) -> ClaimResult {
+    let mut g = slot.lock().unwrap_or_else(|e| e.into_inner());
+    if g.phase == "download" {
+        return ClaimResult::Busy;
+    }
+    // 同版本已经下好就直接复用，不重复拉 70MB。
+    if g.phase == "done" && g.version == version && !g.path.is_empty() {
+        let exists = std::path::Path::new(&g.path).is_file();
+        if exists {
+            return ClaimResult::Reuse(job_json(&g));
+        }
+    }
+    g.phase = "download".into();
+    g.received = 0;
+    g.total = 0;
+    g.error.clear();
+    g.path.clear();
+    g.version = version.to_string();
+    ClaimResult::Claimed
+}
+
 /// `POST /api/update/download {url, version}` —— 后台下载安装包。
 ///
-/// 落 `%TEMP%\MangaNest-update\<name>.part`，下完原子改名成 `.exe`。
-/// 先写 `.part` 是为了让「下到一半的包」永远不会被 `mh_update_install` 执行。
+/// 落 `%TEMP%\MangaNest-update\<name>.<unique>.part`，下完校验 SHA-256 后原子改名成 `.exe`。
+/// 先写 `.part` 是为了让「下到一半的包」永远不会被 `mh_update_install` 执行；
+/// 临时名带进程/序号/时间戳，并发或残留任务之间不会互删同一个文件。
 pub async fn post_download(
     State(state): State<Arc<AppState>>,
     axum::Json(body): axum::Json<serde_json::Map<String, Value>>,
@@ -478,35 +508,24 @@ pub async fn post_download(
         }
     };
     let version = s(body.get("version"));
-    {
-        let slot = job_of(&state);
-        let g = slot.lock().unwrap_or_else(|e| e.into_inner());
-        if g.phase == "download" {
+    match claim_download_slot(&job_of(&state), &version) {
+        ClaimResult::Busy => {
             return axum::Json(json!({ "ok": false, "error": "已经在下载了" })).into_response();
         }
-        // 同版本已经下好就直接复用，不重复拉 70MB。
-        if g.phase == "done" && g.version == version && !g.path.is_empty() {
-            let exists = std::path::Path::new(&g.path).is_file();
-            if exists {
-                return axum::Json(json!({ "ok": true, "job": job_json(&g) })).into_response();
-            }
+        ClaimResult::Reuse(job) => {
+            return axum::Json(json!({ "ok": true, "job": job })).into_response();
         }
+        ClaimResult::Claimed => {}
     }
     // UPD-03：下载/安装前先做一次数据安全备份；备份失败直接取消更新，不静默放行。
     if let Err(e) = mh_core::dataguard::make_backup(&state.data_dir, "before-update") {
-        return crate::json_err(
-            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-            format!("更新前备份失败，已取消更新：{e}"),
-        );
+        let msg = format!("更新前备份失败，已取消更新：{e}");
+        set_job(&state, |j| {
+            j.phase = "error".into();
+            j.error = msg.clone();
+        });
+        return crate::json_err(axum::http::StatusCode::INTERNAL_SERVER_ERROR, msg);
     }
-    set_job(&state, |j| {
-        j.phase = "download".into();
-        j.received = 0;
-        j.total = 0;
-        j.error.clear();
-        j.path.clear();
-        j.version = version.clone();
-    });
     let st = Arc::clone(&state);
     let url_str = parsed_url.to_string();
     tokio::spawn(async move {
@@ -529,7 +548,20 @@ fn download_dir() -> std::path::PathBuf {
     mh_core::atomic::app_temp_dir().join("MangaNest-update")
 }
 
-/// 真下载。失败一律清理 `.part` 并回人话，不把 reqwest 的英文错误直接甩给用户。
+static PART_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// 每次下载生成唯一 `.part` 路径，避免并发/残留任务互相删除或写花同一文件。
+fn unique_part_path(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
+    let seq = PART_SEQ.fetch_add(1, Ordering::Relaxed);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let pid = std::process::id();
+    dir.join(format!("{name}.{pid}.{seq}.{nanos}.part"))
+}
+
+/// 真下载。失败一律清理自己的 `.part` 并回人话，不把 reqwest 的英文错误直接甩给用户。
 async fn download_into(
     state: &Arc<AppState>,
     url: &str,
@@ -540,8 +572,7 @@ async fn download_into(
     let dir = download_dir();
     std::fs::create_dir_all(&dir).map_err(|e| format!("建下载目录失败：{e}"))?;
     let final_path = dir.join(name);
-    let part = dir.join(format!("{name}.part"));
-    let _ = std::fs::remove_file(&part);
+    let part = unique_part_path(&dir, name);
 
     let res = download_stream_to_part(state, url, &part, expected_sha256).await;
     let size = match res {
@@ -723,5 +754,78 @@ mod tests {
         assert!(!is_portable_edition("clean"));
         let no_digest = json!({"assets": [{"name": "MangaNest_0.1.7_x64-setup.exe", "browser_download_url": "https://github.com/o/r/releases/download/v0.1.7/setup.exe"}]});
         assert_eq!(pick_asset(&no_digest)["sha256"], "");
+    }
+
+    #[test]
+    fn concurrent_second_download_claim_is_rejected() {
+        let slot: JobSlot = Arc::new(Mutex::new(UpdateJob::default()));
+        assert!(matches!(
+            claim_download_slot(&slot, "1.2.3"),
+            ClaimResult::Claimed
+        ));
+        {
+            let mut g = slot.lock().unwrap();
+            assert_eq!(g.phase, "download");
+            assert_eq!(g.version, "1.2.3");
+            g.received = 42;
+        }
+        // 第二个请求在 phase=download 时必须被拒，且不能重置第一个任务的状态。
+        assert!(matches!(
+            claim_download_slot(&slot, "1.2.3"),
+            ClaimResult::Busy
+        ));
+        let g = slot.lock().unwrap();
+        assert_eq!(g.phase, "download");
+        assert_eq!(g.received, 42, "被拒请求不得覆盖进行中的下载状态");
+    }
+
+    #[test]
+    fn completed_same_version_is_reused_but_other_version_reclaims() {
+        let dir = std::env::temp_dir().join(format!("mh-upd-claim-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("setup.exe");
+        std::fs::write(&exe, b"x").unwrap();
+        let slot: JobSlot = Arc::new(Mutex::new(UpdateJob {
+            phase: "done".into(),
+            version: "1.2.3".into(),
+            path: exe.to_string_lossy().to_string(),
+            ..Default::default()
+        }));
+        assert!(matches!(
+            claim_download_slot(&slot, "1.2.3"),
+            ClaimResult::Reuse(_)
+        ));
+        assert!(matches!(
+            claim_download_slot(&slot, "1.2.4"),
+            ClaimResult::Claimed
+        ));
+        assert_eq!(slot.lock().unwrap().version, "1.2.4");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unique_part_paths_do_not_collide_or_delete_each_other() {
+        let dir = std::env::temp_dir().join(format!("mh-upd-part-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let name = "MangaNest_1.2.3_x64-setup.exe";
+        let p1 = unique_part_path(&dir, name);
+        let p2 = unique_part_path(&dir, name);
+        assert_ne!(p1, p2, "并发下载必须落不同临时文件");
+        let p3 = unique_part_path(&dir, name);
+        assert_ne!(p3, p1);
+        assert_ne!(p3, p2);
+        let shared = dir.join(format!("{name}.part"));
+        assert_ne!(p1, shared, "不得再共用固定 .part 文件名");
+        assert_ne!(p2, shared);
+        std::fs::write(&p1, b"first").unwrap();
+        std::fs::write(&p2, b"second").unwrap();
+        // 模拟任务一失败清理自己的 part：不能把任务二的 part 删掉。
+        std::fs::remove_file(&p1).unwrap();
+        assert!(!p1.exists());
+        assert!(p2.exists(), "清理自己的 part 不得误删别的任务");
+        assert_eq!(std::fs::read(&p2).unwrap(), b"second");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

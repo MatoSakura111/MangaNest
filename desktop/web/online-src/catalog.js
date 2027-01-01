@@ -147,6 +147,25 @@ window.MHONLINE_CATALOG = function (O) {
     }, 350);
   }
 
+  function histFlushBeacon() {
+    if (!histTimer) return false;
+    clearTimeout(histTimer);
+    histTimer = 0;
+    var payload = { key: HIST_KEY, data: histCache || {} };
+    try {
+      if (typeof navigator !== 'undefined' && navigator
+          && typeof navigator.sendBeacon === 'function' && typeof Blob === 'function') {
+        var body = new Blob([JSON.stringify(payload)], { type: 'application/json' });
+        if (navigator.sendBeacon('/api/online/data', body)) return true;
+      }
+    } catch (e) { }
+    try {
+      var p = post('/api/online/data', payload);
+      if (p && typeof p.catch === 'function') p.catch(function () { });
+    } catch (e) { }
+    return false;
+  }
+
   function histGet(srcKey, comicId) {
     var map = histEnsureLocal();
     return map[histKey(srcKey, comicId)] || null;
@@ -205,6 +224,8 @@ window.MHONLINE_CATALOG = function (O) {
     histCache = {};
     histSave();
   }
+
+  window.MHOnlineHist = { flush: histFlushBeacon };
 
   return {
     RECOMMENDED_KEYS: RECOMMENDED_KEYS,

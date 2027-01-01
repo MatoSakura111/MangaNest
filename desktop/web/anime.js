@@ -340,13 +340,29 @@
     if (DATA && DATA.scanning) return Promise.resolve(false);
     if (DATA) DATA.scanning = true;
     render();
+    function scanFail(e) {
+      if (DATA) DATA.scanning = false;
+      render();
+      toast('扫描没起来：' + ((e && e.message) || e || '未知原因'), 6000, true);
+      return false;
+    }
     return post('/api/anime/scan', { why: why || '用户点刷新' })
-      .then(function () { return load(); })
-      .then(function () { return true; })
-      .catch(function (e) {
-        toast('扫描没起来：' + ((e && e.message) || e));
-        return false;
-      });
+      .then(function (res) {
+        if (res && res.ok === false) {
+          throw new Error(res.error || res.message || '扫描接口返回失败');
+        }
+        return load();
+      })
+      .then(function (loaded) {
+        if (loaded === false) {
+          /* 列表刷新失败：load() 已把错误空态画在 #aniBody，这里只解除扫描锁并提示。 */
+          if (DATA) DATA.scanning = false;
+          toast('扫描没起来：读取动画列表失败', 6000, true);
+          return false;
+        }
+        return true;
+      })
+      .catch(scanFail);
   }
 
 

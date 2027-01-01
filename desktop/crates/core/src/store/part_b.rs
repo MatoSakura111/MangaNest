@@ -201,6 +201,36 @@ impl Store {
         }
         cfg
     }
+    /// 在写盘串行锁 `write_lock` 内执行闭包式读-改-写并原子落盘，返回闭包结果。
+    ///
+    /// 供「先读出整个数组、改完再整数组覆盖写回」类调用方（如回收站恢复/清除）使用：
+    /// 把 `config()` 读 → `save_config` 整数组替换的窗口收进同一把写锁，杜绝两次并发
+    /// RMW 各自基于旧数组覆盖、丢失对方修改的 lost update。
+    /// ⚠ `std::sync::Mutex` 非可重入：闭包内**严禁**再调用会取 `self.write_lock` 的方法
+    /// （`save_config` / `set_progress_many` / `with_write_lock` / 本方法自身），否则自锁死锁。
+    /// 仅当闭包确实改了配置（前后不相等）才落盘，避免无变化的空写盘。
+    pub fn update_config<T>(&self, f: impl FnOnce(&mut Map<String, Value>) -> T) -> T {
+        if self.is_restored_pending_restart() {
+            // 恢复待重启期间冻结配置写（与 save_config 同口径）：只对内存副本跑闭包，不落盘、不回写内存。
+            let mut inner = self.inner.write().unwrap_or_else(|e| e.into_inner());
+            let mut cfg = self.ensure_cfg(&mut inner);
+            return f(&mut cfg);
+        }
+        let _wl = self.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let mut inner = self.inner.write().unwrap_or_else(|e| e.into_inner());
+        let mut cfg = self.ensure_cfg(&mut inner);
+        let before = cfg.clone();
+        let out = f(&mut cfg);
+        inner.cfg = Some(Arc::new(cfg.clone()));
+        if cfg != before {
+            let disk = self.sealed_for_disk(&cfg);
+            drop(inner);
+            if let Err(e) = atomic::atomic_json(&self.cfg_path(), &Value::Object(disk), Some(2)) {
+                tracing::error!(error = %e, "写 config.json 失败");
+            }
+        }
+        out
+    }
     /// 写盘用的副本：密钥套上 `enc:v1:`。**内存里的 cfg 不动。**
     pub(super) fn sealed_for_disk(&self, cfg: &Map<String, Value>) -> Map<String, Value> {
         let mut doc = cfg.clone();
@@ -876,6 +906,53 @@ mod tests {
         let disk = Store::new(&d).config();
         assert!(disk.contains_key("a"), "磁盘应含 a");
         assert!(disk.contains_key("b"), "磁盘应含 b");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// R9-2：并发 `update_config` 对同一数组做读-改-写，整段持 write_lock，不得丢更新。
+    /// 对照旧「config() 读整数组 + save_config 整数组覆盖」在无锁窗口下会丢一半。
+    #[test]
+    fn concurrent_update_config_read_modify_write_no_lost_update() {
+        let d = tmp("updcfg");
+        let store = Arc::new(Store::new(&d));
+        let barrier = Arc::new(Barrier::new(2));
+        let mut hs = Vec::new();
+        for tag in ["a", "b"] {
+            let s = Arc::clone(&store);
+            let b = Arc::clone(&barrier);
+            let tag = tag.to_string();
+            hs.push(std::thread::spawn(move || {
+                for i in 0..100 {
+                    b.wait();
+                    s.update_config(|cfg| {
+                        let mut arr = cfg
+                            .get("arr")
+                            .and_then(Value::as_array)
+                            .cloned()
+                            .unwrap_or_default();
+                        arr.push(json!(format!("{tag}{i}")));
+                        cfg.insert("arr".into(), Value::Array(arr));
+                    });
+                }
+            }));
+        }
+        for h in hs {
+            h.join().unwrap();
+        }
+        let cfg = store.config();
+        let arr = cfg
+            .get("arr")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        assert_eq!(arr.len(), 200, "并发 RMW 内存不得丢更新：{arr:?}");
+        let disk = Store::new(&d).config();
+        let darr = disk
+            .get("arr")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        assert_eq!(darr.len(), 200, "并发 RMW 磁盘不得丢更新：{darr:?}");
         let _ = std::fs::remove_dir_all(&d);
     }
 

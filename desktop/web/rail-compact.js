@@ -13,7 +13,9 @@
   fly.className = 'rtfly';
   fly.id = 'rtFly';
   fly.setAttribute('role', 'dialog');
+  fly.setAttribute('aria-modal', 'true');
   fly.setAttribute('aria-label', '分类筛选');
+  fly.setAttribute('tabindex', '-1');
   if (tags) {
     fly.appendChild(tags);
     tags.removeAttribute('hidden');
@@ -68,6 +70,10 @@
     }
     placeFly();
     pushEsc();
+    if (window.MHFOCUS && typeof window.MHFOCUS.enter === 'function') {
+      var first = fly.querySelector('button:not([disabled]),a[href],input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])');
+      window.MHFOCUS.enter(fly, first);
+    }
   }
 
   function closeFly() {
@@ -77,6 +83,7 @@
       catBtn.classList.remove('is-open');
     }
     popEsc();
+    if (window.MHFOCUS && typeof window.MHFOCUS.leave === 'function') window.MHFOCUS.leave(fly);
   }
 
   function toggleFly() {

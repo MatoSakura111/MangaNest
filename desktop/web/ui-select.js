@@ -24,6 +24,7 @@
   var openSel = null;      // 当前展开的原生 select
   var actIdx = -1;         // 键盘高亮的选项下标
   var closing = 0;
+  var anonSeq = 0;         // 无 id 的 select 生成稳定唯一的选项 id 前缀
 
   /* ---------------- 脸 ---------------- */
   function labelOf(sel) {
@@ -46,6 +47,7 @@
     var o = sel.options[sel.selectedIndex];
     if (o && o.title) r.face.title = o.title; else r.face.removeAttribute('title');
     r.face.setAttribute('tabindex', sel.disabled ? '-1' : '0');
+    if (pop && openSel === sel) updatePopSelection(sel);
   }
 
   function enhance(sel) {
@@ -74,7 +76,8 @@
     sel.setAttribute('tabindex', '-1');
     if (sel.id) face.id = sel.id + '-face';
 
-    sel.__csel = { wrap: wrap, face: face };
+    var optPrefix = sel.id ? sel.id + '-opt-' : 'csel-' + (++anonSeq) + '-opt-';
+    sel.__csel = { wrap: wrap, face: face, optPrefix: optPrefix };
 
     /* 程序写 value → 脸跟着变（loadConfig 就是这么回填的） */
     try {
@@ -133,10 +136,10 @@
   /* 转义直接用 core.js 的全局 esc()（core.js 先加载，且它连 ' 一起转）——
      这里原来自己又写了一份，规则还不一致，属于重复实现。 */
 
-  function itemHtml(o, i, selIdx) {
+  function itemHtml(o, i, selIdx, idPrefix) {
     var t = String(o.textContent || '').replace(/\s+/g, ' ').trim();
     var on = i === selIdx;
-    return '<button type="button" class="csel-opt' + (on ? ' sel' : '')
+    return '<button type="button" id="' + esc(idPrefix + i) + '" class="csel-opt' + (on ? ' sel' : '')
       + '" role="option" aria-selected="' + (on ? 'true' : 'false')
       + '" data-i="' + i + '"' + (o.disabled ? ' aria-disabled="true"' : '') + '>'
       + '<span class="t">' + esc(t) + '</span><span class="tick" aria-hidden="true"></span></button>';
@@ -145,6 +148,7 @@
   function buildOptionsHtml(sel, selIdx) {
     var html = '';
     var idx = 0;
+    var idPrefix = (sel.__csel && sel.__csel.optPrefix) || 'csel-opt-';
     var ch = sel.children || [];
     for (var i = 0; i < ch.length; i++) {
       var node = ch[i];
@@ -153,14 +157,19 @@
         var opts = node.children || [];
         for (var j = 0; j < opts.length; j++) {
           if (opts[j].tagName === 'OPTION') {
-            html += itemHtml(opts[j], idx++, selIdx);
+            html += itemHtml(opts[j], idx++, selIdx, idPrefix);
           }
         }
       } else if (node.tagName === 'OPTION') {
-        html += itemHtml(node, idx++, selIdx);
+        html += itemHtml(node, idx++, selIdx, idPrefix);
       }
     }
-    return html || Array.prototype.map.call(sel.options, function (o, k) { return itemHtml(o, k, selIdx); }).join('');
+    if (!html) {
+      html = Array.prototype.map.call(sel.options, function (o, k) {
+        return itemHtml(o, k, selIdx, idPrefix);
+      }).join('');
+    }
+    return html;
   }
 
   var _hostTimer = 0;
@@ -192,6 +201,7 @@
     openSel = sel;
     sel.__csel.wrap.classList.add('open');
     face.setAttribute('aria-expanded', 'true');
+    syncActiveDesc();
 
     placePop(face);
     /* 选中项滚进视野（⚠ 绝不能用 scrollIntoView：浮层挂在 body 上、是 fixed，
@@ -208,7 +218,11 @@
     });
     pop.addEventListener('mousemove', function (e) {
       var b = e.target.closest ? e.target.closest('.csel-opt') : null;
-      if (b) markAct(Number(b.dataset.i));
+      if (!b) return;
+      var idx = Number(b.dataset.i);
+      var o = sel.options[idx];
+      if (o && o.disabled) return;
+      markAct(idx);
     });
   }
 
@@ -248,11 +262,31 @@
     pop.style.transformOrigin = Math.round(ox) + 'px ' + Math.round(oy) + 'px';
   }
 
+  function syncActiveDesc() {
+    if (!pop || !openSel) return;
+    var face = openSel.__csel.face;
+    var ok = actIdx >= 0 && actIdx < openSel.options.length;
+    if (ok) face.setAttribute('aria-activedescendant', openSel.__csel.optPrefix + actIdx);
+    else face.removeAttribute('aria-activedescendant');
+  }
+
+  function updatePopSelection(sel) {
+    if (!pop || !sel) return;
+    var items = pop.querySelectorAll('.csel-opt');
+    for (var k = 0; k < items.length; k++) {
+      var on = k === sel.selectedIndex;
+      items[k].classList.toggle('sel', on);
+      items[k].setAttribute('aria-selected', on ? 'true' : 'false');
+    }
+  }
+
   function markAct(i) {
     if (!pop) return;
-    actIdx = i;
     var items = pop.querySelectorAll('.csel-opt');
+    if (i < 0 || i >= items.length) return;
+    actIdx = i;
     for (var k = 0; k < items.length; k++) items[k].classList.toggle('active', k === i);
+    syncActiveDesc();
   }
 
   /** 只动浮层自己的 scrollTop，不碰页面滚动。 */
@@ -277,6 +311,7 @@
     if (s && s.__csel) {
       s.__csel.wrap.classList.remove('open');
       s.__csel.face.setAttribute('aria-expanded', 'false');
+      s.__csel.face.removeAttribute('aria-activedescendant');
       s.__csel.face.classList.remove('is-focus');
     }
     p.classList.remove('on');
@@ -289,6 +324,8 @@
 
   function pick(sel, i) {
     if (!isFinite(i) || i < 0 || i >= sel.options.length) return;
+    var opt = sel.options[i];
+    if (!opt || opt.disabled) return;
     var changed = sel.selectedIndex !== i;
     sel.selectedIndex = i;
     syncFace(sel);
@@ -301,6 +338,29 @@
   }
 
   /* ---------------- 键盘 ---------------- */
+  function findEnabled(sel, start, dir) {
+    var n = sel.options.length;
+    for (var i = start; i >= 0 && i < n; i += dir) {
+      if (sel.options[i] && !sel.options[i].disabled) return i;
+    }
+    return -1;
+  }
+
+  function typeAhead(sel, ch) {
+    var n = sel.options.length;
+    if (!n) return -1;
+    var c = String(ch).toLowerCase();
+    var start = actIdx >= 0 ? (actIdx + 1) % n : 0;
+    for (var step = 0; step < n; step++) {
+      var i = (start + step) % n;
+      var o = sel.options[i];
+      if (!o || o.disabled) continue;
+      var t = String(o.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
+      if (t.charAt(0) === c) return i;
+    }
+    return -1;
+  }
+
   function onFaceKey(e) {
     var sel = this.parentNode.querySelector('select');
     if (!sel) return;
@@ -310,19 +370,50 @@
       if (k === 'Enter' || k === ' ' || k === 'ArrowDown' || k === 'ArrowUp') {
         e.preventDefault();
         openPop(sel);
-        if (k === 'ArrowUp') { markAct(Math.max(0, sel.selectedIndex - 1)); if (pop) scrollAct(); }
-        else if (k === 'ArrowDown') { markAct(Math.min(n - 1, sel.selectedIndex)); scrollAct(); }
-        else scrollAct();
+        if (k === 'ArrowUp') {
+          var up = findEnabled(sel, Math.min(n - 1, sel.selectedIndex - 1), -1);
+          if (up >= 0) markAct(up);
+          if (pop) scrollAct();
+        } else if (k === 'ArrowDown') {
+          var dn = findEnabled(sel, Math.max(0, sel.selectedIndex), 1);
+          if (dn >= 0) markAct(dn);
+          scrollAct();
+        } else scrollAct();
       }
       return;
     }
     if (k === 'Escape') { e.preventDefault(); closePop(); return; }
     if (k === 'Tab') { closePop(); return; }
     if (k === 'Enter' || k === ' ') { e.preventDefault(); pick(sel, actIdx); return; }
-    if (k === 'Home') { e.preventDefault(); markAct(0); scrollAct(); return; }
-    if (k === 'End') { e.preventDefault(); markAct(n - 1); scrollAct(); return; }
-    if (k === 'ArrowDown') { e.preventDefault(); markAct(Math.min(n - 1, actIdx + 1)); scrollAct(); return; }
-    if (k === 'ArrowUp') { e.preventDefault(); markAct(Math.max(0, actIdx - 1)); scrollAct(); return; }
+    if (k === 'Home') {
+      e.preventDefault();
+      var h = findEnabled(sel, 0, 1);
+      if (h >= 0) { markAct(h); scrollAct(); }
+      return;
+    }
+    if (k === 'End') {
+      e.preventDefault();
+      var en = findEnabled(sel, n - 1, -1);
+      if (en >= 0) { markAct(en); scrollAct(); }
+      return;
+    }
+    if (k === 'ArrowDown') {
+      e.preventDefault();
+      var nd = findEnabled(sel, actIdx + 1 < 0 ? 0 : actIdx + 1, 1);
+      if (nd >= 0) { markAct(nd); scrollAct(); }
+      return;
+    }
+    if (k === 'ArrowUp') {
+      e.preventDefault();
+      var pu = findEnabled(sel, actIdx < 0 ? n - 1 : actIdx - 1, -1);
+      if (pu >= 0) { markAct(pu); scrollAct(); }
+      return;
+    }
+    if (k && k.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      var hit = typeAhead(sel, k);
+      if (hit >= 0) { e.preventDefault(); markAct(hit); scrollAct(); }
+      return;
+    }
   }
 
   /* 点空白 / 滚轮 / 改窗口大小 → 收起（浮层是 fixed，不收起会飘走） */

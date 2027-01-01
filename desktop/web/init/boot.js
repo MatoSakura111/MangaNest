@@ -106,6 +106,10 @@ function applyStartTab() {
   window.addEventListener('beforeunload', () => {
     try { flushLook(); } catch (e) { }
     try { if (window.MHSYNC) window.MHSYNC.flushSync(true); } catch (e) { }
+    try { if (window.MHOnlineHist) window.MHOnlineHist.flush(); } catch (e) { }
+  });
+  window.addEventListener('pagehide', () => {
+    try { if (window.MHOnlineHist) window.MHOnlineHist.flush(); } catch (e) { }
   });
   document.addEventListener('visibilitychange', () => {
     try { syncLookOnFocus(); } catch (e) { }

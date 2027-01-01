@@ -224,15 +224,31 @@ var LIB = (function () {
     return libSorted(libOnly(out));
   }
 
+  /* 分类/搜索词变了，之前勾选的书可能已不在当前可见范围：
+     与切库（bind.js）同一口径清空 SEL，避免「已选 N 本」和批量动作作用范围错位。 */
+  function clearSelForFilterChange() {
+    if (typeof SEL !== 'undefined' && SEL && typeof SEL.clear === 'function') SEL.clear();
+  }
+
   return {
     get books() { return books; },
     setBooks: function (list) { books = Array.isArray(list) ? list : []; },
     get category() { return category; },
-    setCategory: function (c) { category = c || ''; },
+    setCategory: function (c) {
+      var next = c || '';
+      if (next === category) return;
+      category = next;
+      clearSelForFilterChange();
+    },
     get query() { return query; },
     get storeFilter() { return storeFilter; },
     setStoreFilter: function (v) { storeFilter = String(v || ''); },
-    setQuery: function (v) { query = String(v == null ? '' : v); },
+    setQuery: function (v) {
+      var next = String(v == null ? '' : v);
+      if (next === query) return;
+      query = next;
+      clearSelForFilterChange();
+    },
     get cloudMode() { return cloudMode; },
     setCloudMode: function (v) { cloudMode = !!v; },   // 再点取反返回本机库；category 原样保留
     /** 当前可见（筛选后、保持渲染顺序）—— 全选/区间/反选只能用这个。

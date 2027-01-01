@@ -11,15 +11,33 @@ const emptyCode = fs.readFileSync(path.join(__dirname, 'ui-empty.js'), 'utf8');
 const iconsCode = fs.readFileSync(path.join(__dirname, 'icons.js'), 'utf8');
 
 function loadQueue() {
-  const box = { hidden: true, innerHTML: '', querySelectorAll: () => [], setAttribute() {} };
+  const calls = { post: [], openExternal: [] };
+  const buttons = {};
+  const getBtn = (sel, dataset) => {
+    if (!buttons[sel]) buttons[sel] = { dataset, onclick: null };
+    return buttons[sel];
+  };
+  const box = {
+    hidden: true, innerHTML: '', setAttribute() {},
+    querySelectorAll(sel) {
+      if (sel === '.rmOne') return [getBtn(sel, { p: encodeURIComponent('D:/lib/c') })];
+      if (sel === '.retryOne') return [getBtn(sel, { p: encodeURIComponent('D:/lib/c') })];
+      if (sel === '.openLink') return [getBtn(sel, { u: 'https://telegra.ph/Book-01' })];
+      if (sel === '.openPath') return [getBtn(sel, { p: encodeURIComponent('D:/lib/b') })];
+      return [];
+    },
+  };
   const els = { queueBox: box };
   const ctx = {
     console,
     Set,
     encodeURIComponent,
     decodeURIComponent,
-    window: { location: { origin: 'http://localhost' } },
-    document: { querySelectorAll: () => [], getElementById: () => null },
+    setInterval: () => 1,
+    clearInterval() {},
+    queueTimer: null,
+    window: { location: { origin: 'http://localhost' }, ICON: null, MHUNDO: null },
+    document: { hidden: false, querySelectorAll: () => [], getElementById: () => null },
     queueItems: [],
     qSel: new Set(),
     $: (id) => els[id] || (els[id] = { hidden: false, textContent: '', onclick: null }),
@@ -28,9 +46,16 @@ function loadQueue() {
     }[c])),
     resultSafeUrl: (u) => (/^https?:\/\//i.test(String(u || '')) ? String(u) : ''),
     toast: () => {},
-  retryFailedInQueue: async () => {},
+    retryFailedInQueue: async () => {},
     pollQueue: () => {},
-    openExternal: () => {},
+    openExternal: (u) => { calls.openExternal.push(u); },
+    post: async (url, body) => {
+      calls.post.push([url, body]);
+      if (/\/api\/queue\/remove$/.test(url)) return { removed: true };
+      if (/\/api\/queue\/start$/.test(url)) return { retried: true };
+      if (url === '/api/reveal') return { ok: true };
+      return { ok: true };
+    },
   };
   ctx.window.queueBox = box;
   ctx.document.readyState = 'complete';
@@ -38,7 +63,7 @@ function loadQueue() {
   ctx.window.ICON = ctx.ICON;
   vm.runInNewContext(emptyCode, ctx);
   vm.runInNewContext(code, ctx);
-  return { ctx, box };
+  return { ctx, box, buttons, calls };
 }
 
 test('renderQueue renders two-line compact items without table or legacy pill classes', () => {
@@ -98,4 +123,32 @@ test('renderQueue escapes names and shows error action + selected count', () => 
   assert.ok(html.includes('删除选中(1)'));
   assert.ok(!html.includes('id="qDelSel" type="button" hidden'));
   assert.ok(html.includes('重试失败（1）'));
+});
+
+test('renderQueue 按钮内 SVG 子节点点击仍通过 closest 触发打开位置/删除/重试/打开链接', async () => {
+  const { ctx, buttons, calls } = loadQueue();
+  ctx.renderQueue({
+    running: false, paused: false, error: 1, done: 0,
+    items: [
+      { path: 'D:/lib/b', name: '书B', status: 'error', uploaded: 1, count: 4, pages: [], error: 'x' },
+      { path: 'D:/lib/c', name: '书C', status: 'error', uploaded: 1, count: 4, pages: [], error: 'x' },
+    ],
+  });
+  const clickIcon = async (sel, tag) => {
+    const btn = buttons[sel];
+    assert.ok(btn && typeof btn.onclick === 'function', sel + ' 应已绑定 onclick');
+    const icon = { tagName: tag, closest: (s) => (s === sel ? btn : null) };
+    btn.onclick({ target: icon });
+    for (let i = 0; i < 4; i += 1) await Promise.resolve();
+  };
+  await clickIcon('.openPath', 'path');
+  const reveal = calls.post.find((p) => p[0] === '/api/reveal');
+  assert.ok(reveal && reveal[1] && reveal[1].path === 'D:/lib/b');
+  await clickIcon('.rmOne', 'svg');
+  assert.ok(calls.post.some((p) => p[0] === '/api/queue/remove' && p[1] && p[1].path === 'D:/lib/c'));
+  await clickIcon('.retryOne', 'path');
+  assert.ok(calls.post.some((p) => p[0] === '/api/queue/start' && p[1] && p[1].paths && p[1].paths[0] === 'D:/lib/c'));
+  await clickIcon('.openLink', 'svg');
+  assert.equal(calls.openExternal.length, 1);
+  assert.equal(calls.openExternal[0], 'https://telegra.ph/Book-01');
 });

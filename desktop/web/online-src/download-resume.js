@@ -45,7 +45,6 @@ window.MHONLINE_DL_RESUME = function (O, D) {
       hit = list.filter(function (c) { return c.no != null && String(c.no) === String(item.chapterNo); })[0];
     }
     if (!hit && item.chapterTitle) hit = list.filter(function (c) { return normTitle(c.title) === normTitle(item.chapterTitle); })[0];
-    if (!hit) hit = list[list.length - 1];
     if (!hit) return null;
     return {
       source: item.source,

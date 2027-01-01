@@ -282,9 +282,18 @@ pub async fn guard(
             .get(axum::http::header::ORIGIN)
             .and_then(|v| v.to_str().ok())
         {
-            // 写操作刻意用 host_api::is_main_origin 钉死 MAIN_PORT（MAIN_PORT==0 时 fail closed），
+            // 回环/Tauri 写操作刻意用 host_api::is_main_origin 钉死 MAIN_PORT（MAIN_PORT==0 时 fail closed），
             // 与 lib.rs::is_allowed_origin 的宽口径回环/Tauri 白名单分层，不合并以免削弱防跨站约束。
-            if !crate::host_api::is_main_origin(origin) {
+            // LAN 模式（实际绑定非回环）只额外放行与请求 Host 完全同源的 Origin，
+            // 且 Host 必须非回环；Host 白名单与 Sec-Fetch-Site 由外层 security::request_guard 继续把关。
+            let host = req
+                .headers()
+                .get(axum::http::header::HOST)
+                .and_then(|v| v.to_str().ok());
+            if !crate::host_api::is_main_origin(origin)
+                && !(crate::security::lan_mode()
+                    && crate::host_api::is_lan_same_origin(origin, host))
+            {
                 return (
                     StatusCode::FORBIDDEN,
                     axum::Json(json!({"ok": false, "error": "禁止跨站写操作"})),

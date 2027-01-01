@@ -8,7 +8,7 @@
   var FILTERS = ['all', 'live', 'done', 'error'];
   var curFilter = 'all';
   var errorCount = 0;
-  var timer = 0, statusInflight = false, lastStatusAt = 0, dlApi = null;
+  var timer = 0, statusInflight = false, lastStatusAt = 0, dlApi = null, retryBtnEl = null;
 
   function isOpen() {
     return !!(document.body && document.body.dataset && document.body.dataset.tab === 'dl');
@@ -38,29 +38,67 @@
     try { return root.querySelector('.dlh-stats [data-dlf="error"]'); } catch (e) { return null; }
   }
 
-  function syncRetryUi() {
-    var btn = errorStatBtn();
-    if (!btn) return;
-    var canRetry = errorCount > 0;
-    if (btn.classList && typeof btn.classList.toggle === 'function') {
-      btn.classList.toggle('has-retry', canRetry);
+  function ensureRetryBtn() {
+    if (retryBtnEl) return retryBtnEl;
+    var root = window.get('tab-dl') || document;
+    if (root && typeof root.querySelector === 'function') {
+      try {
+        var existing = root.querySelector('[data-dl-retry]');
+        if (existing) { retryBtnEl = existing; return existing; }
+      } catch (e) { }
     }
-    if (canRetry) {
-      if (typeof btn.setAttribute === 'function') {
-        btn.setAttribute('aria-label', '重试失败文件');
-        btn.setAttribute('title', '重试失败文件');
-      }
-    } else if (typeof btn.removeAttribute === 'function') {
-      btn.removeAttribute('aria-label');
-      btn.removeAttribute('title');
-    }
+    var card = errorStatBtn();
+    if (!card) return null;
+    var doc = card.ownerDocument || document;
+    if (!doc || typeof doc.createElement !== 'function') return null;
+    var parent = card.parentNode;
+    if (!parent || typeof parent.insertBefore !== 'function') return null;
+    var wrap = doc.createElement('div');
+    if (!wrap || typeof wrap.appendChild !== 'function') return null;
+    var btn = doc.createElement('button');
+    if (!btn) return null;
+    wrap.className = 'dlh-card-acts';
+    wrap.setAttribute('data-dl-retry-wrap', '1');
+    btn.type = 'button';
+    btn.className = 'ghost small';
+    btn.id = 'dlRetryFail';
+    btn.setAttribute('data-dl-retry', '1');
+    btn.textContent = '重试失败';
+    btn.hidden = true;
+    parent.insertBefore(wrap, card);
+    wrap.appendChild(card);
+    wrap.appendChild(btn);
+    retryBtnEl = btn;
+    return btn;
   }
 
-  function isErrorStat(btn) {
-    return !!(btn && btn.classList && typeof btn.classList.contains === 'function'
-      && btn.classList.contains('dlh-stat')
-      && typeof btn.getAttribute === 'function'
-      && btn.getAttribute('data-dlf') === 'error');
+  function syncRetryUi() {
+    var btn = errorStatBtn();
+    var canRetry = errorCount > 0;
+    if (btn) {
+      if (btn.classList && typeof btn.classList.toggle === 'function') {
+        btn.classList.toggle('has-retry', canRetry);
+      }
+      if (typeof btn.setAttribute === 'function') {
+        if (canRetry) {
+          btn.setAttribute('aria-label', '筛选失败任务');
+          btn.setAttribute('title', '查看失败任务');
+        } else if (typeof btn.removeAttribute === 'function') {
+          btn.removeAttribute('aria-label');
+          btn.removeAttribute('title');
+        }
+      }
+    }
+    var rb = ensureRetryBtn();
+    if (rb) {
+      rb.hidden = !canRetry;
+      var label = canRetry ? ('重试失败（' + errorCount + '）') : '重试失败';
+      if (rb.textContent !== label) rb.textContent = label;
+      if (typeof rb.setAttribute === 'function') {
+        rb.setAttribute('aria-label', '重试失败文件');
+        rb.setAttribute('title', '重试失败文件');
+      }
+    }
   }
 
   function triggerRetry() {
@@ -174,13 +212,15 @@
   var tabRoot = window.get('tab-dl');
   if (tabRoot && tabRoot.addEventListener) {
     tabRoot.addEventListener('click', function (ev) {
-      var b = ev.target && ev.target.closest ? ev.target.closest('[data-dlf]') : null;
-      if (!b) return;
-      if (isErrorStat(b) && errorCount > 0) {
+      var t = ev.target;
+      var rb = t && typeof t.closest === 'function' ? t.closest('[data-dl-retry]') : null;
+      if (rb) {
         if (typeof ev.preventDefault === 'function') ev.preventDefault();
         triggerRetry();
         return;
       }
+      var b = t && typeof t.closest === 'function' ? t.closest('[data-dlf]') : null;
+      if (!b) return;
       setFilter(b.getAttribute('data-dlf') || 'all');
     });
   }

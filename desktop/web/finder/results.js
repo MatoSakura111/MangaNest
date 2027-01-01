@@ -63,37 +63,66 @@ window.MHFINDER_RESULTS = function (C) {
   var WORK = 'main', PAGE = 1, PAGE_SIZE = 20;
   var f = { type: 'main', res: 'all', src: 'all', group: 'all' };
 
-      function resOpts(field, allLabel) {
+      /* 当前结果里实际出现的可选值（'res' 取分辨率，其余取字幕组）。 */
+      function resValues(field) {
         var seen = {};
         S.rows.forEach(function (it) {
           var v = field === 'res' ? afRes(it.title) : (it.group || '无字幕组');
           if (v) seen[v] = 1;
         });
+        return Object.keys(seen);
+      }
+      /* 来源选项按**实际搜到的**动态出：某个源挂了就不摆一个永远 0 条的空档。 */
+      function srcValues() {
+        var seenSrc = {};
+        S.rows.forEach(function (it) { if (it.src) seenSrc[it.src] = 1; });
+        return Object.keys(AF_SRC).filter(function (k) { return seenSrc[k]; });
+      }
+      function optionHtml(values, allLabel) {
         return ['<option value="all">' + allLabel + '</option>']
-          .concat(Object.keys(seen).map(function (v) {
+          .concat(values.map(function (v) {
             return '<option value="' + escAttr(v) + '">' + esc(v) + '</option>';
           })).join('');
       }
 
-      function fillFilters() {
-        var hasMain = S.rows.some(function (it) { return afType(it.title) === 'main'; });
+      /* 只重建四个 <select> 的 <option>，不改 f（R2-4：返回/重绘不能静默重置筛选）。 */
+      function buildFilterOptions() {
+        var resVals = resValues('res');
+        var srcVals = srcValues();
+        var grpVals = resValues('group');
         sels.type.innerHTML = AF_TYPES.map(function (t) {
           return '<option value="' + t.k + '">' + t.label + '</option>';
         }).join('');
-        sels.res.innerHTML = resOpts('res', '全部分辨率');
-        /* 来源选项按**实际搜到的**动态出：某个源挂了就不摆一个永远 0 条的空档。 */
-        var seenSrc = {};
-        S.rows.forEach(function (it) { if (it.src) seenSrc[it.src] = 1; });
+        sels.res.innerHTML = optionHtml(resVals, '全部分辨率');
         sels.src.innerHTML = '<option value="all">全部来源</option>'
-          + Object.keys(AF_SRC).filter(function (k) { return seenSrc[k]; })
-            .map(function (k) {
-              return '<option value="' + k + '">' + AF_SRC[k] + '</option>';
-            }).join('');
-        sels.group.innerHTML = resOpts('group', '全部字幕组');
+          + srcVals.map(function (k) {
+            return '<option value="' + k + '">' + AF_SRC[k] + '</option>';
+          }).join('');
+        sels.group.innerHTML = optionHtml(grpVals, '全部字幕组');
+        return { res: resVals, src: srcVals, group: grpVals };
+      }
+
+      /* 把 f 当前选中值写回 <select>；旧值在新结果里不存在则回退 all。 */
+      function applyFilterValues(opts) {
+        opts = opts || buildFilterOptions();
+        var allowed = {
+          type: AF_TYPES.map(function (t) { return t.k; }),
+          res: opts.res, src: opts.src, group: opts.group
+        };
+        ['type', 'res', 'src', 'group'].forEach(function (k) {
+          var v = f[k];
+          if (v !== 'all' && allowed[k].indexOf(v) < 0) v = 'all';
+          f[k] = v;
+          sels[k].value = v;
+        });
+      }
+
+      /* 拿到新搜索结果时才把 f 复原默认（本作优先，其余全选）。 */
+      function resetFilterDefaults(opts) {
+        var hasMain = S.rows.some(function (it) { return afType(it.title) === 'main'; });
         f.type = hasMain ? 'main' : 'all';
         f.res = f.src = f.group = 'all';
-        sels.type.value = f.type;
-        sels.res.value = sels.src.value = sels.group.value = 'all';
+        applyFilterValues(opts);
       }
 
       function filtered() {
@@ -243,7 +272,8 @@ window.MHFINDER_RESULTS = function (C) {
           if (afsubEl) afsubEl.hidden = !errBox || errBox.hidden;
           return;
         }
-        fillFilters();
+        var opts = buildFilterOptions();
+        resetFilterDefaults(opts);
         filtersEl.hidden = false;
         if (afsubEl) afsubEl.hidden = false;
         PAGE = 1;
@@ -275,7 +305,9 @@ window.MHFINDER_RESULTS = function (C) {
       function paintResults() {
         if (!S.HAS_RESULT) { C.topic.say('正在搜…', false, true); return; }
         var wasHidden = listEl.hidden;
-        fillFilters();
+        /* R2-4：返回/重绘只重建 <option>，保留用户已选筛选；失效值回退 all。 */
+        var opts = buildFilterOptions();
+        applyFilterValues(opts);
         filtersEl.hidden = false;
         paint();                       /* paint() 会重写外部分页并设 hidden */
         listEl.hidden = false;

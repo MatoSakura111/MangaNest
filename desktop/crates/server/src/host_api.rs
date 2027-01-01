@@ -231,11 +231,95 @@ pub(crate) fn is_main_origin(o: &str) -> bool {
     if o == "http://tauri.localhost" || o == "https://tauri.localhost" {
         return true;
     }
-    let port = MAIN_PORT.load(Ordering::SeqCst);
+    let port = current_main_port();
     if port == 0 {
         return false;
     }
     o == format!("http://127.0.0.1:{port}") || o == format!("http://localhost:{port}")
+}
+
+/// 当前主端口：生产读 `MAIN_PORT`；测试下允许线程本地覆盖，隔离并发测试对全局态的影响。
+fn current_main_port() -> u16 {
+    #[cfg(test)]
+    if let Some(p) = TEST_MAIN_PORT.with(|c| c.get()) {
+        return p;
+    }
+    MAIN_PORT.load(Ordering::SeqCst)
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_MAIN_PORT: std::cell::Cell<Option<u16>> = std::cell::Cell::new(None);
+}
+
+/// 测试用：在本线程覆盖主端口，Drop 时还原（线程本地，不污染并发测试）。
+#[cfg(test)]
+pub(crate) struct TestMainPort;
+
+#[cfg(test)]
+impl TestMainPort {
+    pub(crate) fn set(port: u16) -> Self {
+        TEST_MAIN_PORT.with(|c| c.set(Some(port)));
+        Self
+    }
+}
+
+#[cfg(test)]
+impl Drop for TestMainPort {
+    fn drop(&mut self) {
+        TEST_MAIN_PORT.with(|c| c.set(None));
+    }
+}
+
+/// 解析 `Origin` 为 `(scheme, hostname, port)`；只接受裸 `scheme://host[:port]`。
+fn parse_origin(origin: &str) -> Option<(&'static str, String, Option<u16>)> {
+    let o = origin.trim();
+    let (scheme, rest) = o.split_once("://")?;
+    let scheme = if scheme.eq_ignore_ascii_case("http") {
+        "http"
+    } else if scheme.eq_ignore_ascii_case("https") {
+        "https"
+    } else {
+        return None;
+    };
+    if rest.is_empty()
+        || rest.ends_with(':')
+        || rest.contains(['/', '?', '#', '@', '\\'])
+        || rest.chars().any(char::is_whitespace)
+    {
+        return None;
+    }
+    let bracketed = rest.starts_with('[');
+    let (host, port) = crate::security::split_host_header(rest)?;
+    if host.is_empty() || (!bracketed && host.contains(':')) || port == Some(0) {
+        return None;
+    }
+    Some((scheme, host, port))
+}
+
+/// LAN 同源写校验：`Origin` 的 host:port 必须与请求 `Host` 头一致，
+/// 且 `Host` 必须是非回环主机（回环/Tauri 仍由 `is_main_origin` 按 `MAIN_PORT` 钉死）。
+///
+/// 只用于 LAN 访问下的浏览器写请求；Host 白名单与 `Sec-Fetch-Site` 跨站拦截
+/// 仍由外层 `security::request_guard` 把关。
+pub(crate) fn is_lan_same_origin(origin: &str, host: Option<&str>) -> bool {
+    let Some(host_raw) = host
+        .map(str::trim)
+        .filter(|h| !h.is_empty() && !h.ends_with(':'))
+    else {
+        return false;
+    };
+    let Some((scheme, ohost, oport)) = parse_origin(origin) else {
+        return false;
+    };
+    let Some((hhost, hport)) = crate::security::split_host_header(host_raw) else {
+        return false;
+    };
+    if matches!(hhost.as_str(), "127.0.0.1" | "localhost" | "::1") || ohost != hhost {
+        return false;
+    }
+    let default_port = if scheme == "https" { 443 } else { 80 };
+    oport.unwrap_or(default_port) == hport.unwrap_or(default_port)
 }
 
 #[cfg(test)]
@@ -280,5 +364,20 @@ mod tests {
         assert!(!is_main_origin("https://evil.example"));
         MAIN_PORT.store(0, Ordering::SeqCst);
         assert!(!is_main_origin("http://127.0.0.1:3200"));
+    }
+
+    #[test]
+    fn lan_same_origin_matches_host_and_port_only() {
+        assert!(is_lan_same_origin("http://192.168.1.20:8790", Some("192.168.1.20:8790")));
+        assert!(is_lan_same_origin("http://NAS.local:8790", Some("nas.local:8790")));
+        assert!(is_lan_same_origin("http://192.168.1.20", Some("192.168.1.20")));
+        assert!(is_lan_same_origin("http://192.168.1.20:80", Some("192.168.1.20")));
+        assert!(!is_lan_same_origin("http://evil.example", Some("192.168.1.20:8790")));
+        assert!(!is_lan_same_origin("http://192.168.1.20:8791", Some("192.168.1.20:8790")));
+        assert!(!is_lan_same_origin("http://192.168.1.20:8790/path", Some("192.168.1.20:8790")));
+        assert!(!is_lan_same_origin("http://192.168.1.20:8790", Some("127.0.0.1:8790")));
+        assert!(!is_lan_same_origin("http://127.0.0.1:8790", Some("127.0.0.1:8790")));
+        assert!(!is_lan_same_origin("null", Some("192.168.1.20:8790")));
+        assert!(!is_lan_same_origin("http://192.168.1.20:8790", None));
     }
 }

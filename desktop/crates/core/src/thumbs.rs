@@ -98,6 +98,16 @@ impl MemThumbLru {
         self.order.clear();
         self.bytes = 0;
     }
+
+    /// 磁盘缓存被 GC 删掉后同步摘掉内存副本，避免仍从 LRU 返回已删文件。
+    fn remove(&mut self, key: &str) {
+        if let Some(old) = self.map.remove(key) {
+            self.bytes = self.bytes.saturating_sub(old.len());
+            if let Some(pos) = self.order.iter().position(|k| k == key) {
+                self.order.remove(pos);
+            }
+        }
+    }
 }
 
 /// 缓存键：`sha1("{version}|{fit}|{src}|{stamp}|{size}")` 前 24 个 hex。
@@ -276,6 +286,12 @@ impl ThumbCache {
             }
             if std::fs::remove_file(&p).is_ok() {
                 now -= n;
+                // 文件已删：同步清理内存 LRU 中同 key 的副本（文件名即 `<key>.jpg`）。
+                if let Some(key) = p.file_stem().and_then(|s| s.to_str()) {
+                    if let Ok(mut g) = self.mem.lock() {
+                        g.remove(key);
+                    }
+                }
             }
         }
     }
@@ -688,6 +704,33 @@ mod tests {
             assert!(lru.get(hot).is_some(), "热点保留: {hot}");
             assert!(lru.get("d").is_some());
         }
+    }
+
+    #[test]
+    fn gc_deletes_oldest_and_syncs_mem_lru() {
+        let dir = std::env::temp_dir().join(format!("mh-thumbs-gc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let c = ThumbCache::new(&dir);
+        let a = vec![1u8; 200];
+        let b = vec![2u8; 200];
+        assert!(c.put_raw("key_a", &a));
+        assert!(c.put_raw("key_b", &b));
+        assert_eq!(c.count(), 2);
+        // 上限低于总量：必须删掉至少一个最旧文件，并同步摘掉内存副本。
+        c.gc(250);
+        assert_eq!(c.count(), 1, "GC 后总量应压到上限内");
+        assert!(c.size() <= 250);
+        {
+            let g = c.mem.lock().unwrap();
+            let alive = dir.join(format!("{}.jpg", if dir.join("key_a.jpg").exists() { "key_a" } else { "key_b" }));
+            assert!(alive.exists());
+            assert_eq!(g.map.len(), 1, "内存 LRU 只能保留未删文件的 key");
+            let alive_key = alive.file_stem().unwrap().to_string_lossy().to_string();
+            assert!(g.map.contains_key(&alive_key));
+        }
+        let removed_key = if dir.join("key_a.jpg").exists() { "key_b" } else { "key_a" };
+        assert!(c.get_cached(removed_key).is_none(), "已删 key 不得再返回缓存");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -221,6 +221,18 @@ window.MHPD_KEYS = function (C) {
     return false;
   }
 
+  /* R1-1：阅读器打开时（body.reader-open 由 reader/session.js 维护）播放器
+     不吞键，放行给阅读器自己的 document 键盘处理。 */
+  function isReaderOpen() {
+    try {
+      var b = document.body;
+      if (b && b.classList && b.classList.contains('reader-open')) return true;
+      var rs = window.readerState;
+      if (rs && rs.open) return true;
+    } catch (e) { }
+    return false;
+  }
+
   /* UI-03：起播首拍 volume 未定义/NaN 时从 lastVol 起跳，不按 0 算。 */
   function curVolBase() {
     var raw = S.st && S.st.volume;
@@ -236,6 +248,7 @@ window.MHPD_KEYS = function (C) {
     }
     S.keyHandler = function (e) {
       if (!S.open) return;
+      if (isReaderOpen()) return;
       if (isEditableTarget(e.target)) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       /* 右键菜单打开时方向键 / 左右 / Enter 交给菜单导航；Esc 仍走 MHESC 统一栈。 */
@@ -372,6 +385,7 @@ window.MHPD_KEYS = function (C) {
     window.addEventListener('keydown', S.keyHandler, true);
     S.upHandler = function (e) {
       if (!S.open) return;
+      if (isReaderOpen()) return;
       /* 空格 keyup 也不许激活当前焦点按钮（浏览器在按钮上 keyup 触发 click）。 */
       if ((e.key === ' ' || e.code === 'Space')
           && !isEditableTarget(e.target) && !e.ctrlKey && !e.metaKey && !e.altKey && !e.isComposing) {

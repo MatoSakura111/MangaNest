@@ -651,6 +651,40 @@ function apiFail(path, msg, status, body, extra) {
   return err;
 }
 
+/* api() 默认超时 25s；长耗时接口（整库扫目录、搬迁/清理、备份恢复、联网抓取与安装等）
+   走单独名单放宽到 120s。调用方仍可用 opts.timeout（毫秒，0 = 不设超时）覆盖；
+   opts.signal 原样交给 fetch（调用方主动取消仍按 AbortError 原样 reject）。 */
+const MH_API_TIMEOUT_MS = 25000;
+const MH_API_LONG_TIMEOUT_MS = 120000;
+const MH_API_LONG_PATHS = [
+  /^\/api\/manga(\?|$)/,
+  /^\/api\/library\/(relocate|move_store|gen_missing|download|delete|category\/delete)(\?|$)/,
+  /^\/api\/scan-one(\?|$)/,
+  /^\/api\/telegraph\/import(\?|$)/,
+  /^\/api\/data\/(backup|restore)(\?|$)/,
+  /^\/api\/snapshot\/(import|export_to)(\?|$)/,
+  /^\/api\/cache\/purge(\?|$)/,
+  /^\/api\/update\/(check|download)(\?|$)/,
+  /^\/api\/store\/probe(\?|$)/,
+  /^\/api\/webdav\/(test|list)(\?|$)/,
+  /^\/api\/(sync\/cloud|cloud\/(import|delete|backfill|audit))(\?|$)/,
+  /^\/api\/book\/meta(\/batch|\/plan)?(\?|$)/,
+  /^\/api\/(selfcheck|diagnostics|data\/health)(\?|$)/,
+  /^\/api\/anime\/(scan|fill|fill\/warm|dl|torrent\/peek|resources|delete|purge|onsrc\/.+|plugins\/superres\/install|enhance\/install|bt\/(prepare|scout|open|cache\/clear))(\?|$)/,
+  /^\/api\/(online\/(fetch|probe|install|install_seed|dl\/(page|start|finish))|online_dl\/(page|start|finish))(\?|$)/,
+  /^\/api\/online_img(\?|$)/,
+];
+function mhApiTimeoutMs(path, opts) {
+  if (opts && opts.timeout !== undefined && opts.timeout !== null) {
+    const n = Number(opts.timeout);
+    if (isFinite(n) && n >= 0) return n;
+  }
+  const p = String(path || '');
+  for (let i = 0; i < MH_API_LONG_PATHS.length; i++) {
+    if (MH_API_LONG_PATHS[i].test(p)) return MH_API_LONG_TIMEOUT_MS;
+  }
+  return MH_API_TIMEOUT_MS;
+}
 async function api(path, opts) {
   opts = opts || {};
   /* 204 / 空 body / JSON null 仅允许声明为 void 的调用路径放行 null；
@@ -660,47 +694,74 @@ async function api(path, opts) {
   delete fetchOpts.void;
   delete fetchOpts.allowNull;
   delete fetchOpts.allowEmpty;
-  let r;
+  delete fetchOpts.timeout;
+  const timeoutMs = mhApiTimeoutMs(path, opts);
+  let controller = null, timer = null, timeoutErr = null;
+  if (timeoutMs > 0 && !fetchOpts.signal && typeof AbortController === 'function') {
+    controller = new AbortController();
+    fetchOpts.signal = controller.signal;
+  }
+  const run = async function () {
+    let r;
+    try {
+      r = await fetch(path, fetchOpts);
+    } catch (e) {
+      if (timeoutErr) throw timeoutErr;
+      /* 主动中止的请求（快速搜索取消等）不记入错误日志，原样向上抛 */
+      if (e && e.name === 'AbortError') throw e;
+      /* 连不上（后端没起 / 端口被占 / 断网）—— 这是最常见的一类"界面空白" */
+      mhErr(path, '连不上：' + ((e && e.message) || e));
+      throw e;
+    }
+    const text = await r.text();
+    const ct = (r.headers && typeof r.headers.get === 'function' && r.headers.get('content-type')) || '';
+    const isHtml = /text\/html|application\/xhtml/i.test(ct) || /^\s*</.test(text || '');
+    if (r.status === 204 || !text || !text.trim()) {
+      if (allowEmpty) return null;
+      throw apiFail(path, 'HTTP ' + r.status + ' 空响应（未声明 void）', r.status, null, { empty: true });
+    }
+    if (isHtml) {
+      throw apiFail(path, 'HTTP ' + r.status + ' 返回 HTML 非 JSON 响应', r.status, text, { contentType: ct, html: true });
+    }
+    let data;
+    try {
+      data = JSON.parse(text);
+    } catch (e) {
+      throw apiFail(path, 'HTTP ' + r.status + ' 返回非 JSON 响应', r.status, text, {
+        contentType: ct, parseError: String((e && e.message) || e),
+      });
+    }
+    if (!r.ok) {
+      const msg = (data && (data.error || data.message)) || ('HTTP ' + r.status);
+      throw apiFail(path, msg, r.status, data, { ok: false });
+    }
+    if (data && typeof data === 'object' && data.ok === false) {
+      const msg = data.error || data.message || ('HTTP ' + r.status + ' 业务失败（ok:false）');
+      throw apiFail(path, msg, r.status, data, { ok: false });
+    }
+    if (data === null) {
+      if (allowEmpty) return null;
+      throw apiFail(path, 'HTTP ' + r.status + ' 返回 null（未声明 void）', r.status, null, { empty: true });
+    }
+    return data;
+  };
+  if (timeoutMs <= 0) return run();
+  const timeoutP = new Promise(function (_, reject) {
+    timer = setTimeout(function () {
+      timeoutErr = apiFail(path, '请求超时（' + Math.round(timeoutMs / 100) / 10 + ' 秒）', 0, null,
+        { timeout: true, timeoutMs: timeoutMs });
+      if (controller) { try { controller.abort(); } catch (e) { } }
+      reject(timeoutErr);
+    }, timeoutMs);
+  });
   try {
-    r = await fetch(path, fetchOpts);
+    return await Promise.race([run(), timeoutP]);
   } catch (e) {
-    /* 主动中止的请求（快速搜索取消等）不记入错误日志，原样向上抛 */
-    if (e && e.name === 'AbortError') throw e;
-    /* 连不上（后端没起 / 端口被占 / 断网）—— 这是最常见的一类"界面空白" */
-    mhErr(path, '连不上：' + ((e && e.message) || e));
+    if (timeoutErr && e && e.name === 'AbortError') throw timeoutErr;
     throw e;
+  } finally {
+    if (timer) clearTimeout(timer);
   }
-  const text = await r.text();
-  const ct = (r.headers && typeof r.headers.get === 'function' && r.headers.get('content-type')) || '';
-  const isHtml = /text\/html|application\/xhtml/i.test(ct) || /^\s*</.test(text || '');
-  if (r.status === 204 || !text || !text.trim()) {
-    if (allowEmpty) return null;
-    throw apiFail(path, 'HTTP ' + r.status + ' 空响应（未声明 void）', r.status, null, { empty: true });
-  }
-  if (isHtml) {
-    throw apiFail(path, 'HTTP ' + r.status + ' 返回 HTML 非 JSON 响应', r.status, text, { contentType: ct, html: true });
-  }
-  let data;
-  try {
-    data = JSON.parse(text);
-  } catch (e) {
-    throw apiFail(path, 'HTTP ' + r.status + ' 返回非 JSON 响应', r.status, text, {
-      contentType: ct, parseError: String((e && e.message) || e),
-    });
-  }
-  if (!r.ok) {
-    const msg = (data && (data.error || data.message)) || ('HTTP ' + r.status);
-    throw apiFail(path, msg, r.status, data, { ok: false });
-  }
-  if (data && typeof data === 'object' && data.ok === false) {
-    const msg = data.error || data.message || ('HTTP ' + r.status + ' 业务失败（ok:false）');
-    throw apiFail(path, msg, r.status, data, { ok: false });
-  }
-  if (data === null) {
-    if (allowEmpty) return null;
-    throw apiFail(path, 'HTTP ' + r.status + ' 返回 null（未声明 void）', r.status, null, { empty: true });
-  }
-  return data;
 }
 /** `/api/library` 为省字节去掉了 `folder` / `key`（每本 234 字节）。
     这里按 `path` 补回来，规则和后端 media.book_key / os.path.dirname 一致：

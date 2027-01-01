@@ -73,6 +73,8 @@ var UPD = (function () {
       var ver = r.latest || '';
       /* 便携版/自用版：不支持一键更新，只打开发布页并明示替换本目录。 */
       var portable = !info || info.kind !== 'installer';
+      /* 记住本次是否便携版：onClick 据此决定「打开发布页」还是「下载→安装」。 */
+      r.portable = portable;
       if (portable) {
         var ed = (info && info.edition) || '';
         setLabel('有新版本 v' + ver + '（需手动替换）', '点击打开发布页下载同款自用版包');
@@ -192,8 +194,12 @@ var UPD = (function () {
 
   function onClick() {
     if (busy) return;
-    /* 已下好 → 直接装；其余（含便携版有新版）→ 强制重新走一遍检查，不用陈旧 pageUrl。 */
+    /* 已下好 → 直接装；便携版查到新版且有发布页 → 打开 release 页；其余（无更新/失败）→ 重新检查。 */
     if (last && last.path) { installReady(); return; }
+    if (last && last.hasUpdate && last.portable && last.pageUrl) {
+      openExternal(last.pageUrl);
+      return;
+    }
     run();
   }
 

@@ -110,9 +110,13 @@ function libShowInfo(b) {
   if (typeof LIBSET !== 'undefined' && typeof SETVIEW !== 'undefined') {
     var k = SETVIEW.keyOf(b);
     var sets = k ? LIBSET.ofKey(k) : [];
-    row('所属合集', sets.length
-      ? sets.map(function (s) { return s.name + '（' + s.keys.length + ' 卷）'; }).join('、')
-      : '不属于任何合集');
+    /* 合集名由用户自由编辑：显式 escText 后再拼 <dd>，不能直接塞进 innerHTML。 */
+    var setText = sets.length
+      ? sets.map(function (s) {
+        return escText(s && s.name) + '（' + ((s && s.keys) ? s.keys.length : 0) + ' 卷）';
+      }).join('、')
+      : '不属于任何合集';
+    rows.push('<dt>' + escText('所属合集') + '</dt><dd>' + setText + '</dd>');
   }
   row('标识', String(b.id || ''));
 

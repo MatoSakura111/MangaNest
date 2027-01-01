@@ -536,6 +536,8 @@ pub async fn serve(state: Arc<AppState>, listener: TcpListener) -> std::io::Resu
     }
     // 自动备份周期任务（DS-15）：每 60 秒 tick 一次，状态仅存于本进程内存（与 dataguard 设计一致）。
     spawn_auto_backup(state.data_dir.clone());
+    // 缩略图/阅读页磁盘缓存低频 GC：启动后跑一次，此后每 10 分钟检查上限。
+    spawn_cache_gc(state.clone());
     // 必须带 ConnectInfo：认证按 **peer 地址** 判回环（`Host` 头能伪造，
     // 拿它判"是不是本机"等于把门开给任何会改头的人）。
     // 在线看的中继地址要交给**外部播放器**，必须是绝对地址 —— 端口只能在这里回填
@@ -558,6 +560,32 @@ pub async fn serve(state: Arc<AppState>, listener: TcpListener) -> std::io::Resu
         app(state).into_make_service_with_connect_info::<std::net::SocketAddr>(),
     )
     .await
+}
+
+/// 缩略图/阅读页缓存清理周期：启动后先跑一次，此后每 10 分钟低频检查。
+const CACHE_GC_STARTUP_DELAY: std::time::Duration = std::time::Duration::from_secs(30);
+const CACHE_GC_INTERVAL: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// 后台低频清理 `thumbs` / `reads` 磁盘缓存（总量超 `cacheMaxBytes` 删最旧）。
+/// 扫描与删除是同步 IO，放 `spawn_blocking`，不阻塞 tokio worker；生命周期随 `serve()`。
+fn spawn_cache_gc(state: Arc<AppState>) {
+    tokio::spawn(async move {
+        tokio::time::sleep(CACHE_GC_STARTUP_DELAY).await;
+        loop {
+            let max_bytes = state.cache_max_bytes();
+            let thumbs = state.thumbs.clone();
+            let reads = state.reads.clone();
+            let res = tokio::task::spawn_blocking(move || {
+                thumbs.gc(max_bytes);
+                reads.gc(max_bytes);
+            })
+            .await;
+            if let Err(e) = res {
+                tracing::warn!(error = %e, "缓存清理任务异常");
+            }
+            tokio::time::sleep(CACHE_GC_INTERVAL).await;
+        }
+    });
 }
 
 /// 自动备份循环（DS-15）：每 60 秒 tick 一次 `dataguard::auto_backup_tick`，

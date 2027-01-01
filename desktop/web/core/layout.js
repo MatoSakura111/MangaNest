@@ -136,7 +136,7 @@ function fitCats(box) {
     }
   }
   const panel = box.querySelector('.catpanel');
-  if (panel && !hidden) panel.classList.remove('open');
+  if (panel && !hidden) closeCatPanel(panel, box, true);
   markCatOverflow(box);
 }
 
@@ -171,10 +171,47 @@ function fitCatPanel(box) {
   if (avail > 0) p.style.maxHeight = Math.max(120, Math.min(360, avail)) + 'px';
 }
 
-/** 浮层名单的外部关闭：**只装一次**（钩在 document 上）。
+/** 分类名单浮层的 Esc 栈：与 rail-compact.js 的 rtFly 同构。
+ *  打开时 MHESC.push(关闭回调, { modal:false })，关闭时先弹栈再收尾；
+ *  Esc 一次只退栈顶一层（互换态取消优先于关浮层）。 */
+function catEscPush(panel, box) {
+  if (!panel || panel.__catEscPop) return;
+  function onEsc() {
+    const swapping = document.querySelector('.libcats[data-swap]');
+    if (swapping) {
+      delete swapping.dataset.swap;
+      swapping.querySelectorAll('.swapbtn.on').forEach(x => x.classList.remove('on'));
+      swapping.querySelectorAll('.swaptarget').forEach(x => x.classList.remove('swaptarget'));
+      return;
+    }
+    closeCatPanel(panel, box);
+  }
+  try {
+    if (window.MHESC && typeof window.MHESC.push === 'function') {
+      panel.__catEscPop = window.MHESC.push(onEsc, { modal: false });
+    }
+  } catch (e) { panel.__catEscPop = null; }
+}
+function catEscPop(panel) {
+  if (!panel || !panel.__catEscPop) return;
+  const p = panel.__catEscPop;
+  panel.__catEscPop = null;
+  try { p(); } catch (e) { }
+}
+function closeCatPanel(panel, box, noRefit) {
+  if (!panel) return;
+  panel.classList.remove('open');
+  const owner = box || panel.parentNode;
+  const b = owner && owner.querySelector('.catmore');
+  if (b) b.setAttribute('aria-expanded', 'false');
+  catEscPop(panel);
+  if (!noRefit && owner) fitCats(owner);
+}
+
+/** 浮层名单的外部关闭：**只装一次**（钩在 window 上）。
  *  每条分类都要重绘一遍 renderCats，若每次重绘都 addEventListener，
  *  分类点几次就挂上一堆监听（本项目在别处也踩过这种漏）。
- *  关闭时机：点面板外面、或按 Escape。点面板里不关 —— 那一击会触发 onPick →
+ *  关闭时机：点面板外面；Esc 统一走 MHESC 栈。点面板里不关 —— 那一击会触发 onPick →
  *  上层重绘，面板自然消失（重绘不会保留 .open）。 */
 let _catPanelsBound = false;
 function bindCatPanels() {
@@ -191,11 +228,8 @@ function bindCatPanels() {
       if (!p.offsetParent) return;                     // 不可见，别掺和
       const owner = p.parentNode;
       if (owner && owner.contains(ev.target)) return;   // 点在面板/「更多」上，交给它们自己
-      p.classList.remove('open');
-      const b = owner && owner.querySelector('.catmore');
-      if (b) b.setAttribute('aria-expanded', 'false');
       // 关掉后重新量一次：收短过的「更多 ▾」要按新文案重新决定摆几个胶囊
-      if (owner) fitCats(owner);
+      closeCatPanel(p, owner);
       hit = true;
     });
     if (hit) {
@@ -203,24 +237,6 @@ function bindCatPanels() {
       ev.preventDefault();
     }
   }, true);
-  document.addEventListener('keydown', ev => {
-    if (ev.key !== 'Escape') return;
-    // 互换态优先取消（用户点「⇅」后按 Esc 是想退出互换，不是想关名单）
-    const swapping = document.querySelector('.libcats[data-swap]');
-    if (swapping) {
-      delete swapping.dataset.swap;
-      swapping.querySelectorAll('.swapbtn.on').forEach(x => x.classList.remove('on'));
-      swapping.querySelectorAll('.swaptarget').forEach(x => x.classList.remove('swaptarget'));
-      return;
-    }
-    document.querySelectorAll('.catpanel.open').forEach(p => {
-      p.classList.remove('open');
-      const owner = p.parentNode;
-      const b = owner && owner.querySelector('.catmore');
-      if (b) b.setAttribute('aria-expanded', 'false');
-      if (owner) fitCats(owner);
-    });
-  });
 }
 
 /* 弹层焦点不跑到底下的页面：Tab / Shift+Tab 在可见 .modal 内循环。 */
@@ -253,7 +269,10 @@ function renderCats(boxId, list, cur, onPick, opts) {
   const box = $(boxId);
   if (!box) return;
   const cats = catList(list);
-  if (cats.length < 2) { box.innerHTML = ''; box.style.display = 'none'; return; }
+  if (cats.length < 2) {
+    box.querySelectorAll('.catpanel').forEach(catEscPop);
+    box.innerHTML = ''; box.style.display = 'none'; return;
+  }
   box.style.display = '';
   opts = opts || {};
   const label = c => (c.name || '未分类');
@@ -425,12 +444,18 @@ function renderCats(boxId, list, cur, onPick, opts) {
     more.onclick = () => {
       const p = box.querySelector('.catpanel');
       if (!p) return;
-      const on = p.classList.toggle('open');
-      if (on) p.classList.remove('catpanel-still');
-      more.setAttribute('aria-expanded', on ? 'true' : 'false');
-      more.innerHTML = catMoreText(more.dataset.more, on);
-      if (on) { fitCatPanel(box); markCatOverflow(box); }  // 夹进可视区 + 名单这时才量得到
-      else { clearSwap(box); fitCats(box); }   // 关掉时文案变回「更多 +N ▾」，宽度变了要重新摆
+      const on = !p.classList.contains('open');
+      if (on) {
+        p.classList.add('open');
+        p.classList.remove('catpanel-still');
+        more.setAttribute('aria-expanded', 'true');
+        more.innerHTML = catMoreText(more.dataset.more, true);
+        fitCatPanel(box); markCatOverflow(box);  // 夹进可视区 + 名单这时才量得到
+        catEscPush(p, box);
+      } else {
+        clearSwap(box);
+        closeCatPanel(p, box);   // 关掉时文案变回「更多 +N ▾」，宽度变了要重新摆
+      }
     };
   }
 }

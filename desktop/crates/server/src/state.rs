@@ -260,6 +260,29 @@ impl AppState {
         })
     }
 
+    /// 缩略图/阅读页磁盘缓存默认上限（每个缓存目录 256 MiB）。
+    pub const fn default_cache_max_bytes() -> u64 {
+        256 * 1024 * 1024
+    }
+
+    /// 单个缓存目录上限：`config.cacheMaxBytes`（数字或数字字符串）优先，缺省/非法回 256 MiB，
+    /// 过小值按 1 MiB 下限夹紧，避免误配置把缓存清成 0。
+    pub fn cache_max_bytes(&self) -> u64 {
+        const MIN_BYTES: u64 = 1024 * 1024;
+        let raw = self
+            .config()
+            .get("cacheMaxBytes")
+            .and_then(|v| match v {
+                Value::Number(n) => n.as_u64(),
+                Value::String(s) => s.trim().parse::<u64>().ok(),
+                _ => None,
+            });
+        match raw {
+            Some(n) if n > 0 => n.max(MIN_BYTES),
+            _ => Self::default_cache_max_bytes(),
+        }
+    }
+
     /// 配置快照（含未知键）。**含明文密钥** —— 回前端时按端点语义决定是否打码。
     pub fn config(&self) -> Map<String, Value> {
         self.store.config()
@@ -408,6 +431,30 @@ mod tests {
         let got = state.recent_errors();
         assert_eq!(got.len(), 50, "有界缓冲不该无限长");
         assert_eq!(got.last().map(String::as_str), Some("e59"), "保最新的");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cache_max_bytes_reads_config_with_default_and_floor() {
+        let dir = tmp("cachecap");
+        let state = AppState::new(
+            PathBuf::from("web"),
+            dir.clone(),
+            Arc::new(crate::host::NullHost),
+        );
+        assert_eq!(state.cache_max_bytes(), 256 * 1024 * 1024);
+        let mut patch = Map::new();
+        patch.insert("cacheMaxBytes".into(), Value::from(128u64 * 1024 * 1024));
+        state.store.save_config(&patch);
+        assert_eq!(state.cache_max_bytes(), 128 * 1024 * 1024);
+        let mut patch = Map::new();
+        patch.insert("cacheMaxBytes".into(), Value::String("2048".into()));
+        state.store.save_config(&patch);
+        assert_eq!(state.cache_max_bytes(), 1024 * 1024, "过小值夹到 1 MiB 下限");
+        let mut patch = Map::new();
+        patch.insert("cacheMaxBytes".into(), Value::String("bad".into()));
+        state.store.save_config(&patch);
+        assert_eq!(state.cache_max_bytes(), 256 * 1024 * 1024, "非法值回默认");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

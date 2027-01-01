@@ -333,21 +333,37 @@ function renderQueue(q) {
     <div class="qlist">${rows}</div>`;
 
   const bind = (sel, fn) => box.querySelectorAll(sel).forEach(b => b.onclick = fn);
+  const btnOf = (e, sel) => {
+    const t = e && e.target;
+    if (!t) return null;
+    if (typeof t.closest === 'function') return t.closest(sel);
+    return t.dataset ? t : null;
+  };
   [['qPause', queuePauseAll], ['qStart', queueResumeAll], ['qStop', queueStopAll],
    ['qRetryFail', retryFailedInQueue], ['qClear', () => queueAction('clear')]].forEach(function (p) {
     var b = $(p[0]);
     if (b) b.onclick = p[1];
   });
-  bind('.rmOne', e => queueRemoveOne(decodeURIComponent(e.target.dataset.p)));
-  bind('.retryOne', e => queueRetryOne(decodeURIComponent(e.target.dataset.p), e.target));
+  bind('.rmOne', e => {
+    const btn = btnOf(e, '.rmOne');
+    const p = btn ? decodeURIComponent(btn.dataset.p || '') : '';
+    if (p) queueRemoveOne(p);
+  });
+  bind('.retryOne', e => {
+    const btn = btnOf(e, '.retryOne');
+    const p = btn ? decodeURIComponent(btn.dataset.p || '') : '';
+    if (p) queueRetryOne(p, btn);
+  });
   bind('.openLink', e => {
-    const u = queueSafeUrl(e.target.dataset.u || '');
+    const btn = btnOf(e, '.openLink');
+    const u = queueSafeUrl((btn && btn.dataset && btn.dataset.u) || '');
     if (!u) return;
     if (typeof openExternal === 'function') openExternal(u);
     else try { window.open(u, '_blank', 'noopener,noreferrer'); } catch (err) { }
   });
   bind('.openPath', async e => {
-    const p = decodeURIComponent(e.target.dataset.p || '');
+    const btn = btnOf(e, '.openPath');
+    const p = btn ? decodeURIComponent(btn.dataset.p || '') : '';
     if (!p) return;
     try {
       const r = await post('/api/reveal', { path: p });

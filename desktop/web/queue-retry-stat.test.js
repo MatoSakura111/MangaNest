@@ -1,5 +1,6 @@
 'use strict';
-/* 下载与队列页失败统计块：failed>0 时显示红色重试入口并整块触发重试，failed=0 保持原筛选且无重试入口。 */
+/* 下载与队列页失败统计块：failed>0 时失败卡仍只做 error 筛选（title/aria 改为筛选语义），
+   重试入口拆成卡片旁独立小按钮并沿用 syncRetryUi 显隐；failed=0 无重试入口。 */
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -22,14 +23,47 @@ function mkClassList(initial = []) {
   };
 }
 
-function mkEl(id) {
+function walk(node, fn) {
+  if (!node) return null;
+  if (fn(node)) return node;
+  for (const c of node.children || []) {
+    const r = walk(c, fn);
+    if (r) return r;
+  }
+  return null;
+}
+
+function mkEl(id, tag) {
   let html = '';
   return {
-    id, hidden: false, textContent: '', title: '', attrs: {}, style: {},
+    id, tagName: String(tag || 'div').toUpperCase(), hidden: false, textContent: '', title: '', attrs: {}, style: {},
+    className: '', children: [], parentNode: null,
     classList: mkClassList(),
     setAttribute(k, v) { this.attrs[k] = String(v); },
     getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; },
     removeAttribute(k) { delete this.attrs[k]; },
+    appendChild(child) {
+      if (child.parentNode && child.parentNode.children) {
+        const arr = child.parentNode.children;
+        const i = arr.indexOf(child);
+        if (i >= 0) arr.splice(i, 1);
+      }
+      child.parentNode = this;
+      this.children.push(child);
+      return child;
+    },
+    insertBefore(child, ref) {
+      if (child.parentNode && child.parentNode.children) {
+        const arr = child.parentNode.children;
+        const i = arr.indexOf(child);
+        if (i >= 0) arr.splice(i, 1);
+      }
+      const at = this.children.indexOf(ref);
+      child.parentNode = this;
+      if (at < 0) this.children.push(child);
+      else this.children.splice(at, 0, child);
+      return child;
+    },
     get innerHTML() { return html; },
     set innerHTML(v) { html = String(v); },
   };
@@ -41,15 +75,17 @@ function loadPage() {
   const toastCalls = [];
   const rootHandlers = {};
   const statBtns = ['live', 'done', 'error'].map((k) => {
-    const b = mkEl('stat-' + k);
+    const b = mkEl('stat-' + k, 'button');
     b.classList.add('dlh-stat');
     b.attrs['data-dlf'] = k;
     b.attrs['aria-pressed'] = 'false';
     return b;
   });
   const statError = statBtns[2];
+  const statsBox = mkEl('dlh-stats', 'div');
+  statsBox.appendChild(statError);
   const filterBtns = ['all', 'live', 'done', 'error'].map((k) => {
-    const b = mkEl('filter-' + k);
+    const b = mkEl('filter-' + k, 'button');
     b.attrs['data-dlf'] = k;
     b.attrs['aria-pressed'] = k === 'all' ? 'true' : 'false';
     if (k === 'all') b.classList.add('on');
@@ -60,7 +96,13 @@ function loadPage() {
     classList: mkClassList(),
     addEventListener(type, fn) { (rootHandlers[type] = rootHandlers[type] || []).push(fn); },
     querySelectorAll(sel) { return sel === '[data-dlf]' ? filterBtns.concat(statBtns) : []; },
-    querySelector(sel) { return sel === '.dlh-stats [data-dlf="error"]' ? statError : null; },
+    querySelector(sel) {
+      if (sel === '.dlh-stats [data-dlf="error"]') return statError;
+      if (sel === '[data-dl-retry]') {
+        return walk(statsBox, (n) => n.getAttribute && n.getAttribute('data-dl-retry') != null);
+      }
+      return null;
+    },
   };
   const els = { 'tab-dl': tabRoot };
   const getEl = (id) => els[id] || (els[id] = mkEl(id));
@@ -68,6 +110,7 @@ function loadPage() {
     hidden: false,
     body: { dataset: { tab: 'dl' } },
     getElementById: getEl,
+    createElement(tag) { return mkEl(tag, tag); },
     querySelectorAll: () => [],
     addEventListener() {},
   };
@@ -107,8 +150,17 @@ function loadPage() {
       });
     }
   };
+  const clickRetry = (btn) => {
+    for (const fn of rootHandlers.click || []) {
+      fn({
+        target: { closest: (sel) => (sel === '[data-dl-retry]' ? btn : null) },
+        preventDefault() {}, stopPropagation() {},
+      });
+    }
+  };
   return {
-    ctx, getEl, statError, statBtns, filterBtns, click,
+    ctx, getEl, statError, statBtns, filterBtns, click, clickRetry,
+    retryBtn: () => walk(statsBox, (n) => n.getAttribute && n.getAttribute('data-dl-retry') != null),
     retries: () => retryMissingCalls,
     queueRetries: () => retryQueueCalls,
     toasts: () => toastCalls,
@@ -120,54 +172,69 @@ test('failed=0 时失败块无重试入口，仍走原筛选且不调用重试',
   assert.equal(h.statError.classList.contains('has-retry'), false);
   assert.equal(h.statError.getAttribute('aria-label'), null);
   assert.equal(h.statError.getAttribute('title'), null);
+  assert.ok(h.retryBtn(), '重试按钮已建但隐藏');
+  assert.equal(h.retryBtn().hidden, true);
   h.click(h.statError);
   assert.equal(h.ctx.MHDLPAGE.filter(), 'error');
   assert.equal(h.retries(), 0);
   assert.equal(h.queueRetries(), 0);
 });
 
-test('failed>0 时失败块显示重试入口，整块点击调用 retryMissing 且不误改筛选', () => {
+test('failed>0 时失败卡点击=筛选 error，重试按钮才触发重试且不误改筛选', () => {
   const h = loadPage();
   h.ctx.MHDL.items = [{ id: 1, title: '坏书', status: 'error', error: '网络断开' }];
   h.ctx.MHDLPAGE.refresh();
   assert.equal(h.getEl('dlStatError').textContent, '1');
   assert.equal(h.statError.classList.contains('has-retry'), true);
-  assert.equal(h.statError.getAttribute('aria-label'), '重试失败文件');
-  assert.equal(h.statError.getAttribute('title'), '重试失败文件');
+  assert.equal(h.statError.getAttribute('aria-label'), '筛选失败任务');
+  assert.equal(h.statError.getAttribute('title'), '查看失败任务');
+  const retry = h.retryBtn();
+  assert.equal(retry.hidden, false);
+  assert.equal(retry.textContent, '重试失败（1）');
+  assert.equal(retry.getAttribute('aria-label'), '重试失败文件');
+  assert.equal(retry.getAttribute('title'), '重试失败文件');
 
   h.click(h.statError);
-  assert.equal(h.retries(), 1);
-  assert.equal(h.ctx.MHDLPAGE.filter(), 'all', '失败块重试不触发旧筛选');
+  assert.equal(h.ctx.MHDLPAGE.filter(), 'error', '失败卡点击筛选失败桶');
+  assert.equal(h.retries(), 0, '失败卡点击不再触发重试');
 
   // 顶部筛选里的「失败」仍只做筛选，不误触重试
+  h.ctx.MHDLPAGE.setFilter('all');
   h.click(h.filterBtns[3]);
   assert.equal(h.ctx.MHDLPAGE.filter(), 'error');
-  assert.equal(h.retries(), 1);
+  assert.equal(h.retries(), 0);
 
   // 进行中/已完成统计块点击仍是筛选
   h.ctx.MHDLPAGE.setFilter('all');
   h.click(h.statBtns[0]);
   assert.equal(h.ctx.MHDLPAGE.filter(), 'live');
-  assert.equal(h.retries(), 1);
+  assert.equal(h.retries(), 0);
 
-  // 失败清零后重试入口隐藏
+  // 独立重试按钮触发重试且不改变当前筛选
+  h.clickRetry(retry);
+  assert.equal(h.retries(), 1);
+  assert.equal(h.ctx.MHDLPAGE.filter(), 'live');
+
+  // 失败清零后重试入口隐藏，卡片筛选语义属性复位
   h.ctx.MHDL.items = [];
   h.ctx.MHDLPAGE.refresh();
   assert.equal(h.statError.classList.contains('has-retry'), false);
   assert.equal(h.statError.getAttribute('aria-label'), null);
   assert.equal(h.statError.getAttribute('title'), null);
+  assert.equal(retry.hidden, true);
 });
 
 test('retryMissing 不可用时回退 retryFailedInQueue，再不可用则 toast 提示', () => {
   const h = loadPage();
   h.ctx.MHDL.items = [{ id: 2, title: '坏书2', status: 'error' }];
   h.ctx.MHDLPAGE.refresh();
+  const retry = h.retryBtn();
   delete h.ctx.retryMissing;
-  h.click(h.statError);
+  h.clickRetry(retry);
   assert.equal(h.queueRetries(), 1);
   assert.equal(h.ctx.MHDLPAGE.filter(), 'all');
   delete h.ctx.retryFailedInQueue;
-  h.click(h.statError);
+  h.clickRetry(retry);
   assert.equal(h.queueRetries(), 1);
   assert.equal(h.toasts().length, 1);
 });

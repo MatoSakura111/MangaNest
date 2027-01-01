@@ -130,17 +130,6 @@ body.shelled[data-tab="lib"] #libContent{padding-bottom:24px}
   backdrop-filter:blur(var(--glass-blur,0px)) saturate(1.4);
   box-shadow:inset 0 -1px 0 var(--hair);
 }
-/* 工具头拼接态：上栏与工具头是同一块玻璃，上栏底线隐藏，只由工具头下沿留一条 hairline。 */
-body.tool-head-pinned .rail.scrolled{box-shadow:none;}
-/* 工具头原位淡入（只淡入，不做任何位移）；main 顶部让出同高一条带，使工具头后面只有页面背景，
-   与上栏采样同一份背景；当前页 section 用负 margin 抵消、padding 补回原工具头占位，内容零位移。 */
-@keyframes toolHeadPin{from{opacity:0}to{opacity:1}}
-body.tool-head-pinned main{margin-top:var(--tool-head-h, 0px);}
-body.tool-head-pinned #tab-lib.active,
-body.tool-head-pinned #tab-anime.active{
-  margin-top:calc(-1 * var(--tool-head-h, 0px));
-  padding-top:var(--tool-head-space, 0px);
-}
 .rail svg{fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;flex:none}
 
 .railbrand{position:relative;display:flex;align-items:center;gap:8px;flex:0 0 140px;width:140px;min-width:140px;max-width:140px;margin:0;padding:0}

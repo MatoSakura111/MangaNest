@@ -19,16 +19,29 @@ const animJs = fs.readFileSync(path.join(__dirname, 'anim.js'), 'utf8');
 function dockBlock(id) {
   const start = html.indexOf(`<div id="${id}"`);
   assert.ok(start >= 0, `missing #${id} in index.html`);
-  const end = html.indexOf('</div>', start);
-  return html.slice(start, end + 6);
+  const re = /<\/?div\b/g;
+  re.lastIndex = start;
+  let depth = 0;
+  let m;
+  while ((m = re.exec(html))) {
+    if (m[0] === '<div') depth++;
+    else depth--;
+    if (depth === 0) return html.slice(start, m.index + 6);
+  }
+  throw new Error(`unclosed #${id} in index.html`);
 }
 
-test('batch docks keep original flat DOM with .sp spacer and no custom wrapper groups', () => {
-  for (const id of ['libBatchActs', 'aniBatchActs', 'onBatchActs']) {
+test('lib and anime selbars share the same grouped skeleton; on-fav keeps flat spacer', () => {
+  for (const id of ['libBatchActs', 'aniBatchActs']) {
     const block = dockBlock(id);
-    assert.ok(block.includes('class="sp"'), `#${id} must keep spacer span`);
-    assert.ok(!block.includes('dock-lead') && !block.includes('dock-acts') && !block.includes('dock-track'), `#${id} must not have custom wrapper groups`);
+    assert.match(block, new RegExp(`<div id="${id}" class="dock [^"]*\\bselbar\\b`), `#${id} must carry .selbar`);
+    assert.ok(block.includes('class="selbar-lead"'), `#${id} missing lead group`);
+    assert.ok(block.includes('class="selbar-acts"'), `#${id} missing acts group`);
+    assert.ok(block.includes('class="selbar-tail"'), `#${id} missing tail group`);
+    assert.equal((block.match(/class="selbar-sep"/g) || []).length, 2, `#${id} uses the same two hairline separators`);
+    assert.ok(!block.includes('class="sp"'), `#${id} no longer uses spacer-shaped layout`);
   }
+  assert.ok(dockBlock('onBatchActs').includes('class="sp"'), '#onBatchActs keeps its flat spacer layout');
 });
 
 test('requested button content changes retained on dock structure', () => {

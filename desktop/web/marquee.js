@@ -26,11 +26,29 @@ var MARQUEE = (function () {
     return document.scrollingElement || document.documentElement;
   }
 
+  /* 单实例所有权门禁：只允许当前可见页签的网格占用全局 MARQUEE。
+     动画库/回收站/缓存/上传页等非活动面板的异步初始化或重挂不能抢占，
+     否则启动时后完成的初始化会把漫画库句柄顶掉，拖选要切页才恢复。 */
+  function isBoxActive(box) {
+    if (!box || typeof box.closest !== 'function') return true;
+    if (typeof document === 'undefined' || !document.body) return true;
+    var sec = box.closest('section[id^="tab-"]');
+    if (!sec || !sec.id || sec.id.indexOf('tab-') !== 0) return true;
+    var tab = '';
+    try {
+      tab = (document.body.dataset && document.body.dataset.tab)
+        || (document.body.getAttribute && document.body.getAttribute('data-tab')) || '';
+    } catch (e) { tab = ''; }
+    var owner = tab || 'lib';   /* 启动首帧默认落漫画库 */
+    return sec.id === 'tab-' + owner;
+  }
+
   var activeHandle = null;
   var activeBox = null;
 
   function attach(box, itemSel, hooks) {
     if (!box) return null;
+    if (!isBoxActive(box)) return null;
     if (activeHandle && activeBox === box && box.dataset.mq) return activeHandle;
     /* FE-18: detach previous instance before re-attaching so window/document listeners do not leak on re-render. */
     if (activeHandle) { try { activeHandle.detach(); } catch (e) { console.warn('[marquee] detach old instance failed', e); } activeHandle = null; activeBox = null; }

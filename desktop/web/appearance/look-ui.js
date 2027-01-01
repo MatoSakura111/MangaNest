@@ -365,6 +365,7 @@ const SLIDERS = [
   { sid: 'sldBgPosY', vid: 'valBgPosY', key: 'bgPosY', fmt: v => v + '%' },
   { sid: 'sldMask', vid: 'valMask', key: 'maskRatio', scale: 0.01, fmt: v => v + '%' },
   { sid: 'sldCardAlpha', vid: 'valCardAlpha', key: 'cardAlpha', scale: 0.01, fmt: v => v + '%' },
+  { sid: 'sldSelbarAlpha', vid: 'valSelbarAlpha', key: 'selbarAlpha', scale: 0.01, fmt: v => v + '%' },
   { sid: 'sldGlassDim', vid: 'valGlassDim', key: 'glassDim', scale: 0.01, fmt: v => v + '%' },
 
   // —— B 版新增 ——

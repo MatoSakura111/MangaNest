@@ -102,11 +102,18 @@ function loadEnv(series, opts) {
   };
   const bar = makeEl('div');
   bar.id = 'aniBatchActs';
+  const countEl = makeEl('b');
+  countEl.id = 'aniSelCount';
+  countEl.textContent = '0';
 
   const document = {
     readyState: 'complete',
     body,
-    getElementById(id) { return id === 'aniBatchActs' ? bar : null; },
+    getElementById(id) {
+      if (id === 'aniBatchActs') return bar;
+      if (id === 'aniSelCount') return countEl;
+      return null;
+    },
     addEventListener() {},
     removeEventListener() {},
     createElement(tag) { return makeEl(tag); },
@@ -211,7 +218,7 @@ function loadEnv(series, opts) {
   };
   const selKeys = () => Object.keys(AC.SELSET).sort();
 
-  return { AC, C, EV, state, calls, clickCell, clickBatch, selKeys };
+  return { AC, C, EV, state, calls, clickCell, clickBatch, selKeys, countEl };
 }
 
 test('1) 筛选「未看完」后全选只选可见项，隐藏的已看完项不进 SELSET；再点全选取消可见', () => {
@@ -226,10 +233,12 @@ test('1) 筛选「未看完」后全选只选可见项，隐藏的已看完项�
   env.clickBatch('all');
   assert.deepEqual(env.selKeys(), ['d2', 'd3'], '全选只写入当前可见项');
   assert.equal(env.AC.selCount(), 2, '批量条计数等于可见选中数');
+  assert.equal(env.countEl.textContent, '2', '动画批量条 DOM 计数同步渲染');
 
   env.clickBatch('all');
   assert.deepEqual(env.selKeys(), [], '再点全选取消当前可见选择');
   assert.equal(env.AC.selCount(), 0);
+  assert.equal(env.countEl.textContent, '0', '取消选择后计数归零');
 });
 
 test('2) 排序「名称」后 Shift 连选按可见有序列表区间，而非原始 series 下标', () => {

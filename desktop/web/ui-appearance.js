@@ -388,6 +388,8 @@ function applyLook() {
   var glassA = numOr(look.cardAlpha, LOOK_DEF.cardAlpha);
   if (!look.darkMode && glassA > 0.85) glassA = 0.85;
   r.setProperty('--glass-alpha', String(glassA));
+  // 多选悬浮栏浓度：预设液态玻璃默认可在「外观 → 主题 → 悬浮栏浓度」调整；有效值经下限 clamp 保证可读。
+  r.setProperty('--selbar-alpha', String(selbarAlphaEff(look.selbarAlpha)));
   // 全屏玻璃层 #glassLayer 只取低浓度衬托（--bg-glass-alpha），避免满强度叠加压死壁纸；
   // 卡片面板仍由 --glass-alpha 控制。
   r.setProperty('--bg-glass-alpha', String(glassA * (look.darkMode ? 1.05 : 0.54)));

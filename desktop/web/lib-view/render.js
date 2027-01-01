@@ -577,6 +577,7 @@ function wireLibMarquee() {
     },
   });
 }
+window.wireLibMarquee = wireLibMarquee;
 
 /* 卡片重投影：把 SEL 投影成卡片上的 .sel / 勾选框。
    整表扫描，只在勾选路径收尾或外部重绘时跑；拖动中走 syncSelChrome。 */

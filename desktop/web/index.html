@@ -657,6 +657,11 @@
                   <span class="val" id="valCardAlpha">55%</span>
                 </div>
                 <div class="slider-row lk-sliderrow ws-row">
+                  <label>悬浮栏浓度</label>
+                  <input type="range" id="sldSelbarAlpha" min="65" max="100" step="1" value="65">
+                  <span class="val" id="valSelbarAlpha">65%</span>
+                </div>
+                <div class="slider-row lk-sliderrow ws-row">
                   <label>玻璃暗度</label>
                   <input type="range" id="sldGlassDim" min="0" max="65" step="1" value="0">
                   <span class="val" id="valGlassDim">0%</span>
@@ -1651,36 +1656,50 @@
     </div>
   </div>
 
-    <div id="aniBatchActs" class="dock anidock" hidden>
-      <button class="ghost small" data-aniop="all"
-              title="选中当前显示的全部；已全选时再点=全不选（Ctrl+A）">全选 / 全不选</button>
-      <span class="dockn">已选 <b id="aniSelCount">0</b> 部</span>
-      <span class="sp"></span>
-      <button class="ghost small" data-aniop="dir">打开所在目录</button>
-      <button class="ghost small" data-aniop="finish">已看完</button>
-      <button class="ghost small" data-aniop="unfinish">未看完</button>
-      <button class="ghost small" data-aniop="clear">取消选择</button>
-      <button class="danger small" data-aniop="block"
-              title="从动画库移除这一部（盘上的文件不动；以后不再扫这个目录）">删除</button>
+    <div id="aniBatchActs" class="dock anidock selbar" hidden>
+      <div class="selbar-lead">
+        <button class="ghost small" data-aniop="all"
+                title="选中当前显示的全部；已全选时再点=全不选（Ctrl+A）">全选 / 全不选</button>
+        <span class="dockn">已选 <b id="aniSelCount">0</b> 部</span>
+      </div>
+      <span class="selbar-sep" aria-hidden="true"></span>
+      <div class="selbar-acts">
+        <button class="ghost small" data-aniop="dir">打开所在目录</button>
+        <button class="ghost small" data-aniop="finish">已看完</button>
+        <button class="ghost small" data-aniop="unfinish">未看完</button>
+      </div>
+      <div class="selbar-tail">
+        <span class="selbar-sep" aria-hidden="true"></span>
+        <button class="ghost small" data-aniop="clear">取消选择</button>
+        <button class="danger small" data-aniop="block"
+                title="从动画库移除这一部（盘上的文件不动；以后不再扫这个目录）">删除</button>
+      </div>
     </div>
-  <div id="libBatchActs" class="dock libdock" hidden>
-    <button id="libSelAll" class="ghost small"
-            title="选中当前显示的全部；已全选时再点=全不选（Ctrl+A）">全选 / 全不选</button>
-    <span class="dockn">已选 <b id="libSelCount">0</b> 本</span>
-    <span class="sp"></span>
-    <button class="ghost small" data-libop="batchSetMenu" type="button"
-            title="把勾选的书组成合集，或从所在合集移出">合集 ▾</button>
-    <button class="ghost small" data-libop="batchCopy" type="button">复制链接</button>
-    <button class="ghost small" data-libop="batchDownload"
-            title="选择下载成什么：图集目录 / zip / PDF">下载 ▾</button>
-    <button class="danger small" data-libop="batchDel"
-            title="删上传记录（本机文件不动）">删除</button>
-    <button class="ghost small" data-libop="batchQueueTo" type="button"
-            title="选择目标库，把勾选的这几本加入上传队列并开始">上传到…</button>
-    <button class="primary small" data-libop="batchQueue"
-            title="把勾选的这几本加入上传队列并开始">上传</button>
-    <button class="ghost small" id="libClearSel" title="取消选择" aria-label="取消选择">✕</button>
-</div>
+  <div id="libBatchActs" class="dock libdock selbar" hidden>
+    <div class="selbar-lead">
+      <button id="libSelAll" class="ghost small"
+              title="选中当前显示的全部；已全选时再点=全不选（Ctrl+A）">全选 / 全不选</button>
+      <span class="dockn">已选 <b id="libSelCount">0</b> 本</span>
+    </div>
+    <span class="selbar-sep" aria-hidden="true"></span>
+    <div class="selbar-acts">
+      <button class="ghost small" data-libop="batchSetMenu" type="button"
+              title="把勾选的书组成合集，或从所在合集移出">合集 ▾</button>
+      <button class="ghost small" data-libop="batchCopy" type="button">复制链接</button>
+      <button class="ghost small" data-libop="batchDownload"
+              title="选择下载成什么：图集目录 / zip / PDF">下载 ▾</button>
+    </div>
+    <div class="selbar-tail">
+      <span class="selbar-sep" aria-hidden="true"></span>
+      <button class="danger small" data-libop="batchDel"
+              title="删上传记录（本机文件不动）">删除</button>
+      <button class="ghost small" data-libop="batchQueueTo" type="button"
+              title="选择目标库，把勾选的这几本加入上传队列并开始">上传到…</button>
+      <button class="primary small" data-libop="batchQueue"
+              title="把勾选的这几本加入上传队列并开始">上传</button>
+      <button class="iconbtn" id="libClearSel" type="button" title="取消选择" aria-label="取消选择"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
+  </div>
   <div id="onBatchActs" class="dock libdock ondock" hidden>
     <button id="onSelAll" class="ghost small"
             title="选中当前显示的全部；已全选时再点=全不选">全选 / 全不选</button>

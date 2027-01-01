@@ -166,10 +166,19 @@ window.MHANIME_EVENTS = function (AC) {
       }
     });
   }
-  /* marquee.js 排在 anime.js 之后（index.html 脚本顺序），DOMContentLoaded 时已就位 */
+  /* 挂载只归当前活动页：切页由 core/nav.js 的 gotoTab 统一重挂，启动时不再无条件抢占单实例。 */
+  function currentTabName() {
+    try {
+      var b = document.body;
+      if (!b) return '';
+      return (b.dataset && b.dataset.tab) || (b.getAttribute && b.getAttribute('data-tab')) || '';
+    } catch (e) { return ''; }
+  }
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', wireAniMarquee);
-  } else wireAniMarquee();
+    document.addEventListener('DOMContentLoaded', function () {
+      if (currentTabName() === 'anime') wireAniMarquee();
+    });
+  } else if (currentTabName() === 'anime') wireAniMarquee();
 
   /* 底部批量条 */
   var bar = document.getElementById('aniBatchActs');

@@ -35,6 +35,26 @@ function cacheMsg(text) {
   window.DedupD4.mark($('cacheMsg'), text || '');
 }
 
+/* 划选复用书库那一套（MARQUEE.attach），不另造轮子。
+   只在设置页可见时占用单实例；异步统计回来时若已切走，由 mh:tabchange 回设置页再挂。 */
+function wireCacheMarquee() {
+  var box = $('cacheList');
+  if (!box || !CACHE_ROWS.length || !window.MARQUEE || typeof window.MARQUEE.attach !== 'function') return null;
+  if (box.dataset && box.dataset.mq) return CACHE_MQ;
+  CACHE_MQ = window.MARQUEE.attach(box, '.cacherow', {
+    isOn: function (row) {
+      var b = row.querySelector('input');
+      return !!(b && b.checked);
+    },
+    set: function (row, on) {
+      var b = row.querySelector('input');
+      if (b) b.checked = on;
+    },
+    commit: syncCacheAll
+  });
+  return CACHE_MQ;
+}
+
 async function loadCaches() {
   var box = $('cacheList'), total = $('cacheTotal'), all = $('cacheAll');
   if (!box) return;
@@ -80,21 +100,7 @@ async function loadCaches() {
     syncCacheAll();
     /* 8 行一起淡入（240ms，和书库同一个 ANIM）；第一次展开才播。 */
     if (window.ANIM) { ANIM.armList(); ANIM.listIn(box, '.cacherow'); }
-    /* 划选复用书库那一套（MARQUEE.attach），不另造轮子。
-       ⚠ 脚本顺序：ui-settings.js 在 marquee.js 之前加载，所以只能在这里挂。 */
-    if (!CACHE_MQ && window.MARQUEE) {
-      CACHE_MQ = MARQUEE.attach(box, '.cacherow', {
-        isOn: function (row) {
-          var b = row.querySelector('input');
-          return !!(b && b.checked);
-        },
-        set: function (row, on) {
-          var b = row.querySelector('input');
-          if (b) b.checked = on;
-        },
-        commit: syncCacheAll
-      });
-    }
+    wireCacheMarquee();
   } catch (e) {
     box.innerHTML = '<p class="hint">统计失败：' + esc(((e && e.message) || e)) + '</p>';
     if (total) total.textContent = '统计失败';
@@ -263,6 +269,9 @@ async function copyDiagnostics() {
   /* 缓存：同一页的 UI 归同一个文件管（和下面的频道绑定在一起） */
   on('cacheRefresh', loadCaches);
   on('cachePurge', purgeCaches);
+  window.addEventListener('mh:tabchange', function (ev) {
+    if (ev && ev.detail === 'set') wireCacheMarquee();
+  });
   on('mangaSrcBtn', function () { return mangaSourcesPanel(); });
   on('animeRootPick', function () { return pickAnimeRoot(this); });
   on('animeSrcBtn', function () { return animeSourcesPanel(); });

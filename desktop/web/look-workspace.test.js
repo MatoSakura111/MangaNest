@@ -32,12 +32,12 @@ test('1) index.html #tab-look 静态结构：控件契约齐全、无 hint/ws-ro
   assert.equal((seg.match(/data-lk-tab="/g) || []).length, 3, '应有 3 个外观页签');
   assert.equal((seg.match(/data-lk-pane="/g) || []).length, 3, '应有 3 个外观 pane');
 
-  // 11 组主滑条（SLIDERS）+ 播放器 pdBarAlpha，min/max/step 与原值一致
+  // 12 组主滑条（SLIDERS）+ 播放器 pdBarAlpha，min/max/step 与原值一致（含悬浮栏浓度）
   const sliders = [
     ['sldBgZoom', 100, 200, 5], ['sldBgPosX', 0, 100, 1], ['sldBgPosY', 0, 100, 1],
     ['sldSat', 0, 200, 5], ['sldBri', 40, 160, 5], ['sldCont', 40, 200, 5],
     ['sldMask', 0, 100, 1], ['sldScrimBlur', 0, 40, 1],
-    ['sldCardAlpha', 0, 90, 1], ['sldGlassDim', 0, 65, 1], ['sldRadius', 0, 28, 1],
+    ['sldCardAlpha', 0, 90, 1], ['sldSelbarAlpha', 65, 100, 1], ['sldGlassDim', 0, 65, 1], ['sldRadius', 0, 28, 1],
     ['pdBarAlpha', 0, 100, 1],
   ];
   sliders.forEach(([id, min, max, step]) => {
@@ -45,7 +45,7 @@ test('1) index.html #tab-look 静态结构：控件契约齐全、无 hint/ws-ro
     assert.ok(re.test(seg), '滑块 id/min/max/step 契约缺失：' + id);
   });
   ['valBgZoom', 'valBgPosX', 'valBgPosY', 'valSat', 'valBri', 'valCont', 'valMask', 'valScrimBlur',
-    'valCardAlpha', 'valGlassDim', 'valRadius', 'valPdBarAlpha'].forEach((vid) => {
+    'valCardAlpha', 'valSelbarAlpha', 'valGlassDim', 'valRadius', 'valPdBarAlpha'].forEach((vid) => {
     assert.ok(seg.includes('id="' + vid + '"'), '数值文本 id 缺失：' + vid);
   });
 
@@ -279,8 +279,8 @@ test('3) 色板无 .gp-sheen、壁纸 8 滑条 class 契约、取色钮只剩色
   const end = index.indexOf('<section id="tab-set"', start);
   const seg = index.slice(start, end);
 
-  // 壁纸 8 根滑条与主题/播放器共用同一行类 slider-row lk-sliderrow ws-row（全外观页共 3+8+1=12 行）
-  assert.equal((seg.match(/class="slider-row lk-sliderrow ws-row"/g) || []).length, 12, "主题3+壁纸8+播放器1应共 12 个同源滑条行");
+  // 壁纸 8 根滑条与主题/播放器共用同一行类 slider-row lk-sliderrow ws-row（全外观页共 4+8+1=13 行）
+  assert.equal((seg.match(/class="slider-row lk-sliderrow ws-row"/g) || []).length, 13, "主题4+壁纸8+播放器1应共 13 个同源滑条行");
   assert.equal(seg.includes("lk-slcell"), false, ".lk-slcell 旧网格类已删净");
 
   // 取色钮：只保留色点、无文字节点、无 title、带 aria-label

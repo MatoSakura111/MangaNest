@@ -130,9 +130,13 @@ function gotoTab(name, opts) {
     /* MARQUEE 是全局单实例：每次切回动画库幂等重挂，回收站/重渲染后框选不失效 */
     try { if (typeof window !== 'undefined' && window.AC && typeof window.AC.wireAniMarquee === 'function') window.AC.wireAniMarquee(); } catch (e) { }
   }
-  if (name === 'lib' && typeof loadLibrary === 'function'
-      && typeof LIB !== 'undefined' && LIB && typeof LIB.isLoaded === 'function' && !LIB.isLoaded()) {
-    try { loadLibrary(); } catch (e) { }
+  if (name === 'lib') {
+    if (typeof loadLibrary === 'function'
+        && typeof LIB !== 'undefined' && LIB && typeof LIB.isLoaded === 'function' && !LIB.isLoaded()) {
+      try { loadLibrary(); } catch (e) { }
+    }
+    /* MARQUEE 是全局单实例：动画库/回收站/缓存表挂载时会顶掉书库句柄，切回书库必须幂等重挂 */
+    try { if (typeof window !== 'undefined' && typeof window.wireLibMarquee === 'function') window.wireLibMarquee(); } catch (e) { }
   }
   try { if (window.MHROUTER && typeof window.MHROUTER.sync === 'function') window.MHROUTER.sync(); } catch (e) { }
 }

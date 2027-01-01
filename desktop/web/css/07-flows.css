@@ -400,6 +400,14 @@ body:not([data-tab="lib"]) #railResume{display:none;}
 body:not([data-tab="anime"]) #aniResume{display:none;}
 body.online-mode-on .railresume#railResume{display:none;}
 .railresume.is-collapsed{margin-bottom:0;gap:0;}
+/* 模块顺序：工具头 → 继续观看/继续阅读 → 卡片（三个独立模块）。
+   紧跟工具头时留出模块间距；折叠态也保留下方与卡片列表的间距。 */
+.libhead + .railresume,
+.anihead + .railresume{margin-top:6px;}
+.libhead + .railresume .rrtitle,
+.anihead + .railresume .rrtitle{margin-top:0;}
+.libhead + .railresume.is-collapsed,
+.anihead + .railresume.is-collapsed{margin-bottom:12px;}
 
 .railresume .rrtitle{
   display:inline-flex;align-items:center;justify-content:flex-start;gap:4px;

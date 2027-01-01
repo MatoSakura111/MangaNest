@@ -470,26 +470,6 @@ input.dirty{border-color:var(--warn);box-shadow:0 0 0 3px var(--warn-soft)}
   margin:0 0 12px;padding:0;
   border:0;border-bottom:0;background:transparent;box-shadow:none;
 }
-/* 漫画根页工具头行吸顶（仅 #tab-lib 根页，回收站等复用 .libhead 的页不受影响） */
-#tab-lib .libhead{
-  position:sticky;top:0;
-  transition:background-color var(--t-fast) var(--ease-out), box-shadow var(--t-fast) var(--ease-out);
-}
-#tab-lib .libhead.is-stuck{
-  z-index:var(--z-float);
-  background:var(--chrome-bg);
-  -webkit-backdrop-filter:blur(var(--glass-blur,0px)) saturate(1.4);
-  backdrop-filter:blur(var(--glass-blur,0px)) saturate(1.4);
-  box-shadow:inset 0 -1px 0 var(--hair);
-  margin-left:-24px;margin-right:-24px;
-  padding-left:24px;padding-right:24px;
-}
-@media (max-width:1180px){
-  #tab-lib .libhead.is-stuck{margin-left:-20px;margin-right:-20px;padding-left:20px;padding-right:20px}
-}
-@media (prefers-reduced-motion:reduce){
-  #tab-lib .libhead{transition:none}
-}
 .libhead > .storetab,.libhead > .cloudtab,.libhead > #libCatBtn{flex:0 0 auto}
 
 #tab-lib .libhead #libCount {

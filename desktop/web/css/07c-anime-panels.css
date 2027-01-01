@@ -206,24 +206,6 @@
   background:transparent;box-shadow:none;
   backdrop-filter:none;-webkit-backdrop-filter:none;
   overflow:visible;
-  position:sticky;top:0;
-  transition:background-color var(--t-fast) var(--ease-out), box-shadow var(--t-fast) var(--ease-out);
-}
-/* 吸顶态：铺满 main 水平内边距的滚动毛玻璃底（与 .rail.scrolled 同源），未吸顶保持透明无变化 */
-.anihead.is-stuck{
-  z-index:var(--z-float);
-  background:var(--chrome-bg);
-  -webkit-backdrop-filter:blur(var(--glass-blur,0px)) saturate(1.4);
-  backdrop-filter:blur(var(--glass-blur,0px)) saturate(1.4);
-  box-shadow:inset 0 -1px 0 var(--hair);
-  margin-left:-24px;margin-right:-24px;
-  padding-left:24px;padding-right:24px;
-}
-@media (max-width:1180px){
-  .anihead.is-stuck{margin-left:-20px;margin-right:-20px;padding-left:20px;padding-right:20px}
-}
-@media (prefers-reduced-motion:reduce){
-  .anihead{transition:none}
 }
 .anihead .anil{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:nowrap;}
 .anir{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:nowrap;margin-left:auto;flex:none;}

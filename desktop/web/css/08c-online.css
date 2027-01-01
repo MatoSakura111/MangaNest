@@ -21,24 +21,7 @@
   background:transparent;box-shadow:none;flex-wrap:wrap;
   -webkit-backdrop-filter:none;backdrop-filter:none}
 #onlinePane #onHead{background:transparent;border:0;border-radius:0;box-shadow:none;
-  -webkit-backdrop-filter:none;backdrop-filter:none;
-  position:sticky;top:0;
-  transition:background-color var(--t-fast) var(--ease-out), box-shadow var(--t-fast) var(--ease-out)}
-/* 在线源工具头行吸顶：仅吸顶态铺满 main 水平内边距的毛玻璃底 */
-#onlinePane #onHead.is-stuck{
-  z-index:var(--z-float);
-  background:var(--chrome-bg);
-  -webkit-backdrop-filter:blur(var(--glass-blur,0px)) saturate(1.4);
-  backdrop-filter:blur(var(--glass-blur,0px)) saturate(1.4);
-  box-shadow:inset 0 -1px 0 var(--hair);
-  margin-left:-24px;margin-right:-24px;
-  padding-left:24px;padding-right:24px}
-@media (max-width:1180px){
-  #onlinePane #onHead.is-stuck{margin-left:-20px;margin-right:-20px;padding-left:20px;padding-right:20px}
-}
-@media (prefers-reduced-motion:reduce){
-  #onlinePane #onHead{transition:none}
-}
+  -webkit-backdrop-filter:none;backdrop-filter:none}
 .onbar .sp{flex:1 1 auto}
 .onbar .onsrc{display:inline-flex;align-items:center;gap:6px;flex:0 0 auto;
   height:32px;min-height:32px;padding:0 12px;font-size:12.5px;font-weight:600;

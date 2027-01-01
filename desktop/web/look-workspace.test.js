@@ -337,3 +337,40 @@ test('4) 外观页与设置页 .setstack 共用 max-width:960px + margin:0 auto 
   assert.ok(/(?:^|;)\s*margin\s*:\s*0\s+auto\b/.test(decl), '外观页/设置页 .setstack 应 margin:0 auto 居中');
 });
 
+/* ---------------- 5) resetLook 破坏性确认以 danger:true 呈现（行为） ---------------- */
+test('5) resetLook 打开恢复默认确认时传 danger:true', async () => {
+  const byId = new Map();
+  const confirmCalls = [];
+  const document = {
+    createElement: (t) => makeEl(t),
+    getElementById: (id) => byId.get(id) || null,
+    querySelectorAll: () => [],
+    body: makeEl('body'),
+  };
+  const sandbox = {
+    console, Object, Array, String, Number, Math, JSON, Set, Map, Date, Promise,
+    document,
+    $: (id) => byId.get(id) || null,
+    look: {},
+    bgImage: '',
+    appConfirm: (msg, opts) => { confirmCalls.push({ msg: msg, opts: opts || {} }); return Promise.resolve(false); },
+    toast: () => {},
+    post: async () => ({ ok: true }),
+    localStorage: { getItem: () => null, setItem: () => {} },
+    setTimeout, clearTimeout,
+  };
+  sandbox.window = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(read('look-core.js') + '\n' + read('appearance/look-ui.js'), sandbox);
+
+  const rl = makeEl('button');
+  rl.id = 'resetLook';
+  byId.set('resetLook', rl);
+
+  sandbox.bindLook();
+  assert.equal(typeof rl.onclick, 'function', 'bindLook 应绑定 #resetLook 点击');
+  await rl.onclick();
+  assert.equal(confirmCalls.length, 1, '#resetLook 应弹一次确认');
+  assert.equal(confirmCalls[0].opts.danger, true, '恢复默认确认应以 danger 呈现');
+});
+

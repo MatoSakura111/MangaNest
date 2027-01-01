@@ -286,7 +286,7 @@ test('动画卡 DOM 骨架：.cellchk → .anicov(img) → .tcname → .tchover 
     at('<label class="check chk cellchk"'),
     at('<div class="anicov has-img">'),
     at('<img '),
-    at('<div class="tcname">'),
+    at('<div class="tcname"'),
     at('<div class="tchover">'),
   ];
   for (let i = 1; i < order.length; i++) {
@@ -295,4 +295,6 @@ test('动画卡 DOM 骨架：.cellchk → .anicov(img) → .tcname → .tchover 
   const acts = [...html.matchAll(/data-aniact="([a-z]+)"/g)].map((m) => m[1]);
   assert.deepEqual(acts, ['play', 'detail', 'more'], '遮罩三键应为 立即播放 / 查看 / 更多');
   assert.ok(/class="primary"[^>]*data-aniact="play"/.test(html), '立即播放应为主按钮');
+  /* 长标题：网格卡 tcname 带完整书名 title（截断后仍可悬停看全名） */
+  assert.match(html, /<div class="tcname" title="测试番">/, '.tcname 应带完整书名 title');
 });

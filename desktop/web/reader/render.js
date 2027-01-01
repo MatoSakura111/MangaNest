@@ -1,5 +1,16 @@
 /* ---------------------------------------------------------------- 渲染 */
 
+/* 阅读器线性图标统一入口：优先新图标名，缺失时回退已有图标，绝不回落到文字符号。 */
+function readerIconSvg(name, size, fallback) {
+  try {
+    if (typeof ICON !== "undefined" && ICON && typeof ICON.svg === "function") {
+      if (!ICON.has || ICON.has(name)) return ICON.svg(name, size);
+      if (fallback && (!ICON.has || ICON.has(fallback))) return ICON.svg(fallback, size);
+    }
+  } catch (e) { }
+  return "";
+}
+
 function readerRender() {
  /*：渲染前先按已知尺寸重算「页 → 屏」分段表（宽页单显）。
      放在这里而不是打开书那一步：切模式、跳页、重开都会走 readerRender，
@@ -26,11 +37,11 @@ function readerRender() {
       '<div id="readerMeta"><span id="readerTitle"></span><span id="readerPos"></span></div>',
       '<div id="readerTopRight">',
  /* .9 合集：只有这套确实有多卷时才显示（readerSyncVolUI 里控制） */
-        '<button id="readerVolBtn" class="ricon rvolbtn" aria-label="选择卷" hidden>卷<span class="rvolcaret">▾</span></button>',
+        '<button type="button" id="readerVolBtn" class="ricon rvolbtn" aria-label="选择卷" hidden>卷<span class="rvolcaret" aria-hidden="true"></span></button>',
         /* 按钮 = 真全屏 / 退出全屏（F）：桌面端与网页版同一套宿主桥 */
-        '<button id="readerFull" class="ricon" aria-label="全屏阅读">⛶</button>',
-        '<button id="readerMenuBtn" class="ricon" aria-label="阅读设置">☰</button>',
-        '<button id="readerClose" class="ricon" aria-label="退出阅读">'
+        '<button type="button" id="readerFull" class="ricon" aria-label="全屏（F）">' + readerIconSvg('maximize', 18, 'viewxl') + '</button>',
+        '<button type="button" id="readerMenuBtn" class="ricon" aria-label="阅读设置">' + readerIconSvg('list', 18) + '</button>',
+        '<button type="button" id="readerClose" class="ricon" aria-label="退出阅读">'
           + ICON.svg('close', 17) + '</button>',
       '</div>',
     '</div>',
@@ -49,8 +60,8 @@ function readerRender() {
          卷/套信息本来就在顶栏「卷 N/M ▾」按钮里，不需要再糊一块在半透明页面上。 */
       /* 卷名闪条：翻卷时顶部闪一下，让人明确"换章了" */
       '<div id="readerVolFlash" hidden></div>',
-      '<button id="readerPrev" class="rnav" aria-label="上一页">‹</button>',
-      '<button id="readerNext" class="rnav" aria-label="下一页">›</button>',
+      '<button type="button" id="readerPrev" class="rnav" aria-label="上一页">' + readerIconSvg('back', 18) + '</button>',
+      '<button type="button" id="readerNext" class="rnav" aria-label="下一页">' + readerIconSvg('back', 18) + '</button>',
       /* 读完一卷的提示。
          不点它就一直在，绝不自动跳、也没有倒计时。 */
       '<div id="readerVolTip" hidden>',
@@ -59,15 +70,16 @@ function readerRender() {
           '<u id="readerVolTipLead">下一卷</u>',
           '<em id="readerVolTipText"></em>',
         '</div>',
-        '<button id="readerVolGo" class="rvt-go" aria-label="读下一卷">›</button>',
-        '<button id="readerVolStay" class="rvt-x" aria-label="留在当前卷">'
+        '<button type="button" id="readerVolGo" class="rvt-go" aria-label="读下一卷">' + readerIconSvg('back', 16) + '</button>',
+        '<button type="button" id="readerVolStay" class="rvt-x" aria-label="留在当前卷">'
           + ICON.svg('close', 13) + '</button>',
       '</div>',
     '</div>',
     '<div id="readerBottomWrap" class="rwrap rwrap-bottom">',
     '<div id="readerBottom" class="rchrome">',
+      '<button type="button" id="readerAutoStatus" class="rbauto" aria-pressed="false" aria-label="自动阅读" hidden></button>',
       '<div class="rbgroup rbpage">',
-        '<div id="readerSeek" class="rslider" aria-label="拖动跳页">',
+        '<div id="readerSeek" class="rslider" role="slider" tabindex="0" aria-label="跳页" aria-valuemin="1" aria-valuemax="1" aria-valuenow="1" aria-valuetext="读取中…">',
           '<div class="rslider-track"><div class="rslider-fill"></div></div>',
           '<div class="rslider-thumb"></div>',
         '</div>',
@@ -75,11 +87,11 @@ function readerRender() {
       '</div>',
       '<div class="rbgroup rbzoom">',
         '<span class="rblabel">缩放</span>',
-        '<div class="rslider rslider-zoom" data-zoom-slider aria-label="拖动缩放">',
+        '<div class="rslider rslider-zoom" data-zoom-slider role="slider" tabindex="0" aria-label="缩放" aria-valuemin="35" aria-valuemax="300" aria-valuenow="100" aria-valuetext="适应">',
           '<div class="rslider-track"><div class="rslider-fill"></div></div>',
           '<div class="rslider-thumb"></div>',
         '</div>',
-        '<button class="rblink" data-zoom-val data-zoom-reset>适应</button>',
+        '<button type="button" class="rblink" data-zoom-val data-zoom-reset aria-label="重置缩放">适应</button>',
       '</div>',
     '</div>',
     '</div>'
@@ -119,6 +131,13 @@ function readerRender() {
   /* 圆钮的图标是"物理左右"（‹ 在左、› 在右），语义按当前阅读方向映射 */
   readerEl("readerPrev").onclick = function (ev) { ev.stopPropagation(); readerTurn(readerLeftDir()); };
   readerEl("readerNext").onclick = function (ev) { ev.stopPropagation(); readerTurn(readerRightDir()); };
+  var autoCap = readerEl("readerAutoStatus");
+  if (autoCap) autoCap.onclick = function (ev) {
+    ev.stopPropagation();
+    if (typeof readerAutoStop === "function" && typeof readerAutoActive === "function" && readerAutoActive()) {
+      readerAutoStop("toggle");
+    }
+  };
   readerBindSeek();
   readerEl("readerTitle").textContent = readerState.title;
   readerBuildMenu();

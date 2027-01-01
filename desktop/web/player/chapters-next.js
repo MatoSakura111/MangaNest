@@ -175,7 +175,10 @@ window.MHPD_CHAPTERS = function (C) {
 
   function hideNextCard() {
     var card = $('pdNextCard');
-    if (card) card.hidden = true;
+    if (card) {
+      card.hidden = true;
+      if (card.classList) card.classList.remove('show');
+    }
   }
 
   /** 「立即播放」/ 倒计时到 0：直接切下一集。 */
@@ -218,6 +221,10 @@ window.MHPD_CHAPTERS = function (C) {
       S.nextCardKey = key;
     }
     var on = ready && S.nextCard === 'showing';
+    if (card.getAttribute && card.getAttribute('aria-live') !== 'polite') {
+      card.setAttribute('aria-live', 'polite');
+      card.setAttribute('role', 'status');
+    }
     if (on) {
       var t = $('pdNextTitle');
       if (t) t.textContent = nextCardTitle();
@@ -227,6 +234,7 @@ window.MHPD_CHAPTERS = function (C) {
       if (sec) sec.textContent = Math.ceil(remain) + ' 秒';
     }
     card.hidden = !on;
+    if (card.classList) card.classList.toggle('show', !!on);
     /* 与「跳过片尾」同位：卡片出来时收起那颗按钮，不并排叠两个。 */
     var sk = $('pdSkip');
     if (on && sk && !sk.hidden) sk.hidden = true;

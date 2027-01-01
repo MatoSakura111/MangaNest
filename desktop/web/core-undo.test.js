@@ -436,6 +436,7 @@ test('接入点 mirror.js：点删除任务走 defer，不立即发请求；撤�
   document.addEventListener = function () { };
   vm.createContext(sandbox);
   vm.runInContext(read('core/undo.js'), sandbox);
+  vm.runInContext(read('ui-empty.js'), sandbox);
   vm.runInContext(read('queue-ui/downloads.js'), sandbox);
   const C = {
     $: (id) => (id === 'dlAnimeList' ? dlBox : null),

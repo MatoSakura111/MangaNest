@@ -304,53 +304,61 @@ body.marquee-drag .book:hover,body.marquee-drag .thumbcell:hover{transform:none}
 .setdlg-in{width:100%;box-sizing:border-box}
 
 #readerVolBtn{width:auto;min-width:58px;padding:0 7px;font-size:11.5px;
-  letter-spacing:.2px;font-variant-numeric:tabular-nums}
+  letter-spacing:.2px;font-variant-numeric:tabular-nums;gap:4px}
 
 #readerVolFlash{position:absolute;top:0;left:0;right:0;z-index:7;
-  text-align:center;font-size:12.5px;padding:6px 0;color:#fff;
-  background:rgba(24,95,165,.92);opacity:0;transform:translateY(-100%);
+  text-align:center;font-size:12.5px;padding:6px 0;color:var(--rfg);
+  background:color-mix(in srgb,var(--rfg) 22%,var(--rbg));opacity:0;transform:translateY(-100%);
   transition:opacity var(--t-slow) var(--ease-out),transform var(--t-slow) var(--ease-out);pointer-events:none}
 #readerVolFlash.show{opacity:1;transform:translateY(0)}
 #readerVolFlash[hidden]{display:none}
 
 #readerVolTip{position:absolute;right:14px;bottom:58px;z-index:8;
   display:flex;align-items:center;gap:9px;max-width:min(380px,88%);
-  padding:8px;border-radius:var(--radius-sm);
-  background:rgba(18,21,27,.93);border:1px solid rgba(255,255,255,.13);
-  box-shadow:0 12px 30px rgba(0,0,0,.46);color:#eef2f8;
+  padding:8px;border-radius:var(--radius);
+  background:var(--rchrome-a);border:1px solid var(--rline);
+  -webkit-backdrop-filter:blur(var(--glass-blur,0px)) saturate(1.2);
+  backdrop-filter:blur(var(--glass-blur,0px)) saturate(1.2);
+  box-shadow:var(--rdrawer-shadow,0 12px 30px rgba(0,0,0,.36));color:var(--rfg);
   opacity:0;transform:translateY(4px) scale(.985);transform-origin:bottom right;
   transition:opacity var(--t-mid) var(--ease-out),transform var(--t-mid) var(--ease-out);pointer-events:none}
 #readerVolTip.show{opacity:1;transform:none;pointer-events:auto}
 #readerVolTip[hidden]{display:none}
 
 #readerVolTip .rvt-cover{flex:0 0 auto;width:40px;height:54px;border-radius:var(--radius-xs);
-  background:#2a3240 center/cover no-repeat;
-  border:1px solid rgba(255,255,255,.13)}
+  background:var(--rbg) center/cover no-repeat;
+  border:1px solid var(--rline)}
 #readerVolTip .rvt-cover[hidden]{display:none}
 #readerVolTip .rvt-main{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:1px}
-#readerVolTip .rvt-main u{text-decoration:none;font-size:10.5px;color:#8b95a3;
+#readerVolTip .rvt-main u{text-decoration:none;font-size:10.5px;color:var(--rdim);
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#readerVolTip .rvt-main em{font-style:normal;font-size:12.5px;font-weight:600;color:#eef2f8;
+#readerVolTip .rvt-main em{font-style:normal;font-size:12.5px;font-weight:600;color:var(--rfg);
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
-#readerVolTip .rvt-go{flex:0 0 auto;width:26px;height:26px;padding:0;border:none;
+#readerVolTip .rvt-go{flex:0 0 auto;width:28px;height:28px;padding:0;border:none;
   border-radius:50%;background:var(--accent);color:var(--pri-ink);font-size:15px;line-height:1;
   cursor:pointer;display:flex;align-items:center;justify-content:center;
   transition:background var(--t-fast) var(--ease-out)}
+#readerVolTip .rvt-go svg{transform:rotate(180deg)}
 #readerVolTip .rvt-go:hover{background:var(--accent-h)}
+#readerVolTip .rvt-go:focus-visible,#readerVolTip .rvt-x:focus-visible{outline:none;box-shadow:var(--focus-ring)}
+#readerVolTip .rvt-go:active{background:var(--accent-h);transition-duration:0s}
 
-#readerVolTip .rvt-x{flex:0 0 auto;width:22px;height:22px;padding:0;border:none;
+#readerVolTip .rvt-x{flex:0 0 auto;width:26px;height:26px;padding:0;border:none;
   display:flex;align-items:center;justify-content:center;
-  border-radius:var(--radius-xs);background:transparent;color:#7d8798;font-size:11.5px;line-height:1;
-  cursor:pointer;transition:var(--t-fast) var(--ease-out)}
+  border-radius:var(--radius-xs);background:transparent;color:var(--rdim);font-size:11.5px;line-height:1;
+  cursor:pointer;transition:background var(--t-fast) var(--ease-out),color var(--t-fast) var(--ease-out)}
 #readerVolTip .rvt-x svg,#readerVolPop .rvp-x svg{width:13px;height:13px;display:block}
-#readerVolTip .rvt-x:hover{background:rgba(255,255,255,.12);color:#fff}
+#readerVolTip .rvt-x:hover{background:var(--rhover);color:var(--rfg)}
+#readerVolTip .rvt-x:active{background:var(--rhover);color:var(--rfg);transition-duration:0s}
 
-#readerVolPop{position:absolute;top:52px;right:10px;z-index:9;
+#readerVolPop{position:absolute;top:var(--rdrawer-top,54px);right:var(--rdrawer-right,12px);z-index:var(--z-float);
   width:min(320px,86vw);max-height:min(62vh,420px);display:flex;flex-direction:column;
-  border-radius:var(--radius-sm);overflow:hidden;
+  border-radius:var(--radius);corner-shape:squircle;overflow:hidden;
   background:var(--rchrome-a);border:1px solid var(--rline);color:var(--rfg);
-  box-shadow:0 16px 44px rgba(0,0,0,.36);
+  -webkit-backdrop-filter:blur(var(--glass-blur,0px)) saturate(1.2);
+  backdrop-filter:blur(var(--glass-blur,0px)) saturate(1.2);
+  box-shadow:var(--rdrawer-shadow,0 16px 44px rgba(0,0,0,.36));
   transform-origin:top right;will-change:opacity,transform}
 #readerVolPop[hidden]{display:none}
 #readerVolPop .rvp-head{display:flex;align-items:center;gap:var(--sp-2);
@@ -363,12 +371,15 @@ body.marquee-drag .book:hover,body.marquee-drag .thumbcell:hover{transform:none}
   border-radius:var(--radius-xs);background:transparent;color:var(--rdim);font-size:12.5px;
   cursor:pointer;line-height:1}
 #readerVolPop .rvp-x:hover{background:var(--rhover);color:var(--rfg)}
+#readerVolPop .rvp-x:active{background:var(--rhover);color:var(--rfg);transition-duration:0s}
+#readerVolPop .rvp-x:focus-visible,#readerVolPop .rvp-row:focus-visible{outline:none;box-shadow:var(--focus-ring)}
 #readerVolPop .rvp-list{flex:1 1 auto;min-height:0;overflow:auto;padding:4px}
 #readerVolPop .rvp-row{display:flex;align-items:center;gap:var(--sp-2);width:100%;
   padding:7px 8px;border:none;border-radius:var(--radius-xs);background:transparent;
   color:var(--rfg);font:inherit;font-size:12.5px;text-align:left;cursor:pointer;
   transition:background var(--t-fast) var(--ease-out)}
 #readerVolPop .rvp-row:hover{background:var(--rhover)}
+#readerVolPop .rvp-row:active:not([disabled]){background:color-mix(in srgb,var(--rfg) 22%,var(--rbg));transition-duration:0s}
 #readerVolPop .rvp-row.cur{background:var(--rhover);color:var(--rfg);font-weight:600}
 :where(#readerVolPop) :where(.rvp-row)[disabled]{opacity:.45;cursor:default}
 #readerVolPop .rvp-row[disabled]:hover{background:transparent}
@@ -379,21 +390,29 @@ body.marquee-drag .book:hover,body.marquee-drag .thumbcell:hover{transform:none}
 #readerVolPop .rvp-now,#readerVolPop .rvp-gone{flex:0 0 auto;font-size:10.5px;
   padding:1px 5px;border-radius:var(--radius-xs)}
 #readerVolPop .rvp-now{color:var(--rfg);background:var(--rhover);border:1px solid var(--rline)}
-#readerVolPop .rvp-gone{color:#d9a13b;background:rgba(217,161,59,.16)}
+#readerVolPop .rvp-gone{color:color-mix(in srgb,var(--rfg) 72%,var(--accent));background:var(--rhover)}
 
 #readerVolBtn.rvolbtn{width:auto;min-width:0;padding:0 8px;gap:3px;font-size:11.5px;
   font-variant-numeric:tabular-nums}
-#readerVolBtn .rvolcaret{font-size:9px;opacity:.7;line-height:1}
+#readerVolBtn .rvolcaret{display:inline-block;width:5px;height:5px;margin-top:-3px;
+  border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;
+  transform:rotate(45deg);opacity:.7;line-height:1}
 
 :where(#readerFull).rbtn-off{opacity:.38;cursor:default}
-#readerFull.rbtn-off:hover{background:transparent;color:#cfd7e3}
+#readerFull.rbtn-off:hover{background:transparent;color:var(--rdim)}
 
 @keyframes volinUp{from{opacity:0;transform:translateY(18px)}to{opacity:1;transform:none}}
 @keyframes volinRight{from{opacity:0;transform:translateX(48px)}to{opacity:1;transform:none}}
 @keyframes volinLeft{from{opacity:0;transform:translateX(-48px)}to{opacity:1;transform:none}}
-#readerStage.volin-up #readerBody{animation:volinUp .44s cubic-bezier(.2,.7,.3,1)}
-#readerStage.volin-right #readerBody{animation:volinRight .42s cubic-bezier(.2,.7,.3,1)}
-#readerStage.volin-left #readerBody{animation:volinLeft .42s cubic-bezier(.2,.7,.3,1)}
+#readerStage.volin-up #readerBody{animation:volinUp var(--t-slow) var(--ease-out)}
+#readerStage.volin-right #readerBody{animation:volinRight var(--t-slow) var(--ease-out)}
+#readerStage.volin-left #readerBody{animation:volinLeft var(--t-slow) var(--ease-out)}
+@media (prefers-reduced-motion:reduce){
+  #readerVolFlash,#readerVolTip{transition:none}
+  #readerStage.volin-up #readerBody,
+  #readerStage.volin-right #readerBody,
+  #readerStage.volin-left #readerBody{animation:none}
+}
 
 .spdrawer{z-index:var(--z-drawer);position:fixed;top:14px;right:12px;bottom:auto;width:var(--qd-w);max-height:calc(100vh - 28px - var(--dock-rise,0px));overflow:hidden;border-radius:var(--radius);transform:translateX(calc(100% + 24px));visibility:hidden;pointer-events:none;transition:transform var(--t-mid) var(--ease-out),visibility 0s linear var(--t-mid)}
 /* 焦点环由内部真实控件（关闭钮/列表项）的 :focus-visible 承担；容器仅在无控件兜底聚焦时不出描边。 */

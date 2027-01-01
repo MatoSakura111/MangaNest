@@ -43,7 +43,8 @@ function readerFullSync(on) {
   if (!b) return;
   b.classList.toggle("on", !!on);
   b.setAttribute("aria-label", on ? "退出全屏（F）" : "全屏（F）");
-  b.textContent = on ? "⤡" : "⛶";
+  var glyph = (typeof readerIconSvg === "function") ? readerIconSvg(on ? "minimize" : "maximize", 18, "viewxl") : "";
+  if (glyph) b.innerHTML = glyph;
 }
 
 /** 按钮可用态：没有桥就置灰 + 说明原因（不做按了没反应的假按钮）。 */
@@ -191,9 +192,14 @@ function readerDrawerAnim(el, on) {
     el.style.willChange = "";
     el.style.pointerEvents = "";
   };
-  if (!window.ANIM || !ANIM.tween) {          /* 兜底：没有动效引擎就直接显隐 */
-    el.hidden = !on;
+  var reduced = false;
+  try {
+    reduced = !!(window.MHMOTION && window.MHMOTION.reduce);
+    if (!reduced && window.matchMedia) reduced = !!window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  } catch (e) { reduced = false; }
+  if (reduced || !window.ANIM || !ANIM.tween) {   /* reduced 或没有动效引擎：直接显隐 */
     clear();
+    el.hidden = !on;
     return;
   }
   el.style.transformOrigin = "top right";
@@ -230,30 +236,30 @@ function readerBuildMenu() {
   var m = readerEl("readerMenu");
   if (!m) return;
   var modeBtns = READER_MODES.map(function (k) {
-    return '<button class="rmode" data-mode="' + k + '">' + READER_MODE_LABEL[k] + '</button>';
+    return '<button type="button" class="rmode" data-mode="' + k + '" aria-pressed="false">' + READER_MODE_LABEL[k] + '</button>';
   }).join("");
   m.innerHTML = [
     '<div class="rmenu-sec"><div class="rmenu-title">阅读模式</div>',
       '<div class="rmenu-modes">' + modeBtns + '</div></div>',
     '<div class="rmenu-sec"><div class="rmenu-title">自动阅读</div>',
       '<div class="rmenu-modes">',
-        '<button type="button" id="readerAutoPageToggle" class="rmode">自动翻页</button>',
-        '<button type="button" id="readerAutoScrollToggle" class="rmode">自动滚动</button>',
+        '<button type="button" id="readerAutoPageToggle" class="rmode" aria-pressed="false">自动翻页</button>',
+        '<button type="button" id="readerAutoScrollToggle" class="rmode" aria-pressed="false">自动滚动</button>',
       '</div>',
       '<div class="rmenu-speed" role="group" aria-label="自动阅读速度">',
-        '<button type="button" class="rmode" data-autospeed="slow">' + READER_AUTO_SPEED_LABEL.slow + '</button>',
-        '<button type="button" class="rmode" data-autospeed="medium">' + READER_AUTO_SPEED_LABEL.medium + '</button>',
-        '<button type="button" class="rmode" data-autospeed="fast">' + READER_AUTO_SPEED_LABEL.fast + '</button>',
+        '<button type="button" class="rmode" data-autospeed="slow" aria-pressed="false">' + READER_AUTO_SPEED_LABEL.slow + '</button>',
+        '<button type="button" class="rmode" data-autospeed="medium" aria-pressed="false">' + READER_AUTO_SPEED_LABEL.medium + '</button>',
+        '<button type="button" class="rmode" data-autospeed="fast" aria-pressed="false">' + READER_AUTO_SPEED_LABEL.fast + '</button>',
       '</div></div>',
     '<div class="rmenu-sec"><div class="rmenu-inline">',
       '<span class="rmenu-lab">底色</span>',
       '<div class="rbgpicker">' + READER_BGS.map(function (b) {
-        return '<button type="button" class="rbgdot" data-rbgpick="' + b.k + '" title="' + b.name + '">'
+        return '<button type="button" class="rbgdot" data-rbgpick="' + b.k + '" aria-label="底色：' + b.name + '" aria-pressed="false">'
           + '<i style="background:' + b.c + '"></i></button>';
       }).join('') + '</div></div></div>',
     '<div class="rmenu-sec"><div class="rmenu-modes">',
-      '<button type="button" id="readerEnhToggle" class="rmode">画质增强</button>',
-      '<button type="button" id="readerMaxToggle" class="rmode">进入时全屏</button>',
+      '<button type="button" id="readerEnhToggle" class="rmode" aria-pressed="false">画质增强</button>',
+      '<button type="button" id="readerMaxToggle" class="rmode" aria-pressed="false">进入时全屏</button>',
     '</div></div>',
     '<div class="rmenu-sec"><div class="rmenu-row">',
       '<input id="readerJump" type="text" inputmode="numeric" placeholder="页码">',
@@ -268,6 +274,7 @@ function readerBuildMenu() {
     b.onclick = function (ev) {
       ev.stopPropagation();
       readerApplyBg(b.getAttribute("data-rbgpick"));
+      readerSyncBgDotsAria();
       readerPrefSave("readerBg", readerPref.bg);
     };
   });
@@ -293,6 +300,12 @@ function readerBuildMenu() {
   });
   if (typeof readerAutoMenuSync === "function") readerAutoMenuSync();
   readerApplyBg(readerPref.bg);        // 菜单是后建的，圆点的 .on 要在这里补一次
+  readerSyncBgDotsAria();
+  m.querySelectorAll(".rmode[data-mode]").forEach(function (b) {
+    var on = b.dataset.mode === readerState.mode;
+    b.classList.toggle("on", on);
+    b.setAttribute("aria-pressed", on ? "true" : "false");
+  });
   readerBindZoomRange();
   readerBindZoomReset();
   readerEl("readerJumpBtn").onclick = function (ev) { ev.stopPropagation(); readerJumpGo(); };
@@ -302,11 +315,13 @@ function readerBuildMenu() {
   var mxt = readerEl("readerMaxToggle");
   if (mxt) {
     mxt.classList.toggle("on", !!readerPref.full);
+    mxt.setAttribute("aria-pressed", readerPref.full ? "true" : "false");
     mxt.onclick = function (ev) {
       ev.stopPropagation();
       readerPref.full = !readerPref.full;
       try { localStorage.setItem('readerMaxOnOpen', readerPref.full ? 'yes' : 'no'); } catch (e) { }
       mxt.classList.toggle("on", !!readerPref.full);
+      mxt.setAttribute("aria-pressed", readerPref.full ? "true" : "false");
     };
   }
   var enh = readerEl("readerEnhToggle");
@@ -357,21 +372,38 @@ function readerToggleMenu(force) {
   if (btn) btn.classList.toggle("on", want);
   if (want) {
     m.querySelectorAll(".rmode[data-mode]").forEach(function (b) {
-      b.classList.toggle("on", b.dataset.mode === readerState.mode);
+      var on = b.dataset.mode === readerState.mode;
+      b.classList.toggle("on", on);
+      b.setAttribute("aria-pressed", on ? "true" : "false");
     });
     readerApplyZoom();
     if (typeof readerAutoMenuSync === "function") readerAutoMenuSync();
+    readerSyncBgDotsAria();
     var j = readerEl("readerJump"); if (j) j.value = "";   /* 点开即清空，不保留上次数字 */
   }
 }
 
-/* 自动翻页/自动滚动菜单状态投影（真源在 nav.js 的 readerAutoCtl）。 */
+/* 菜单底色圆点的可访问态（伴随 .on 投影，不改视觉真源 readerPref.bg）。 */
+function readerSyncBgDotsAria() {
+  var cur = (typeof readerPref !== "undefined" && readerPref) ? readerPref.bg : "";
+  var dots = document.querySelectorAll("[data-rbgpick]");
+  for (var i = 0; i < dots.length; i++) {
+    var on = dots[i].getAttribute("data-rbgpick") === cur;
+    dots[i].classList.toggle("on", on);
+    dots[i].setAttribute("aria-pressed", on ? "true" : "false");
+  }
+}
+
+/* 自动翻页/自动滚动状态投影：抽屉内按钮 + 底部状态胶囊 + 菜单按钮提示。真源在 nav.js 的 readerAutoCtl。 */
 function readerAutoMenuSync() {
   var pageBtn = readerEl("readerAutoPageToggle");
   var scrollBtn = readerEl("readerAutoScrollToggle");
   var ctl = (typeof readerAutoCtl !== "undefined" && readerAutoCtl) ? readerAutoCtl : null;
   var vertical = typeof readerIsVertical === "function" && !!readerIsVertical();
   var speed = (ctl && ctl.speed) || "medium";
+  var active = !!(ctl && (ctl.page || ctl.scroll));
+  var labels = (typeof READER_AUTO_SPEED_LABEL !== "undefined" && READER_AUTO_SPEED_LABEL)
+    ? READER_AUTO_SPEED_LABEL : { slow: "慢", medium: "中", fast: "快" };
   if (pageBtn) {
     var pOn = !!(ctl && ctl.page);
     pageBtn.classList.toggle("on", pOn);
@@ -392,13 +424,47 @@ function readerAutoMenuSync() {
       b.setAttribute("aria-pressed", on ? "true" : "false");
     });
   }
+  var cap = readerEl("readerAutoStatus");
+  if (cap) {
+    cap.hidden = !active;
+    cap.classList.toggle("on", active);
+    cap.setAttribute("aria-pressed", active ? "true" : "false");
+    if (active) {
+      var modeLabel = (ctl && ctl.scroll) ? "自动滚动" : "自动翻页";
+      var speedLabel = labels[speed] || labels.medium;
+      var paused = false;
+      try { paused = !!(typeof document !== "undefined" && document.hidden); } catch (e) { paused = false; }
+      var text = modeLabel + " · " + speedLabel + (paused ? " · 已暂停" : "");
+      cap.setAttribute("data-auto-mode", (ctl && ctl.scroll) ? "scroll" : "page");
+      cap.setAttribute("data-auto-speed", speed);
+      cap.setAttribute("aria-label", text + "，点击停止");
+      var ico = (typeof readerIconSvg === "function")
+        ? readerIconSvg((ctl && ctl.scroll) ? "sort" : "play", 12) : "";
+      if (cap.innerHTML !== undefined) cap.innerHTML = ico + "<span>" + text + "</span>";
+      else cap.textContent = text;
+    } else {
+      cap.removeAttribute("data-auto-mode");
+      cap.removeAttribute("data-auto-speed");
+      cap.setAttribute("aria-label", "自动阅读");
+      if (cap.innerHTML !== undefined) cap.innerHTML = "";
+      else cap.textContent = "";
+    }
+  }
+  var menuBtn = readerEl("readerMenuBtn");
+  if (menuBtn) {
+    menuBtn.classList.toggle("has-auto", active);
+    menuBtn.setAttribute("aria-label", active ? "阅读设置（自动阅读中）" : "阅读设置");
+  }
 }
 
 /* ---------------------------------------------------------------- 画质增强 */
 
 function readerApplyEnhanceMenuState() {
   var b = readerEl("readerEnhToggle");
-  if (b) b.classList.toggle("on", !!(readerPref && readerPref.enhance));
+  if (b) {
+    b.classList.toggle("on", !!(readerPref && readerPref.enhance));
+    b.setAttribute("aria-pressed", (readerPref && readerPref.enhance) ? "true" : "false");
+  }
 }
 
 var readerEnhRefreshGen = 0;
@@ -516,7 +582,9 @@ function readerSetMode(m) {
   var menu = readerEl("readerMenu");
   if (menu) {
     menu.querySelectorAll(".rmode[data-mode]").forEach(function (b) {
-      b.classList.toggle("on", b.dataset.mode === m);
+      var on = b.dataset.mode === m;
+      b.classList.toggle("on", on);
+      b.setAttribute("aria-pressed", on ? "true" : "false");
     });
   }
   if (typeof readerAutoMenuSync === "function") readerAutoMenuSync();

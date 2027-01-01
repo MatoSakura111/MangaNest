@@ -78,6 +78,7 @@ function loadDownloads({ tab = 'lib', uploads = [], manga = [], bt = [], run = n
   }
   sandbox.window = sandbox;
   vm.createContext(sandbox);
+  vm.runInContext(read('ui-empty.js'), sandbox);
   vm.runInContext(read('queue-ui/downloads.js'), sandbox);
   const api = sandbox.MHQ_DOWNLOADS({
     $: getEl,
@@ -155,7 +156,8 @@ test('状态筛选真实过滤漫画与 BT 行；筛选无结果时给出筛选�
   assert.ok(h.getEl('dlMangaList').innerHTML.includes('失败的漫画C'));
   assert.equal(h.getEl('dlAnimeList').innerHTML, '', '无 error BT 时列表为空');
   assert.equal(h.getEl('dlAnimeEmpty').hidden, false);
-  assert.equal(h.getEl('dlAnimeEmptyTitle').textContent, '当前筛选下没有任务');
+  assert.ok(h.getEl('dlAnimeEmpty').innerHTML.includes('class="mh-empty"'));
+  assert.ok(h.getEl('dlAnimeEmpty').innerHTML.includes('当前筛选下没有任务'));
 });
 
 test('在线漫画批次卡显示进度，取消/继续按钮走真实回调，idle 隐藏', () => {
@@ -204,6 +206,7 @@ test('renderQueue 在动画标签 + 筛选条件下按 bucket 过滤行但保留
     toast: () => {},
   retryFailedInQueue: async () => {},
   };
+  vm.runInNewContext(read('ui-empty.js'), ctx);
   vm.runInNewContext(read('ui-queue.js'), ctx);
   ctx.renderQueue({
     running: false, paused: false, error: 1, done: 1,
@@ -221,7 +224,8 @@ test('renderQueue 在动画标签 + 筛选条件下按 bucket 过滤行但保留
   ctx.window.MHDLPAGE = { filter: () => 'live' };
   ctx.renderQueue({ running: false, error: 1, items: [{ path: '/bad', name: '传失败的书', status: 'error', pages: [] }] });
   assert.equal(els.dlUpEmpty.hidden, false, '筛选无命中时显示筛选空态');
-  assert.equal(els.dlUpEmptyTitle.textContent, '当前筛选下没有任务');
+  assert.ok(els.dlUpEmpty.innerHTML.includes('class="mh-empty"'));
+  assert.ok(els.dlUpEmpty.innerHTML.includes('当前筛选下没有任务'));
 });
 
 test('静态结构契约：tab-dl 在 main 内、顶栏入口 data-tab=dl、旧弹层与孤儿模板清零', () => {

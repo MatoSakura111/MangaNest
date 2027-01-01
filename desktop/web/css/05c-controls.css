@@ -579,6 +579,32 @@ input.dirty{border-color:var(--warn);box-shadow:0 0 0 3px var(--warn-soft)}
 }
 .thumbph.archph .acnt {font-size:11.5px;color:var(--ink-2);font-variant-numeric:tabular-nums;}
 
+/* 封面失败占位（漫画网格卡 / 列表行）：线性图片图标 + 一句说明 + 可点重试。
+   与动画失败占位（07b .anicov > .thumbph.imgfail）同一套视觉语言；DOM 由 lib-cover.js 的
+   coverPhHtml 生成，成功态仍走上面的 img（object-position:top center）。 */
+.mh-coverph{
+  display:flex;flex-direction:column;align-items:center;justify-content:center;
+  gap:var(--sp-2);padding:16px;text-align:center;user-select:none;
+  color:var(--ink-2);
+  background:linear-gradient(155deg, rgba(var(--accent-rgb), .08), transparent);
+}
+.mh-coverph-ico{display:inline-flex;color:var(--ink-2);opacity:.72}
+.mh-coverph-ico svg{width:26px;height:26px;display:block}
+.mh-coverph-txt{font-size:11.5px;line-height:1.4;color:var(--ink-2)}
+.mh-coverph-retry{
+  margin-top:2px;height:24px;padding:0 10px;font-size:11.5px;font-weight:600;
+  border:1px solid var(--line);border-radius:var(--radius-xs);corner-shape:squircle;
+  background:var(--surface-2);color:var(--ink);cursor:pointer;
+  transition:background var(--t-fast) var(--ease-out), border-color var(--t-fast) var(--ease-out);
+}
+.mh-coverph-retry:hover{background:var(--surface-3);border-color:var(--line-strong)}
+.mh-coverph-retry:active{background:var(--press-bg);transition-duration:0s}
+.thumbcell .mh-coverph{width:100%;aspect-ratio:3/4;border-bottom:1px solid var(--hair)}
+.librthumb .mh-coverph{width:100%;height:100%;padding:3px;gap:1px}
+.librthumb .mh-coverph-ico svg{width:14px;height:14px}
+.librthumb .mh-coverph-txt{display:none}
+.librthumb .mh-coverph-retry{height:16px;padding:0 5px;font-size:8px;margin-top:0}
+
 .thumbcell .tcname {
   position:absolute;left:0;right:0;bottom:0;z-index:1;margin:0;
   padding:10px 10px 0;border-bottom:8px solid transparent;border-radius:0;
@@ -593,7 +619,7 @@ input.dirty{border-color:var(--warn);box-shadow:0 0 0 3px var(--warn-soft)}
 }
 .thumbcell .tcmeta {
   display:flex;align-items:center;justify-content:space-between;gap:6px;
-  font-size:11px;color:var(--ink-2);padding:0 12px 11px;font-variant-numeric:tabular-nums;
+  font-size:11.5px;color:var(--ink-2);padding:0 12px 11px;font-variant-numeric:tabular-nums;
 }
 .thumbcell .tcmeta .tctail {display:inline-flex;align-items:center;gap:5px;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;}
 .thumbcell .tcmeta .fmt {font-style:normal;opacity:.75;}

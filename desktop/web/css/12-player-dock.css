@@ -102,11 +102,15 @@ body.pd-vid.pd-full #glassLayer{visibility:hidden;clip-path:none}
   --pd-bad-line:var(--danger-line);
   --pd-r:var(--radius,14px);
   --pd-gap:14px;
+  --pd-bar:88px;
+  --pd-safe-b:calc(var(--pd-bar) + 12px);
+  --pd-focus-ring:inset 0 0 0 1.5px var(--pd-ac);
+  --pd-on-bg:var(--pd-ac-soft);
+  --pd-on-ink:var(--pd-ac);
 }
 
 .pdock{
   --pd-top:44px;
-  --pd-bar:58px;
   --pd-inset:12px;
   --pd-menu:clamp(264px,30vw,312px);
   --pd-bar-fill:0;
@@ -131,7 +135,7 @@ body.pd-vid.pd-full #glassLayer{visibility:hidden;clip-path:none}
   border:0;
   box-shadow:none;
   background:transparent;
-  color:rgba(255,255,255,.92);
+  color:var(--p-ink);
   text-shadow:none;
   border-radius:var(--radius-sm);
 }
@@ -226,17 +230,18 @@ body.pd-vid.pd-full #glassLayer{visibility:hidden;clip-path:none}
 
 .pdg-modes{
   display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:2px;
-  margin:2px 6px 4px;padding:3px;border-radius:11px;background:rgba(255,255,255,.065);
+  margin:2px 6px 4px;padding:3px;border-radius:var(--radius-sm);background:var(--p-face);
 }
 .pdg-modes button{
   height:26px;padding:0 4px;font:inherit;font-size:11.5px;font-weight:500;
   border:0;border-radius:var(--radius-sm);
-  background:transparent;color:rgba(255,255,255,.78);cursor:pointer;white-space:nowrap;box-shadow:none;
+  background:transparent;color:var(--pd-dim);cursor:pointer;white-space:nowrap;box-shadow:none;
   transition:background var(--t-mid) var(--ease-out),color var(--t-mid) var(--ease-out),box-shadow var(--t-mid) var(--ease-out);
 }
-.pdg-modes button:hover:not(.on){color:#fff;background:rgba(255,255,255,.08);box-shadow:none}
+.pdg-modes button:hover:not(.on){color:var(--p-ink);background:var(--p-row-hover);box-shadow:none}
+.pdg-modes button:active:not(:disabled){background:var(--p-row-on);transition-duration:0s}
 .pdg-modes button.on{
-  background:rgba(255,255,255,.17);color:#fff;font-weight:600;
+  background:var(--pd-on-bg);color:var(--pd-on-ink);font-weight:600;
   box-shadow:none;
 }
 .pddot{width:6px;height:6px;border-radius:50%;background:var(--pd-ac);flex:none;opacity:.9}
@@ -280,9 +285,9 @@ body.pd-vid.pd-full #glassLayer{visibility:hidden;clip-path:none}
 .pddm-fade{opacity:0}
 
 button.pdskip{
-  position:absolute;right:18px;bottom:calc(var(--pd-bar) + 14px);z-index:9;
+  position:absolute;right:18px;bottom:var(--pd-safe-b);z-index:9;
   display:inline-flex;align-items:center;gap:6px;
-  height:32px;padding:0 14px;border-radius:var(--radius-sm,10px);
+  height:32px;padding:0 14px;border-radius:var(--radius-sm);
   border:1px solid var(--p-glass-edge);
   background:var(--p-glass-lite);
   color:var(--p-ink);
@@ -293,16 +298,18 @@ button.pdskip{
   transition:opacity var(--t-mid) var(--ease-out),transform var(--t-mid) var(--ease-out),background var(--t-mid) var(--ease-out);
 }
 button.pdskip:hover:not(:disabled){background:var(--p-glass);border-color:var(--p-glass-edge);color:var(--p-ink)}
-button.pdskip:focus-visible{outline:none;box-shadow:0 0 0 2px var(--pd-ac-soft),var(--p-glass-rim)}
+button.pdskip:focus-visible{outline:none;box-shadow:var(--pd-focus-ring),var(--p-glass-rim)}
+button.pdskip:active:not(:disabled){background:var(--p-row-on);transition-duration:0s}
 button.pdskip[hidden]{display:none}
 .pdock.bars-off button.pdskip{bottom:18px}
 
 /* 片尾连播卡：与「跳过片尾」同位（右下角、栏上方），卡片出来时那颗按钮收起。
    倒计时条只动 transform（scaleX）+ linear 过渡，走合成器；不遮进度条。 */
 .pdnext{
-  position:absolute;right:18px;bottom:calc(var(--pd-bar) + 14px);z-index:9;
-  width:min(300px,calc(100% - 36px));padding:10px 12px 9px;
-  border-radius:var(--radius-sm,10px);
+  position:absolute;left:18px;right:18px;bottom:var(--pd-safe-b);z-index:9;
+  width:auto;max-width:300px;margin-left:auto;margin-right:0;padding:10px 12px 9px;
+  border-radius:var(--pd-r);
+  corner-shape:squircle;
   border:1px solid var(--p-glass-edge);
   background:var(--p-glass-lite);
   color:var(--p-ink);
@@ -313,6 +320,8 @@ button.pdskip[hidden]{display:none}
   transition:opacity var(--t-mid) var(--ease-out),transform var(--t-mid) var(--ease-out);
 }
 .pdnext[hidden]{display:none}
+.pdnext.show{animation:pdnextIn var(--t-mid) var(--ease-out)}
+@keyframes pdnextIn{from{opacity:0;transform:translateY(8px) scale(.98)}to{opacity:1;transform:none}}
 .pdock.bars-off .pdnext{bottom:18px}
 .pdnext-row{display:flex;align-items:center;gap:8px;min-width:0}
 .pdnext-t{
@@ -320,20 +329,21 @@ button.pdskip[hidden]{display:none}
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
 }
 .pdnext-btn{
-  flex:0 0 auto;height:26px;padding:0 10px;border-radius:var(--radius-xs,6px);
+  flex:0 0 auto;height:30px;padding:0 10px;border-radius:var(--radius-sm);
   border:1px solid var(--p-glass-edge);background:transparent;color:var(--p-ink);
   font-size:11.5px;font-weight:600;cursor:pointer;
   transition:background var(--t-fast) var(--ease-out),color var(--t-fast) var(--ease-out),border-color var(--t-fast) var(--ease-out);
 }
 .pdnext-btn:hover{background:var(--p-row-hover)}
-.pdnext-btn:focus-visible{outline:none;box-shadow:0 0 0 2px var(--pd-ac-soft)}
+.pdnext-btn:focus-visible{outline:none;box-shadow:var(--pd-focus-ring)}
+.pdnext-btn:active:not(:disabled){background:var(--p-row-on);transition-duration:0s}
 .pdnext-go{border-color:var(--pd-ac);color:var(--pd-ac)}
 .pdnext-foot{display:flex;align-items:center;gap:8px;margin-top:8px}
 .pdnext-bar{flex:1 1 auto;min-width:0;height:3px;border-radius:2px;background:var(--p-seg-track);overflow:hidden}
 .pdnext-bar i{
   display:block;height:100%;background:var(--pd-ac);
   transform-origin:left center;transform:scaleX(1);
-  transition:transform .32s linear;
+  transition:transform var(--t-mid) linear;
 }
 .pdnext-n{
   flex:0 0 auto;min-width:34px;text-align:right;
@@ -342,21 +352,25 @@ button.pdskip[hidden]{display:none}
 
 .pdock.vid-off .pdstage{background:#07090c}
 
-.pdtip{position:absolute;left:50%;top:calc(50% + 56px);transform:translate(-50%,-50%);z-index:3;
-  color:var(--pd-dim);font-size:12.5px;letter-spacing:.04em;pointer-events:none;
-  filter:drop-shadow(0 1px 3px rgba(0,0,0,.55));opacity:0;transition:opacity var(--t-mid) var(--ease-out)}
+.pdtip{position:absolute;left:50%;top:calc(50% + 46px);transform:translate(-50%,-50%);z-index:3;
+  display:inline-flex;align-items:center;gap:8px;padding:7px 12px;border-radius:var(--radius-sm);
+  background:var(--p-glass-lite);color:var(--p-ink);border:1px solid var(--p-glass-edge);
+  box-shadow:var(--p-glass-shadow),var(--p-glass-rim);
+  font-size:12.5px;letter-spacing:.04em;pointer-events:none;
+  opacity:0;transition:opacity var(--t-mid) var(--ease-out)}
 .pdtip.on{opacity:1}
 
-.pdtip .afdots.mhspin{display:inline-block;width:22px;height:22px;border:2px solid rgba(255,255,255,.2);
-  border-top-color:#38bdf8;border-radius:50%;box-sizing:border-box;animation:mhSpin .8s linear infinite}
+.pdtip .afdots.mhspin{display:inline-block;width:22px;height:22px;border:2px solid var(--p-track);
+  border-top-color:var(--pd-ac);border-radius:50%;box-sizing:border-box;animation:mhSpin var(--t-slow) linear infinite}
 
 .pdosd{
   position:absolute;left:50%;top:50%;z-index:8;
   display:flex;align-items:center;gap:8px;
-  padding:8px 15px;border-radius:var(--radius-sm,12px);
-  background:var(--p-glass-lite);color:#f5f7fa;
+  max-width:calc(100% - 32px);
+  padding:9px 15px;border-radius:var(--radius-sm);
+  background:var(--p-glass-lite);color:var(--p-ink);
   border:1px solid var(--p-glass-edge);
-  font-size:12.5px;letter-spacing:.01em;
+  font-size:13px;letter-spacing:.01em;
   transform:translate(-50%,-50%) scale(.94);
   opacity:0;pointer-events:none;
   transition:opacity var(--t-fast) var(--ease-out),transform var(--t-mid) var(--ease-out);
@@ -369,7 +383,7 @@ button.pdskip[hidden]{display:none}
 .pdosd-i{display:grid;place-items:center}
 .pdosd-i svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.7;
   stroke-linecap:round;stroke-linejoin:round;display:block}
-.pdosd-t{font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
+.pdosd-t{min-width:0;max-width:min(64vw,420px);font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pdosd-t[hidden]{display:none}
 
 .pdosd.icon-only{width:48px;height:48px;padding:0;border-radius:50%;justify-content:center}
@@ -387,13 +401,14 @@ button.pdskip[hidden]{display:none}
   max-height:calc(100% - var(--pd-top) - var(--pd-bar) - 24px);
   z-index:var(--z-player-panel);
   width:0;overflow:hidden;
-  background:rgba(24,25,29,.84);
-  -webkit-backdrop-filter:blur(24px) saturate(1.4);
-  backdrop-filter:blur(24px) saturate(1.4);
-  border:0;
-  border-radius:20px;
-  corner-shape:round;
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.08),0 20px 48px rgba(0,0,0,.42);
+  background:var(--p-glass);
+  color:var(--p-ink);
+  -webkit-backdrop-filter:blur(var(--glass-blur,0px)) saturate(1.4);
+  backdrop-filter:blur(var(--glass-blur,0px)) saturate(1.4);
+  border:1px solid var(--p-glass-edge);
+  border-radius:var(--pd-r);
+  corner-shape:squircle;
+  box-shadow:var(--p-glass-rim),var(--p-glass-shadow);
   opacity:0;
   transition:width var(--t-mid) var(--ease-out),opacity var(--t-mid) var(--ease-out);
 }
@@ -426,14 +441,14 @@ button.pdskip[hidden]{display:none}
 
 .pdmh{
   flex:none;display:flex;align-items:center;gap:8px;
-  padding:11px 13px 10px;
+  padding:12px 14px 11px;
   border-bottom:1px solid var(--pd-line);
-  font-weight:600;color:rgba(255,255,255,.92);
+  font-weight:600;color:var(--p-ink);
 }
 .pdmh-i{display:grid;place-items:center;color:var(--pd-ac);flex:none}
 .pdmh-i svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.7;
   stroke-linecap:round;stroke-linejoin:round;display:block}
-.pdmh-t{font-size:13px;font-weight:600;letter-spacing:-.01em;color:rgba(255,255,255,.92);
+.pdmh-t{font-size:13px;font-weight:600;letter-spacing:-.01em;color:var(--p-ink);
   flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pdmh-b{
   flex:none;font-size:10.5px;font-weight:600;line-height:1.2;
@@ -445,7 +460,7 @@ button.pdskip[hidden]{display:none}
 
 .pdmscroll{
   flex:0 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;
-  padding:10px 10px 14px;
+  padding:10px 14px 14px;
   scroll-padding-block:28px;
   scrollbar-width:none;
   -webkit-mask:
@@ -486,29 +501,31 @@ button.pdopt{
   display:flex;align-items:center;justify-content:flex-start;gap:8px;width:100%;height:auto;min-height:34px;
   padding:7px 9px;margin:0;
   border:0;border-radius:var(--radius-sm);
-  background:rgba(255,255,255,.05);color:rgba(255,255,255,.78);
+  background:var(--p-face);color:var(--pd-dim);
   font-size:12.5px;font-weight:500;line-height:1.3;text-align:left;cursor:pointer;box-shadow:none;
   transition:background var(--t-fast) var(--ease-out),border-color var(--t-fast) var(--ease-out),color var(--t-fast) var(--ease-out);
 }
-button.pdopt:hover:not(:disabled){background:rgba(255,255,255,.10);border-color:transparent;color:#fff;box-shadow:none}
+button.pdopt:hover:not(:disabled){background:var(--p-row-hover);border-color:transparent;color:var(--p-ink);box-shadow:none}
 .pdopt-i{display:grid;place-items:center;color:var(--pd-dim);flex:none}
 .pdopt-i svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.7;
   stroke-linecap:round;stroke-linejoin:round;display:block}
-button.pdopt:hover .pdopt-i,button.pdopt.on .pdopt-i{color:var(--p-ink)}
+button.pdopt:hover .pdopt-i{color:var(--p-ink)}
+button.pdopt.on .pdopt-i{color:var(--pd-on-ink)}
 .pdopt-m{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:1px}
 .pdopt-l{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:inherit}
 .pdopt-s{font-style:normal;font-size:10.5px;font-weight:400;color:var(--pd-dim);
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 button.pdopt small{color:var(--pd-dim);font-size:10.5px;white-space:nowrap;flex:none}
 button.pdopt.on{
-  background:rgba(255,255,255,.16);
+  background:var(--pd-on-bg);
   border-color:transparent;
-  color:#fff;font-weight:600;
+  color:var(--pd-on-ink);font-weight:600;
   box-shadow:none;
 }
 button.pdopt.on:hover:not(:disabled){
-  background:rgba(255,255,255,.20);
+  background:var(--p-row-on);
   border-color:transparent;
+  color:var(--pd-on-ink);
   box-shadow:none;
 }
 button.pdopt.on small{color:var(--pd-dim)}

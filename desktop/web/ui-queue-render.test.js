@@ -7,6 +7,7 @@ const vm = require('node:vm');
 const path = require('node:path');
 
 const code = fs.readFileSync(path.join(__dirname, 'ui-queue.js'), 'utf8');
+const emptyCode = fs.readFileSync(path.join(__dirname, 'ui-empty.js'), 'utf8');
 
 function loadQueue() {
   const box = { hidden: true, innerHTML: '', querySelectorAll: () => [], setAttribute() {} };
@@ -31,6 +32,7 @@ function loadQueue() {
     openExternal: () => {},
   };
   ctx.window.queueBox = box;
+  vm.runInNewContext(emptyCode, ctx);
   vm.runInNewContext(code, ctx);
   return { ctx, box };
 }

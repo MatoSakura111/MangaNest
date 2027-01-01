@@ -298,6 +298,7 @@ function readerAutoOnVisibility() {
       try { cancelAnimationFrame(readerAutoCtl.raf); } catch (e) { }
       readerAutoCtl.raf = 0;
     }
+    readerAutoSyncMenu();
     return;
   }
   if (readerAutoCtl.page && !readerAutoCtl.timer) readerAutoSchedulePage();
@@ -305,6 +306,7 @@ function readerAutoOnVisibility() {
     readerAutoCtl.lastTs = 0;
     readerAutoCtl.raf = requestAnimationFrame(readerAutoScrollTick);
   }
+  readerAutoSyncMenu();
 }
 function readerAutoBindVisibility() {
   if (readerAutoCtl.visBound) return;
@@ -460,8 +462,16 @@ function readerUpdatePos() {
   var seek = readerEl("readerSeek");
   if (pos) pos.textContent = label;
   if (binfo) binfo.textContent = label;
-  if (seek && !seek.classList.contains("dragging")) {
-    readerSliderSet(seek, total > 1 ? readerState.cur / (total - 1) : 1);
+  if (seek) {
+    if (seek.setAttribute) {
+      seek.setAttribute("aria-valuemin", "1");
+      seek.setAttribute("aria-valuemax", String(Math.max(1, total)));
+      seek.setAttribute("aria-valuenow", String(readerState.cur + 1));
+      seek.setAttribute("aria-valuetext", label);
+    }
+    if (!seek.classList.contains("dragging")) {
+      readerSliderSet(seek, total > 1 ? readerState.cur / (total - 1) : 1);
+    }
   }
   readerUpdateNav();
  /* .9 合集：顶部「卷 N/M」、卷首角标、卷尾浮条都跟着页变化更新 */
@@ -508,9 +518,14 @@ function readerSliderSet(root, pct) {
   root.style.setProperty("--p", String(Math.max(0, Math.min(1, pct))));
 }
 
-function readerSliderBind(root, onDrag, onCommit) {
+function readerSliderBind(root, onDrag, onCommit, opts) {
   if (!root || root.dataset.bound === "1") return;
   root.dataset.bound = "1";
+  root._rDrag = onDrag || null;
+  root._rCommit = onCommit || null;
+  root._rStep = (opts && opts.step) || 0.05;
+  if (root.setAttribute && !(root.getAttribute && root.getAttribute("role"))) root.setAttribute("role", "slider");
+  if (root.setAttribute && !(root.getAttribute && root.getAttribute("tabindex"))) root.setAttribute("tabindex", "0");
   var track = root.querySelector(".rslider-track");
   if (!track) return;
   var dragging = false, rect = null, lastPct = 0;
@@ -551,6 +566,37 @@ function readerSliderBind(root, onDrag, onCommit) {
   root.addEventListener("pointercancel", end);
 }
 
+/* 滑块键盘步进：由 input.js 既有 readerKeys 入口调用（不另挂 keydown 监听）。
+   返回 true 表示该按键已被滑块消费，不再当成翻页快捷键。 */
+function readerSliderStep(root, key, ev) {
+  if (!root || (!root._rDrag && !root._rCommit)) return false;
+  if (key !== "ArrowLeft" && key !== "ArrowRight" && key !== "ArrowUp" && key !== "ArrowDown"
+      && key !== "Home" && key !== "End" && key !== "PageUp" && key !== "PageDown") return false;
+  if (ev && ev.preventDefault) ev.preventDefault();
+  if (ev && ev.stopPropagation) ev.stopPropagation();
+  var cur = NaN;
+  try { cur = parseFloat(root.style.getPropertyValue("--p")); } catch (e) { cur = NaN; }
+  if (!isFinite(cur)) cur = 0;
+  var step = 0.05;
+  try {
+    step = typeof root._rStep === "function" ? root._rStep()
+      : (typeof root._rStep === "number" ? root._rStep : 0.05);
+  } catch (e) { step = 0.05; }
+  if (!(step > 0)) step = 0.05;
+  var pct = cur;
+  if (key === "Home") pct = 0;
+  else if (key === "End") pct = 1;
+  else if (key === "ArrowLeft" || key === "ArrowDown") pct = cur - step;
+  else if (key === "ArrowRight" || key === "ArrowUp") pct = cur + step;
+  else if (key === "PageDown") pct = cur + step * 5;
+  else if (key === "PageUp") pct = cur - step * 5;
+  pct = Math.max(0, Math.min(1, pct));
+  readerSliderSet(root, pct);
+  if (root._rDrag) root._rDrag(pct);
+  if (root._rCommit) root._rCommit(pct);
+  return true;
+}
+
 /* 底部跳页：**拖动过程中只跟手**（圆点 + 蓝条 + 右侧数字），不碰页面；松手才跳页。
    每次值变化都重建图片是卡顿的来源，翻到第几页看右边数字就够了。 */
 var readerSeekDrag = -1;
@@ -559,16 +605,31 @@ var readerSeekDrag = -1;
    不做这种回写 —— 目标是已知的，没必要再拿滚动位置反推。 */
 var readerJumpUntil = 0;
 function readerBindSeek() {
-  readerSliderBind(readerEl("readerSeek"), function (pct) {
+  var seek = readerEl("readerSeek");
+  if (seek && seek.setAttribute) seek.setAttribute("aria-label", "跳页");
+  readerSliderBind(seek, function (pct) {
     var total = readerState.total || readerState.pages.length;
+    if (!(total > 0)) total = 1;
     readerSeekDrag = total > 1 ? Math.round(pct * (total - 1)) : 0;
     var info = readerEl("readerBottomInfo");
-    if (info) info.textContent = (readerSeekDrag + 1) + " / " + total;
+    var label = (readerSeekDrag + 1) + " / " + total;
+    if (info) info.textContent = label;
+    if (seek && seek.setAttribute) {
+      seek.setAttribute("aria-valuemin", "1");
+      seek.setAttribute("aria-valuemax", String(total));
+      seek.setAttribute("aria-valuenow", String(readerSeekDrag + 1));
+      seek.setAttribute("aria-valuetext", label);
+    }
   }, function () {
  /* .8：原来这里传 instant=true —— 拖动进度条**一律硬切**（连相邻的也是）。
        现在交给 readerGoPage 自己判：相邻走翻页滑动，跨屏走 ANIM.jump。 */
     if (readerSeekDrag >= 0) readerGoPage(readerSeekDrag, false);
     readerSeekDrag = -1;
+  }, {
+    step: function () {
+      var total = readerState.total || readerState.pages.length;
+      return total > 1 ? 1 / (total - 1) : 1;
+    }
   });
 }
 

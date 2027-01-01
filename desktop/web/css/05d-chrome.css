@@ -625,7 +625,7 @@ body:not(.dark) .ws-shell .ws-group{background:rgba(15,23,42,.045);box-shadow:in
 .ws-row-ctl button.ws-repo-btn:hover:not(:disabled) .ws-repo-ext,
 .ws-row-ctl button.ws-repo-btn:focus-visible .ws-repo-ext{opacity:1;color:var(--accent)}
 .ws-row-ctl{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex:0 1 auto;min-width:0;flex-wrap:wrap}
-.ws-row-ctl label.check{margin:0;display:inline-flex;align-items:center;min-height:34px;height:34px}
+.ws-row-ctl label.check{margin:0;display:inline-flex;align-items:center;min-height:32px;height:32px}
 .ws-topacts .savenote,
 .ws-topacts .savenote.show{
   display:inline-flex;align-items:center;gap:5px;
@@ -639,9 +639,10 @@ body:not(.dark) .ws-shell .ws-group{background:rgba(15,23,42,.045);box-shadow:in
 .ws-topacts .savenote svg{flex:none;display:block}
 .ws-ctl-wide{flex:0 1 380px;width:380px;max-width:100%}
 .ws-ctl-wide>input,.ws-ctl-wide>select,.ws-ctl-wide>.csel,.ws-ctl-wide>.ws-pathbox,.ws-ctl-wide>.ws-pair,.ws-ctl-wide>.ws-colctl{width:100%}
-.ws-row-ctl>select{min-width:180px}
-.ws-row-ctl>.csel{min-width:0}
-.ws-row-ctl>.csel>.csel-face{justify-self:end}
+.ws-row-ctl>select{min-width:180px;max-width:320px;min-height:32px}
+.ws-row-ctl>input{min-height:32px}
+.ws-row-ctl>.csel{min-width:0;max-width:320px}
+.ws-row-ctl>.csel>.csel-face{justify-self:end;min-height:32px}
 .ws-pathbox{display:flex;align-items:center;gap:8px}
 .ws-pathbox>input{flex:1 1 auto;min-width:0}
 .ws-pathbox>button,.ws-row-ctl button{white-space:nowrap;flex:none;height:32px;min-height:32px;border-radius:var(--radius-sm);corner-shape:squircle;border-color:transparent}
@@ -675,7 +676,7 @@ body:not(.dark) .ws-shell .ws-group{background:rgba(15,23,42,.045);box-shadow:in
 .ws-fold-body>.ws-row+.ws-row{padding-top:12px;border-top:1px solid var(--hair)}
 .ws-fold-body.ws-fold-list{padding:0;gap:0}
 .ws-fold-acts{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap;flex:0 1 auto;min-width:0;flex-shrink:0}
-.ws-fold-acts label.check{margin:0;display:inline-flex;align-items:center;height:28px;min-height:28px}
+.ws-fold-acts label.check{margin:0;display:inline-flex;align-items:center;height:32px;min-height:32px}
 .ws-fold-acts label.cacheall input{pointer-events:none}
 .ws-fold-list>.hint,.ws-fold-list .cacherows>.hint{margin:0;padding:8px 18px 12px}
 .ws-fold-list>.ws-row:not(.ws-chanblock){padding:11px 18px}
@@ -685,9 +686,8 @@ body:not(.dark) .ws-shell .ws-group{background:rgba(15,23,42,.045);box-shadow:in
 .ws-fold-list>.ws-fold+.ws-row,.ws-fold-list>.ws-row+.ws-fold{border-top:1px solid var(--hair)}
 .ws-ctxwrap{display:flex;flex-direction:column;gap:14px}
 .ws-ctxsec{display:flex;flex-direction:column;gap:8px}
-.ws-ctxhead{display:flex;align-items:center;gap:8px;font-size:12.5px}
-.ws-ctxhead>b{margin-right:auto}
-.ws-ctxhead>.hint{margin:0}
+.ws-ctxsec .ws-ghead{margin-bottom:2px}
+.ws-ctxsec .ws-ghead .hint{margin:0 8px 0 auto;align-self:center}
 .ws-paramgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px 12px}
 .ws-ifield{display:flex;flex-direction:column;gap:4px;min-width:0}
 .ws-ilbl{font-size:11.5px;font-weight:600;color:var(--sub,inherit)}

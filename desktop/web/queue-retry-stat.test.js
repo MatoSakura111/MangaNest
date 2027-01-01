@@ -96,6 +96,7 @@ function loadPage() {
   ctx.get = getEl;
   ctx.window = ctx;
   vm.createContext(ctx);
+  vm.runInContext(read('ui-empty.js'), ctx);
   vm.runInContext(read('queue-ui/downloads.js'), ctx);
   vm.runInContext(read('queue-ui.js'), ctx);
   const click = (btn) => {

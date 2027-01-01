@@ -528,7 +528,7 @@ function bindLook() {
     const hasBg = !!bgImage;
     if (!await appConfirm(hasBg
       ? '恢复默认外观会同时移除当前背景图，确定继续？'
-      : '恢复默认外观？')) return;
+      : '恢复默认外观？', { danger: true })) return;
     await runBgAction(rl, '恢复默认外观失败', async () => {
       await clearBgPost('移除背景图失败');
       look = { ...LOOK_DEF };

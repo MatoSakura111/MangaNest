@@ -303,7 +303,7 @@ test('4) 小窗契约：独立小窗页 + player-dock/mini/stage/paint/CSS/index
 
   const css05g = read('css/05g-mini.css');
   assert.ok(/body\.miniwin \.pdmini\{[^}]*width:100vw;height:100vh/.test(css05g), '05g-mini.css .pdmini 应铺满视口');
-  assert.ok(/body\.miniwin \.pdmini\{[^}]*box-shadow:inset 0 0 0 1px rgba\(255,255,255,\.24\)/.test(css05g),
+  assert.ok(/body\.miniwin \.pdmini\{[^}]*box-shadow:inset 0 0 0 1px var\(--mini-edge\)/.test(css05g),
     '05g-mini.css .pdmini 只保留 inset 描边，无外阴影');
   assert.ok(/body\.miniwin \.pdmini-grip\{[^}]*cursor:move/.test(css05g), '05g-mini.css 应含拖动手柄样式');
   assert.ok(/body\.miniwin \.pdmini-btn\.on\{/.test(css05g), '05g-mini.css 应含小窗开关 on 态');

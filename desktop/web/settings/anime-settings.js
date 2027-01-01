@@ -90,7 +90,10 @@ window.MHANIME_SETTINGS = (function () {
     }
     return Promise.all(jobs).then(function () {
       setDirty(false);
-      if (!silent) toast('动画与播放设置已保存', 2800);
+      /* 与「保存设置」共用同一 savenote 反馈，不再各弹独立成功 toast。 */
+      if (!silent && typeof window.showSaveNote === 'function') {
+        window.showSaveNote('ok', '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.2 8.4l3.1 3.1 6.5-6.8"/></svg><span>已保存</span>');
+      }
       setTimeout(paintSubStatus, 1000);
     }).catch(function (e) {
       toast('保存失败：' + ((e && e.message) || e), 4000);

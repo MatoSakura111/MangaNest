@@ -164,6 +164,28 @@ function libCoverUrl(b, containerBook, width) {
   return '';
 }
 
+/** 封面失败占位 HTML —— 全项目唯一实现（漫画网格卡、动画失败占位共用同一套视觉语言）：
+ *  线性图片图标 + 一句说明 + 可点重试。返回完整的 `<div class="mh-coverph">`。
+ *  调用方接管 `.mh-coverph-retry` 的点击（重试加载），样式在 05c/07b 的原归属块。
+ *  opts: { label, cls, title }  —— label 默认「封面加载不出来」，cls 追加语义类（如 imgfail）。 */
+function coverPhHtml(opts) {
+  opts = opts || {};
+  var cls = 'mh-coverph' + (opts.cls ? (' ' + String(opts.cls)) : '');
+  var label = opts.label == null ? '封面加载不出来' : String(opts.label);
+  var titleAttr = opts.title ? (' title="' + escAttr(String(opts.title)) + '"') : '';
+  return '<div class="' + escAttr(cls) + '"' + titleAttr + '>'
+    + '<span class="mh-coverph-ico" aria-hidden="true">'
+    + '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" '
+    + 'stroke-linecap="round" stroke-linejoin="round">'
+    + '<rect x="3" y="3" width="18" height="18" rx="2"/>'
+    + '<circle cx="8.5" cy="8.5" r="1.6"/>'
+    + '<path d="M21 15.5l-4.5-4.5a2 2 0 0 0-2.8 0L6 18.5"/></svg>'
+    + '</span>'
+    + '<span class="mh-coverph-txt">' + escAttr(label) + '</span>'
+    + '<button class="mh-coverph-retry" type="button">重试</button>'
+    + '</div>';
+}
+
 /** 动画封面地址 —— 全项目唯一实现（桌面端）。
  *  封面 URL 有三种形态：远程 http(s) URL、本地预烤 `/prebaked/covers/...`、已拼好的代理地址。
  *  本地预烤路径直接同源返回；远程才走 `/api/anime/pic` 代理并带宽度。

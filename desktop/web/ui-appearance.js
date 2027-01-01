@@ -63,7 +63,9 @@ function queueLookSend(keepalive) {
   } else {
     req = post('/api/config', { [LOOK_CFG_KEY]: snapshot });
   }
-  Promise.resolve(req).catch(function (e) {
+  Promise.resolve(req).then(function () {
+    showLookSaved();
+  }).catch(function (e) {
     if (window.console && console.warn) console.warn('[appearance] look save failed:', e);
   }).then(finish);
 }
@@ -90,6 +92,24 @@ function flushLook() {
 function saveLook() {
   try { localStorage.setItem('look', JSON.stringify(look)); } catch (e) { }
   pushLookSoon();
+}
+
+/* 外观自动保存后，在顶栏 .ws-topacts 复用同款 savenote 短暂显示「已保存」。
+   与 #tab-set 的 #saveNote 同一套 .savenote 皮肤，仅存在于 #tab-look 顶栏。 */
+let _lookNoteTimer = 0;
+function showLookSaved() {
+  if (typeof document === 'undefined' || !document.getElementById) return;
+  var el = document.getElementById('lookSaveNote');
+  if (!el) return;
+  el.className = 'savenote show ok';
+  el.innerHTML = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.2 8.4l3.1 3.1 6.5-6.8"/></svg><span>已保存</span>';
+  el.hidden = false;
+  if (typeof setTimeout !== 'function') return;
+  clearTimeout(_lookNoteTimer);
+  _lookNoteTimer = setTimeout(function () {
+    el.hidden = true;
+    el.className = 'savenote';
+  }, 1400);
 }
 
 function syncLookOnFocus() {

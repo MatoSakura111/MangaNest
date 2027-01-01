@@ -200,10 +200,37 @@ var LIBTHUMB = (function () {
   }
 
   function placeholder(img) {
-    var ph = document.createElement('div');
-    ph.className = 'thumbph imgfail';
-    ph.textContent = '封面加载不出来';
-    ph.title = (img.getAttribute('src') || '');
+    var src = img.getAttribute('data-src') || img.getAttribute('src') || '';
+    var tmp = document.createElement('div');
+    tmp.innerHTML = (typeof coverPhHtml === 'function')
+      ? coverPhHtml({ cls: 'imgfail', title: src })
+      : '<div class="mh-coverph imgfail"><span class="mh-coverph-txt">封面加载不出来</span></div>';
+    var ph = tmp.firstElementChild;
+    if (!ph) return;
+    var retry = ph.querySelector('.mh-coverph-retry');
+    if (retry) {
+      retry.onclick = function (ev) {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        if (ev && ev.preventDefault) ev.preventDefault();
+        /* 用一张全新 img 重试（绕过已判死的节点），重新纳入自愈看门狗 */
+        var again = document.createElement('img');
+        again.className = img.className || 'skel';
+        again.setAttribute('width', '300');
+        again.setAttribute('height', '400');
+        again.setAttribute('loading', 'eager');
+        again.setAttribute('decoding', 'async');
+        again.setAttribute('alt', '');
+        again.setAttribute('data-act', 'img');
+        again.setAttribute('data-src', src);
+        again.dataset.hretry = '';
+        again.__mhRetry = 0;
+        again.src = bust(src, 1);
+        if (ph.parentNode) ph.parentNode.replaceChild(again, ph);
+        var wrap = (again.closest && (again.closest('.thumbgrid') || again.closest('.librows')))
+          || (typeof document !== 'undefined' ? document.getElementById('libContent') : null);
+        if (wrap) { try { wireRelease(wrap); } catch (e) {} watch(wrap); }
+      };
+    }
     if (img.parentNode) img.parentNode.replaceChild(ph, img);
   }
 

@@ -31,7 +31,7 @@ function libRow(b) {
        链接行不再单独占一行 —— URL 挪到整行的 title 上，要看/要复制走「⋯」菜单，
        换来的是每本从 96px 压到 54px，一屏多看三四本。 */
     + '<div class="librline">'
-    + '<div class="librtitle" data-notip="1">' + escText(m.title) + '</div>'
+    + '<div class="librtitle" data-notip="1" title="' + escAttr(m.title) + '">' + escText(m.title) + '</div>'
     + '<div class="librmeta">'
  /*：分类回到列表行（「分类没了」——网格里每格有分类，
        列表里一行都没有，切过来就像分类丢了）。合集行不写，合集有自己的身份标签。 */

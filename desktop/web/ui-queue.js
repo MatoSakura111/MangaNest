@@ -37,7 +37,7 @@ async function queueAction(action, body) {
   try {
     r = await post('/api/queue/' + action, body || {});
   } catch (e) {
-    toast('队列操作失败（' + action + '）：' + ((e && e.message) || e), 4500);
+    toast('队列操作失败（' + action + '）：' + ((e && e.message) || e), 4500, true);
     return null;
   }
   // 没带 queue 的响应（老接口）不许拿去重画：renderQueue(undefined) 会把抽屉藏掉
@@ -51,11 +51,13 @@ async function queueAction(action, body) {
 
 /** 单项「重试」：把这一本从失败改回待跑，再让队列真的跑起来。
  *  已传过的图在索引里命中，秒过不重传；页面会重写一次（链接不变）。 */
-async function queueRetryOne(path) {
+async function queueRetryOne(path, btn) {
   const r = await queueAction('start', { paths: [path] });
   if (!r) return;
-  if (!r.retried) return toast('这本没有可重试的失败项（可能在跑或已完成）', 3600);
-  toast('已重新排队（已传过的图会跳过）', 3200);
+  if (!r.retried) return toast('这本没有可重试的失败项（可能在跑或已完成）', 3600, true);
+  if (btn && window.ANIM && typeof window.ANIM.buttonLoading === 'function') {
+    window.ANIM.buttonLoading(btn, 'done');
+  }
   queueKick();
 }
 
@@ -76,8 +78,7 @@ async function queueRemoveOne(path) {
         const r = await queueAction('remove', { path: path });
         qPendingRemove.delete(path);
         if (!r) { queueRenderSnap(); return; }
-        if (!r.removed) { toast('没删掉：这本已经不在队列里了', 3200); return; }
-        toast(wasRunning ? '已移除：正在停止上传并保留已传进度…' : '已移出队列（已上传的图和页面保留）', 3600);
+        if (!r.removed) { toast('没删掉：这本已经不在队列里了', 3200, true); return; }
         queueAfterRemove();
       },
       cancel: function () {
@@ -89,7 +90,7 @@ async function queueRemoveOne(path) {
   }
   const r = await queueAction('remove', { path: path });
   if (!r) return;
-  if (!r.removed) return toast('没删掉：这本已经不在队列里了', 3200);
+  if (!r.removed) return toast('没删掉：这本已经不在队列里了', 3200, true);
   qSel.delete(path);
   toast(wasRunning ? '已移除：正在停止上传并保留已传进度…' : '已移出队列（已上传的图和页面保留）', 3600);
   queueAfterRemove();
@@ -107,7 +108,7 @@ async function queuePauseResume(action, endpoint, msg, ms) {
   const r = await queueAction(action);
   try { await post(endpoint, {}); } catch (e) { }
   if (!r) return;
-  toast(msg, ms);
+  if (action !== 'resume') toast(msg, ms);
   if (typeof poll === 'function') poll();
 }
 async function queuePauseAll() {
@@ -123,8 +124,8 @@ async function queueResumeAll() {
 async function queueStopAll() {
   let r = null;
   try { r = await post('/api/cancel', {}); }
-  catch (e) { return toast('停止失败：' + e.message, 4000); }
-  if (r && r.ok === false) toast('现在没有在跑的任务', 4000);
+  catch (e) { return toast('停止失败：' + e.message, 4000, true); }
+  if (r && r.ok === false) toast('现在没有在跑的任务', 4000, true);
   else toast('正在停止上传并保留已传进度…', 5000);
   if (typeof poll === 'function') poll();
   try { pollQueue(); } catch (e) { }
@@ -139,7 +140,7 @@ function queueDefaultStoreKey() {
 }
 
 async function queueSelected() {
-  if (!selected.size) return toast('先勾选要上传的漫画');
+  if (!selected.size) return toast('先勾选要上传的漫画', 2200, true);
   let paths = [...selected];
  // 重传保护（.8）：勾选批量是最常见的入口，先去掉"线上已经齐了"的
   if (typeof reupGuard === 'function') { paths = await reupGuard(paths); if (!paths || !paths.length) return; }
@@ -150,7 +151,6 @@ async function queueSelected() {
   // 防护：如果选中项里混进了分类目录/根目录，后端会拒绝展开并回报。
   // 必须提示，否则用户会以为"加了却没进去"。
   warnSkippedContainers(res);
-  toast('已加入 ' + paths.length + ' 本，开始处理…');
   // 三步（start → queue/resume → /api/resume）都在这一个函数里。
   // 原来只调 start：队列/运行处于暂停时点了没反应（实测踩到）。
   await queueStartRun(paths);
@@ -179,7 +179,7 @@ function warnSkippedContainers(res) {
  // .10：「整个 manga 目录全部加入」按钮已删（它会把整库当成一本书），
   // 提示里不能再让用户去找它。
   toast('已忽略 ' + sk.length + ' 个目录：' + lines.join('、') +
-        '。它们不是单本漫画，请选到「某一本」那一层再加入', 7000);
+        '。它们不是单本漫画，请选到「某一本」那一层再加入', 7000, true);
 }
 
 /** 归档项的「张数」格文案：归档书 count 恒为 0 ——「0 张 + 0% 进度条」是误报。
@@ -205,6 +205,14 @@ function archQueueText(it) {
 }
 
 let _lastQueueSig = '';
+let _lastUpEmptyHtml = '';
+
+function paintQueueEmpty(html) {
+  const el = $('dlUpEmpty');
+  if (!el || _lastUpEmptyHtml === html) return;
+  _lastUpEmptyHtml = html;
+  el.innerHTML = html;
+}
 
 // Only allow http(s) / same-origin relative URLs in href (blocks javascript:/data:).
 function queueSafeUrl(u) {
@@ -237,17 +245,26 @@ function renderQueue(q) {
   const viewItems = flt === 'all' ? items : items.filter(it => bucketOf(it.status || 'pending') === flt);
   const dlUpCount = $('dlUpCount');
   const dlUpEmpty = $('dlUpEmpty');
-  const dlUpEmptyTitle = $('dlUpEmptyTitle');
   if (dlUpCount) dlUpCount.textContent = String(items.length);
   if (!q || !items.length) {
     box.hidden = true; qSel.clear(); _lastQueueSig = '';
+    paintQueueEmpty(window.MHUI.empty({
+      icon: 'upload', title: '上传队列为空',
+      desc: '把漫画加入上传队列后，传输进度与失败重试会集中显示在这里',
+      action: { label: '去书库选漫画', cls: 'ghost small', attrs: 'data-dl-act="go-lib"' }
+    }));
     if (dlUpEmpty) dlUpEmpty.hidden = false;
-    if (dlUpEmptyTitle) dlUpEmptyTitle.textContent = '上传队列为空';
     return;
   }
   box.hidden = false;
   if (dlUpEmpty) dlUpEmpty.hidden = (viewItems.length > 0);
-  if (viewItems.length === 0 && dlUpEmptyTitle) dlUpEmptyTitle.textContent = '当前筛选下没有任务';
+  if (viewItems.length === 0) {
+    paintQueueEmpty(window.MHUI.empty({
+      icon: 'funnel', title: '当前筛选下没有任务',
+      desc: '换个筛选条件查看其它上传任务',
+      action: { label: '查看全部任务', cls: 'ghost small', attrs: 'data-dl-act="clear-filter"' }
+    }));
+  }
   const sig = JSON.stringify([
     flt, !!q.running, !!q.paused, q.error || 0, q.done || 0, qSel.size, [...qSel].sort().join(','),
     items.map(it => [it.path, it.status, it.uploaded || 0, it.count || 0, (it.pages || []).length, it.note || '', it.error || '']),
@@ -321,7 +338,7 @@ function renderQueue(q) {
     if (b) b.onclick = p[1];
   });
   bind('.rmOne', e => queueRemoveOne(decodeURIComponent(e.target.dataset.p)));
-  bind('.retryOne', e => queueRetryOne(decodeURIComponent(e.target.dataset.p)));
+  bind('.retryOne', e => queueRetryOne(decodeURIComponent(e.target.dataset.p), e.target));
   bind('.openLink', e => {
     const u = queueSafeUrl(e.target.dataset.u || '');
     if (!u) return;
@@ -333,8 +350,8 @@ function renderQueue(q) {
     if (!p) return;
     try {
       const r = await post('/api/reveal', { path: p });
-      if (r && r.ok === false) toast('打开失败：' + (r.error || ''), 3600);
-    } catch (err) { toast('打开失败：' + ((err && err.message) || err), 3600); }
+      if (r && r.ok === false) toast('打开失败：' + (r.error || ''), 3600, true);
+    } catch (err) { toast('打开失败：' + ((err && err.message) || err), 3600, true); }
   });
   // 勾选：状态记在 qSel 里，跨轮询渲染保持（renderQueue 会重建 DOM）
   box.querySelectorAll('.qPick').forEach(cb => {
@@ -359,7 +376,7 @@ function renderQueue(q) {
   }
   if ($('qDelSel')) {
     $('qDelSel').onclick = async () => {
-      if (!qSel.size) return toast('先勾选要移出队列的条目');
+      if (!qSel.size) return toast('先勾选要移出队列的条目', 2200, true);
       const n = qSel.size;
       const paths = [...qSel];
       if (window.MHUNDO && typeof window.MHUNDO.defer === 'function') {
@@ -372,7 +389,6 @@ function renderQueue(q) {
             const res = await queueAction('remove_many', { paths: paths });
             paths.forEach(p => qPendingRemove.delete(p));
             if (!res) { queueRenderSnap(); return; }
-            toast(`已移出 ${res.removed} 项（已上传的图和页面保留）`, 3200);
             queueAfterRemove();
           },
           cancel: function () {
@@ -421,7 +437,7 @@ async function pollQueue() {
     if (!live) {
       const had = !!queueTimer;
       stopQueuePolling();
-      if (had && (q.done || q.error)) toast(`队列结束：完成 ${q.done}，失败 ${q.error}`);
+      if (had && (q.done || q.error)) toast(`队列结束：完成 ${q.done}，失败 ${q.error}`, 2200, q.error ? true : undefined);
     } else {
       ensureQueuePolling();
     }

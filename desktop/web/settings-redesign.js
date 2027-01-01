@@ -322,7 +322,7 @@
       webResetBtn.__mhDesktopResetBound = true;
       webResetBtn.onclick = async function () {
         var msg = '确定初始化？\n\n将清空前端本地缓存与界面状态并重新加载。';
-        var ok = typeof window.appConfirm === 'function' ? await window.appConfirm(msg) : true;
+        var ok = typeof window.appConfirm === 'function' ? await window.appConfirm(msg, { danger: true }) : true;
         if (!ok) return;
         webResetBtn.disabled = true;
         webResetBtn.textContent = '正在初始化…';

@@ -329,3 +329,15 @@ test('card grid CSS does not skip offscreen cards with content-visibility', () =
   assert.ok(!/contain-intrinsic-block-size\s*:/.test(block));
   assert.match(block, /display:flex;flex-direction:column;position:relative;/);
 });
+
+test('coverPhHtml 统一封面失败占位：线性图标 + 说明 + 重试按钮，cls 可追加语义类', () => {
+  const s = loadCover();
+  const html = s.coverPhHtml({ title: 'a"b' });
+  assert.match(html, /^<div class="mh-coverph"/);
+  assert.match(html, /class="mh-coverph-ico"/);
+  assert.match(html, /<svg viewBox="0 0 24 24"/);
+  assert.match(html, /class="mh-coverph-txt">封面加载不出来</);
+  assert.match(html, /class="mh-coverph-retry"/);
+  assert.match(html, /title="a&quot;b"/, 'title 经 escAttr 转义');
+  assert.match(s.coverPhHtml({ cls: 'imgfail' }), /class="mh-coverph imgfail"/);
+});

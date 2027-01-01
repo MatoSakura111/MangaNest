@@ -70,7 +70,7 @@
     if (typeof window.retryFailedInQueue === 'function') {
       try { return window.retryFailedInQueue(); } catch (e) { /* 回退提示 */ }
     }
-    if (typeof window.toast === 'function') window.toast('重试失败：没有可用的重试入口', 3600);
+    if (typeof window.toast === 'function') window.toast('重试失败：没有可用的重试入口', 3600, true);
     return null;
   }
 
@@ -107,18 +107,28 @@
     if (!force && now - lastStatusAt < 1100) return;
     lastStatusAt = now;
     statusInflight = true;
+    var m = window.MHDL || (window.MHDL = {});
+    m.__loading = true;
     window.api('/api/status').then(function (st) {
       statusInflight = false;
+      m.__loading = false;
+      m.__failed = false;
+      m.__error = '';
       var d = st && st.download;
       if (d) {
-        var m = window.MHDL || (window.MHDL = {});
         m.running = !!d.running;
         m.items = d.items || [];
         m.message = d.message || m.message || '';
         if (d.dest) m.dest = d.dest;
       }
       if (dlApi) dlApi.render();
-    }).catch(function () { statusInflight = false; });
+    }).catch(function (e) {
+      statusInflight = false;
+      m.__loading = false;
+      m.__failed = true;
+      m.__error = (e && e.message) || String(e || '连接失败');
+      if (dlApi) dlApi.render();
+    });
   }
 
   function kickRemote(force) {

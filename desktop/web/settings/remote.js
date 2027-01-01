@@ -12,21 +12,21 @@
       a.download = fileName;
       a.click();
       setTimeout(function () { URL.revokeObjectURL(a.href); }, 5000);
-      toast('已导出配置快照文件', 3000);
+      if (window.ANIM && typeof window.ANIM.buttonLoading === 'function') window.ANIM.buttonLoading(expBtn, 'done');
     }
     /* 桌面壳优先走服务端原生保存框 + 直接落盘；网页版/旧宿主失败则回退浏览器下载。 */
     post('/api/snapshot/export_to', { filename: fileName }).then(function (r) {
       if (!r || typeof r !== 'object') throw new Error('响应无效');
       if (r.canceled) { toast('已取消导出', 2200); return; }
       if (!r.saved) throw new Error(r.error || '导出失败');
-      toast('已导出配置快照文件', 3000);
+      if (window.ANIM && typeof window.ANIM.buttonLoading === 'function') window.ANIM.buttonLoading(expBtn, 'done');
     }).catch(function () {
       return api('/api/snapshot/export').then(function (snap) {
         if (!snap || snap.ok === false) throw new Error((snap && snap.error) || '导出失败');
         downloadFallback(snap);
       });
     }).catch(function (e) {
-      toast('导出失败：' + ((e && e.message) || e), 4500);
+      toast('导出失败：' + ((e && e.message) || e), 4500, true);
     }).finally(function () { expBtn.disabled = false; });
   });
 
@@ -45,7 +45,7 @@
         toast('快照已导入（已自动备份原数据），正在刷新…', 2500);
         setTimeout(function () { location.reload(); }, 800);
       }).catch(function (e) {
-        toast('导入失败：' + ((e && e.message) || e), 5000);
+        toast('导入失败：' + ((e && e.message) || e), 5000, true);
       });
     };
     inp.click();
@@ -77,13 +77,12 @@
             btn.disabled = true;
             return post('/api/webdav/remove', { id: id }).then(function (res) {
               if (!res || res.ok === false) throw new Error((res && res.error) || '移除失败');
-              toast('已移除远程库挂载', 2500);
               paintWebDav();
               if (typeof loadLibrary === 'function') loadLibrary(true);
               if (window.MHANIME && typeof window.MHANIME.reload === 'function') window.MHANIME.reload();
             }).catch(function (e) {
               btn.disabled = false;
-              toast('移除失败：' + ((e && e.message) || e), 4500);
+              toast('移除失败：' + ((e && e.message) || e), 4500, true);
               paintWebDav();
             });
           };
@@ -104,7 +103,7 @@
       var username = (document.getElementById('dtWdUser').value || '').trim();
       var password = document.getElementById('dtWdPass').value || '';
       var kind = document.getElementById('dtWdKind').value || 'manga';
-      if (!url) { toast('请填写 WebDAV 地址', 3000); return; }
+      if (!url) { toast('请填写 WebDAV 地址', 3000, true); return; }
       wdAdd.disabled = true;
       post('/api/webdav/add', {
         name: name, url: url, username: username, password: password, kind: kind
@@ -114,7 +113,7 @@
         document.getElementById('dtWdUrl').value = '';
         document.getElementById('dtWdUser').value = '';
         document.getElementById('dtWdPass').value = '';
-        toast('已挂载 WebDAV：' + name, 3000);
+        if (window.ANIM && typeof window.ANIM.buttonLoading === 'function') window.ANIM.buttonLoading(wdAdd, 'done');
         paintWebDav();
         if (kind === 'manga' && typeof loadLibrary === 'function') loadLibrary(true);
         if (kind === 'anime' && window.MHANIME && typeof window.MHANIME.reload === 'function') window.MHANIME.reload();
@@ -122,7 +121,7 @@
           MHSYNC.connectSync({ mode: 'auto', quiet: true });
         }
       }).catch(function (e) {
-        toast('WebDAV 挂载失败：' + ((e && e.message) || e), 5000);
+        toast('WebDAV 挂载失败：' + ((e && e.message) || e), 5000, true);
       }).finally(function () { wdAdd.disabled = false; });
     };
     window.MH_PAINT_WEBDAV = paintWebDav;
@@ -141,11 +140,10 @@
         var msg = '已与 ' + (r.backend || '云端') + ' 双向同步（漫画 '
           + (r.mangaCount || 0) + ' 本，番剧 ' + (r.animeCount || 0) + ' 条）';
         if (cloudSyncNote) cloudSyncNote.textContent = msg;
-        toast(msg, 3600);
         if (window.MHRESUME && typeof MHRESUME.reload === 'function') MHRESUME.reload();
         if (window.MHANIME && typeof window.MHANIME.reload === 'function') window.MHANIME.reload();
       }).catch(function (e) {
-        toast('同步失败：' + ((e && e.message) || e), 5000);
+        toast('同步失败：' + ((e && e.message) || e), 5000, true);
       }).finally(restore);
     };
   }

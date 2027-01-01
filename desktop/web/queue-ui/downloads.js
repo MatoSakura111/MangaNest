@@ -257,9 +257,9 @@ window.MHQ_DOWNLOADS = function (C) {
 
   function revealPath(p) {
     post('/api/reveal', { path: p }).then(function (r) {
-      if (r && r.ok === false) toast('打开失败：' + (r.error || ''), 3600);
+      if (r && r.ok === false) toast('打开失败：' + (r.error || ''), 3600, true);
     }).catch(function (e) {
-      toast('打开失败：' + ((e && e.message) || e), 3600);
+      toast('打开失败：' + ((e && e.message) || e), 3600, true);
     });
   }
 
@@ -529,13 +529,50 @@ window.MHQ_DOWNLOADS = function (C) {
     setText(getEl('dlMangaCount'), String(rawManga.length));
     var mangaEmpty = (mangaHtml === '' && !onlineShow);
     setHidden(getEl('dlMangaEmpty'), !mangaEmpty);
-    setText(getEl('dlMangaEmptyTitle'),
-      ((rawManga.length > 0 || runActive) && filterVal !== 'all') ? '当前筛选下没有任务' : '暂无漫画下载');
+    if (mangaEmpty) {
+      var mState = null;
+      try { mState = window.MHDL || null; } catch (e) { mState = null; }
+      var mangaEmptyHtml;
+      if (!mState || mState.__loading) {
+        mangaEmptyHtml = window.MHUI.loading('正在读取下载任务…');
+      } else if (mState.__failed) {
+        mangaEmptyHtml = window.MHUI.empty({
+          state: 'error', icon: 'info', title: '下载状态读取失败',
+          desc: mState.__error || '无法连接本地服务，请稍后再试',
+          action: { label: '重试', cls: 'ghost small', attrs: 'data-dl-act="retry-status"' }
+        });
+      } else if ((rawManga.length > 0 || runActive) && filterVal !== 'all') {
+        mangaEmptyHtml = window.MHUI.empty({
+          icon: 'funnel', title: '当前筛选下没有任务',
+          desc: '换个筛选条件查看其它漫画下载任务',
+          action: { label: '查看全部任务', cls: 'ghost small', attrs: 'data-dl-act="clear-filter"' }
+        });
+      } else {
+        mangaEmptyHtml = window.MHUI.empty({
+          icon: 'download', title: '暂无漫画下载',
+          desc: '从书库或在线源发起的漫画下载会集中显示在这里',
+          action: { label: '打开下载设置', cls: 'ghost small', attrs: 'data-dl-act="open-settings"' }
+        });
+      }
+      paintBlock('mangaEmpty', 'dlMangaEmpty', mangaEmptyHtml);
+    }
 
     setText(getEl('dlAnimeCount'), String(aniVisible.length));
     setHidden(getEl('dlAnimeEmpty'), !(animeHtml === ''));
-    setText(getEl('dlAnimeEmptyTitle'),
-      (aniVisible.length > 0 && filterVal !== 'all') ? '当前筛选下没有任务' : '暂无动画下载');
+    if (animeHtml === '') {
+      var animeEmptyHtml = (aniVisible.length > 0 && filterVal !== 'all')
+        ? window.MHUI.empty({
+          icon: 'funnel', title: '当前筛选下没有任务',
+          desc: '换个筛选条件查看其它动画下载任务',
+          action: { label: '查看全部任务', cls: 'ghost small', attrs: 'data-dl-act="clear-filter"' }
+        })
+        : window.MHUI.empty({
+          icon: 'play', title: '暂无动画下载',
+          desc: '在动画详情或发现页添加的 BT 任务会集中显示在这里',
+          action: { label: '去动画库', cls: 'ghost small', attrs: 'data-dl-act="go-anime"' }
+        });
+      paintBlock('animeEmpty', 'dlAnimeEmpty', animeEmptyHtml);
+    }
 
     /* ---------- 全局汇总 ---------- */
     if (typeof C.onSummary === 'function') {
@@ -571,7 +608,7 @@ window.MHQ_DOWNLOADS = function (C) {
       var to = ps.getAttribute('data-paused') !== '1';
       var failPause = function (msg) {
         ps.disabled = false;
-        toast('没切过来：' + msg, 4200);
+        toast('没切过来：' + msg, 4200, true);
       };
       ps.disabled = true;
       post('/api/anime/task/pause', { hash: ph, paused: to }).then(function (r) {
@@ -590,7 +627,6 @@ window.MHQ_DOWNLOADS = function (C) {
             if (typeof window.ANIDL.poll === 'function') window.ANIDL.poll();
           }
         } catch (e) { }
-        toast(to ? '已暂停（已下的字节都留着）' : '已继续', 2400);
         render();
       }).catch(function (e) {
         failPause((e && e.message) || e);
@@ -613,14 +649,14 @@ window.MHQ_DOWNLOADS = function (C) {
         b.disabled = false;
         delete pendingBtDel[h];
         render();
-        toast('任务没删掉：' + msg, 4800);
+        toast('任务没删掉：' + msg, 4800, true);
       };
-      var runRemove = function () {
+      var runRemove = function (quiet) {
         b.disabled = true;
         post('/api/anime/task/remove', { hash: h, files: true }).then(function (r) {
           if (!r || r.ok === false) { btDelFail((r && r.error) || '未知原因'); return; }
           delete pendingBtDel[h];
-          toast('任务已删除（含已下载文件）', 3600);
+          if (!quiet) toast('任务已删除（含已下载文件）', 3600);
           render();
           try {
             if (window.ANIDL && typeof window.ANIDL.poll === 'function') window.ANIDL.poll();
@@ -635,7 +671,7 @@ window.MHQ_DOWNLOADS = function (C) {
         render();
         window.MHUNDO.defer({
           msg: '已删除下载任务《' + taskName + '》',
-          run: runRemove,
+          run: function () { return runRemove(true); },
           cancel: function () {
             delete pendingBtDel[h];
             render();
@@ -659,6 +695,27 @@ window.MHQ_DOWNLOADS = function (C) {
     if (!el) return;
     var act = el.getAttribute('data-dl-act') || '';
 
+    if (act === 'clear-filter') {
+      if (window.MHDLPAGE && typeof window.MHDLPAGE.setFilter === 'function') window.MHDLPAGE.setFilter('all');
+      return;
+    }
+    if (act === 'retry-status') {
+      if (window.MHDLPAGE && typeof window.MHDLPAGE.refresh === 'function') window.MHDLPAGE.refresh();
+      return;
+    }
+    if (act === 'open-settings') {
+      if (typeof window.gotoTab === 'function') window.gotoTab('set', { animate: true });
+      return;
+    }
+    if (act === 'go-anime') {
+      if (typeof window.gotoTab === 'function') window.gotoTab('anime', { animate: true });
+      return;
+    }
+    if (act === 'go-lib') {
+      if (typeof window.gotoTab === 'function') window.gotoTab('lib', { animate: true });
+      return;
+    }
+
     if (act === 'open-path' || act === 'open-dest') {
       var rp = '';
       if (act === 'open-path') rp = el.getAttribute('data-path') || '';
@@ -671,7 +728,7 @@ window.MHQ_DOWNLOADS = function (C) {
       post('/api/download/cancel', {}).then(function (r) {
         toast((r && r.message) || '正在停止…', 4000);
       }).catch(function () {
-        toast('停止失败：后端没响应', 4000);
+        toast('停止失败：后端没响应', 4000, true);
       });
       return;
     }
@@ -688,7 +745,7 @@ window.MHQ_DOWNLOADS = function (C) {
         render();
         if (typeof C.ensureTick === 'function') C.ensureTick();
       }).catch(function (e) {
-        toast('清除失败：' + ((e && e.message) || e), 4000);
+        toast('清除失败：' + ((e && e.message) || e), 4000, true);
       });
       return;
     }

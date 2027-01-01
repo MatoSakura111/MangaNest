@@ -14,7 +14,15 @@ function readerApplyZoom() {
       ? "适应" : Math.round(readerState.zoom * 100) + "%";
   }
   var sls = document.querySelectorAll("#readerLayer [data-zoom-slider]");
+  var znow = Math.round(readerState.zoom * 100);
+  var ztext = Math.abs(readerState.zoom - 1) < 0.005 ? "适应" : znow + "%";
   for (var si = 0; si < sls.length; si++) {
+    if (sls[si].setAttribute) {
+      sls[si].setAttribute("aria-valuemin", String(Math.round(READER_ZOOM_MIN * 100)));
+      sls[si].setAttribute("aria-valuemax", String(Math.round(READER_ZOOM_MAX * 100)));
+      sls[si].setAttribute("aria-valuenow", String(znow));
+      sls[si].setAttribute("aria-valuetext", ztext);
+    }
     if (!sls[si].classList.contains("dragging")) {
       readerSliderSet(sls[si], readerZoomPct(readerState.zoom));
     }
@@ -25,7 +33,7 @@ function readerApplyZoom() {
    松手才做软吸附 —— 只有距刻度 <= READER_ZOOM_SNAP 个百分点才对位。 */
 function readerBindZoomRange() {
   var list = document.querySelectorAll("#readerLayer [data-zoom-slider]");
-  for (var i = 0; i < list.length; i++) readerSliderBind(list[i], readerZoomDrag, readerZoomDrop);
+  for (var i = 0; i < list.length; i++) readerSliderBind(list[i], readerZoomDrag, readerZoomDrop, { step: 0.05 });
 }
 
 /* 滑块 0–1 线性映射到 35%–300%（"适应"=100% 落在约 24% 的位置） */
@@ -484,6 +492,19 @@ function readerKeys(ev) {
   }
   if (k === "m" || k === "M") { ev.preventDefault(); readerToggleMenu(); return; }
   if (k === "f" || k === "F") { ev.preventDefault(); readerToggleFull(); return; }
+  if (k === "F2") {
+    ev.preventDefault();
+    if (typeof readerAutoActive === "function" && readerAutoActive()) {
+      if (typeof readerAutoStop === "function") readerAutoStop("key");
+    } else if (typeof readerAutoCanScroll === "function" && readerAutoCanScroll()) {
+      if (typeof readerAutoToggleScroll === "function") readerAutoToggleScroll();
+    } else if (typeof readerAutoTogglePage === "function") {
+      readerAutoTogglePage();
+    }
+    return;
+  }
+  if (t && t.classList && t.classList.contains("rslider")
+      && typeof readerSliderStep === "function" && readerSliderStep(t, k, ev)) return;
   if (k === "ArrowRight") { ev.preventDefault(); stopAuto(); readerTurn(readerRightDir()); return; }
   if (k === "ArrowLeft") { ev.preventDefault(); stopAuto(); readerTurn(readerLeftDir()); return; }
   /* Space / PageDown / PageUp 表达的是"往后读 / 往回翻"，与左右无关，不随镜像翻转 */

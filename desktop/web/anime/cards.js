@@ -175,7 +175,7 @@ window.MHANIME_CARDS = function (AC) {
       + '<label class="check chk cellchk" title="选中这一部">'
       + '<input type="checkbox" data-asel' + (AC.SELSET[s.dir] ? ' checked' : '') + '><span></span></label>'
       + coverOf(s)
-      + '<div class="tcname">' + esc(s.name) + '</div>'
+      + '<div class="tcname" title="' + escAttr(s.name) + '">' + esc(s.name) + '</div>'
       + '<div class="tcmeta">'
       + meta
       + tag
@@ -232,7 +232,7 @@ window.MHANIME_CARDS = function (AC) {
       + '<input type="checkbox" data-asel' + (AC.SELSET[s.dir] ? ' checked' : '') + '><span></span></label>'
       + '<div class="librthumb">' + thumb + '</div>'
       + '<div class="librinfo"><div class="librline">'
-      + '<div class="librtitle">' + esc(s.name) + '</div>'
+      + '<div class="librtitle" title="' + escAttr(s.name) + '">' + esc(s.name) + '</div>'
       + '<div class="librmeta">'
       + (onlyPend
           ? '<span class="cnttail dlmeta">下载中 ' + pendPct(pend) + '% · '

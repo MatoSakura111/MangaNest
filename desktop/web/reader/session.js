@@ -72,6 +72,14 @@ function readerLeaseStop() {
   if (readerLeaseCapTimer) { clearTimeout(readerLeaseCapTimer); readerLeaseCapTimer = null; }
 }
 
+/** 阅读器开关投影：body.reader-open 供全局提示层（toast/MHUNDO）避让；不改业务状态。 */
+function readerSetBodyOpen(on) {
+  try {
+    var b = document.body;
+    if (b && b.classList) b.classList.toggle("reader-open", !!on);
+  } catch (e) { }
+}
+
 async function readerOpen(bookId, hint) {
   /* READERFIX_216 —— 顺序是这次的关键：
      ① 同一帧先把阅读器层摆出来（空页 + "正在打开…"），点击立刻有反馈；
@@ -80,6 +88,7 @@ async function readerOpen(bookId, hint) {
      用户感受到的就是"点了之后卡 0.x 秒"。
      ⚠ 不要再把 readerRender() 移回 await 之后 —— 那正是卡顿的来源。 */
   var cloudBook = readerCloudBook(bookId);
+  readerSetBodyOpen(true);
  /* .9 合集：先认清"这本属于哪一套、是第几卷"，再照旧打开。
      不属于任何合集时 readerSetCtx=null，下面所有卷相关 UI 都不出现 —— 老行为不变。 */
   readerSetCtx = (typeof readerSetMembership === "function") ? readerSetMembership(bookId) : null;
@@ -218,6 +227,7 @@ var readerOnlineProgress = null;
 
 async function readerOpenRemote(opts) {
   opts = opts || {};
+  readerSetBodyOpen(true);
   var pages = (opts.pages || []).slice();
   var key = String(opts.key || ("online:" + (opts.title || "")));
   var ch = opts.chapters;
@@ -335,6 +345,7 @@ function readerClose() {
   var seq = ++readerCloseSeq;
   var done = function () {
     if (seq !== readerCloseSeq || readerState.open) return;   /* 又被打开了，别误删新层 */
+    readerSetBodyOpen(false);
     var l = readerEl("readerLayer");
     if (l && l.parentNode) l.parentNode.removeChild(l);
 

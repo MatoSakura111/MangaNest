@@ -2,23 +2,47 @@
    所有规则以 body.miniwin 作用域限定：05g-mini.css 也经 style.css 被主页面导入，
    主页面没有 body.miniwin，规则零副作用。窗口本身 320×180，无外阴影。 */
 html{background:transparent}
-body.miniwin{margin:0;overflow:hidden;background:transparent}
-body.miniwin .pdmini{position:fixed;inset:0;width:100vw;height:100vh;min-width:280px;min-height:158px;border-radius:var(--pd-r,14px);overflow:hidden;background:transparent;box-shadow:inset 0 0 0 1px rgba(255,255,255,.24);touch-action:none}
+body.miniwin{
+  --mini-ink:#fff;
+  --mini-edge:rgba(255,255,255,.24);
+  --mini-grip-bg:rgba(12,14,18,.52);
+  --mini-ctl-bg:rgba(12,14,18,.62);
+  --mini-hover:rgba(255,255,255,.2);
+  --mini-on-bg:rgba(255,255,255,.9);
+  --mini-on-ink:#16181d;
+  --mini-close:var(--danger,#c42b1c);
+  --mini-grip-dot:rgba(255,255,255,.8);
+  --mini-rs:rgba(255,255,255,.85);
+  --mini-r:8px;
+  --mini-focus:inset 0 0 0 1.5px var(--mini-ink);
+  margin:0;overflow:hidden;background:transparent
+}
+body.miniwin .pdmini{position:fixed;inset:0;width:100vw;height:100vh;min-width:280px;min-height:158px;border-radius:var(--pd-r,14px);overflow:hidden;background:transparent;box-shadow:inset 0 0 0 1px var(--mini-edge);touch-action:none}
 body.miniwin .pdmini-stage{position:absolute;inset:0;background:transparent}
-body.miniwin .pdmini-grip{position:absolute;left:8px;top:8px;width:44px;height:22px;z-index:2;border-radius:8px;background:rgba(12,14,18,.52);cursor:move;opacity:.55;transition:opacity var(--t-mid) var(--ease-out);touch-action:none}
-body.miniwin .pdmini-grip::after{content:"";position:absolute;left:50%;top:50%;width:14px;height:6px;transform:translate(-50%,-50%);border-top:2px dotted rgba(255,255,255,.8);border-bottom:2px dotted rgba(255,255,255,.8)}
+body.miniwin .pdmini-grip{position:absolute;left:8px;top:8px;width:44px;height:22px;z-index:2;border-radius:var(--mini-r);background:var(--mini-grip-bg);cursor:move;opacity:.55;transition:opacity var(--t-mid) var(--ease-out);touch-action:none}
+body.miniwin .pdmini-grip::before{content:"";position:absolute;inset:-5px -4px}
+body.miniwin .pdmini-grip::after{content:"";position:absolute;left:50%;top:50%;width:14px;height:6px;transform:translate(-50%,-50%);border-top:2px dotted var(--mini-grip-dot);border-bottom:2px dotted var(--mini-grip-dot)}
 body.miniwin .pdmini:hover .pdmini-grip{opacity:1}
 body.miniwin .pdmini-ctl{position:absolute;top:8px;right:8px;z-index:3;display:flex;align-items:center;gap:4px;flex-shrink:0;opacity:0;transition:opacity var(--t-mid) var(--ease-out)}
 body.miniwin .pdmini:hover .pdmini-ctl,body.miniwin .pdmini:focus-within .pdmini-ctl{opacity:1}
-body.miniwin .pdmini-btn{flex:0 0 auto;width:26px;height:26px;min-width:26px;padding:0;border:0;border-radius:8px;background:rgba(12,14,18,.62);color:#fff;display:grid;place-items:center;box-shadow:none;cursor:pointer}
+body.miniwin .pdmini-btn{position:relative;flex:0 0 auto;width:26px;height:26px;min-width:26px;padding:0;border:0;border-radius:var(--mini-r);background:var(--mini-ctl-bg);color:var(--mini-ink);display:grid;place-items:center;box-shadow:none;cursor:pointer;transition:background var(--t-fast) var(--ease-out),color var(--t-fast) var(--ease-out)}
+body.miniwin .pdmini-btn::before{content:"";position:absolute;inset:-3px}
 body.miniwin .pdmini-btn svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round;display:block}
-body.miniwin .pdmini-btn:hover:not(:disabled){background:rgba(255,255,255,.2);color:#fff}
-body.miniwin .pdmini-btn.close:hover:not(:disabled){background:#c42b1c;color:#fff}
-body.miniwin .pdmini-btn.on{background:rgba(255,255,255,.9);color:#16181d}
+body.miniwin .pdmini-btn:hover:not(:disabled){background:var(--mini-hover);color:var(--mini-ink)}
+body.miniwin .pdmini-btn:active:not(:disabled){background:var(--mini-hover);transition-duration:0s}
+body.miniwin .pdmini-btn:focus{outline:none}
+body.miniwin .pdmini-btn:focus-visible{outline:none;box-shadow:var(--mini-focus)}
+body.miniwin .pdmini-btn.close:hover:not(:disabled){background:var(--mini-close);color:var(--mini-ink)}
+body.miniwin .pdmini-btn.on{background:var(--mini-on-bg);color:var(--mini-on-ink)}
 body.miniwin .pdmini-rs{position:absolute;right:0;bottom:0;width:18px;height:18px;cursor:nwse-resize;opacity:0;transition:opacity var(--t-mid) var(--ease-out);touch-action:none}
-body.miniwin .pdmini-rs::after{content:"";position:absolute;right:4px;bottom:4px;width:8px;height:8px;border-right:2px solid rgba(255,255,255,.85);border-bottom:2px solid rgba(255,255,255,.85);border-bottom-right-radius:3px}
+body.miniwin .pdmini-rs::before{content:"";position:absolute;inset:-6px -6px 0 0}
+body.miniwin .pdmini-rs::after{content:"";position:absolute;right:4px;bottom:4px;width:8px;height:8px;border-right:2px solid var(--mini-rs);border-bottom:2px solid var(--mini-rs);border-bottom-right-radius:3px}
 body.miniwin .pdmini:hover .pdmini-rs{opacity:.5}
 body.miniwin .pdmini-rs:hover{opacity:1}
+@media (hover:none){
+  body.miniwin .pdmini-ctl{opacity:1}
+  body.miniwin .pdmini-rs{opacity:.7}
+}
 @media (prefers-reduced-motion:reduce){
-  body.miniwin .pdmini-grip,body.miniwin .pdmini-ctl,body.miniwin .pdmini-rs{transition:none}
+  body.miniwin .pdmini-grip,body.miniwin .pdmini-ctl,body.miniwin .pdmini-rs,body.miniwin .pdmini-btn{transition:none}
 }

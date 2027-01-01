@@ -114,7 +114,7 @@ var RUNSTORE = (function () {
       });
       rules = rl;
     } catch (e) {
-      toast('分类规则没存上：' + ((e && e.message) || e), 5000);
+      toast('分类规则没存上：' + ((e && e.message) || e), 5000, true);
     }
   }
 
@@ -194,10 +194,9 @@ var RUNSTORE = (function () {
       if (r && r.ok === false) throw new Error((r && r.error) || '设置失败');
       defKey = row.key;
       render();
-      toast('默认上传库已切换为：' + row.label, 3200);
       await load(true);
     } catch (e) {
-      toast('切换默认上传库失败：' + ((e && e.message) || e), 5000);
+      toast('切换默认上传库失败：' + ((e && e.message) || e), 5000, true);
       try { await load(true); } catch (e2) { }
     }
   }

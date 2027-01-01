@@ -156,6 +156,7 @@ function loadDownloads(opts) {
   }
   ctx.window = ctx;
   vm.createContext(ctx);
+  vm.runInContext(read('ui-empty.js'), ctx);
   vm.runInContext(read('queue-ui/downloads.js'), ctx);
   const getEl = (id) => els[id] || (els[id] = mkNode('div'));
   ctx.get = getEl;
@@ -256,7 +257,10 @@ test('状态切换行内重建、新增/删除行与筛选切换才重建块；�
   h.setFilter('error');
   assert.equal(h.getEl('dlMangaList').children.length, 0);
   assert.equal(h.getEl('dlMangaEmpty').hidden, false);
-  assert.equal(h.getEl('dlMangaEmptyTitle').textContent, '当前筛选下没有任务');
+  assert.ok(h.getEl('dlMangaEmpty').innerHTML.includes('class="mh-empty"'));
+  assert.ok(h.getEl('dlMangaEmpty').innerHTML.includes('当前筛选下没有任务'));
+  assert.ok(h.getEl('dlMangaEmpty').innerHTML.includes('data-dl-act="clear-filter"'));
+
 
   h.setFilter('done');
   assert.equal(h.getEl('dlMangaList').children.length, 1);
@@ -269,7 +273,8 @@ test('状态切换行内重建、新增/删除行与筛选切换才重建块；�
   h.api.render();
   assert.equal(h.getEl('dlMangaList').children.length, 0);
   assert.equal(h.getEl('dlMangaEmpty').hidden, false);
-  assert.equal(h.getEl('dlMangaEmptyTitle').textContent, '暂无漫画下载');
+  assert.ok(h.getEl('dlMangaEmpty').innerHTML.includes('暂无漫画下载'));
+  assert.ok(h.getEl('dlMangaEmpty').innerHTML.includes('data-dl-act="open-settings"'));
   assert.equal(h.getEl('dlMangaCount').textContent, '0');
 });
 

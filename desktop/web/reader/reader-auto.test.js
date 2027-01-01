@@ -13,6 +13,8 @@ const vm = require('node:vm');
 const NAV_SRC = fs.readFileSync(path.join(__dirname, 'nav.js'), 'utf8');
 const INPUT_SRC = fs.readFileSync(path.join(__dirname, 'input.js'), 'utf8');
 const CHROME_SRC = fs.readFileSync(path.join(__dirname, 'chrome.js'), 'utf8');
+const RENDER_SRC = fs.readFileSync(path.join(__dirname, 'render.js'), 'utf8');
+const SESSION_SRC = fs.readFileSync(path.join(__dirname, 'session.js'), 'utf8');
 
 function sandbox(opts) {
   const o = opts || {};
@@ -57,11 +59,13 @@ function sandbox(opts) {
     post() { return Promise.resolve(); },
     readerState: state,
     readerEl(id) {
+      if (o.els && Object.prototype.hasOwnProperty.call(o.els, id)) return o.els[id];
       if (id === 'readerBody') return body;
       if (id === 'readerLayer') return layer;
       return null;
     },
     readerIsVertical() { return state.mode === 'vertical'; },
+    readerIsDouble() { return false; },
     readerIsReverse() { return state.mode === 'rtl' || state.mode === 'dbl-rtl'; },
     readerClampZoom(v) { return v; },
     readerRightDir() { return 1; },
@@ -441,4 +445,209 @@ test('点击画面：仅实际触发翻页的侧边点击才停，中间点击�
   assert.equal(s.ctx.readerAutoCtl.page, false, '实际翻页的点击停止自动');
   assert.equal(s.calls.turn.length, 1);
   assert.equal(s.timers.size, 0);
+});
+
+test('自动阅读状态胶囊：显示模式/速度/暂停，aria-pressed 与菜单按钮提示同步', () => {
+  function fake(extra) {
+    const cls = new Set();
+    const b = Object.assign({
+      hidden: false, innerHTML: '', attrs: {},
+      classList: {
+        toggle(c, on) { if (on) cls.add(c); else cls.delete(c); },
+        add(c) { cls.add(c); }, remove(c) { cls.delete(c); }, contains(c) { return cls.has(c); },
+      },
+      setAttribute(k, v) { b.attrs[k] = String(v); },
+      getAttribute(k) { return Object.prototype.hasOwnProperty.call(b.attrs, k) ? b.attrs[k] : null; },
+      removeAttribute(k) { delete b.attrs[k]; },
+      get on() { return cls.has('on'); },
+      get hasAuto() { return cls.has('has-auto'); },
+    }, extra || {});
+    return b;
+  }
+  const cap = fake(), menuBtn = fake();
+  let vertical = true;
+  const ctl = { page: false, scroll: false, speed: 'medium' };
+  const ctx = {
+    console, Math, Date, Object, Array, String, Number, JSON, Set, Map, isFinite,
+    readerEl: (id) => ({ readerAutoStatus: cap, readerMenuBtn: menuBtn }[id] || null),
+    readerIsVertical: () => vertical,
+    readerAutoCtl: ctl,
+    document: { hidden: false },
+  };
+  vm.createContext(ctx);
+  vm.runInContext(CHROME_SRC, ctx, { filename: 'chrome.js' });
+
+  ctx.readerAutoMenuSync();
+  assert.equal(cap.hidden, true);
+  assert.equal(cap.getAttribute('aria-pressed'), 'false');
+  assert.equal(menuBtn.hasAuto, false);
+  assert.equal(menuBtn.getAttribute('aria-label'), '阅读设置');
+
+  ctl.page = true; ctl.speed = 'fast';
+  ctx.readerAutoMenuSync();
+  assert.equal(cap.hidden, false);
+  assert.equal(cap.getAttribute('aria-pressed'), 'true');
+  assert.equal(cap.getAttribute('data-auto-mode'), 'page');
+  assert.equal(cap.getAttribute('data-auto-speed'), 'fast');
+  assert.ok(cap.innerHTML.includes('自动翻页 · 快'), '胶囊文案要显示模式与速度档：' + cap.innerHTML);
+  assert.ok(cap.getAttribute('aria-label').includes('自动翻页 · 快'));
+  assert.equal(menuBtn.hasAuto, true);
+  assert.ok(menuBtn.getAttribute('aria-label').includes('自动阅读中'));
+
+  ctx.document.hidden = true;
+  ctx.readerAutoMenuSync();
+  assert.ok(cap.innerHTML.includes('已暂停'), 'hidden 时胶囊显示暂停态：' + cap.innerHTML);
+
+  ctx.document.hidden = false;
+  vertical = true; ctl.page = false; ctl.scroll = true; ctl.speed = 'slow';
+  ctx.readerAutoMenuSync();
+  assert.equal(cap.getAttribute('data-auto-mode'), 'scroll');
+  assert.ok(cap.innerHTML.includes('自动滚动 · 慢'));
+  assert.ok(cap.getAttribute('aria-label').includes('自动滚动 · 慢'));
+
+  ctl.scroll = false; vertical = false;
+  ctx.readerAutoMenuSync();
+  assert.equal(cap.hidden, true);
+  assert.equal(cap.getAttribute('aria-pressed'), 'false');
+  assert.equal(menuBtn.hasAuto, false);
+});
+
+test('自动阅读快捷键 F2：单页模式切自动翻页、条漫切自动滚动，再按停止', () => {
+  const s = sandbox({
+    withInput: true,
+    state: { open: true, pages: [{}, {}, {}, {}], cur: 0, mode: 'ltr', zoom: 1 },
+  });
+  const ev = () => ({ key: 'F2', target: null, preventDefault() {} });
+  s.ctx.readerKeys(ev());
+  assert.equal(s.ctx.readerAutoCtl.page, true);
+  assert.equal(s.timers.size, 1);
+  s.ctx.readerKeys(ev());
+  assert.equal(s.ctx.readerAutoCtl.page, false);
+  assert.equal(s.timers.size, 0);
+  s.state.mode = 'vertical';
+  s.ctx.readerKeys(ev());
+  assert.equal(s.ctx.readerAutoCtl.scroll, true);
+  assert.equal(s.ctx.readerAutoCtl.page, false);
+  assert.equal(s.rafs.size, 1);
+  s.ctx.readerKeys(ev());
+  assert.equal(s.ctx.readerAutoCtl.scroll, false);
+  assert.equal(s.rafs.size, 0);
+});
+
+test('滑块键盘可达：role/aria-valuenow/valuetext 同步，方向键/Home/End 改页且不触发全局翻页', () => {
+  function slider() {
+    const cls = new Set(['rslider']);
+    const b = {
+      dataset: {}, attrs: {}, _p: '0',
+      style: {
+        setProperty(k, v) { if (k === '--p') b._p = String(v); },
+        getPropertyValue(k) { return k === '--p' ? b._p : ''; },
+      },
+      classList: {
+        add(c) { cls.add(c); }, remove(c) { cls.delete(c); }, contains(c) { return cls.has(c); },
+      },
+      setAttribute(k, v) { b.attrs[k] = String(v); },
+      getAttribute(k) { return Object.prototype.hasOwnProperty.call(b.attrs, k) ? b.attrs[k] : null; },
+      addEventListener() {},
+      querySelector(sel) {
+        return sel === '.rslider-track'
+          ? { getBoundingClientRect() { return { left: 0, width: 200 }; } } : null;
+      },
+    };
+    return b;
+  }
+  const seek = slider();
+  const info = { textContent: '' };
+  const s = sandbox({
+    withInput: true,
+    state: { open: true, pages: [{}, {}, {}, {}], cur: 0, mode: 'ltr', zoom: 1, total: 4 },
+    els: { readerSeek: seek, readerBottomInfo: info },
+  });
+  s.ctx.readerBindSeek();
+  s.ctx.readerGoPage = function (page) { s.ctx.readerGoPageAt = page; };
+  s.ctx.readerUpdatePos();
+  assert.equal(seek.attrs.role, 'slider');
+  assert.equal(seek.attrs['aria-valuemin'], '1');
+  assert.equal(seek.attrs['aria-valuemax'], '4');
+  assert.equal(seek.attrs['aria-valuenow'], '1');
+  assert.equal(seek.attrs['aria-valuetext'], '1 / 4');
+
+  const key = (k) => s.ctx.readerKeys({ key: k, target: seek, preventDefault() {}, stopPropagation() {} });
+  key('ArrowRight');
+  assert.equal(s.ctx.readerGoPageAt, 1);
+  assert.equal(info.textContent, '2 / 4');
+  assert.equal(seek.attrs['aria-valuenow'], '2');
+  assert.equal(seek.attrs['aria-valuetext'], '2 / 4');
+  key('End');
+  assert.equal(s.ctx.readerGoPageAt, 3);
+  assert.equal(seek.attrs['aria-valuenow'], '4');
+  key('Home');
+  assert.equal(s.ctx.readerGoPageAt, 0);
+  assert.equal(seek.attrs['aria-valuenow'], '1');
+  assert.equal(s.calls.turn.length, 0, '滑块方向键只改滑块，不走全局翻页');
+});
+
+test('阅读器会话：body.reader-open 随打开挂上、关闭 done 阶段移除', () => {
+  const cls = new Set();
+  const body = {
+    classList: {
+      toggle(c, on) { if (on) cls.add(c); else cls.delete(c); },
+      contains(c) { return cls.has(c); },
+    },
+    dataset: {},
+  };
+  let removed = false;
+  const layer = { parentNode: { removeChild() { removed = true; } }, dataset: {}, style: {} };
+  const state = { open: true, bookId: '', pages: [], total: 0, cur: 0, zoom: 1, sizes: {} };
+  const ctx = {
+    console, Math, Date, Object, Array, String, Number, JSON, Set, Map, isFinite, parseInt,
+    window: { addEventListener() {}, matchMedia: () => ({ matches: false }) },
+    document: { body, addEventListener() {}, querySelectorAll: () => [], visibilityState: 'visible' },
+    localStorage: { getItem() { return null; }, setItem() {} },
+    readerState: state,
+    readerEl: (id) => (id === 'readerLayer' ? layer : null),
+    post() { return Promise.resolve(); },
+    readerLeaseStop() {},
+    readerVolTipHide() {},
+    readerVolPopShow() {},
+    readerScrollCancel() {},
+    readerPrefetchStop() {},
+    readerLazyStop() {},
+    readerLoadRemove() {},
+    readerByteClear() {},
+    readerSaveProgress() { return undefined; },
+    readerProgressTimer: null, readerPreloadTimer: null, readerTapTimer: null, readerChromeTimer: null,
+    readerSetCtx: null, readerVolPending: null, readerForcePage: null,
+    readerAutoFull: false, readerFullOn: false,
+  };
+  vm.createContext(ctx);
+  vm.runInContext(SESSION_SRC, ctx, { filename: 'session.js' });
+
+  ctx.readerSetBodyOpen(true);
+  assert.equal(cls.has('reader-open'), true);
+  ctx.readerSetBodyOpen(false);
+  assert.equal(cls.has('reader-open'), false);
+
+  /* readerOpen 一进入即挂类（后续接口未回也要已挂）；这里让第一段 await 永远挂起。 */
+  ctx.readerCloudBook = () => null;
+  ctx.readerSetMembership = () => null;
+  ctx.readerHintFromMeta = () => false;
+  ctx.readerHintRemote = () => false;
+  ctx.readerSizeCache = {};
+  ctx.readerByteClear = () => {};
+  ctx.resetReaderState = (x) => { Object.assign(state, x); };
+  ctx.readerModeFor = () => 'ltr';
+  ctx.readerNormMode = (m) => m;
+  ctx.readerRender = () => {};
+  ctx.readerApplyBg = () => {};
+  ctx.readerPref = { bg: 'black', full: false };
+  ctx.readerLeaseStart = () => {};
+  ctx.readerLocalBook = () => new Promise(() => {});
+  ctx.readerOpen(9, {});
+  assert.equal(cls.has('reader-open'), true);
+
+  ctx.readerClose();
+  assert.equal(cls.has('reader-open'), false);
+  assert.equal(removed, true);
+  assert.equal(state.open, false);
 });

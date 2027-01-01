@@ -238,6 +238,12 @@ window.MHPD_KEYS = function (C) {
       if (!S.open) return;
       if (isEditableTarget(e.target)) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
+      /* 右键菜单打开时方向键 / 左右 / Enter 交给菜单导航；Esc 仍走 MHESC 统一栈。 */
+      if (C.ctxOpen && C.ctxOpen() && C.ctxKey && C.ctxKey(e)) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        return;
+      }
       /* 空格唯一语义 = 切换播放/暂停：抽屉/右键菜单/连播卡打开时也由播放器吃掉，
          不落到焦点按钮上触发 click（否则会误关侧边栏或误点抽屉内按钮）。 */
       if (e.key === ' ' || e.code === 'Space') {

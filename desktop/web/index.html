@@ -637,8 +637,9 @@
             <button type="button" class="ws-tab" role="tab" data-lk-tab="wall" aria-selected="false">壁纸</button>
             <button type="button" class="ws-tab" role="tab" data-lk-tab="media" aria-selected="false">阅读与播放</button>
           </div>
-          <div class="lk-topacts">
-            <button id="resetLook" class="ghost small push">恢复默认</button>
+          <div class="ws-topacts lk-topacts">
+            <div class="savenote" id="lookSaveNote" hidden></div>
+            <button id="resetLook" class="danger small push">恢复默认</button>
           </div>
         </div>
 
@@ -1004,16 +1005,16 @@
                   <div class="ws-fold-body">
                     <div class="ws-ctxwrap">
                       <div class="ws-ctxsec">
-                        <div class="ws-ctxhead">
-                          <b>漫画卡片右键</b>
+                        <div class="ws-ghead">
+                          <span class="ws-gtitle">漫画卡片右键</span>
                           <span class="hint" id="ctxPickNote"></span>
                           <button class="ghost small" id="ctxPickAll" type="button">全部显示</button>
                         </div>
                         <div id="ctxPick" class="ctxpick"></div>
                       </div>
                       <div class="ws-ctxsec">
-                        <div class="ws-ctxhead">
-                          <b>动画卡片右键</b>
+                        <div class="ws-ghead">
+                          <span class="ws-gtitle">动画卡片右键</span>
                           <span class="hint" id="aniCtxPickNote"></span>
                           <button class="ghost small" id="aniCtxPickAll" type="button">全部显示</button>
                         </div>
@@ -1535,7 +1536,7 @@
                     <div class="ws-fold-acts">
                       <label class="check cacheall"><input type="checkbox" id="cacheAll"><span>全选</span></label>
                       <button class="ghost small" id="cacheRefresh" type="button">重新统计</button>
-                      <button class="ghost small" id="cachePurge" type="button">清理选中…</button>
+                      <button class="danger small" id="cachePurge" type="button">清理选中…</button>
                     </div>
                     <span class="ws-chev" aria-hidden="true"></span>
                   </summary>

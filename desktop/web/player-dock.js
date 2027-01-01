@@ -336,6 +336,80 @@ window.MHPLAYER = (function () {
 
 
 
+  /** 底栏真实高度写进 --pd-bar / --pd-safe-b（字体缩放、窄窗换行都以实测为准）。 */
+  function syncBarMetrics() {
+    var root = S.root;
+    var bar = root && root.querySelector ? root.querySelector('.pdbottom') : null;
+    var rr = root && root.getBoundingClientRect ? root.getBoundingClientRect() : null;
+    var br = bar && bar.getBoundingClientRect ? bar.getBoundingClientRect() : null;
+    var h = (rr && br && rr.bottom > br.top) ? Math.round(rr.bottom - br.top) : 88;
+    if (!(h > 0)) h = 88;
+    var docEl = document.documentElement;
+    if (docEl && docEl.style && docEl.style.setProperty) {
+      docEl.style.setProperty('--pd-bar', h + 'px');
+      docEl.style.setProperty('--pd-safe-b', 'calc(var(--pd-bar) + 12px)');
+    }
+    if (root && root.style && root.style.setProperty) {
+      root.style.setProperty('--pd-bar', h + 'px');
+      root.style.setProperty('--pd-safe-b', 'calc(var(--pd-bar) + 12px)');
+    }
+  }
+
+  function bindBarMetrics() {
+    syncBarMetrics();
+    if (S.barRO) { try { S.barRO.disconnect(); } catch (e) { } S.barRO = null; }
+    if (window.ResizeObserver && S.root && S.root.querySelector) {
+      var bar = S.root.querySelector('.pdbottom');
+      if (bar) {
+        S.barRO = new window.ResizeObserver(function () { syncBarMetrics(); });
+        S.barRO.observe(bar);
+      }
+    }
+    window.addEventListener('resize', syncBarMetrics);
+  }
+
+  function unbindBarMetrics() {
+    if (S.barRO) { try { S.barRO.disconnect(); } catch (e) { } S.barRO = null; }
+    window.removeEventListener('resize', syncBarMetrics);
+  }
+
+  /** 底栏真实高度写进 --pd-bar / --pd-safe-b（字体缩放、窄窗换行都以实测为准）。 */
+  function syncBarMetrics() {
+    var root = S.root;
+    var bar = root && root.querySelector ? root.querySelector('.pdbottom') : null;
+    var rr = root && root.getBoundingClientRect ? root.getBoundingClientRect() : null;
+    var br = bar && bar.getBoundingClientRect ? bar.getBoundingClientRect() : null;
+    var h = (rr && br && rr.bottom > br.top) ? Math.round(rr.bottom - br.top) : 88;
+    if (!(h > 0)) h = 88;
+    var docEl = document.documentElement;
+    if (docEl && docEl.style && docEl.style.setProperty) {
+      docEl.style.setProperty('--pd-bar', h + 'px');
+      docEl.style.setProperty('--pd-safe-b', 'calc(var(--pd-bar) + 12px)');
+    }
+    if (root && root.style && root.style.setProperty) {
+      root.style.setProperty('--pd-bar', h + 'px');
+      root.style.setProperty('--pd-safe-b', 'calc(var(--pd-bar) + 12px)');
+    }
+  }
+
+  function bindBarMetrics() {
+    syncBarMetrics();
+    if (S.barRO) { try { S.barRO.disconnect(); } catch (e) { } S.barRO = null; }
+    if (window.ResizeObserver && S.root && S.root.querySelector) {
+      var bar = S.root.querySelector('.pdbottom');
+      if (bar) {
+        S.barRO = new window.ResizeObserver(function () { syncBarMetrics(); });
+        S.barRO.observe(bar);
+      }
+    }
+    window.addEventListener('resize', syncBarMetrics);
+  }
+
+  function unbindBarMetrics() {
+    if (S.barRO) { try { S.barRO.disconnect(); } catch (e) { } S.barRO = null; }
+    window.removeEventListener('resize', syncBarMetrics);
+  }
+
   /* 最小有效舞台（CSS px）。与 `src-tauri/src/video_surface.rs` 的 want 门槛
      共用同一个数：小于它的矩形是布局过渡里的细缝，挖洞会挖出一条错位的色块。
      24 是实测里 330×13 细缝色块定下的下限（见 video_surface.rs）。 */
@@ -381,6 +455,7 @@ window.MHPLAYER = (function () {
         S.st = null;
         resetDmPlaybackGate(false);
         mount();
+        bindBarMetrics();
         watchStart();                    // 位置跟随（rAF）：卡片收起等"只挪位置"的变化
         SRC.paintSrcChip();
         glassLoad();
@@ -534,6 +609,7 @@ host.appendChild(root);
     if (S.dm) { try { S.dm.destroy(); } catch (e) { } S.dm = null; }
     if (S.ro) { try { S.ro.disconnect(); } catch (e) { } S.ro = null; }
     window.removeEventListener('resize', onWinResize);
+    unbindBarMetrics();
     if (S.raf) { cancelAnimationFrame(S.raf); S.raf = 0; }
     watchStop();
     unbindKeys();

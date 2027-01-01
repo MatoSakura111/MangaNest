@@ -104,8 +104,7 @@ async function main() {
   let edge = null;
   try {
     await waitFor(async () => { try { return (await fetch(`${baseUrl}/api/version`)).ok; } catch { return false; } }, 15000, 150);
-    await fetch(`${baseUrl}/api/scan`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
-    await waitFor(async () => !(await (await fetch(`${baseUrl}/api/status`)).json()).running, 10000);
+    await fetch(`${baseUrl}/api/library`);
 
     const lib0 = await (await fetch(`${baseUrl}/api/library?swr=1`)).json();
     assert.equal((lib0.books || []).length, 3, `fixture should have 3 books, got ${(lib0.books || []).length}`);

@@ -73,8 +73,10 @@ function makeFixture(tmpDir) {
   const mangaRoot = path.join(tmpDir, 'manga');
   const dataDir = path.join(tmpDir, 'data');
   const outDir = path.join(tmpDir, 'out');
+  const dlRoot = path.join(tmpDir, 'dl');
   fs.mkdirSync(dataDir, { recursive: true });
   fs.mkdirSync(outDir, { recursive: true });
+  fs.mkdirSync(dlRoot, { recursive: true });
 
   const seriesDir = path.join(mangaRoot, '测试合集');
   for (const vol of ['第01卷', '第02卷', '第03卷']) {
@@ -86,7 +88,7 @@ function makeFixture(tmpDir) {
 
   fs.writeFileSync(path.join(dataDir, 'config.json'), JSON.stringify({
     mangaRoot,
-    downloadRoot: outDir,
+    downloadRoot: dlRoot,
     scanOnStart: false,
   }));
 
@@ -129,13 +131,9 @@ async function main() {
       }
     }, 15000, 150);
 
-    // Scan fixture mangaRoot
-    const scanRes = await fetch(`${baseUrl}/api/scan`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
-    assert.ok(scanRes.ok, 'POST /api/scan failed');
-    await waitFor(async () => {
-      const st = await (await fetch(`${baseUrl}/api/status`)).json();
-      return !st.running;
-    }, 10000);
+    // Scan fixture mangaRoot (GET /api/library 非 swr 会同步刷新扫描)
+    const scanRes = await fetch(`${baseUrl}/api/library`);
+    assert.ok(scanRes.ok, 'GET /api/library failed');
 
     const lib = await (await fetch(`${baseUrl}/api/library`)).json();
     const books = (lib.books || []).filter((b) => String(b.title || '').includes('第0'));

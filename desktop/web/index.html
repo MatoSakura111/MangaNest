@@ -371,6 +371,79 @@
       <div class="rail-win" aria-label="窗口控制"></div>
     </aside>
 
+    <div class="toolrow" id="toolRow">
+      <div class="libhead">
+        <button id="libStoreBtn" class="ghost small storetab" type="button" hidden>
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.4 5.4 8 2.5l5.6 2.9L8 8.3 2.4 5.4Z"/><path d="M2.4 8.3 8 11.2l5.6-2.9"/><path d="M2.4 11.2 8 14.1l5.6-2.9"/></svg>
+          <span id="libStoreName">库</span>
+        </button>
+        <button id="uploadDefaultStoreBtn" class="ghost small storetab" type="button" hidden
+                title="默认上传库：点这里切换（新加入队列的书传到这）">库</button>
+        <button id="libCloudTab" class="ghost small cloudtab" type="button" hidden>
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.7 12.3h6.7a2.8 2.8 0 0 0 .3-5.6 3.9 3.9 0 0 0-7.5-.6 2.55 2.55 0 0 0 .5 6.2Z"/></svg>
+          <span>云端</span>
+        </button>
+        <span id="libCount" class="libstat">0 部</span>
+        <div class="libbar" id="libBar">
+          <div class="viewsw seg" id="viewSw"><span class="seg-thumb" aria-hidden="true"></span>
+            <button data-view="thumb" class="on" type="button">缩略图网格</button>
+            <button data-view="card" type="button">详细列表</button>
+          </div>
+          <button id="libGenMissing" class="primary small" hidden
+                  title="只给「图已传完但还没阅读页」的图集建页，不重传">生成缺失链接</button>
+          <span class="libicons">
+            <button id="libSelfCheck" class="ghost iconbtn" type="button"
+                    title="连接自检：机器人 / 频道 / 网络 / 取图 / 链接，五项一次跑完">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg>
+            </button>
+            <button id="libHealthBtn" class="ghost iconbtn" type="button"
+                    title="库体检与合集建议（离线只读）">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 8h2.5l1.6-3.6 2.6 7.2 1.8-3.6H14"/></svg>
+            </button>
+            <button id="alignLib" class="ghost iconbtn" type="button" hidden
+                    title="对齐目录：目录搬动/改名后，把上传记录对齐到新位置">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 2.6v10.8"/><path d="M3 11.4 5 13.4l2-2"/><path d="M11 13.4V2.6"/><path d="M13 4.6 11 2.6l-2 2"/></svg>
+            </button>
+          </span>
+        </div>
+      </div>
+      <div class="anihead">
+        <div class="anil">
+          <button class="iconbtn anifind" id="aniFind" type="button"
+                  title="搜索资源（Mikan 中文名 / nyaa 英文名，一键交给内置下载引擎）"
+                  aria-label="搜索">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="10.5" cy="10.5" r="6.3"></circle>
+              <path d="M15.2 15.2 20 20"></path>
+            </svg>
+          </button>
+          <span class="anisum" id="aniSum">读取中…</span>
+        </div>
+        <div class="anir" id="aniTools">
+          <div class="seg" id="aniViewSw" role="group" aria-label="视图">
+            <span class="seg-thumb" aria-hidden="true"></span>
+            <button data-aview="thumb" class="on" type="button">缩略图网格</button>
+            <button data-aview="card" type="button">详细列表</button>
+          </div>
+          <div class="anisortgroup" role="group" aria-label="筛选与排序">
+            <div class="seg" id="aniFilterSw" role="group" aria-label="筛选">
+              <span class="seg-thumb" aria-hidden="true"></span>
+              <button type="button" data-afil="" class="on">全部</button>
+              <button type="button" data-afil="todo">未看完</button>
+              <button type="button" data-afil="done">已看完</button>
+            </div>
+            <span class="anisep" aria-hidden="true"></span>
+            <div class="seg" id="aniSortSw" role="group" aria-label="排序">
+              <span class="seg-thumb" aria-hidden="true"></span>
+              <button data-asort="recent" class="on" type="button">最近</button>
+              <button data-asort="name" type="button">名称</button>
+              <button data-asort="count" type="button">集数</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <div id="railTagsHost" hidden>
       <div class="railtags" id="railTags">
         <div class="rtsearch">
@@ -418,41 +491,6 @@
   <main>
     <!-- Tab: 漫画 -->
     <section id="tab-lib">
-      <div class="libhead">
-        <button id="libStoreBtn" class="ghost small storetab" type="button" hidden>
-          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.4 5.4 8 2.5l5.6 2.9L8 8.3 2.4 5.4Z"/><path d="M2.4 8.3 8 11.2l5.6-2.9"/><path d="M2.4 11.2 8 14.1l5.6-2.9"/></svg>
-          <span id="libStoreName">库</span>
-        </button>
-        <button id="uploadDefaultStoreBtn" class="ghost small storetab" type="button" hidden
-                title="默认上传库：点这里切换（新加入队列的书传到这）">库</button>
-        <button id="libCloudTab" class="ghost small cloudtab" type="button" hidden>
-          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.7 12.3h6.7a2.8 2.8 0 0 0 .3-5.6 3.9 3.9 0 0 0-7.5-.6 2.55 2.55 0 0 0 .5 6.2Z"/></svg>
-          <span>云端</span>
-        </button>
-        <span id="libCount" class="libstat">0 部</span>
-        <div class="libbar" id="libBar">
-          <div class="viewsw seg" id="viewSw"><span class="seg-thumb" aria-hidden="true"></span>
-            <button data-view="thumb" class="on" type="button">缩略图网格</button>
-            <button data-view="card" type="button">详细列表</button>
-          </div>
-          <button id="libGenMissing" class="primary small" hidden
-                  title="只给「图已传完但还没阅读页」的图集建页，不重传">生成缺失链接</button>
-          <span class="libicons">
-            <button id="libSelfCheck" class="ghost iconbtn" type="button"
-                    title="连接自检：机器人 / 频道 / 网络 / 取图 / 链接，五项一次跑完">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg>
-            </button>
-            <button id="libHealthBtn" class="ghost iconbtn" type="button"
-                    title="库体检与合集建议（离线只读）">
-              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 8h2.5l1.6-3.6 2.6 7.2 1.8-3.6H14"/></svg>
-            </button>
-            <button id="alignLib" class="ghost iconbtn" type="button" hidden
-                    title="对齐目录：目录搬动/改名后，把上传记录对齐到新位置">
-              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 2.6v10.8"/><path d="M3 11.4 5 13.4l2-2"/><path d="M11 13.4V2.6"/><path d="M13 4.6 11 2.6l-2 2"/></svg>
-            </button>
-          </span>
-        </div>
-      </div>
       <div class="railresume" id="railResume" hidden></div>
       <div id="libStale" class="libstale" hidden></div>
       <div id="recatGuide" class="recatguide" hidden></div>
@@ -466,41 +504,6 @@
 
 <!-- Tab: 动画 -->
 <section id="tab-anime">
-      <div class="anihead">
-        <div class="anil">
-          <button class="iconbtn anifind" id="aniFind" type="button"
-                  title="搜索资源（Mikan 中文名 / nyaa 英文名，一键交给内置下载引擎）"
-                  aria-label="搜索">
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <circle cx="10.5" cy="10.5" r="6.3"></circle>
-              <path d="M15.2 15.2 20 20"></path>
-            </svg>
-          </button>
-          <span class="anisum" id="aniSum">读取中…</span>
-        </div>
-        <div class="anir" id="aniTools">
-          <div class="seg" id="aniViewSw" role="group" aria-label="视图">
-            <span class="seg-thumb" aria-hidden="true"></span>
-            <button data-aview="thumb" class="on" type="button">缩略图网格</button>
-            <button data-aview="card" type="button">详细列表</button>
-          </div>
-          <div class="anisortgroup" role="group" aria-label="筛选与排序">
-            <div class="seg" id="aniFilterSw" role="group" aria-label="筛选">
-              <span class="seg-thumb" aria-hidden="true"></span>
-              <button type="button" data-afil="" class="on">全部</button>
-              <button type="button" data-afil="todo">未看完</button>
-              <button type="button" data-afil="done">已看完</button>
-            </div>
-            <span class="anisep" aria-hidden="true"></span>
-            <div class="seg" id="aniSortSw" role="group" aria-label="排序">
-              <span class="seg-thumb" aria-hidden="true"></span>
-              <button data-asort="recent" class="on" type="button">最近</button>
-              <button data-asort="name" type="button">名称</button>
-              <button data-asort="count" type="button">集数</button>
-            </div>
-          </div>
-        </div>
-      </div>
       <div class="railresume aniresume" id="aniResume" hidden></div>
       <div class="anibody" id="aniBody"></div>
       </section>

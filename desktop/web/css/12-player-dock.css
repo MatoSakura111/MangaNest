@@ -40,6 +40,7 @@ body.pd-vid{background:transparent}
 body.pd-vid .wrap{pointer-events:none}
 body.pd-vid #rtFly{visibility:hidden;pointer-events:none}
 body.pd-vid .stage > main,
+body.pd-vid .stage > .toolrow,
 body.pd-vid .stage > .statusbar{visibility:hidden;pointer-events:none}
 body.pd-vid .rail{pointer-events:auto}
 body.pd-vid #bgLayer,

@@ -1,10 +1,10 @@
 'use strict';
 /* 工具头常驻第二行契约：
-   1) 漫画库 .libhead / 动画页 .anihead 常驻固定在顶栏正下方（position:fixed），不随滚动移动/隐藏/重现；
-   2) 当前页 main 顶部固定让出工具头高度，内容在工具头下方滚动，工具头后面只有页面背景；
-   3) 滚动态毛玻璃由 body.tool-head-scrolled 与 .rail.scrolled 同步切换（只做背景/底线淡入淡出，无位移动画）；
-   4) tool-head-sticky.js 只做一次性量测（顶栏底边、工具头高度、左右内边距含滚动条槽宽）；
-   5) 右侧窗口缩放命中条不再覆盖 main 的滚动条（窗口化时滚动条可点可拖）。 */
+   1) 漫画库 .libhead / 动画页 .anihead 位于 .stage 的独立 .toolrow 行（section 之外），
+      不随滚动移动、不受页签切换 section transform 动画影响、不隐藏/重现；
+   2) 当前页 main 顶部固定 8px 内边距贴紧工具头；滚动态毛玻璃由 body.tool-head-scrolled 与顶栏同步切换；
+   3) tool-head-sticky.js 只做一次性量测（左右内边距含滚动条槽宽）；
+   4) 右侧滚动条命中区 16px、视觉滑块仍 3px；右侧窗口缩放不再盖住滚动条。 */
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -16,18 +16,6 @@ const WEB = __dirname;
 const read = (rel) => fs.readFileSync(path.join(WEB, rel), 'utf8');
 const SRC = read('tool-head-sticky.js');
 
-function makeEl(opts) {
-  opts = opts || {};
-  return {
-    hidden: !!opts.hidden,
-    _h: opts.height == null ? 32 : opts.height,
-    _rects: opts.rects == null ? 1 : opts.rects,
-    offsetHeight: opts.height == null ? 32 : opts.height,
-    getBoundingClientRect() { return { height: this._h, bottom: 50 }; },
-    getClientRects() { return new Array(this._rects).fill({}); },
-  };
-}
-
 function boot(opts) {
   opts = opts || {};
   const rootProps = {};
@@ -35,12 +23,9 @@ function boot(opts) {
   const main = {
     scrollTop: 0,
     offsetWidth: opts.offsetWidth == null ? 1000 : opts.offsetWidth,
-    clientWidth: opts.clientWidth == null ? 994 : opts.clientWidth,
+    clientWidth: opts.clientWidth == null ? 984 : opts.clientWidth,
     addEventListener() {},
   };
-  const rail = { getBoundingClientRect() { return { bottom: 50 }; } };
-  const libHead = makeEl({ height: opts.libH == null ? 32 : opts.libH, rects: opts.libRects == null ? 1 : opts.libRects });
-  const aniHead = makeEl({ height: opts.aniH == null ? 34 : opts.aniH, rects: opts.aniRects == null ? 0 : opts.aniRects });
   const winListeners = {};
   const win = {
     addEventListener(t, fn) { (winListeners[t] = winListeners[t] || []).push(fn); },
@@ -52,75 +37,71 @@ function boot(opts) {
     readyState: 'complete',
     documentElement: root,
     body: {},
-    querySelector(sel) {
-      if (sel === 'main') return main;
-      if (sel === '.rail') return rail;
-      if (sel === '#tab-lib .libhead') return libHead;
-      if (sel === '#tab-anime .anihead') return aniHead;
-      return null;
-    },
+    querySelector(sel) { return sel === 'main' ? main : null; },
     addEventListener() {},
   };
   const ctx = { window: win, document: doc, console, parseFloat, isFinite, Math };
   vm.createContext(ctx);
   vm.runInContext(SRC, ctx);
   return {
-    win, main, libHead, aniHead, rootProps,
-    api: win.MHToolHead,
+    win, main, rootProps, api: win.MHToolHead,
     fire(type) { (winListeners[type] || []).slice().forEach((fn) => fn({})); },
   };
 }
 
-test('量测：写入顶栏底边、工具头高度、左右内边距（含滚动条槽宽）', () => {
+test('量测：写入左右内边距（含 16px 滚动条槽宽）并随 resize 更新', () => {
   const t = boot();
-  assert.equal(t.rootProps['--tool-head-top'], '50px');
-  assert.equal(t.rootProps['--tool-head-h'], '32px');
   assert.equal(t.rootProps['--tool-head-pl'], '24px');
-  assert.equal(t.rootProps['--tool-head-pr'], '30px', '右侧应加上滚动条槽宽 6px，工具头内容与下方内容对齐');
-  t.aniHead._rects = 1; t.aniHead._h = 34; t.libHead._rects = 0;
-  t.fire('mh:tabchange');
-  assert.equal(t.rootProps['--tool-head-h'], '34px', '切到动画页后量到动画工具头高度');
-});
-
-test('量测：窄屏/无滚动条槽时跟随 main 内边距更新', () => {
-  const t = boot({ pl: '20px', pr: '20px', offsetWidth: 800, clientWidth: 800 });
-  assert.equal(t.rootProps['--tool-head-pl'], '20px');
-  assert.equal(t.rootProps['--tool-head-pr'], '20px');
-  t.main.offsetWidth = 900; t.main.clientWidth = 894;
+  assert.equal(t.rootProps['--tool-head-pr'], '40px', '右侧应加上滚动条槽宽 16px，工具头内容与下方内容对齐');
+  t.main.offsetWidth = 900; t.main.clientWidth = 884;
   t.fire('resize');
-  assert.equal(t.rootProps['--tool-head-pr'], '26px');
+  assert.equal(t.rootProps['--tool-head-pr'], '40px');
+  const t2 = boot({ pl: '20px', pr: '20px', offsetWidth: 800, clientWidth: 784 });
+  assert.equal(t2.rootProps['--tool-head-pl'], '20px');
+  assert.equal(t2.rootProps['--tool-head-pr'], '36px');
 });
 
-test('CSS：工具头常驻固定、与上栏同材质，只有背景/底线淡入淡出，无位移动画', () => {
-  const controls = read('css/05c-controls.css');
-  const anime = read('css/07c-anime-panels.css');
+test('HTML 结构：工具头移到 .toolrow（section 之外），位于 main 之前', () => {
+  const html = read('index.html');
+  const tool = html.indexOf('<div class="toolrow" id="toolRow">');
+  const main = html.indexOf('<main>');
+  assert.ok(tool >= 0 && main > tool, 'toolrow 应在 main 之前');
+  const libHead = html.indexOf('<div class="libhead">');
+  const aniHead = html.indexOf('<div class="anihead">');
+  assert.ok(libHead > tool && libHead < main, 'libhead 应在 toolrow 内');
+  assert.ok(aniHead > tool && aniHead < main, 'anihead 应在 toolrow 内');
+  const libSec = html.slice(html.indexOf('<section id="tab-lib">'), html.indexOf('<section id="tab-anime">'));
+  const aniSec = html.slice(html.indexOf('<section id="tab-anime">'), html.indexOf('<section id="tab-dl">'));
+  assert.ok(!/class="libhead"/.test(libSec), 'libhead 不应再在 tab-lib 内');
+  assert.ok(!/class="anihead"/.test(aniSec), 'anihead 不应再在 tab-anime 内');
+});
+
+test('CSS：工具头为独立 grid 行、按页签显示、与上栏同材质淡入淡出，无 fixed/sticky/位移动画', () => {
   const shell = read('css/10-shell.css');
-  for (const [name, css, sel] of [['libhead', controls, '#tab-lib .libhead'], ['anihead', anime, '#tab-anime .anihead']]) {
-    const baseStart = css.indexOf(sel + '{');
-    assert.ok(baseStart >= 0, name + ' 缺少常驻规则');
-    const base = css.slice(baseStart, css.indexOf('}', baseStart));
-    assert.ok(/position:fixed/.test(base), name + ' 应常驻固定（非 sticky）');
-    assert.ok(/top:var\(--tool-head-top, var\(--rail-h, 50px\)\)/.test(base), name + ' 固定在顶栏正下方');
-    assert.ok(/left:0;right:0/.test(base), name + ' 通栏贴边');
-    assert.ok(/padding-left:var\(--tool-head-pl/.test(base) && /padding-right:var\(--tool-head-pr/.test(base), name + ' 内容对齐');
-    assert.ok(/transition:background-color var\(--t-mid\)/.test(base), name + ' 背景淡入淡出');
-    const glassSel = 'body.tool-head-scrolled ' + sel;
-    const glassStart = css.indexOf(glassSel + '{');
-    assert.ok(glassStart >= 0, name + ' 缺少滚动态毛玻璃规则');
-    const glass = css.slice(glassStart, css.indexOf('}', glassStart));
-    assert.ok(/background:var\(--chrome-bg\)/.test(glass), name + ' 背景同 .rail.scrolled');
-    assert.ok(/backdrop-filter:blur\(var\(--glass-blur,0px\)\) saturate\(1\.4\)/.test(glass), name + ' 模糊同上栏');
-    assert.ok(/box-shadow:inset 0 -1px 0 var\(--hair\)/.test(glass), name + ' 底部单条 hairline');
-  }
-  assert.ok(!/position:\s*sticky/.test(controls.slice(controls.indexOf('#tab-lib .libhead{'), controls.indexOf('}', controls.indexOf('#tab-lib .libhead{')))), 'libhead 不应再用 sticky');
-  assert.ok(!/position:\s*sticky/.test(anime.slice(anime.indexOf('#tab-anime .anihead{'), anime.indexOf('}', anime.indexOf('#tab-anime .anihead{')))), 'anihead 不应再用 sticky');
-  assert.ok(!/is-pinned|toolHeadPin/.test(controls + anime + shell), '不应有吸附位移/重现动画');
-  assert.ok(shell.includes('body[data-tab="lib"] main') && shell.includes('body[data-tab="anime"] main')
-    && shell.includes('margin-top:var(--tool-head-h, 32px)'), '漫画库/动画页 main 顶部固定让出工具头高度');
+  const chrome = read('css/05d-chrome.css');
+  const workspace = read('css/05-workspace.css');
+  assert.ok(/\.toolrow\{grid-column:1;grid-row:2;/.test(shell), '.toolrow 应为 stage 第 2 行');
+  assert.ok(/\.toolrow \.libhead,\s*\.toolrow \.anihead\{[^}]*display:none;[^}]*width:100%;[^}]*padding-left:var\(--tool-head-pl/.test(shell),
+    '工具头默认隐藏并铺满行宽、内边距对齐内容');
+  assert.ok(shell.includes('body[data-tab="lib"]:not(.online-mode-on) .toolrow .libhead'), '漫画页显示 libhead（在线源隐藏）');
+  assert.ok(shell.includes('body[data-tab="anime"] .toolrow .anihead{display:flex;}'), '动画页显示 anihead');
+  const glassStart = shell.indexOf('body.tool-head-scrolled .toolrow .libhead');
+  assert.ok(glassStart >= 0, '缺少滚动态毛玻璃规则');
+  const glass = shell.slice(glassStart, shell.indexOf('}', glassStart));
+  assert.ok(/background:var\(--chrome-bg\)/.test(glass), '背景同 .rail.scrolled');
+  assert.ok(/backdrop-filter:blur\(var\(--glass-blur,0px\)\) saturate\(1\.4\)/.test(glass), '模糊同上栏');
+  assert.ok(/box-shadow:inset 0 -1px 0 var\(--hair\)/.test(glass), '底部单条 hairline');
+  assert.ok(!/position:\s*fixed|position:\s*sticky/.test(shell.slice(shell.indexOf('.toolrow{'), shell.indexOf('/* 漫画库/动画页内容区顶部贴紧'))),
+    '工具头不应再用 fixed/sticky');
+  assert.ok(!/is-pinned|toolHeadPin/.test(shell + chrome), '不应有吸附位移动画');
   assert.ok(shell.includes('body[data-tab="lib"]:not(.online-mode-on) main') && shell.includes('padding-top:8px'), '工具头与下方内容贴紧');
-  assert.ok(shell.includes('body[data-tab="lib"].online-mode-on main{margin-top:0;}'), '在线源模式无工具头时还原');
-  assert.ok(/\.libhead \+ \.railresume,\s*\.anihead \+ \.railresume\{margin-top:0;\}/.test(read('css/07-flows.css')), '继续观看栏紧跟工具头时不再额外加间距');
-  assert.ok(shell.includes('body[data-tab="lib"]:not(.online-mode-on).tool-head-scrolled .rail.scrolled'), '拼接时隐藏上栏底线');
+  assert.ok(/grid-template-rows:\s*auto auto minmax\(0,\s*1fr\) auto;/.test(chrome), 'stage 应为 4 行（rail/toolrow/main/statusbar）');
+  assert.ok(/main \{\s*grid-column: 1;\s*grid-row: 3;/.test(chrome), 'main 应在第 3 行');
+  assert.ok(/\.statusbar \{\s*grid-column: 1 \/ -1;\s*grid-row: 4;/.test(chrome), 'statusbar 应在第 4 行');
+  assert.ok(workspace.includes('grid-template-rows:auto auto minmax(0,1fr) auto;'), '窄屏 stage 也应 4 行');
+  assert.ok(read('css/05c-controls.css').includes('body.has-page .stage > .toolrow'), '详情子页隐藏工具头行');
+  assert.ok(read('css/12-player-dock.css').includes('body.pd-vid .stage > .toolrow'), '播放器模式隐藏工具头行');
+  assert.ok(/#tab-lib > \.railresume,\s*#tab-anime > \.railresume\{margin-top:0;\}/.test(read('css/07-flows.css')), '继续观看栏紧跟工具头');
 });
 
 test('接线：topbar 同步切换 tool-head-scrolled；脚本在 topbar 之前注册', () => {

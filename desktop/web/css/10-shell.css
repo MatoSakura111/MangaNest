@@ -130,13 +130,36 @@ body.shelled[data-tab="lib"] #libContent{padding-bottom:24px}
   backdrop-filter:blur(var(--glass-blur,0px)) saturate(1.4);
   box-shadow:inset 0 -1px 0 var(--hair);
 }
-/* 工具头常驻第二行：漫画库/动画页的 main 顶部固定让出工具头高度（在线源模式无工具头则还原），
-   内容永远在工具头下方滚动，工具头后面只有页面背景。 */
-body[data-tab="lib"] main,
-body[data-tab="anime"] main{margin-top:var(--tool-head-h, 32px);}
+/* 工具头常驻第二行（.toolrow）：顶栏与 main 之间的独立 grid 行，位于 section 之外，
+   不随滚动移动，也不受页签切换的 section transform 动画影响（不会瞬间错位）。
+   滚动态毛玻璃由 body.tool-head-scrolled 与顶栏同步切换，只做背景/底线淡入淡出。 */
+.toolrow{grid-column:1;grid-row:2;min-width:0;display:flex;align-items:center;}
+.toolrow .libhead,
+.toolrow .anihead{
+  display:none;
+  width:100%;
+  margin:0;
+  padding-left:var(--tool-head-pl, 24px);
+  padding-right:var(--tool-head-pr, 40px);
+  background:transparent;
+  box-shadow:none;
+  transition:background-color var(--t-mid) var(--ease-out), box-shadow var(--t-mid) var(--ease-out);
+}
+body[data-tab="lib"]:not(.online-mode-on) .toolrow .libhead,
+body[data-tab="anime"] .toolrow .anihead{display:flex;}
+body.tool-head-scrolled .toolrow .libhead,
+body.tool-head-scrolled .toolrow .anihead{
+  background:var(--chrome-bg);
+  -webkit-backdrop-filter:blur(var(--glass-blur,0px)) saturate(1.4);
+  backdrop-filter:blur(var(--glass-blur,0px)) saturate(1.4);
+  box-shadow:inset 0 -1px 0 var(--hair);
+}
+@media (prefers-reduced-motion:reduce){
+  .toolrow .libhead,.toolrow .anihead{transition:none}
+}
+/* 漫画库/动画页内容区顶部贴紧工具头（8px）；在线源模式没有工具头，保持原内边距。 */
 body[data-tab="lib"]:not(.online-mode-on) main,
 body[data-tab="anime"] main{padding-top:8px;}
-body[data-tab="lib"].online-mode-on main{margin-top:0;}
 /* 滚动态：上栏与工具头是同一块玻璃，上栏底线隐藏，只由工具头下沿留一条 hairline。 */
 body[data-tab="lib"]:not(.online-mode-on).tool-head-scrolled .rail.scrolled,
 body[data-tab="anime"].tool-head-scrolled .rail.scrolled{box-shadow:none;}

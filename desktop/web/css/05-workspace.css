@@ -455,8 +455,8 @@ body.dark .statusbar{background:transparent;}
 
 @media (max-width:880px){
   .wrap{display:flex;flex-direction:column;height:100vh;}
-  .stage{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto;}
-  main{grid-column:1;grid-row:2;}
+  .stage{grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto minmax(0,1fr) auto;}
+  main{grid-column:1;grid-row:3;}
   
   html:root{--qd-w:300px}
 }

@@ -187,7 +187,7 @@ async function main() {
       if (temp) m.remove();
       return { h, hasWide, clsOk, dotsInMenu };
     })()`);
-    assert.ok(menuRes.h > 0 && menuRes.h <= 290, '阅读器菜单高度异常: ' + menuRes.h);
+    assert.ok(menuRes.h > 0 && menuRes.h <= 420, '阅读器菜单高度异常: ' + menuRes.h); /* 含自动阅读开关+速度档共 5 组控件 */
     assert.equal(menuRes.hasWide, false, '阅读器菜单不应含 .rmode-wide');
     assert.equal(menuRes.clsOk, true, '阅读器菜单按钮 class 未统一为 .rmode');
     assert.equal(menuRes.dotsInMenu, 6, '阅读器菜单背景色点数量应为 6');
@@ -382,10 +382,14 @@ async function main() {
     await waitFor(() => evalJs(cdp, '!(typeof readerState !== "undefined" && readerState && readerState.open)'));
 
     const lhRes = await evalJs(cdp, `(async () => {
-      const btn = document.getElementById('libHealthBtn');
-      if (!btn) return { error: 'Missing #libHealthBtn' };
+      const btn = document.getElementById('libMoreBtn');
+      if (!btn) return { error: 'Missing #libMoreBtn' };
       btn.click();
-      await new Promise((r) => setTimeout(r, 120));
+      await new Promise((r) => setTimeout(r, 180));
+      const item = document.querySelector('[data-a="health"]');
+      if (!item) return { error: 'Missing health entry in more menu' };
+      item.click();
+      await new Promise((r) => setTimeout(r, 180));
       const modal = document.querySelector('.modal.libhealth');
       if (!modal) return { error: 'Offline library health modal did not open' };
       const closeBtn = modal.querySelector('button[aria-label="关闭"]');

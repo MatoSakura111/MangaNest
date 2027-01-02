@@ -4,8 +4,8 @@
 
 use std::path::Path;
 use std::process::Child;
-use std::sync::atomic::Ordering;
-use std::sync::{Mutex, OnceLock};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
@@ -76,6 +76,69 @@ pub fn player_args(
         return args;
     }
     vec![url.to_string()]
+}
+
+/// 服务端打开请求序号：每个新请求递增；旧请求在进入宿主前/返回后据此放弃。
+static OPEN_SEQ: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn next_open_seq() -> u64 {
+    OPEN_SEQ.fetch_add(1, Ordering::SeqCst) + 1
+}
+
+pub(crate) fn is_latest_open_seq(seq: u64) -> bool {
+    OPEN_SEQ.load(Ordering::SeqCst) == seq
+}
+
+pub(crate) fn open_cancelled_result(reason: &str) -> Value {
+    json!({"ok": false, "cancelled": true, "error": reason})
+}
+
+/// 从宿主 `mh_player_epoch` 响应解析关闭代次；缺字段/失败返回 None（兼容旧宿主/测试）。
+pub(crate) fn parse_close_epoch(v: &Value) -> Option<u64> {
+    if v.get("ok").and_then(Value::as_bool) != Some(true) {
+        return None;
+    }
+    v.get("closeEpoch").and_then(Value::as_u64)
+}
+
+/// 查询宿主当前关闭代次；宿主不支持或查询失败返回 None（不阻断打开）。
+pub(crate) fn host_close_epoch(host: &Arc<dyn crate::host::HostOps>) -> Option<u64> {
+    match host.call("mh_player_epoch", &[]) {
+        Ok(v) => parse_close_epoch(&v),
+        Err(_) => None,
+    }
+}
+
+/// 请求到达时登记：拿到服务端序号 + 宿主关闭代次。
+pub(crate) fn begin_open_guard(host: &Arc<dyn crate::host::HostOps>) -> (u64, Option<u64>) {
+    let seq = next_open_seq();
+    let close_epoch = host_close_epoch(host);
+    (seq, close_epoch)
+}
+
+/// 请求是否仍是最新且期间没有发生关闭。
+pub(crate) fn open_still_valid(
+    host: &Arc<dyn crate::host::HostOps>,
+    seq: u64,
+    close_epoch: Option<u64>,
+) -> bool {
+    if !is_latest_open_seq(seq) {
+        return false;
+    }
+    match close_epoch {
+        Some(exp) => match host_close_epoch(host) {
+            Some(cur) => cur == exp,
+            None => true,
+        },
+        None => true,
+    }
+}
+
+/// 给宿主请求补上关闭代次字段（宿主据此拒绝晚到的打开）。
+pub(crate) fn attach_close_epoch(req: &mut Value, close_epoch: Option<u64>) {
+    if let (Some(ce), Some(obj)) = (close_epoch, req.as_object_mut()) {
+        obj.insert("closeEpoch".into(), json!(ce));
+    }
 }
 
 const EXTERNAL_DEDUP_WINDOW: Duration = Duration::from_millis(1200);
@@ -226,10 +289,18 @@ pub fn spawn_player(state: &AppState, url: &str, title: &str, start: f64) -> Val
         g.url = url.to_string();
         g.start_ms = start_ms;
     }
-    let embed = state.host.call(
-        "mh_player_open",
-        &[json!({"url": url, "title": title, "start": start, "kind": "url"})],
-    );
+    let (seq, close_epoch) = begin_open_guard(&state.host);
+    if !open_still_valid(&state.host, seq, close_epoch) {
+        reset_embed_guard();
+        return open_cancelled_result("已取消：播放器已关闭或被更新的打开请求取代");
+    }
+    let mut req = json!({"url": url, "title": title, "start": start, "kind": "url"});
+    attach_close_epoch(&mut req, close_epoch);
+    let embed = state.host.call("mh_player_open", &[req]);
+    if !open_still_valid(&state.host, seq, close_epoch) {
+        reset_embed_guard();
+        return open_cancelled_result("已取消：播放器已关闭或被更新的打开请求取代");
+    }
     match embed {
         Ok(v) if v.get("ok").and_then(Value::as_bool) == Some(true) => {
             return json!({
@@ -355,6 +426,43 @@ mod tests {
         assert!(!should_skip_external(u1, 0, Duration::from_millis(50), u1, 5));
         assert!(!should_skip_external("", 0, Duration::from_millis(50), "", 0));
         assert!(!should_skip_external(u1, 0, Duration::from_millis(1200), u1, 0));
+    }
+
+    #[test]
+    fn parse_close_epoch_reads_only_ok_response_with_number() {
+        assert_eq!(
+            parse_close_epoch(&json!({"ok": true, "closeEpoch": 7})),
+            Some(7)
+        );
+        assert_eq!(parse_close_epoch(&json!({"ok": true})), None);
+        assert_eq!(
+            parse_close_epoch(&json!({"ok": false, "closeEpoch": 7})),
+            None
+        );
+        assert_eq!(
+            parse_close_epoch(&json!({"ok": true, "closeEpoch": "7"})),
+            None
+        );
+    }
+
+    #[test]
+    fn attach_close_epoch_adds_field_only_when_present() {
+        let mut req = json!({"path": "a.mkv"});
+        attach_close_epoch(&mut req, Some(3));
+        assert_eq!(req.get("closeEpoch"), Some(&json!(3)));
+        let mut req2 = json!({"path": "b.mkv"});
+        attach_close_epoch(&mut req2, None);
+        assert!(req2.get("closeEpoch").is_none());
+    }
+
+    #[test]
+    fn open_seq_only_latest_is_valid() {
+        let a = next_open_seq();
+        assert!(is_latest_open_seq(a));
+        let b = next_open_seq();
+        assert!(b > a);
+        assert!(!is_latest_open_seq(a), "旧请求必须失效");
+        assert!(is_latest_open_seq(b), "后发请求生效");
     }
 
     #[test]

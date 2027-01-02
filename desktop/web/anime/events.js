@@ -563,6 +563,30 @@ window.MHANIME_EVENTS = function (AC) {
     return findLocalSeriesForResume(item, tgt);
   }
 
+  /* 本地续播定位当前 target 对应的剧集文件：显式 path 优先且须命中本番剧集，
+     否则按集号在本番真实剧集里查；数据不足时退回显式 path 或空（安全降级不串番）。 */
+  function localResumePathOf(item, tgt, ser) {
+    var src = tgt || item || {};
+    var want = String(src.path || item.path || '');
+    var eps = (ser && Array.isArray(ser.eps)) ? ser.eps
+      : (Array.isArray(src.eps) ? src.eps : (Array.isArray(item.eps) ? item.eps : []));
+    var all = eps.filter(function (ep) { return ep && ep.path; });
+    var hit = null;
+    if (want) {
+      hit = findIn(all, function (ep) { return String(ep.path) === want; });
+      if (hit) return hit.path;
+    }
+    var epNo = Number(item.ep != null ? item.ep : src.ep) || 0;
+    if (epNo > 0) {
+      for (var i = 0; i < all.length; i++) {
+        var n = Number(all[i].ep || all[i].no || all[i].e);
+        if ((isFinite(n) && n > 0 ? n : (i + 1)) === epNo) return all[i].path;
+      }
+    }
+    if (want) return want;
+    return all.length ? all[0].path : '';
+  }
+
   /** 从左栏「继续观看」续播：按 target 区分本地/在线，在线只认该 target 的 sid/source/onlineEp。 */
   function resumeOnline(item, opts) {
     if (!item) return;
@@ -576,7 +600,12 @@ window.MHANIME_EVENTS = function (AC) {
       var lhit = findLocalSeriesForResume(item, tgt);
       if (lhit) {
         var localEp = Number(item.ep != null ? item.ep : tgt.ep) || 0;
-        AC.openDetail(lhit, { autoPlay: !opts.noAutoPlay, resumeEp: localEp, resumeStart: startSec });
+        var localOpts = { resumeEp: localEp, resumeStart: startSec };
+        if (!opts.noAutoPlay) {
+          var lpath = localResumePathOf(item, tgt, lhit);
+          if (lpath) localOpts.autoLocal = lpath;
+        }
+        AC.openDetail(lhit, localOpts);
         return;
       }
       var lsrc = tgt || item;
@@ -588,11 +617,15 @@ window.MHANIME_EVENTS = function (AC) {
         sourceKind: 'local',
         eps: lsrc.eps || item.eps || []
       });
-      AC.openDetail(localSer, {
-        autoPlay: !opts.noAutoPlay,
+      var fbOpts = {
         resumeEp: Number(item.ep != null ? item.ep : lsrc.ep) || 0,
         resumeStart: startSec
-      });
+      };
+      if (!opts.noAutoPlay) {
+        var fbPath = localResumePathOf(item, lsrc, localSer);
+        if (fbPath) fbOpts.autoLocal = fbPath;
+      }
+      AC.openDetail(localSer, fbOpts);
       return;
     }
     var ser = buildOnlineResumeSeries(item, tgt);

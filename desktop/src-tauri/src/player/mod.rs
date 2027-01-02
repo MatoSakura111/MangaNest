@@ -64,6 +64,16 @@ pub fn state() -> Value {
     crate::libmpv::state()
 }
 
+/// 当前打开/关闭代次（服务端据此判断在飞 open 是否已过期）。
+pub fn open_epoch() -> u64 {
+    crate::libmpv::open_epoch()
+}
+
+/// 当前关闭代次（每次 close/shutdown 递增）。
+pub fn close_epoch() -> u64 {
+    crate::libmpv::close_epoch()
+}
+
 /// 运行中改增强（插帧 / 超分），立刻生效。
 pub fn enhance(
     mode: &str,

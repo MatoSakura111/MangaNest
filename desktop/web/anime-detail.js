@@ -550,9 +550,10 @@
       var unbindPeek = null;
       var unbindHostGone = null;
       var cardBox = wrap.querySelector('.modalbox');
-      /* Esc / 顶栏返回：停靠播放器时先退播放器回到完整详情页，再按一次才关详情页。 */
+      /* Esc / 顶栏返回：停靠播放器时（含 stacked 详情）先退播放器回到完整详情页，
+         再按一次才关详情页；一次返回只退一层，绝不连带退回下层页。 */
       function onPageBack() {
-        if (!stacked && window.MHPLAYER && MHPLAYER.isDockedIn && MHPLAYER.isDockedIn(wrap)) {
+        if (window.MHPLAYER && MHPLAYER.isDockedIn && MHPLAYER.isDockedIn(wrap)) {
           if (MHPLAYER.escape) MHPLAYER.escape();
           return;
         }
@@ -583,6 +584,9 @@
       function restoreDetail() {
         if (leftClosed && wrap.isConnected && wrap.parentNode && cardBox) {
           leftClosed = false;
+          done = false;
+          closed = false;
+          S.cardClosed = false;
           wrap.insertBefore(cardBox, wrap.firstChild);
           S.dir = s.dir || '';
           S.close = close;
@@ -602,6 +606,11 @@
           }
           escPop = escPush(onPageBack, { page: true, el: wrap, dismiss: close });
           if (window.MHPEEK && window.MHPEEK.syncTog) MHPEEK.syncTog(wrap);
+          if (window.MHPLAYER) {
+            var restorePeek = wrap.classList.contains('pd-peek');
+            if (MHPLAYER.reopenCard) MHPLAYER.reopenCard(wrap, restorePeek);
+            else if (MHPLAYER.dockTo) MHPLAYER.dockTo(wrap, { keepOld: true, peek: restorePeek });
+          }
           if (window.MHPLAYER && MHPLAYER.watchLayout) MHPLAYER.watchLayout();
           return;
         }
@@ -643,10 +652,10 @@
       }
       function close(fromBtn) {
         if (done) return;
-        /* 停靠播放器时，关闭键只关左页：摘下左卡片，播放器留在全宽继续播；
-           所有监听/定时器/peek/fill 当场收尾，不再依赖 mh-player-gone；只留一个轻闭包
-           等播放器真正关闭时摘掉宿主壳。 */
-        if (!stacked && !leftClosed && window.MHPLAYER && MHPLAYER.isDockedIn
+        /* 停靠播放器时（stacked 与非 stacked 一致），关闭只关左页：摘下左卡片，
+           播放器留在全宽继续播；所有监听/定时器/peek/fill 当场收尾，不再依赖
+           mh-player-gone；只留一个轻闭包等播放器真正关闭时摘掉宿主壳。 */
+        if (!leftClosed && window.MHPLAYER && MHPLAYER.isDockedIn
             && MHPLAYER.isDockedIn(wrap)) {
           leftClosed = true;
           if (CARD.closeDrawer) CARD.closeDrawer(wrap);
@@ -668,9 +677,7 @@
         /* 只收“停在这张详情卡里”的播放器；它可能已经被搜索页接管了。
            从标签页叠上来的详情只退一层：播放器交还给下面的标签页继续播。 */
         if (window.MHPLAYER && MHPLAYER.isDockedIn && MHPLAYER.isDockedIn(wrap)) {
-          if (stacked && opts.below && opts.below.isConnected) {
-            MHPLAYER.dockTo(opts.below, { keepOld: true, peek: wrap.classList.contains('pd-peek') });
-          } else MHPLAYER.close();
+          MHPLAYER.close();
         }
         if (stacked && opts.below && opts.below.isConnected) pageIn(opts.below);
         if (S.close === close) {
@@ -1089,6 +1096,7 @@
       /* 从标签页新开详情：纯淡入 + 首屏滚动瞬时到位，避免和骨架/滚动叠加成跳动。 */
       if (stacked) pageIn(wrap, { plain: true });
       var autoLocal = (opts && opts.autoLocal) || '';
+      var autoStart = Number(opts && opts.resumeStart) || 0;
       var hasLocalEps = !!(s.eps && s.eps.length);
       if (autoLocal) {
         /* 卡面「立即播放」本地有片：先停在详情页的「剧集」页，再播第一集。
@@ -1143,10 +1151,14 @@
       }
       if (window.SEG) { try { SEG.sync(andetSeg); } catch (e) { } }
       if (autoLocal) {
-        var row0 = epList.querySelector('.eprow[data-path]');
-        if (row0) select.syncQueue(row0);
-        play(autoLocal, row0 || null);
+        var autoRow = epList
+          ? epList.querySelector('.eprow[data-path="' + autoLocal.replace(/["\\]/g, '\\$&') + '"]')
+          : null;
+        if (autoRow) select.syncQueue(autoRow);
+        play(autoLocal, autoRow || null, autoStart);
         opts.autoLocal = '';
+        opts.resumeEp = 0;
+        opts.resumeStart = 0;
       }
     }
   return { openDetail: openDetail, refreshDetail: refreshDetail, prewarm: prewarm };

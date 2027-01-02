@@ -89,6 +89,26 @@ impl TauriHost {
         Ok(json!({"ok": true}))
     }
 
+    /// `mh_player_open`：校验请求携带的关闭代次后再交给 libmpv（libmpv 内部还会再校验一次）。
+    fn open_player(&self, arg: Option<&Value>) -> HostResult {
+        let req = arg.cloned().unwrap_or_else(|| json!({}));
+        if let Some(exp) = req.get("closeEpoch").and_then(Value::as_u64) {
+            if exp != crate::player::close_epoch() {
+                return Ok(json!({
+                    "ok": false, "cancelled": true,
+                    "error": "已取消：播放器已关闭",
+                }));
+            }
+        }
+        match crate::player::open(&self.store, 0, &req) {
+            Ok(v) => Ok(v),
+            Err(e) if e.contains("已取消") => Ok(json!({
+                "ok": false, "cancelled": true, "error": e,
+            })),
+            Err(e) => Err(e),
+        }
+    }
+
     /// 页面内停靠播放器：挂视频区 / 摆位置 / 开 / 控制 / 增强 / 卸下。
     ///
     /// 要求「和详情页联动、有动画地接合」「全屏要能切回来」：
@@ -136,10 +156,10 @@ impl TauriHost {
             }
 
             // 开一集：画面由 render API 画进视频层，不再需要任何窗口句柄。
-            "mh_player_open" => {
-                let req = args.first().cloned().unwrap_or_else(|| json!({}));
-                crate::player::open(&self.store, 0, &req)
-            }
+            // 带 closeEpoch 的请求先校验关闭代次，晚到请求不再把已关闭播放器拉起来。
+            "mh_player_open" => self.open_player(args.first()),
+            // 打开/关闭代次查询：服务端在飞 open 用它判断是否已被关闭/取代。
+            "mh_player_epoch" => player_epoch_info(),
 
             // 播放控制（暂停/seek/音量/静音/字幕/音轨/速度）。
             "mh_player_cmd" => {
@@ -604,6 +624,15 @@ impl HostOps for TauriHost {
             }
         }
     }
+}
+
+/// 播放器打开/关闭代次（服务端在飞 open 守卫用）。
+fn player_epoch_info() -> HostResult {
+    Ok(json!({
+        "ok": true,
+        "epoch": crate::player::open_epoch(),
+        "closeEpoch": crate::player::close_epoch(),
+    }))
 }
 
 /// 小窗尺寸参数（逻辑 px）：缺省 320×180，非正数按缺省。

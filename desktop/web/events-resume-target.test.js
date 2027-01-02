@@ -193,5 +193,39 @@ test('本地 target 仍按精确 dir/path 命中库内系列，不因改名丢�
   assert.equal(env.opened.length, 1);
   assert.equal(env.opened[0].s, env.localMerged);
   assert.equal(env.opened[0].o.resumeEp, 14);
+  assert.equal(env.opened[0].o.resumeStart, 10);
+  assert.equal(env.opened[0].o.autoLocal, 'F:\\无职转生 第三季\\S03E14.mkv',
+    'local branch must use autoLocal path instead of online autoPlay');
+  assert.equal(env.opened[0].o.autoPlay, undefined, 'local branch must not trigger online autoPlay');
   assert.equal(env.opened[0].s.online, false);
+});
+
+test('本地 series 命中且 target 只有集号时，autoLocal 按本番真实剧集路径定位', () => {
+  const env = makeEnv();
+  const item = {
+    key: 'bgm:501963', name: '无职转生 第三季', sourceKind: 'local', online: false,
+    dir: 'F:\\无职转生 第三季', ep: 14, pos: 33,
+  };
+  env.api.resumeOnline(item, { start: 33 });
+  assert.equal(env.opened.length, 1);
+  assert.equal(env.opened[0].s, env.localMerged);
+  assert.equal(env.opened[0].o.autoLocal, undefined,
+    '既无 path 又无本地 eps 时不臆造路径，安全降级为只开详情');
+  assert.equal(env.opened[0].o.resumeStart, 33);
+  assert.equal(env.opened[0].o.resumeEp, 14);
+
+  const baseDir = env.localSameTitle.dir;
+  env.localSameTitle.eps = [
+    { e: 1, path: baseDir + '\\e1.mkv' },
+    { e: 2, path: baseDir + '\\e2.mkv' },
+  ];
+  const withEps = {
+    key: 'bgm:1', name: '同标题不同季', sourceKind: 'local', online: false,
+    dir: baseDir, ep: 2, pos: 8,
+  };
+  env.api.resumeOnline(withEps, { start: 8 });
+  const second = env.opened[1];
+  assert.equal(second.s, env.localSameTitle);
+  assert.equal(second.o.autoLocal, baseDir + '\\e2.mkv', '按集号命中本番真实剧集路径');
+  assert.equal(second.o.resumeStart, 8);
 });

@@ -189,6 +189,8 @@ window.MH_ONSRC_RUN = function (OS) {
         if (done) return;
         done = true;
         st.halted = true;
+        /* 退出在线看面板：作废在途在线起播请求/回调，避免返回后后台继续解析或打开播放器。 */
+        if (typeof window.MH_ONSRC_CANCEL === 'function') { try { window.MH_ONSRC_CANCEL(); } catch (e) { } }
         if (descMO) { try { descMO.disconnect(); } catch (e) { } descMO = null; }
         if (descRO) { try { descRO.disconnect(); } catch (e) { } descRO = null; }
         if (st.epCtrl) { st.epCtrl.destroy(); st.epCtrl = null; }

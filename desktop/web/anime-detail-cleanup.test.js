@@ -324,10 +324,14 @@ test('1) 停靠态只关左页（leftClosed 早退）：监听/定时器/peek/fi
 test('2) leftClosed 撤回可恢复：重新挂回卡片、重建 fill、重挂监听与定时器，之后正常 close 全清', () => {
   const h = loadDetail();
   let playerOpen = true, wrap = null;
+  const reopenCalls = [];
   h.sandbox.MHPLAYER = {
     isOpen: () => playerOpen,
     isDockedIn: (el) => playerOpen && el === wrap,
-    cardClosed() {}, close() { playerOpen = false; }, watchLayout() {}, dockTo: () => true, escape() {},
+    cardClosed() {}, close() { playerOpen = false; }, watchLayout() {},
+    reopenCard: (el, peek) => { reopenCalls.push({ el, peek }); return true; },
+    dockTo: () => { throw new Error('有 reopenCard 时不应退回 dockTo'); },
+    escape() {},
   };
   let undoEntry = null;
   h.sandbox.MHUNDO = { push: (o) => { undoEntry = o; } };
@@ -343,6 +347,10 @@ test('2) leftClosed 撤回可恢复：重新挂回卡片、重建 fill、重挂�
   assert.equal(h.intervals.length, 1, '撤回后重启 live interval');
   assert.equal(h.countL(h.listeners.window, 'mh:anime-progress'), 1, '撤回后重挂 progress 监听');
   assert.equal(h.counters.peekAttach, 2, '撤回后重挂 peek');
+  assert.equal(h.STATE.cardClosed, false, '撤回后 S.cardClosed 复位');
+  assert.equal(reopenCalls.length, 1, '撤回走 MHPLAYER.reopenCard 恢复同宿主停靠态');
+  assert.equal(reopenCalls[0].el, wrap, 'reopenCard 传入当前 wrap');
+  assert.equal(reopenCalls[0].peek, false, 'peek 状态按 wrap 当前 pd-peek 传入');
 
   playerOpen = false;
   closeFn();

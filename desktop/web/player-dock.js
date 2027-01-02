@@ -652,6 +652,26 @@ host.appendChild(root);
     settle();
   }
 
+  /** 左页撤回（cardClosed 之后）：播放器仍停在同一宿主时恢复展开态与停靠布局。
+   *  清 cardClosed、补回 pd-split、刷新视频洞；宿主已换则走 redock。 */
+  function reopenCard(host, peek) {
+    if (!S.open || !host) return false;
+    if (S.wrap !== host) {
+      redock(host, true, peek);
+      return S.wrap === host;
+    }
+    var isStandaloneHost = host.classList.contains('pdstandalone');
+    if (isStandaloneHost) host.classList.remove('pd-split', 'pd-peek');
+    else host.classList.add('pd-split');
+    if (host.classList.contains('anidetail') || host.classList.contains('anifinder')) {
+      if (peek !== undefined) host.classList.toggle('pd-peek', !!peek);
+    }
+    S.cardClosed = false;
+    paintUnder(host);
+    settle();
+    return true;
+  }
+
   /** 一层页面原位淡入：只动 opacity，不做纵向位移。
       关闭播放器回详情页、回一级菜单共用这一套。 */
   function floatIn(el) {
@@ -666,8 +686,16 @@ host.appendChild(root);
 
   /* 画中画小窗（设置/宿主/拖动/切标签缩还）已拆到 player/mini.js，见 C.onTabLeave 等。 */
 
+  function cancelOnlinePlay() {
+    try {
+      if (typeof window.MH_ONSRC_CANCEL === 'function') window.MH_ONSRC_CANCEL();
+    } catch (e) { }
+  }
+
   function close(silent) {
     if (S.closing) return S.closingP || Promise.resolve();
+    /* 关闭/重开播放器：作废在途在线起播会话并中止其请求，晚到回调不得再驱动播放/UI。 */
+    cancelOnlinePlay();
     if (!S.open) {
       if (silent !== true) qClear();
       return Promise.resolve();
@@ -970,6 +998,8 @@ host.appendChild(root);
     hasLayer: function () { return !!(ctxOpen() || S.menu || S.full || S.nextCard === 'showing'); },
     /** 详情卡被「只关卡片」收起时调一次：唤醒位置跟随 rAF 覆盖 260ms 过渡。 */
     cardClosed: function () { S.cardClosed = true; watchStart(); },
+    /** 左页撤回：同宿主恢复 cardClosed/pd-split 并刷新视频洞；换宿主委托 redock。 */
+    reopenCard: reopenCard,
     /** 详情卡在 pd-peek（左边缘收起）与展开之间切换时同步视频窗矩形。 */
     watchLayout: function () { if (S.open) watchStart(); },
     /** 当前播放秒数（供换源保留进度 E6 使用）。 */

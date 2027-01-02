@@ -80,7 +80,7 @@ function harness(opts = {}) {
   }
 
   const ctx = {
-    console,
+    console, AbortController,
     setTimeout(fn, ms) { const id = nextId++; timers.set(id, { fn, at: now + Math.max(0, Number(ms) || 0) }); return id; },
     clearTimeout(id) { timers.delete(id); },
     Date: class extends Date { static now() { return now; } },
@@ -90,10 +90,11 @@ function harness(opts = {}) {
     dispatchEvent() { },
   };
   ctx.window = ctx;
+  let playerOpen = false;
   ctx.MHPLAYER = {
-    ensure: () => Promise.resolve(),
+    ensure: () => { playerOpen = true; return Promise.resolve(); },
     clearFail() { }, setOnsrc() { }, kickTick() { }, watchFail() { }, say() { },
-    isOpen: () => false, showErr() { }, setQueue() { }, setSrcPending() { },
+    isOpen: () => playerOpen, showErr() { }, setQueue() { }, setSrcPending() { },
   };
   ctx.manganest = { api: opts.bridge || { mh_player_warm() { hostWarm.push(1); return Promise.resolve({ ok: true }); } } };
 

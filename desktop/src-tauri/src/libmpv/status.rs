@@ -100,6 +100,47 @@ fn read_playback(p: &Inner, v: &mut Value) -> Option<bool> {
     cache_wait
 }
 
+/// 有效片源比例（0.05..20），保留三位小数；非法值返回 None。
+fn valid_aspect(a: f64) -> Option<f64> {
+    (a.is_finite() && a > 0.05 && a < 20.0).then(|| (a * 1000.0).round() / 1000.0)
+}
+
+fn clear_aspect_facts(v: &mut Value) {
+    if let Some(o) = v.as_object_mut() {
+        o.remove("videoAspect");
+        o.remove("aspect");
+    }
+}
+
+/// 合并片源比例事实：有值更新，缺值保留最近一次已知值；新片加载中清掉旧比例。
+fn apply_aspect_facts(v: &mut Value, override_raw: Option<&str>, live_aspect: Option<f64>) {
+    if let Some(x) = override_raw {
+        v["aspect"] = json!(x);
+    }
+    match live_aspect.and_then(valid_aspect) {
+        Some(a) => v["videoAspect"] = json!(a),
+        None if v["starting"].as_bool().unwrap_or(false) => clear_aspect_facts(v),
+        None => {}
+    }
+}
+
+/// 把本拍读到的比例事实写回持久状态，后续 fast tick 的 state() 克隆仍能拿到。
+fn persist_aspect_facts(p: &Inner, v: &Value) {
+    let mut s = p.state.lock().unwrap_or_else(|e| e.into_inner());
+    for key in ["videoAspect", "aspect"] {
+        let cur = s.get(key).cloned();
+        match v.get(key) {
+            Some(x) if cur.as_ref() != Some(x) => s[key] = x.clone(),
+            None if cur.is_some() => {
+                if let Some(o) = s.as_object_mut() {
+                    o.remove(key);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 fn read_rife(p: &Inner, v: &mut Value) {
     let api = &p.backend.api;
     v["rifeReady"] = json!(cached_rife_ready());
@@ -109,6 +150,9 @@ fn read_rife(p: &Inner, v: &mut Value) {
     if let Some(f) = get_double(api, p.handle, "speed") {
         v["speed"] = json!(f);
     }
+    let override_raw = get_string(api, p.handle, "video-aspect-override");
+    let live_aspect = get_double(api, p.handle, "video-params/aspect");
+    apply_aspect_facts(v, override_raw.as_deref(), live_aspect);
     let hr = hold_rate();
     if hr > 0.0 {
         v["holdRate"] = json!(hr);
@@ -123,9 +167,6 @@ fn read_rife(p: &Inner, v: &mut Value) {
         }
         if let Some(f) = get_double(api, p.handle, "display-fps") {
             v["displayFps"] = json!(f);
-        }
-        if let Some(x) = get_string(api, p.handle, "video-aspect-override") {
-            v["aspect"] = json!(x);
         }
     }
 
@@ -155,6 +196,7 @@ fn read_rife(p: &Inner, v: &mut Value) {
         // 必须等 rife.status 填好，才能纠正“运行中”与实际滤镜状态的偏差。
         apply_live_facts(v, api, p.handle);
     }
+    persist_aspect_facts(p, v);
 }
 
 /// OpenVINO 运行失败时，本会话改用 ncnn；重新手动选择 ov 才解除。
@@ -387,5 +429,40 @@ mod tests {
             health_line(&r, 120, 48.0, 41.8),
             "health verdict=warn drop_rate=0.0213 fps_ratio=0.87 drops=120 target_fps=48.00 vf_fps=41.80"
         );
+    }
+
+    #[test]
+    fn aspect_persists_across_repeated_state_reads() {
+        // 一次写入 4:3 后，后续 state() 克隆即便本拍缺 live 值也保持最近已知比例。
+        let mut st = json!({"starting": false});
+        apply_aspect_facts(&mut st, Some("no"), Some(4.0 / 3.0));
+        assert_eq!(st["videoAspect"], json!(1.333));
+        assert_eq!(st["aspect"], json!("no"));
+        for _ in 0..5 {
+            let mut v = st.clone();
+            apply_aspect_facts(&mut v, Some("no"), None);
+            assert_eq!(v["videoAspect"], json!(1.333));
+            assert_eq!(v["aspect"], json!("no"));
+        }
+    }
+
+    #[test]
+    fn aspect_clears_on_new_play_and_tracks_switch() {
+        let mut st = json!({"starting": false});
+        apply_aspect_facts(&mut st, Some("no"), Some(16.0 / 9.0));
+        assert_eq!(st["videoAspect"], json!(1.778));
+
+        // 切到新片加载中：旧比例清空，避免残留在新一集上。
+        st["starting"] = json!(true);
+        apply_aspect_facts(&mut st, None, None);
+        assert!(st.get("videoAspect").is_none());
+        assert!(st.get("aspect").is_none());
+
+        // 新片首帧出来后写入新比例；非法值不覆盖已知值。
+        st["starting"] = json!(false);
+        apply_aspect_facts(&mut st, Some("no"), Some(4.0 / 3.0));
+        assert_eq!(st["videoAspect"], json!(1.333));
+        apply_aspect_facts(&mut st, Some("no"), Some(0.0));
+        assert_eq!(st["videoAspect"], json!(1.333));
     }
 }

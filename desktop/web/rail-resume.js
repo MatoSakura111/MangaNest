@@ -924,8 +924,12 @@
       });
       return;
     }
+    if (window.MHANIME && typeof MHANIME.resumeOnline === 'function') {
+      /* 本地续播统一走详情左页 + 停靠播放器（自动本地播放 + 进度续播），不再直开独立播放器。 */
+      MHANIME.resumeOnline(playItem, { start: start, ep: playItem.ep });
+      return;
+    }
     var dock = window.MHPLAYER;
-    syncResumeLocalQueue(dock, playItem, path);
     (dock ? dock.ensure() : Promise.resolve())
       .then(function () { return post('/api/anime/open', { path: path, start: start }); })
       .then(function (r) {
@@ -934,57 +938,6 @@
       }).catch(function (e) {
         if (window.toast) toast('打开失败：' + ((e && e.message) || e), 3200);
       });
-  }
-
-  /* 本地直开（独立播放器）也要按当前番剧真实剧集建立队列；数据不足则清空旧队列，
-     绝不沿用上一部番的闭包。meta 随队列记录番剧标识，供播放器会话守卫校验。 */
-  function resumeEpNo(ep, idx) {
-    var n = Number(ep && (ep.ep || ep.no || ep.e));
-    return (isFinite(n) && n > 0) ? n : (idx + 1);
-  }
-
-  function syncResumeLocalQueue(dock, playItem, path) {
-    if (!dock || typeof dock.setQueue !== 'function') return;
-    var ser = null;
-    try {
-      if (window.MHANIME && typeof MHANIME.findSeries === 'function') ser = MHANIME.findSeries(playItem);
-    } catch (e) { }
-    var eps = (ser && Array.isArray(ser.eps) && ser.eps.length) ? ser.eps
-      : (Array.isArray(playItem.eps) ? playItem.eps : []);
-    var all = eps.filter(function (ep) { return ep && ep.path; });
-    var meta = {
-      series: (ser && (ser.key || ser.dir || ser.name)) || playItem.key || playItem.dir || path,
-      title: (ser && ser.name) || playItem.name || '',
-      dir: (ser && ser.dir) || playItem.dir || ''
-    };
-    if (all.length < 2) {
-      dock.setQueue([], 0, null, meta);
-      return;
-    }
-    var seenMap = (ser && ser.seen && typeof ser.seen === 'object') ? ser.seen : {};
-    var idx = 0;
-    var items = all.map(function (ep, i) {
-      if (ep.path === path) idx = i;
-      var n = resumeEpNo(ep, i);
-      return {
-        label: '第 ' + n + ' 集',
-        full: String(ep.name || ''),
-        path: ep.path,
-        seen: !!seenMap[ep.path]
-      };
-    });
-    dock.setQueue(items, idx, function (i) {
-      var it = items[i];
-      if (!it || !it.path) return;
-      if (dock.isOpen && !dock.isOpen()) return;
-      post('/api/anime/open', { path: it.path, start: 0 }).then(function (r) {
-        if (!r || !r.ok) return;
-        if (dock.kickTick) dock.kickTick();
-        reload();
-      }).catch(function (e) {
-        if (window.toast) toast('打开失败：' + ((e && e.message) || e), 3200);
-      });
-    }, meta);
   }
 
   /* ---------------- FE-12：管理操作串行队列 + 最新序号才广播 ---------------- */

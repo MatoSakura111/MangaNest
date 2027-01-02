@@ -563,19 +563,24 @@ test('02 §G: DTO targets jump independently (local path vs online sid/onlineEp)
   rightClickCard(env, 'bgm:501963');
   clickMenu(env, 'src:1');
   await flush();
-  const opens = env.postCalls.filter((c) => c.url === '/api/anime/open');
-  assert.equal(opens.length, 1);
-  assert.equal(opens[0].body.path, 'F:\\无职转生 第三季\\S03E14.mkv');
-  assert.equal(opens[0].body.start, 120);
-  assert.equal(env.resumeOnlineCalls.length, 1, 'local target must not go through online resume');
+  assert.equal(env.resumeOnlineCalls.length, 2, 'local target must route through local detail resume');
+  const localCall = env.resumeOnlineCalls[1];
+  assert.equal(localCall.item.sourceKind, 'local');
+  assert.equal(localCall.item.path, 'F:\\无职转生 第三季\\S03E14.mkv');
+  assert.equal(localCall.item.ep, 14);
+  assert.equal(localCall.opts.start, 120);
+  assert.equal(localCall.opts.ep, 14);
+  assert.equal(env.postCalls.filter((c) => c.url === '/api/anime/open').length, 0,
+    'local resume must not bypass detail left page with direct open');
 
   clickCard(env, 'bgm:999');
   await flush();
-  const opens2 = env.postCalls.filter((c) => c.url === '/api/anime/open');
-  assert.equal(opens2.length, 2);
-  assert.equal(opens2[1].body.path, 'D:\\B\\e2.mkv');
-  assert.equal(opens2[1].body.start, 30);
-  assert.equal(env.resumeOnlineCalls.length, 1);
+  assert.equal(env.resumeOnlineCalls.length, 3, 'plain local card also routes through detail resume');
+  const localCard = env.resumeOnlineCalls[2];
+  assert.equal(localCard.item.path, 'D:\\B\\e2.mkv');
+  assert.equal(localCard.opts.start, 30);
+  assert.equal(localCard.opts.ep, 2);
+  assert.equal(env.postCalls.filter((c) => c.url === '/api/anime/open').length, 0);
 });
 
 test('FE-12: concurrent manage operations serialize and only latest seq broadcasts/reloads', async () => {
@@ -1465,7 +1470,7 @@ test('折叠：启动 MHCFG.get() 晚于首次点击返回时不覆盖本地切�
   assert.equal(gets.length, 1, '保存回包含完整配置，不额外回读');
 });
 
-test('FIX-MIX: 本地直连续播按当前番真实剧集建队，数据不足清空旧队列', async () => {
+test('FIX-MIX: 本地续播统一走详情左页链路（resumeOnline/openDetail），不再直开独立播放器', async () => {
   const env = createEnv();
   await paintAnime(env, simpleCard('k:B', '番B', {
     dir: 'D:\\lib\\番B', path: 'D:\\lib\\番B\\e2.mkv', ep: 2, count: 3,
@@ -1490,25 +1495,25 @@ test('FIX-MIX: 本地直连续播按当前番真实剧集建队，数据不足�
 
   clickCard(env, 'k:B');
   await flush(20);
-  assert.equal(queueCalls.length, 1, '本地直开必须建立本番队列');
-  const q = queueCalls[0];
-  assert.deepEqual(q.items.map((x) => x.path), seriesB.eps.map((e) => e.path));
-  assert.equal(q.idx, 1, '队列下标定位到续播集');
-  assert.equal(q.meta.series, 'k:B', '队列记录番剧标识');
-  assert.equal(q.items[2].label, '第 3 集');
-  assert.equal(typeof q.playFn, 'function');
-  q.playFn(2);
-  await flush(20);
-  const opens = env.postCalls.filter((c) => c.url === '/api/anime/open');
-  assert.equal(opens[opens.length - 1].body.path, 'D:\\lib\\番B\\e3.mkv', '队列回调播当前番目标集');
+  assert.equal(env.resumeOnlineCalls.length, 1, '本地续播必须交给详情左页链路');
+  const call = env.resumeOnlineCalls[0];
+  assert.equal(call.item.sourceKind, 'local');
+  assert.equal(call.item.path, 'D:\\lib\\番B\\e2.mkv');
+  assert.equal(call.item.ep, 2);
+  assert.equal(call.opts.start, 30, '续播进度透传');
+  assert.equal(call.opts.ep, 2);
+  assert.equal(queueCalls.length, 0, 'rail 不再绕过详情直接建队/直开');
+  assert.equal(env.postCalls.filter((c) => c.url === '/api/anime/open').length, 0,
+    '不得绕过详情左页直接 POST 打开');
 
+  // 数据不足/无本地系列时仍安全走详情降级，不崩也不串番
+  env.sandbox.MHANIME.resumeOnline = (item, opts) => env.resumeOnlineCalls.push({ item, opts });
   env.sandbox.MHANIME.findSeries = () => ({ key: 'k:B', name: '番B', dir: 'D:\\lib\\番B', eps: [] });
-  queueCalls.length = 0;
+  env.resumeOnlineCalls.length = 0;
   clickCard(env, 'k:B');
   await flush(20);
-  assert.equal(queueCalls.length, 1);
-  assert.equal(queueCalls[0].items.length, 0, '数据不足必须清空旧队列');
-  assert.equal(queueCalls[0].playFn, null, '清空后队列无旧闭包');
+  assert.equal(env.resumeOnlineCalls.length, 1);
+  assert.equal(env.resumeOnlineCalls[0].item.path, 'D:\\lib\\番B\\e2.mkv');
 });
 
 

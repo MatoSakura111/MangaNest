@@ -36,6 +36,11 @@ window.MHPD_STAGE = function (C) {
    *  把矩形锁在片源比例上，mpv 永远刚好铺满，不存在中间态。 */
   function sourceAspect() {
     var st = S.st || {};
+    var gen = Number(S.mediaGen) || 0;
+    var cache = S.videoAspectCache;
+    if (S.open === false || !cache || cache.gen !== gen) {
+      cache = S.videoAspectCache = { gen: gen, value: 0 };
+    }
     var ov = String(st.aspect == null ? '' : st.aspect).trim().toLowerCase();
     if (ov === '-1') return 0;                       // 右键「拉伸填满」：按容器走
     var m = /^(\d+(?:\.\d+)?)\s*[:x\/]\s*(\d+(?:\.\d+)?)$/.exec(ov);
@@ -46,7 +51,13 @@ window.MHPD_STAGE = function (C) {
     var n = Number(ov);
     if (ov && isFinite(n) && n > 0.05 && n < 20) return n;
     var va = Number(st.videoAspect);
-    if (isFinite(va) && va > 0.05 && va < 20) return va;
+    if (isFinite(va) && va > 0.05 && va < 20) {
+      cache.value = va;
+      return va;
+    }
+    /* 轮询偶发缺 videoAspect 时沿用同一集最近一次已知比例，避免退回 16/9 抖动；
+       换集/关闭时 mediaGen 变化或 open=false 会清掉缓存，不把旧片比例带过去。 */
+    if (cache.value > 0.05 && cache.value < 20) return cache.value;
     return 0;
   }
 

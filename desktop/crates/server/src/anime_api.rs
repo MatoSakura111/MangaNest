@@ -313,6 +313,32 @@ fn open_marks_seen(got: &Value) -> bool {
         && got.get("progressSupported").and_then(Value::as_bool) != Some(false)
 }
 
+/// 桌面宿主打开：在请求到达时登记服务端序号与宿主关闭代次，blocking 线程内调用前后各校验一次。
+async fn host_player_open(
+    host: Arc<dyn crate::host::HostOps>,
+    mut req: Value,
+) -> Result<crate::host::HostResult, String> {
+    let (seq, close_epoch) = crate::onsrc_player::begin_open_guard(&host);
+    crate::onsrc_player::attach_close_epoch(&mut req, close_epoch);
+    let host2 = host.clone();
+    tokio::task::spawn_blocking(move || -> crate::host::HostResult {
+        if !crate::onsrc_player::open_still_valid(&host2, seq, close_epoch) {
+            return Ok(crate::onsrc_player::open_cancelled_result(
+                "已取消：播放器已关闭或被更新的打开请求取代",
+            ));
+        }
+        let res = host2.call("mh_player_open", &[req]);
+        if !crate::onsrc_player::open_still_valid(&host2, seq, close_epoch) {
+            return Ok(crate::onsrc_player::open_cancelled_result(
+                "已取消：播放器已关闭或被更新的打开请求取代",
+            ));
+        }
+        res
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
 /// `POST /api/anime/open  {path}` —— 交给播放器，并记下"看过这一集"。
 ///
 /// 2026-11-23 改口径：**内嵌失败就报错，不再静默回落外置播放器**。
@@ -350,9 +376,12 @@ pub async fn post_open(
             crate::host::HostKind::Desktop => {
                 let host = state.host.clone();
                 let req = json!({"path": stream_url, "title": title, "kind": "url", "start": start});
-                match tokio::task::spawn_blocking(move || host.call("mh_player_open", &[req])).await {
+                match host_player_open(host, req).await {
                     Ok(Ok(v)) if v.get("ok").and_then(Value::as_bool) == Some(true) => {
                         crate::anime_service::mark_seen(&state.data_dir, &path);
+                        axum::Json(v).into_response()
+                    }
+                    Ok(Ok(v)) if v.get("cancelled").and_then(Value::as_bool) == Some(true) => {
                         axum::Json(v).into_response()
                     }
                     Ok(Err(e)) => crate::json_fail(format!("内置播放器启动失败：{e}")),
@@ -402,14 +431,16 @@ pub async fn post_open(
             }
             let host = state.host.clone();
             let req = json!({"path": path, "title": title, "kind": "file", "start": start});
-            let embedded =
-                tokio::task::spawn_blocking(move || host.call("mh_player_open", &[req])).await;
+            let embedded = host_player_open(host, req).await;
             match embedded {
                 Ok(Ok(v)) if v.get("ok").and_then(Value::as_bool) == Some(true) => {
                     let full = std::path::absolute(&path)
                         .map(|p| p.to_string_lossy().to_string())
                         .unwrap_or_else(|_| path.clone());
                     crate::anime_service::mark_seen(&state.data_dir, &full);
+                    axum::Json(v).into_response()
+                }
+                Ok(Ok(v)) if v.get("cancelled").and_then(Value::as_bool) == Some(true) => {
                     axum::Json(v).into_response()
                 }
                 Ok(Err(e)) => crate::json_fail(format!("内置播放器启动失败：{e}")),
@@ -527,6 +558,7 @@ mod tests {
         kind: HostKind,
         reply: Mutex<HostResult>,
         calls: Mutex<Vec<(String, Vec<Value>)>>,
+        close_epoch: std::sync::atomic::AtomicU64,
     }
 
     impl FakeHost {
@@ -535,6 +567,7 @@ mod tests {
                 kind,
                 reply: Mutex::new(reply),
                 calls: Mutex::new(Vec::new()),
+                close_epoch: std::sync::atomic::AtomicU64::new(0),
             })
         }
         fn recorded(&self) -> Vec<(String, Vec<Value>)> {
@@ -547,11 +580,54 @@ mod tests {
             self.kind
         }
         fn call(&self, method: &str, args: &[Value]) -> HostResult {
+            if method == "mh_player_epoch" {
+                let ce = self.close_epoch.load(std::sync::atomic::Ordering::SeqCst);
+                return Ok(json!({"ok": true, "epoch": ce, "closeEpoch": ce}));
+            }
             self.calls
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .push((method.to_string(), args.to_vec()));
             self.reply.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        }
+    }
+
+    /// 模拟「请求到达后、进入宿主前就关闭」：第二次 epoch 查询起 closeEpoch 已变。
+    struct ClosedBeforeOpenHost {
+        queries: std::sync::atomic::AtomicU64,
+        open_calls: Mutex<Vec<Value>>,
+    }
+
+    impl ClosedBeforeOpenHost {
+        fn new() -> Arc<Self> {
+            Arc::new(Self {
+                queries: std::sync::atomic::AtomicU64::new(0),
+                open_calls: Mutex::new(Vec::new()),
+            })
+        }
+    }
+
+    impl HostOps for ClosedBeforeOpenHost {
+        fn kind(&self) -> HostKind {
+            HostKind::Desktop
+        }
+        fn call(&self, method: &str, args: &[Value]) -> HostResult {
+            use std::sync::atomic::Ordering;
+            match method {
+                "mh_player_epoch" => {
+                    let n = self.queries.fetch_add(1, Ordering::SeqCst);
+                    let ce = if n == 0 { 0 } else { 1 };
+                    Ok(json!({"ok": true, "epoch": ce, "closeEpoch": ce}))
+                }
+                "mh_player_open" => {
+                    self.open_calls
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .push(args.first().cloned().unwrap_or(Value::Null));
+                    Ok(json!({"ok": true}))
+                }
+                _ => Ok(json!({})),
+            }
         }
     }
 
@@ -762,6 +838,35 @@ mod tests {
         let got2 = body_json(post_open(State(state), axum::Json(body)).await).await;
         let url2 = got2.get("url").and_then(Value::as_str).unwrap_or("");
         assert!(url2.starts_with("http://127.0.0.1:18765/api/webdav/stream?p="), "{url2}");
+    }
+
+    #[tokio::test]
+    async fn post_open_desktop_skips_host_call_after_close() {
+        let tmp = TempDir::new("openclosed");
+        let root = tmp.0.join("anime");
+        let series = root.join("Frieren");
+        std::fs::create_dir_all(&series).unwrap();
+        let vid = series.join("03.mkv");
+        std::fs::write(&vid, b"v").unwrap();
+
+        let host = ClosedBeforeOpenHost::new();
+        let state = make_state(
+            &tmp,
+            json!({"animeSources": [root.to_string_lossy()]}),
+            host.clone(),
+        );
+        let mut body = Map::new();
+        body.insert("path".into(), json!(vid.to_string_lossy()));
+        let got = body_json(post_open(State(state), axum::Json(body)).await).await;
+        assert_eq!(got.get("ok"), Some(&json!(false)));
+        assert_eq!(got.get("cancelled"), Some(&json!(true)));
+        assert!(
+            host.open_calls
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_empty(),
+            "关闭后晚到的 /open 不得再调用 mh_player_open"
+        );
     }
 
     #[tokio::test]

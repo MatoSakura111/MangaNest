@@ -12,6 +12,32 @@ window.MH_ONSRC_PLAY = function (OS) {
      真正切集时直接用 token，省掉解析那几百毫秒。 */
   var PREFETCH = {};
   var LAST_ONSR = null;
+  /* 在线起播会话守卫：新起播/关闭播放器递增 token 并中止在途请求；
+     旧会话的响应/异常一律丢弃，不碰 UI/播放器/状态。 */
+  var _sessionTok = 0;
+  var _activeCtl = null;
+  function abortError() {
+    var e = new Error('aborted');
+    e.name = 'AbortError';
+    return e;
+  }
+  function isAbortErr(e) {
+    return !!(e && (e.name === 'AbortError' || e.code === 'ABORT_ERR'));
+  }
+  function cancelOnlinePlay() {
+    _sessionTok++;
+    if (_activeCtl) { try { _activeCtl.abort(); } catch (e) { } }
+  }
+  window.MH_ONSRC_CANCEL = cancelOnlinePlay;
+  function signedPost(url, body, opts) {
+    var ctl = _activeCtl;
+    var sig = (opts && opts.signal) || (ctl && ctl.signal);
+    if (sig && sig.aborted) return Promise.reject(abortError());
+    if (ctl && ctl.signal && !(opts && opts.signal)) {
+      opts = Object.assign({}, opts || {}, { signal: ctl.signal });
+    }
+    return opts === undefined ? post(url, body) : post(url, body, opts);
+  }
   /* SRC-04：PREFETCH 不再写死 8 分钟，按解析接口返回的 expiresIn(秒) 收敛：
      min(8min, expiresIn*1000)；expiresIn 缺失/非法时回退 8 分钟。 */
   var PF_MAX_AGE_MS = 8 * 60 * 1000;
@@ -95,7 +121,7 @@ window.MH_ONSRC_PLAY = function (OS) {
   }
 
   var SWITCH = window.MHANIME_ONSRC_SWITCH({
-    post: post, toast: toast,
+    post: signedPost, toast: toast,
     srcLabelOf: srcLabelOf,
     playerTitle: onsrcPlayerTitle,
     paintLines: onsrcPaintLines,
@@ -120,6 +146,27 @@ window.MH_ONSRC_PLAY = function (OS) {
     /* 播放代际：只有用户显式发起的起播才算“新意图”；同一次意图内部的重试/补线共用同一代。 */
     var gen = isRetry ? (_playGen || 1) : (++_playGen);
     if (gen >= 4000000000) gen = (_playGen = (Math.floor(Date.now()) % 2000000000) + 1);
+    var session = isRetry ? _sessionTok : (++_sessionTok);
+    if (isRetry && _activeCtl && _activeCtl.signal && _activeCtl.signal.aborted) return;
+    var ctl = null;
+    if (isRetry && _activeCtl && _activeCtl.signal && !_activeCtl.signal.aborted) {
+      ctl = _activeCtl;
+    } else {
+      if (!isRetry && _activeCtl) { try { _activeCtl.abort(); } catch (e) { } }
+      ctl = (typeof AbortController === 'function') ? new AbortController() : null;
+      if (ctl) _activeCtl = ctl;
+    }
+    function req(url, body, opts) {
+      if (ctl && ctl.signal && ctl.signal.aborted) return Promise.reject(abortError());
+      var o2 = opts ? Object.assign({}, opts) : {};
+      if (ctl && ctl.signal) o2.signal = ctl.signal;
+      return Object.keys(o2).length ? post(url, body, o2) : post(url, body);
+    }
+    function playerAlive() {
+      var d = window.MHPLAYER;
+      if (!d || typeof d.isOpen !== 'function') return true;
+      return !!d.isOpen();
+    }
     if (st) { st.playGen = gen; st.started = false; }
     if (!isRetry && ui && ui.epEl) {
       Array.prototype.forEach.call(ui.epEl.querySelectorAll('.eprow.busy'), function (el) {
@@ -167,7 +214,11 @@ window.MH_ONSRC_PLAY = function (OS) {
       if (slot && slot.isConnected && html) slot.innerHTML = html;
     }
     /* 代际失配：整次起播作废，不碰 UI 状态条（那是新意图的地盘）。 */
-    function stale() { return gen !== _playGen || !!(st && st.openSeq !== mySeq) || !!(st && st.halted); }
+    function stale() {
+      return gen !== _playGen || session !== _sessionTok
+        || !!(st && st.openSeq !== mySeq) || !!(st && st.halted)
+        || !!(ctl && ctl.signal && ctl.signal.aborted);
+    }
     function bail() { if (!st || st.openSeq !== mySeq) restoreBtn(); }
     function sayBusy(txt) {
       if (stale() || !ui || !ui.msgEl) return;
@@ -176,7 +227,7 @@ window.MH_ONSRC_PLAY = function (OS) {
       ui.msgEl.hidden = false;
     }
     function failAll(e2) {
-      if (stale()) { bail(); return; }
+      if (isAbortErr(e2) || stale()) { bail(); return; }
       ui.msgEl.className = 'osmsgtxt bad';
       ui.msgEl.textContent = '没播成：' + ((e2 && e2.message) || e2);
       ui.msgEl.hidden = false;
@@ -210,7 +261,7 @@ window.MH_ONSRC_PLAY = function (OS) {
             results.push({ line: L.line, order: i, ok: false, error: 'timeout' });
           }, TIMING.probeClientMs);
           timers.push(guard);
-          post('/api/anime/onsrc/play', {
+          req('/api/anime/onsrc/play', {
             sid: sidOverride || o.sid, line: L.line, ep: ep, source: srcOverride || st.src || '',
             gen: gen, probeOnly: true
           }).then(function (r) {
@@ -259,22 +310,22 @@ window.MH_ONSRC_PLAY = function (OS) {
       } else {
         var body = { sid: o.sid, line: L.line, ep: ep, source: st.src || '', gen: gen };
         if (formal) body.probeOnly = false;
-        playP = post('/api/anime/onsrc/play', body);
+        playP = req('/api/anime/onsrc/play', body);
       }
       return playP.then(function (r) {
         if (stale() || isStale(r)) return null;
         if (!r || r.ok === false) throw new Error((r && r.error) || '解析失败');
         adsNow = (r && r.ads) || null;
         return dockP.then(function () {
-          if (stale()) return null;
-          return post('/api/anime/onsrc/open', {
+          if (stale() || !playerAlive()) return null;
+          return req('/api/anime/onsrc/open', {
             token: r.token,
             title: onsrcPlayerTitle(o, ep, o.srcLabel || srcLabelOf(o.src || o.source)),
             start: start > 0 ? start : 0
           });
         });
       }).then(function (r2) {
-        if (!r2 || stale() || isStale(r2)) return null;
+        if (!r2 || stale() || isStale(r2) || !playerAlive()) return null;
         if (r2.ok === false) throw new Error(r2.error || '播放器没打开');
         return onOpened(r2, L.line, adsNow);
       });
@@ -282,6 +333,7 @@ window.MH_ONSRC_PLAY = function (OS) {
 
     /* /open 成功后的统一收尾（原内联逻辑原样搬过来）。 */
     function onOpened(r2, lineAt, adsNow) {
+      if (stale() || !playerAlive()) return null;
       if (dock && dock.beginMediaSwitch) dock.beginMediaSwitch();
       if (st) { st.started = true; st.cur = lineAt; }
       st.last = ep;
@@ -299,7 +351,8 @@ window.MH_ONSRC_PLAY = function (OS) {
           clientUpdatedAt: new Date().toISOString(),
           seek: false, seekTarget: 0
         };
-        post('/api/anime/progress', oPayload).then(function (pr) {
+        req('/api/anime/progress', oPayload).then(function (pr) {
+          if (stale() || !playerAlive()) return;
           var detail = Object.assign({}, oPayload, pr || {});
           try { window.dispatchEvent(new CustomEvent('mh:anime-progress', { detail: detail })); } catch (e) { }
           if (!(st && st.halted)) onsrcPaintLines(ui, st);
@@ -434,7 +487,7 @@ window.MH_ONSRC_PLAY = function (OS) {
         if (res === null) return;
         restoreBtn();
       }, function (e) {
-        if (stale()) { bail(); return; }
+        if (isAbortErr(e) || stale()) { bail(); return; }
         st.probe[L.line] = { state: 'bad', reason: (e && e.message) || String(e) };
         tried[L.line] = 1;
         if (retryIfRemain()) return;
@@ -459,7 +512,7 @@ window.MH_ONSRC_PLAY = function (OS) {
       /* 并行预热：只发不依赖 token 的 /warm HTTP 流预热，与 probe 同一时刻发起、失败静默。
          不再调宿主 mh_player_warm（旧实现后台建 libmpv 句柄会卡死并占锁，拖垮 /open）。 */
       if (st.cur && o.sid) {
-        post('/api/anime/onsrc/warm', { sid: o.sid, line: st.cur, ep: ep, source: st.src || '' }).catch(function () { });
+        req('/api/anime/onsrc/warm', { sid: o.sid, line: st.cur, ep: ep, source: st.src || '' }).catch(function () { });
       }
       raceProbe(cands).then(function (results) {
         if (stale()) { bail(); return; }

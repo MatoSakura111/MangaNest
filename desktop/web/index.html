@@ -422,25 +422,18 @@
             <button data-aview="card" type="button">详细列表</button>
           </div>
           <div class="anisortgroup" role="group" aria-label="筛选与排序">
-            <div class="seg">
-              <select id="aniFilterSel" aria-label="筛选">
-                <option value="">全部</option>
-                <option value="todo">未看完</option>
-                <option value="done">已看完</option>
-              </select>
-              <select id="aniSortSel" aria-label="排序">
-                <option value="recent" data-hint="高→低" selected>最近</option>
-                <option value="name" data-hint="低→高">名称</option>
-                <option value="count" data-hint="高→低">集数</option>
-                <option value="score" data-hint="高→低" data-short="评分">BGM 评分</option>
-                <option value="year" data-hint="高→低">年份</option>
-              </select>
-              <button type="button" class="anisortdir" id="aniSortDir" data-dir="desc"
-                      aria-pressed="true" aria-label="排序方向：降序（点击切换升序）"
-                      title="当前降序，点击切换为升序">
-                <svg class="ad-up" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>
-                <svg class="ad-down" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg>
-              </button>
+            <div class="seg" id="aniFilterSw" role="group" aria-label="筛选">
+              <span class="seg-thumb" aria-hidden="true"></span>
+              <button type="button" data-afil="" class="on">全部</button>
+              <button type="button" data-afil="todo">未看完</button>
+              <button type="button" data-afil="done">已看完</button>
+            </div>
+            <span class="anisep" aria-hidden="true"></span>
+            <div class="seg" id="aniSortSw" role="group" aria-label="排序">
+              <span class="seg-thumb" aria-hidden="true"></span>
+              <button data-asort="recent" class="on" type="button">最近</button>
+              <button data-asort="name" type="button">名称</button>
+              <button data-asort="count" type="button">集数</button>
             </div>
           </div>
         </div>
@@ -1209,11 +1202,20 @@
                 </div>
                 <div class="ws-row">
                   <div class="ws-row-info">
+                    <div class="ws-row-t">云端同步备份</div>
+                    <div class="ws-row-d">开启后把阅读进度·追番·收藏·设置打包成云端唯一一个文件（MangaNest-云同步备份），每次更新覆盖并删除上一份，不保留历史；可随时关闭</div>
+                  </div>
+                  <div class="ws-row-ctl">
+                    <label class="check"><input type="checkbox" id="cloudSyncToggle" aria-label="云端同步备份"></label>
+                  </div>
+                </div>
+                <div class="ws-row">
+                  <div class="ws-row-info">
                     <div class="ws-row-t">跨端观看 / 阅读进度双向同步</div>
                     <div class="ws-row-d" id="dtCloudSyncNote">复用已挂载的 WebDAV 或 S3/R2 仓库双向合并进度（桌面端与网页版互通，只进不退）</div>
                   </div>
                   <div class="ws-row-ctl">
-                    <button class="ghost small" id="dtCloudSyncBtn" type="button">立即同步进度</button>
+                    <button class="ghost small" id="dtCloudSyncBtn" type="button" disabled title="先在设置中开启云端同步备份">立即同步进度</button>
                   </div>
                 </div>
               </div>

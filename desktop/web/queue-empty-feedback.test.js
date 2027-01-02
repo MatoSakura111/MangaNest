@@ -163,7 +163,7 @@ test('设置远程库：同步/导出成功不弹 toast（inline 注记/按钮 d
     console, Promise, Object, Array, String, Number, Boolean, Math, JSON, Date,
     setTimeout: () => 1, clearTimeout() {},
     document: { getElementById: getEl },
-    api: async () => ({}),
+    api: async (url) => (url === '/api/config' ? { config: { cloudSyncEnabled: true } } : {}),
     post: async (url) => {
       if (url === '/api/snapshot/export_to') return { saved: true };
       if (url === '/api/sync/cloud') return { ok: true, backend: 'r2', mangaCount: 2, animeCount: 3 };
@@ -182,6 +182,7 @@ test('设置远程库：同步/导出成功不弹 toast（inline 注记/按钮 d
   sandbox.window = sandbox;
   vm.createContext(sandbox);
   vm.runInContext(read('settings/remote.js'), sandbox);
+  await flush();
 
   els.dtCloudSyncBtn.onclick();
   await flush();

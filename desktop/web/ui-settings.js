@@ -515,6 +515,9 @@ if ($('startTab') && !['lib', 'anime', 'look', 'dl', 'set'].includes($('startTab
   if (!(preserveDirty && $('verifyUploads') && $('verifyUploads').checked !== cfgsnap.__verify)) {
     $('verifyUploads').checked = !!c.verifyUploads;
   }
+  if (window.MHCLOUDOPTIN && typeof window.MHCLOUDOPTIN.applyConfig === 'function') {
+    try { window.MHCLOUDOPTIN.applyConfig(c); } catch (e) { }
+  }
   SECRETS.forEach(k => {
     const st = $(k + 'State');
     // Telegraph 的 token 可以**自动回填**（匿名建页时 Telegraph 会给一个新账号，

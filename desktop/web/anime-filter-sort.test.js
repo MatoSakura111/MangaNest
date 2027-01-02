@@ -43,89 +43,83 @@ function sliceBlock(src, start) {
 }
 
 /* ---------------- 1) setFilter / syncFilterUI ---------------- */
-
-test('1) 真实 setFilter/syncFilterUI：下拉写 localStorage、非默认弱强调、菜单显示实时计数', () => {
-  const animeSrc = read('anime.js');
-  const fnNames = ['naturalSortDir', 'normSort', 'normSortDir', 'initPrefs',
-    'filterCounts', 'setOptionHint', 'animateBody', 'setFilter', 'syncFilterUI'];
-  const fns = fnNames.map((n) => extractFunction(animeSrc, n)).join('\n');
-
-  const opts = ['', 'todo', 'done'].map((v) => {
-    const o = {
-      value: v,
-      attrs: {},
-      setAttribute(k, val) { this.attrs[k] = String(val); },
-      getAttribute(k) { return this.attrs[k] === undefined ? null : this.attrs[k]; },
+function makeFilterDom() {
+  const makeBtn = (afil) => {
+    let on = afil === '';
+    return {
+      _afil: afil,
+      get on() { return on; },
+      classList: {
+        toggle(c, force) {
+          if (c !== 'on') return false;
+          on = force === undefined ? !on : !!force;
+          return on;
+        },
+        contains(c) { return c === 'on' ? on : false; },
+      },
+      getAttribute(n) { return n === 'data-afil' ? this._afil : null; },
     };
-    return o;
-  });
-  let active = false;
-  const sel = {
-    options: opts,
-    value: '',
-    classList: {
-      toggle(c, force) { if (c === 'is-active') active = !!force; return active; },
-      contains(c) { return c === 'is-active' ? active : false; },
-    },
   };
+  const btns = [makeBtn(''), makeBtn('todo'), makeBtn('done')];
+  const sw = { querySelectorAll(sel) { return sel === '[data-afil]' ? btns.slice() : []; } };
+  return { sw, btns };
+}
+
+test('1) 真实 setFilter/syncFilterUI：点 todo 写 localStorage、仅 todo 为 .on、调 SEG.sync；点全部复位无残留', () => {
+  const animeSrc = read('anime.js');
+  const setFilterSrc = extractFunction(animeSrc, 'setFilter');
+  const syncSrc = extractFunction(animeSrc, 'syncFilterUI');
+
+  const dom = makeFilterDom();
   const lsStore = {};
-  let cselSync = 0; let lastSyncId = null;
-  let renderN = 0;
-  const CSELECT = { sync(id) { cselSync += 1; lastSyncId = id; } };
+  let segSync = 0;
+  let lastRoot = null;
+  const SEG = { sync(root) { segSync += 1; lastRoot = root; } };
   const ANIM = { paneIn() {} };
-  const AC = {
-    data() { return { series: [{ done: true }, { done: false }, { done: false }] }; },
-    isDone(s) { return !!(s && s.done); },
-  };
 
   const sandbox = {
-    AC,
     FILTER: '',
-    render() { renderN += 1; },
+    render() {},
     document: {
-      getElementById(id) { return id === 'aniFilterSel' ? sel : null; },
+      getElementById(id) { return id === 'aniFilterSw' ? dom.sw : null; },
     },
     localStorage: {
       setItem(k, v) { lsStore[k] = String(v); },
       getItem(k) { return Object.prototype.hasOwnProperty.call(lsStore, k) ? lsStore[k] : null; },
     },
-    window: { CSELECT, ANIM },
-    CSELECT,
+    window: { SEG, ANIM },
+    SEG,
     ANIM,
   };
 
   vm.runInNewContext(
-    'var VIEW = "thumb", SORT = "recent", SORTDIR = "desc", FILTER = "";\n'
-    + fns + '\n'
-    + 'globalThis.api = { setFilter: setFilter, syncFilterUI: syncFilterUI, getFilter: function () { return FILTER; } };',
+    setFilterSrc + '\n' + syncSrc + '\n' +
+    'globalThis.api = { setFilter: setFilter, syncFilterUI: syncFilterUI, getFilter: function () { return FILTER; } };',
     sandbox
   );
   const api = sandbox.api;
-  const hints = () => opts.map((o) => o.attrs['data-hint']);
+  const onAfil = () => dom.btns.filter((b) => b.on).map((b) => b._afil);
 
+  // 初始同步：FILTER='' → 「全部」唯一 .on，且调用 SEG.sync
   api.syncFilterUI();
-  assert.equal(sel.value, '', '默认触发面显示全部');
-  assert.deepEqual(hints(), ['3', '2', '1'], '菜单项右侧显示全部/未看完/已看完实时数量');
-  assert.equal(active, false, '默认筛选无弱强调');
-  assert.ok(cselSync >= 1 && lastSyncId === 'aniFilterSel', '同步 ui-select 触发面');
+  assert.ok(segSync >= 1, 'syncFilterUI 应调用 SEG.sync');
+  assert.equal(lastRoot, dom.sw, 'SEG.sync 收到 #aniFilterSw 容器');
+  assert.deepEqual(onAfil(), [''], '初始只有「全部」.on');
 
+  // 点「未看完」
   api.setFilter('todo');
   assert.equal(api.getFilter(), 'todo');
   assert.equal(lsStore.aniFilter, 'todo', 'localStorage.aniFilter 写入');
-  assert.equal(sel.value, 'todo', '触发面切到未看完');
-  assert.equal(active, true, '非默认筛选带弱强调');
-  assert.deepEqual(hints(), ['3', '2', '1'], '切换筛选后计数仍按整库统计');
-  assert.equal(renderN, 1, '筛选变化触发重画');
+  assert.deepEqual(onAfil(), ['todo'], '只有 todo 按钮 .on');
+  assert.equal(dom.btns.filter((b) => b.on).length, 1, '唯一 .on 保证 SEG.sync 可定位');
 
+  // 点「全部」复位
+  const before = segSync;
   api.setFilter('');
   assert.equal(api.getFilter(), '');
   assert.equal(lsStore.aniFilter, '');
-  assert.equal(sel.value, '', '复位到全部');
-  assert.equal(active, false, '复位后弱强调消除');
-  assert.equal(renderN, 2);
-
-  api.setFilter('bogus');
-  assert.equal(api.getFilter(), '', '非法筛选值回退全部');
+  assert.deepEqual(onAfil(), [''], '恢复全部且 todo/done 无 .on 残留');
+  assert.ok(segSync > before, 'setFilter 内部触发 SEG.sync');
 });
 
 /* ---------------- 2) #libMoreBtn 路由 ---------------- */
@@ -168,33 +162,25 @@ test('2) #libMoreBtn：动画页调 openAnimeMore（已开则 PANEL.close）；�
 });
 
 /* ---------------- 3) 静态结构契约 ---------------- */
-test('3) 结构契约：无 aniMore/aniFilterPop；筛选/排序/方向三控件成组；旧分段按钮与 .anisep 已删', () => {
+test('3) 结构契约：无 aniMore/aniFilterPop；.anisortgroup 内 筛选→分隔线→排序；旧 .anifpop 已删；rrcard 100px', () => {
   const html = read('index.html');
   assert.equal(html.indexOf('id="aniMore"'), -1, 'index.html 不应再有 aniMore');
   assert.equal(html.indexOf('id="aniFilterPop"'), -1, 'index.html 不应再有 aniFilterPop');
-  assert.ok(html.indexOf('class="anisortgroup"') >= 0, '应有 .anisortgroup 胶囊容器');
-  assert.equal(html.indexOf('id="aniFilterSw"'), -1, '旧筛选分段按钮应已移除');
-  assert.equal(html.indexOf('id="aniSortSw"'), -1, '旧排序分段按钮应已移除');
-  assert.equal(html.indexOf('class="anisep"'), -1, '旧 .anisep 分隔线应已移除');
+  assert.ok(html.indexOf('class="anisortgroup"') >= 0, '应有 .anisortgroup 连体组');
 
-  const iFilter = html.indexOf('id="aniFilterSel"');
-  const iSort = html.indexOf('id="aniSortSel"');
-  const iDir = html.indexOf('id="aniSortDir"');
-  assert.ok(iFilter >= 0 && iSort >= 0 && iDir >= 0, '筛选/排序/方向三控件节点都应存在');
-  assert.ok(iFilter < iSort && iSort < iDir, 'DOM 顺序应为 筛选下拉 → 排序下拉 → 方向按钮');
-  assert.ok(/<option value=""[^>]*>全部<\/option>/.test(html), '筛选默认「全部」');
-  ['recent', 'name', 'count', 'score', 'year'].forEach((v) => {
-    assert.ok(html.indexOf('value="' + v + '"') >= 0, '排序应包含 ' + v);
-  });
+  const iFilter = html.indexOf('id="aniFilterSw"');
+  const iSep = html.indexOf('class="anisep"');
+  const iSort = html.indexOf('id="aniSortSw"');
+  assert.ok(iFilter >= 0 && iSep >= 0 && iSort >= 0, '筛选/分隔/排序节点都应存在');
+  assert.ok(iFilter < iSep && iSep < iSort, 'DOM 顺序应为 筛选组 → .anisep → 排序组');
+  assert.ok(/data-afil=""[^>]*class="on"/.test(html) || /class="on"[^>]*data-afil=""/.test(html),
+    '「全部」应默认选中（三条显式档位之一）');
 
   const ev = read('anime/events.js');
   assert.equal(ev.indexOf('aniFilterPop'), -1, 'events.js 不应再有 aniFilterPop');
   assert.equal(ev.indexOf('showFilterPop'), -1, 'events.js 不应再有 showFilterPop 悬停浮层');
   assert.equal(ev.indexOf("getElementById('aniMore')"), -1, 'events.js 不应再获取 aniMore');
   assert.ok(ev.indexOf('window.openAnimeMore = openAnimeMore') >= 0, 'events.js 应导出 window.openAnimeMore');
-  assert.ok(ev.indexOf("bindSelectPref('aniFilterSel'") >= 0, '筛选下拉 change 接线');
-  assert.ok(ev.indexOf("bindSelectPref('aniSortSel'") >= 0, '排序下拉 change 接线');
-  assert.ok(ev.indexOf("getElementById('aniSortDir')") >= 0, '方向按钮点击接线');
 
   const flows = read('css/07-flows.css');
   assert.ok(/\.railresume \.rrcard\{[^}]*flex:0 0 100px/.test(flows), '.rrcard 应为 flex:0 0 100px');
@@ -203,11 +189,6 @@ test('3) 结构契约：无 aniMore/aniFilterPop；筛选/排序/方向三控件
 
   const ctrl = read('css/05c-controls.css');
   assert.equal(ctrl.indexOf('.anifpop'), -1, '05c 选择器列表不应再含 .anifpop');
-  const animeCss = read('css/07c-anime-panels.css');
-  assert.equal(animeCss.indexOf('.anisep'), -1, '07c 旧 .anisep 特例样式应已删除');
-  assert.ok(/\.toolrow \.anisortgroup \.csel\{[^}]*min-width:64px/.test(animeCss), '下拉触发器内容自适应最小宽度防抖');
-  assert.ok(/\.toolrow \.anisortgroup \.anisortdir:focus-visible\{[^}]*box-shadow:var\(--focus-ring\)/.test(animeCss),
-    '方向按钮有焦点环');
 });
 
 /* ---------------- 4) SEG 点击当帧同步 + 08b 动效 token ---------------- */
@@ -268,4 +249,104 @@ test('4) SEG 点击后当帧同步 thumb；080b 滑块/闪烁动效走 token', (
     '.mh-flash::after 动画走 token');
   assert.equal(css.indexOf('1.1s'), -1, '08b 不应残留裸 1.1s 动效时长');
   assert.equal(css.indexOf('ease-in-out'), -1, '08b 不应残留裸 ease-in-out');
+});
+
+/* ---------------- 5) 回退后：排序三档 + 即时同步 + 统一 paneIn 过场 ---------------- */
+test('5) 回退后 sortSeries 三档、bindSegPref 即时 .on/SEG.sync、筛选与排序共用 paneIn 过场', () => {
+  const cardsSrc = read('anime/cards.js');
+  const sortSrc = extractFunction(cardsSrc, 'sortSeries');
+  const series = [
+    { dir: 'a', name: 'B', count: 7, latest: 10 },
+    { dir: 'b', name: 'A', count: 9, latest: 30 },
+    { dir: 'c', name: 'C', count: 5, latest: 20 },
+  ];
+  const sorted = (mode) => {
+    const sb = { AC: { sort() { return mode; } }, list: series };
+    vm.runInNewContext(sortSrc + '\nthis.out = sortSeries(list);', sb);
+    return sb.out.map((s) => s.dir);
+  };
+  assert.deepEqual(sorted('recent'), ['b', 'c', 'a'], '最近按 latest 降序');
+  assert.deepEqual(sorted('name'), ['b', 'a', 'c'], '名称按名称升序');
+  assert.deepEqual(sorted('count'), ['b', 'a', 'c'], '集数按 count 降序');
+  assert.deepEqual(sorted('score'), ['b', 'c', 'a'], '非法排序字段回退 recent');
+
+  /* bindSegPref：真实函数抽取 + stub 分段控件，点击当帧切 .on、SEG.sync，再统一 paneIn */
+  const ev = read('anime/events.js');
+  const bindSrc = extractFunction(ev, 'bindSegPref');
+  let clickFn = null;
+  const mkBtn = (v) => {
+    let on = false;
+    return {
+      v,
+      get on() { return on; },
+      getAttribute(n) { return n === 'data-asort' ? v : null; },
+      classList: { toggle(c, force) { if (c === 'on') on = !!force; return on; } },
+    };
+  };
+  const btns = [mkBtn('recent'), mkBtn('name'), mkBtn('count'), mkBtn('bogus')];
+  const sw = {
+    addEventListener(type, fn) { if (type === 'click') clickFn = fn; },
+    querySelectorAll() { return btns; },
+  };
+  const ls = {};
+  const body = {};
+  const calls = { sync: 0, lastRoot: null, render: 0, pane: [], swap: 0 };
+  const SEG = { sync(root) { calls.sync += 1; calls.lastRoot = root; } };
+  const ANIM = {
+    paneIn(el, opts) { calls.pane.push([el, opts]); },
+    viewSwap() { calls.swap += 1; },
+  };
+  let SORT = 'recent';
+  const AC = {
+    setSort(v) { SORT = (v === 'name' || v === 'count') ? v : 'recent'; },
+    sort() { return SORT; },
+    render() { calls.render += 1; },
+  };
+  const sb = {
+    AC, SORT, body, SEG, ANIM,
+    window: { SEG, ANIM },
+    localStorage: { setItem(k, v) { ls[k] = String(v); } },
+  };
+  vm.runInNewContext(
+    bindSrc + '\nbindSegPref(sw, "data-asort", "aniSort", function (v) { AC.setSort(v); }, AC.sort);',
+    Object.assign(sb, { sw })
+  );
+  const click = (b) => clickFn({ target: { closest(sel) { return sel === 'button[data-asort]' ? b : null; } } });
+
+  click(btns[1]);
+  assert.equal(SORT, 'name', '点击名称切排序字段');
+  assert.equal(ls.aniSort, 'name', 'localStorage.aniSort 持久化');
+  assert.deepEqual(btns.map((b) => b.on), [false, true, false, false], '点击当帧更新唯一 .on');
+  assert.equal(calls.sync, 1, '点击后立即 SEG.sync');
+  assert.equal(calls.lastRoot, sw, 'SEG.sync 收到 #aniSortSw');
+  assert.equal(calls.render, 1, '排序变化触发重画');
+  assert.equal(calls.pane.length, 1, '排序切换走 paneIn 过场');
+  assert.equal(calls.pane[0][0], body, 'paneIn 作用在 #aniBody');
+  assert.equal(calls.pane[0][1].axis, 'y', 'paneIn 纵向过场与筛选一致');
+  assert.equal(calls.pane[0][1].dir, 1, 'paneIn 方向与筛选一致');
+  assert.equal(calls.swap, 0, '不再使用 viewSwap');
+  click(btns[3]);
+  assert.equal(SORT, 'recent', '非法排序值回退 recent');
+  assert.equal(ev.indexOf('ANIM.viewSwap'), -1, 'events.js 不再调用 viewSwap');
+
+  /* setFilter 同样走同一个 paneIn 参数 */
+  const animeSrc = read('anime.js');
+  const fSrc = extractFunction(animeSrc, 'setFilter') + '\n' + extractFunction(animeSrc, 'syncFilterUI');
+  const aniBody = {};
+  const filterSw = { querySelectorAll() { return []; } };
+  const pane2 = [];
+  const ANIM2 = { paneIn(el, opts) { pane2.push([el, opts]); } };
+  const sb2 = {
+    FILTER: '', render() {},
+    document: { getElementById(id) { return id === 'aniBody' ? aniBody : id === 'aniFilterSw' ? filterSw : null; } },
+    localStorage: { setItem() {} },
+    ANIM: ANIM2,
+    window: { ANIM: ANIM2, SEG: { sync() {} } },
+  };
+  vm.runInNewContext(fSrc + '\nthis.api = { setFilter: setFilter };', sb2);
+  sb2.api.setFilter('todo');
+  assert.equal(pane2.length, 1, '筛选切换走 paneIn 过场');
+  assert.equal(pane2[0][0], aniBody);
+  assert.equal(pane2[0][1].axis, 'y');
+  assert.equal(pane2[0][1].dir, 1);
 });

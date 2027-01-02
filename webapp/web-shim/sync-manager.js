@@ -11,8 +11,11 @@
   var MHWEB = (root.MHWEB = root.MHWEB || {});
   var CORE = root.MH_SYNC_SNAPSHOT_CORE || (typeof require === 'function' ? require('./sync-snapshot-core.js') : null);
 
-  var SYNC_OBJ_KEY = 'manganest-sync/snapshot.json';
-  var SYNC_HISTORY_PREFIX = 'manganest-sync/history/';
+  /* 云端单对象契约：与桌面端一致的中文用途键名；旧键/旧历史只在迁移成功后清理。 */
+  var SYNC_OBJ_KEY = 'MangaNest-云同步备份.json';
+  var LEGACY_SYNC_OBJ_KEY = 'manganest-sync/snapshot.json';
+  var LEGACY_SYNC_DIR = 'manganest-sync/';
+  var LEGACY_SYNC_HISTORY_DIR = 'manganest-sync/history/';
   var LEGACY_PROGRESS_FILE = 'manganest-progress.json';
   var LEGACY_FLAG_KEY = 'sync_legacy_progress_migrated';
   var SYNC_LOCAL_META_KEY = 'sync_local_meta';
@@ -360,6 +363,37 @@
     };
   }
 
+  async function deleteRemoteQuiet(cli, relPath, warnings) {
+    try {
+      var res = await cli.fetchRaw(cli.fileUrl(relPath), { method: 'DELETE', headers: cli.headers() });
+      if (res.status === 404 || res.status === 405) return;
+      if (!res.ok && res.status !== 200 && res.status !== 204) {
+        if (warnings) warnings.push(relPath + ': HTTP ' + res.status);
+      }
+    } catch (e) {
+      if (warnings) warnings.push(relPath + ': ' + String((e && e.message) || e));
+    }
+  }
+
+  /* 上传新键成功后清理旧键与旧历史目录；PROPFIND/DELETE 失败只记录，不阻塞主同步。 */
+  async function cleanupLegacyRemote(cli, warnings) {
+    await deleteRemoteQuiet(cli, LEGACY_SYNC_OBJ_KEY, warnings);
+    var legacyDirs = [LEGACY_SYNC_DIR, LEGACY_SYNC_HISTORY_DIR];
+    for (var d = 0; d < legacyDirs.length; d += 1) {
+      var dir = legacyDirs[d];
+      try {
+        var items = await cli.list(dir);
+        for (var i = 0; i < items.length; i += 1) {
+          var it = items[i];
+          if (!it || it.isDir) continue;
+          var nm = String(it.name || '');
+          if (!nm) continue;
+          await deleteRemoteQuiet(cli, dir + nm, warnings);
+        }
+      } catch (e) { /* 服务端不支持 PROPFIND 或列表失败：不阻塞主同步 */ }
+    }
+  }
+
   async function syncWebDavInner(chosen, opts) {
     var cli = new MHWEB.WebDavClient(chosen);
     var label = 'WebDAV · ' + (chosen.name || 'WebDAV');
@@ -368,8 +402,18 @@
 
     var beforeLocal = await localDomainSnapshot();
     var fetched = await cli.getTextWithEtag(SYNC_OBJ_KEY);
+    var fromLegacy = false;
+    if (!fetched) {
+      // 首次升级迁移：新键不存在时回退读一次旧键，写新键成功后删除旧键。
+      var legacyFetched = await cli.getTextWithEtag(LEGACY_SYNC_OBJ_KEY);
+      if (legacyFetched) {
+        fetched = legacyFetched;
+        fromLegacy = true;
+      }
+    }
     var created = !fetched;
     var lastResult = null;
+    var cleanupWarnings = [];
 
     for (var attempt = 0; attempt < 3; attempt += 1) {
       var remoteRaw = null;
@@ -386,30 +430,33 @@
 
       var mergedHash = await sha256Hex(CORE.semanticCanonical(merged));
       var remoteHash = remoteNorm ? await sha256Hex(CORE.semanticCanonical(remoteNorm)) : '';
-      var needUpload = !remoteNorm || mergedHash !== remoteHash;
+      var needUpload = fromLegacy || !remoteNorm || mergedHash !== remoteHash;
 
       if (!needUpload) {
         lastResult = { uploaded: false, merged: merged, etag: (fetched && fetched.etag) || '' };
         break;
       }
 
-      var rev = Number(merged.rev) || 1;
-      if (fetched && fetched.text) {
-        var histKey = SYNC_HISTORY_PREFIX + 'snapshot-' + Math.max(0, rev - 1) + '.json';
-        try { await cli.putText(histKey, fetched.text); } catch (e) { /* 历史备份尽力而为，不阻断主同步 */ }
-      }
-
-      var putRes = await cli.putTextConditional(SYNC_OBJ_KEY, JSON.stringify(merged), fetched ? fetched.etag : '');
+      // 迁移时新键尚不存在（If-None-Match: *），不能拿旧键 ETag 做 If-Match。
+      var ifMatch = fromLegacy ? '' : ((fetched && fetched.etag) || '');
+      var putRes = await cli.putTextConditional(SYNC_OBJ_KEY, JSON.stringify(merged), ifMatch);
       if (putRes && putRes.ok) {
         lastResult = { uploaded: true, merged: merged, etag: putRes.etag || '' };
         break;
       }
-      // 乐观锁冲突：拉取最新远端后继续下一轮合并重试
-      fetched = await cli.getTextWithEtag(SYNC_OBJ_KEY);
-      if (fetched) created = false;
+      // 乐观锁冲突：拉取最新远端新键后继续下一轮合并重试
+      var refetched = await cli.getTextWithEtag(SYNC_OBJ_KEY);
+      if (refetched) {
+        fetched = refetched;
+        fromLegacy = false;
+        created = false;
+      }
     }
 
     if (!lastResult) throw new Error('云端快照并发冲突重试次数耗尽，请稍后再试');
+    if (lastResult.uploaded) {
+      await cleanupLegacyRemote(cli, cleanupWarnings);
+    }
     var nowMs = Date.now();
     var cfgNow = Object.assign({}, (await MHWEB.idb.get('kv', 'config')) || {}, { lastCloudSyncAt: nowMs });
     var cfgSetRes = await MHWEB.idb.set('kv', 'config', cfgNow);
@@ -443,12 +490,18 @@
     if (!cfgPersisted) {
       syncOut.warning = (cfgSetRes && cfgSetRes.warning) || '云端同步完成，但本机浏览器存储不可用，上次同步时间未能持久保存';
     }
+    if (cleanupWarnings.length) syncOut.cleanupWarnings = cleanupWarnings;
     return syncOut;
   }
 
   var syncChain = Promise.resolve();
   function syncWebDav(mountOrBody) {
     var run = syncChain.then(async function () {
+      // opt-in 门禁：未显式开启 cloudSyncEnabled 时不发起任何云端请求（手动/自动一致）。
+      var localCfg = (await MHWEB.idb.get('kv', 'config')) || {};
+      if (localCfg.cloudSyncEnabled !== true) {
+        return { ok: false, disabled: true, error: '云同步未开启' };
+      }
       var chosen = mountOrBody && mountOrBody.url ? mountOrBody : null;
       if (!chosen) {
         var body = isObj(mountOrBody) ? mountOrBody : {};

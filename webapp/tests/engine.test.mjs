@@ -1875,7 +1875,7 @@ test('建议 3 契约：详情页放送徽章 + 片尾连播卡', () => {
   assert.equal(pdJs.includes("if (on && sk && !sk.hidden) sk.hidden = true;"), true);
   assert.equal(pdCss.includes('.pdnext{'), true);
   assert.equal(pdCss.includes('.pdnext[hidden]{display:none}'), true);
-  assert.equal(pdCss.includes('transition:transform .32s linear'), true);
+  assert.equal(pdCss.includes('.pdnext.show{animation:pdnextIn var(--t-mid) var(--ease-out)}'), true);
   assert.equal(setJs.includes('pdNextCard'), true);
   assert.equal(html.includes('id="pdNextCard"'), true);
 });

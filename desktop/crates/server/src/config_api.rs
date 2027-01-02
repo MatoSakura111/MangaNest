@@ -154,6 +154,13 @@ fn validate_cache_root(prev_cfg: &Map<String, Value>, patch: &Map<String, Value>
     Ok(())
 }
 
+/// 保存配置时判断 `cloudSyncEnabled` 是否由「开」变「关」（只在该键真正变化时返回真）。
+fn cloud_sync_just_disabled(prev: &Map<String, Value>, patch: &Map<String, Value>) -> bool {
+    let before = prev.get("cloudSyncEnabled").and_then(Value::as_bool).unwrap_or(false);
+    let after = patch.get("cloudSyncEnabled").and_then(Value::as_bool);
+    matches!(after, Some(false)) && before
+}
+
 pub async fn post_config(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
     let patch = match parse_object(&body) {
         Ok(m) => m,
@@ -216,6 +223,10 @@ pub async fn post_config(State(state): State<Arc<AppState>>, body: Bytes) -> Res
     };
     if patch.contains_key("httpProxy") {
         reset_proxy_clients(&state, &patch);
+    }
+    // 用户关闭云同步：清 dirty/重试，保留 last_etag 便于再开启时做一次增量。
+    if cloud_sync_just_disabled(&prev_cfg, &patch) {
+        state.sync.disable();
     }
     if let Some(new_root) = patch.get("mangaRoot").and_then(Value::as_str) {
         if new_root.trim() != old_manga_root {
@@ -287,5 +298,17 @@ mod tests {
     fn invalid_json_is_rejected_with_reason() {
         let err = parse_object(&Bytes::from_static(b"{oops")).unwrap_err();
         assert_eq!(err.status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[test]
+    fn cloud_sync_disable_transition_detected() {
+        let on = json!({"cloudSyncEnabled": true}).as_object().cloned().unwrap();
+        let off = json!({"cloudSyncEnabled": false}).as_object().cloned().unwrap();
+        let none = Map::new();
+        assert!(cloud_sync_just_disabled(&on, &off), "开→关 应触发 disable");
+        assert!(!cloud_sync_just_disabled(&on, &on), "未变化不触发");
+        assert!(!cloud_sync_just_disabled(&none, &off), "本来就没开不触发");
+        assert!(!cloud_sync_just_disabled(&on, &none), "本次未提该键不触发");
+        assert!(!cloud_sync_just_disabled(&off, &on), "关→开 不触发");
     }
 }

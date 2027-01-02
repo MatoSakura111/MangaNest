@@ -260,6 +260,25 @@ pub async fn put_text_conditional(
     Ok(etag_from_headers(resp.headers()))
 }
 
+/// 删除 WebDAV 指定相对路径的对象（DELETE + Basic Auth）；404 视为已删（幂等）。
+pub async fn delete(mount: &Mount, rel: &str, proxy: &str) -> Result<(), String> {
+    let url = join_remote_url(&mount.url, rel);
+    let cl = client_for_proxy_checked(proxy, false)
+        .map_err(|e| format!("WebDAV 代理配置无效：{e}"))?;
+    let mut req = cl.delete(&url);
+    if let Some(auth) = auth_header(mount) {
+        req = req.header(header::AUTHORIZATION, auth);
+    }
+    let resp = req.send().await.map_err(|e| format!("WebDAV 删除失败：{e}"))?;
+    if resp.status() == StatusCode::NOT_FOUND {
+        return Ok(());
+    }
+    if !resp.status().is_success() {
+        return Err(format!("WebDAV 删除失败：HTTP {}", resp.status().as_u16()));
+    }
+    Ok(())
+}
+
 /// `GET /api/webdav/stream?p=webdav://...` —— 带 Range 透传的流式代理（供内置 libmpv 播放远程动画）。
 pub async fn get_stream(
     State(state): State<Arc<AppState>>,

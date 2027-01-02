@@ -102,61 +102,16 @@
   var SELSET = {};        // dir → true（选择集；和漫画的 SEL 平行，互不干扰）
  /* 视图 / 排序：和书库同两个维度，但偏好独立存 ——
      书库切列表不该把动画页也切走。 */
-  var VIEW = 'thumb', SORT = 'recent', SORTDIR = 'desc';
+  var VIEW = 'thumb', SORT = 'recent';
   /* 筛选：'' 全部 / 'todo' 未看完 / 'done' 已看完。下次打开沿用上一次。 */
   var FILTER = '';
-
-  /** 各排序字段的自然默认方向：名称升序，其余降序。 */
-  function naturalSortDir(v) { return v === 'name' ? 'asc' : 'desc'; }
-  function normSort(v) {
-    return (v === 'name' || v === 'count' || v === 'score' || v === 'year') ? v : 'recent';
-  }
-  function normSortDir(d, v) {
-    return (d === 'asc' || d === 'desc') ? d : naturalSortDir(normSort(v));
-  }
-  function initPrefs() {
-    try {
-      if (localStorage.getItem('aniView') === 'card') VIEW = 'card';
-      SORT = normSort(localStorage.getItem('aniSort'));
-      SORTDIR = normSortDir(localStorage.getItem('aniSortDir'), SORT);
-      var fv = localStorage.getItem('aniFilter');
-      FILTER = (fv === 'todo' || fv === 'done') ? fv : '';
-    } catch (e) { /* 隐私模式拿不到 localStorage 就按默认 */ }
-  }
-  initPrefs();
-
-  /** 当前库的筛选计数（全部 / 未看完 / 已看完），菜单每项右侧实时显示。 */
-  function filterCounts() {
-    var all = [];
-    try {
-      if (typeof AC !== 'undefined' && AC && typeof AC.data === 'function') {
-        var d = AC.data();
-        all = (d && d.series) || [];
-      }
-    } catch (e) { all = []; }
-    var done = 0;
-    for (var i = 0; i < all.length; i++) {
-      var isD = (typeof AC !== 'undefined' && AC && typeof AC.isDone === 'function')
-        ? AC.isDone(all[i]) : !!(all[i] && all[i].done);
-      if (isD) done++;
-    }
-    return { all: all.length, todo: all.length - done, done: done };
-  }
-  function setOptionHint(sel, val, hint) {
-    if (!sel || !sel.options) return;
-    for (var i = 0; i < sel.options.length; i++) {
-      if (String(sel.options[i].value) === String(val)) {
-        if (sel.options[i].setAttribute) sel.options[i].setAttribute('data-hint', String(hint));
-        return;
-      }
-    }
-  }
-
-  /** 筛选/排序/方向共用同一 body 过场：固定参数，避免不同路径观感分裂。 */
-  function animateBody() {
-    var ab = document.getElementById('aniBody');
-    if (ab && window.ANIM && ANIM.paneIn) ANIM.paneIn(ab, { axis: 'y', dir: 1 });
-  }
+  try {
+    if (localStorage.getItem('aniView') === 'card') VIEW = 'card';
+    var sv = localStorage.getItem('aniSort');
+    if (sv === 'name' || sv === 'count' || sv === 'recent') SORT = sv;
+    var fv = localStorage.getItem('aniFilter');
+    if (fv === 'todo' || fv === 'done') FILTER = fv;
+  } catch (e) { /* 隐私模式拿不到 localStorage 就按默认 */ }
 
   /** 切换筛选并就地重画（不重新请求）。'' = 全部。 */
   function setFilter(f) {
@@ -164,68 +119,21 @@
     try { localStorage.setItem('aniFilter', FILTER); } catch (e) { }
     syncFilterUI();
     render();
-    animateBody();
+    var ab = document.getElementById('aniBody');
+    if (ab && window.ANIM && ANIM.paneIn) ANIM.paneIn(ab, { axis: 'y', dir: 1 });
   }
 
-  /** 筛选下拉触发态、菜单计数与非默认弱强调。 */
+  /** 漏斗按钮点亮 + 弹框里两项的选中态。 */
   function syncFilterUI() {
     var btn = document.getElementById('aniFilter');
     if (btn) btn.classList.toggle('on', !!FILTER);
-    var sel = document.getElementById('aniFilterSel');
-    if (sel) {
-      try { sel.value = FILTER; } catch (e) { }
-      if (sel.classList) sel.classList.toggle('is-active', !!FILTER);
-      var c = filterCounts();
-      setOptionHint(sel, '', c.all);
-      setOptionHint(sel, 'todo', c.todo);
-      setOptionHint(sel, 'done', c.done);
-    }
-    if (window.CSELECT && typeof window.CSELECT.sync === 'function') {
-      try { window.CSELECT.sync('aniFilterSel'); } catch (e) { }
-    }
+    var sw = document.getElementById('aniFilterSw');
+    if (!sw) return;
+    Array.prototype.forEach.call(sw.querySelectorAll('[data-afil]'), function (b) {
+      b.classList.toggle('on', String(b.getAttribute('data-afil') || '') === FILTER);
+    });
+    if (window.SEG && window.SEG.sync) window.SEG.sync(sw);
   }
-
-  /** 排序下拉与方向按钮同步；方向按钮 aria 与图标状态共用 SORTDIR 真源。 */
-  function syncSortUI() {
-    var sel = document.getElementById('aniSortSel');
-    if (sel) {
-      try { sel.value = SORT; } catch (e) { }
-    }
-    var btn = document.getElementById('aniSortDir');
-    if (btn) {
-      var desc = SORTDIR !== 'asc';
-      var dirText = desc ? '降序' : '升序';
-      var nextText = desc ? '升序' : '降序';
-      btn.setAttribute('data-dir', desc ? 'desc' : 'asc');
-      btn.setAttribute('aria-pressed', desc ? 'true' : 'false');
-      btn.setAttribute('aria-label', '排序方向：' + dirText + '（点击切换' + nextText + '）');
-      btn.title = '当前' + dirText + '，点击切换为' + nextText;
-    }
-    if (window.CSELECT && typeof window.CSELECT.sync === 'function') {
-      try { window.CSELECT.sync('aniSortSel'); } catch (e) { }
-    }
-  }
-
-  /** 切换排序字段：方向重置为该字段自然默认并持久化。 */
-  function setSort(v) {
-    SORT = normSort(v);
-    SORTDIR = naturalSortDir(SORT);
-    try {
-      localStorage.setItem('aniSort', SORT);
-      localStorage.setItem('aniSortDir', SORTDIR);
-    } catch (e) { }
-    syncSortUI();
-    render();
-    animateBody();
-  }
-  function setSortDir(d) {
-    SORTDIR = (d === 'asc' || d === 'desc') ? d : (SORTDIR === 'asc' ? 'desc' : 'asc');
-    try { localStorage.setItem('aniSortDir', SORTDIR); } catch (e) { }
-    syncSortUI();
-    render();
-    animateBody();
-  }
-  function toggleSortDir() { setSortDir(SORTDIR === 'asc' ? 'desc' : 'asc'); }
   /* 搜索页当前搜的词：下载时当「番名」交给后端，自动建同名番目录。 */
   var LAST_SEARCH = '';
 
@@ -234,12 +142,11 @@
     lastSearch: function () { return LAST_SEARCH; }, iconText: iconText,
     body: body, DSTATE: DSTATE, SELSET: SELSET,
     byDir: byDir, labelOf: labelOf, normPath: window.normPath, insidePath: insidePath, cssEsc: cssEsc,
-    view: function () { return VIEW; }, sort: function () { return SORT; },
-    sortDir: function () { return SORTDIR; }, filter: function () { return FILTER; },
+    view: function () { return VIEW; }, sort: function () { return SORT; }, filter: function () { return FILTER; },
     setView: function (v) { VIEW = v === 'card' ? 'card' : 'thumb'; },
-    setSort: setSort, setSortDir: setSortDir, toggleSortDir: toggleSortDir,
+    setSort: function (v) { SORT = (v === 'name' || v === 'count') ? v : 'recent'; },
     sum: sum,
-    setFilter: setFilter, syncFilterUI: syncFilterUI, syncSortUI: syncSortUI, startScan: startScan,
+    setFilter: setFilter, syncFilterUI: syncFilterUI, startScan: startScan,
     load: load,
     escPush: escPush, wireBrush: wireBrush,
     play: play, playFirst: playFirst,

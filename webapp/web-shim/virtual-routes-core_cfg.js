@@ -18,10 +18,10 @@ window.MHVAPI_ROUTES_G1 = function (C) {
     }
     if (pathname === '/api/sync/cloud') {
       var scBody = await parseJsonBody(rawBody);
-      // 跨端同步唯一入口：读写 manganest-sync/snapshot.json（桌面同一 schema + ETag 乐观锁）。
+      // 跨端同步唯一入口：读写 MangaNest-云同步备份.json（桌面同一 schema + ETag 乐观锁）。
       var resSync = await MHWEB.sync.syncWebDav(scBody || {});
       if (resSync && resSync.ok) C.cfgCache = null;
-      var syncStatus = (resSync && resSync.ok) ? 200 : (resSync && resSync.unconfigured ? 400 : 502);
+      var syncStatus = (resSync && resSync.ok) ? 200 : (resSync && (resSync.unconfigured || resSync.disabled) ? 400 : 502);
       return jsonResp(resSync || { ok: false, error: '云端同步失败' }, syncStatus);
     }
     if (pathname === '/api/snapshot/export') {

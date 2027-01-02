@@ -495,7 +495,7 @@ pub fn semantic_hash(snap: &Value) -> String {
 pub fn semantic_canon(snap: &Value) -> String {
     let mut clean = snap.clone();
     if let Some(o) = clean.as_object_mut() {
-        for k in ["ok", "exportedAt", "updatedAt", "rev", "tgCoverPack"] {
+        for k in ["ok", "exportedAt", "updatedAt", "rev"] {
             o.remove(k);
         }
     }

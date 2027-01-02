@@ -228,7 +228,7 @@ window.MHANIME_EVENTS = function (AC) {
 
   /** 「删除」：先从界面拿掉（人要的是即时反馈），再落盘。
       失败就重新拉一次让它回来 —— 不能让它安静地消失又下次冒出来。 */
-  /** 视图分段控件：点击当帧更新选中态与滑块，再走统一 paneIn 过场。 */
+  /** 视图/排序分段控件：点击当帧更新选中态与滑块，再走统一 paneIn 过场。 */
   function bindSegPref(sw, attr, key, setter, getter) {
     if (!sw) return;
     sw.addEventListener('click', function (ev) {
@@ -247,30 +247,21 @@ window.MHANIME_EVENTS = function (AC) {
   }
   bindSegPref(document.getElementById('aniViewSw'), 'data-aview', 'aniView',
     function (v) { AC.setView(v === 'card' ? 'card' : 'thumb'); }, AC.view);
+  bindSegPref(document.getElementById('aniSortSw'), 'data-asort', 'aniSort',
+    function (v) { AC.setSort((v === 'name' || v === 'count') ? v : 'recent'); }, AC.sort);
 
-  /** 下拉选项变更（ui-select 会派发 change）；方向按钮独立切换并持久化。 */
-  function bindSelectPref(id, apply) {
-    var sel = document.getElementById(id);
-    if (!sel) return;
-    sel.addEventListener('change', function () { apply(sel.value); });
-  }
-  bindSelectPref('aniFilterSel', function (v) { AC.setFilter(v); });
-  bindSelectPref('aniSortSel', function (v) { AC.setSort(v); });
-  var dirBtn = document.getElementById('aniSortDir');
-  if (dirBtn) dirBtn.addEventListener('click', function () { AC.toggleSortDir(); });
-
-  /** 视图分段 + 筛选/排序下拉 + 方向按钮统一对齐当前状态真源。 */
+  /** 把两个 `.seg` 的选中态摆到存下来的偏好上（`SEG` 会在点击时自己移 thumb，
+      但首次渲染时节点是静态的，得手动对一次）。 */
   function syncSwitches() {
-    var viewBox = document.getElementById('aniViewSw');
-    if (viewBox) {
-      var want = AC.view() === 'card' ? 'card' : 'thumb';
-      Array.prototype.forEach.call(viewBox.querySelectorAll('button[data-aview]'), function (b) {
-        b.classList.toggle('on', b.getAttribute('data-aview') === want);
+    [['aniViewSw', 'data-aview', AC.view() === 'card' ? 'card' : 'thumb'],
+     ['aniSortSw', 'data-asort', AC.sort()]].forEach(function (t) {
+      var box = document.getElementById(t[0]);
+      if (!box) return;
+      Array.prototype.forEach.call(box.querySelectorAll('button[' + t[1] + ']'), function (b) {
+        b.classList.toggle('on', b.getAttribute(t[1]) === t[2]);
       });
-      try { if (window.SEG && window.SEG.sync) window.SEG.sync(viewBox); } catch (e) { /* 单页调试 */ }
-    }
-    if (typeof AC.syncFilterUI === 'function') AC.syncFilterUI();
-    if (typeof AC.syncSortUI === 'function') AC.syncSortUI();
+      try { if (window.SEG && window.SEG.sync) window.SEG.sync(box); } catch (e) { /* 单页调试 */ }
+    });
   }
 
   /* ---------------------------------------------------------------- 每日追更检查
@@ -451,6 +442,15 @@ window.MHANIME_EVENTS = function (AC) {
   /* 顶栏 #libMoreBtn 在动画页要复用为「打开这个抽屉」，跨模块走 window。 */
   window.openAnimeMore = openAnimeMore;
 
+  /* 连体分段：筛选档位点击（全部 / 未看完 / 已看完）。三档显式，无需“再点取消”。 */
+  var filterSw = document.getElementById('aniFilterSw');
+  if (filterSw) {
+    filterSw.addEventListener('click', function (ev) {
+      var b = ev.target.closest && ev.target.closest('button[data-afil]');
+      if (!b || !filterSw.contains(b)) return;
+      AC.setFilter(b.getAttribute('data-afil') || '');
+    });
+  }
   AC.syncFilterUI();
 
 

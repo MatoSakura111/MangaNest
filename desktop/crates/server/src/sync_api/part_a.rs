@@ -1,20 +1,24 @@
 use super::*;
 
-pub(super) const SYNC_OBJ_KEY: &str = "manganest-sync/snapshot.json";
+/// 云端唯一对象：S3/WebDAV 直接一个 UTF-8 中文名 JSON，用途一眼可读（键需 uri_encode）。
+pub(super) const SYNC_OBJ_KEY: &str = "MangaNest-云同步备份.json";
 
+/// 旧版固定键（仅用于一次性回退读取与迁移清理，绝不再写）。
+pub(super) const SYNC_OBJ_KEY_LEGACY: &str = "manganest-sync/snapshot.json";
+
+/// 旧版历史前缀（仅用于清理旧档，不再写历史）。
 pub(super) const SYNC_HISTORY_PREFIX: &str = "manganest-sync/history/";
 
-pub(super) const SYNC_HISTORY_KEEP: usize = 3;
+/// Telegram 单条置顶文档：快照 + 封面合成的单个 zip。
+pub(super) const TG_DOC_NAME: &str = "MangaNest-云同步备份.zip";
 
-pub(super) const S3_SYNC_BUDGET_BYTES: u64 = 95 * 1024 * 1024;
-
-pub(super) const TG_DOC_NAME: &str = "manganest-sync-snapshot.json";
+/// 旧版 Telegram 文档名（回退识别旧 JSON 快照时用）。
+pub(super) const TG_DOC_NAME_LEGACY: &str = "manganest-sync-snapshot.json";
 
 pub(super) const TG_CAPTION_TAG: &str = "[manganest-sync]";
 
-pub(super) const TG_COVER_PACK_NAME: &str = "manganest-sync-covers.zip";
-
-pub(super) const TG_COVER_MAX_BYTES: usize = 30 * 1024 * 1024;
+/// 合并 zip（snapshot + 封面）总大小上限：Bot API getFile 下载上限 20MB，留余量到 18MB。
+pub(super) const TG_BUNDLE_MAX_BYTES: usize = 18 * 1024 * 1024;
 
 pub(super) const DEBOUNCE_MS: u64 = 20_000;
 
@@ -56,8 +60,10 @@ pub struct SyncPersist {
     pub fail_count: u32,
     pub next_retry_at: u64,
     pub last_error: String,
-    pub cover_pack_hash: String,
-    pub cover_pack_file_id: String,
+    #[serde(default)]
+    pub last_tg_message_id: u64,
+    #[serde(default)]
+    pub pending_cleanup: Vec<String>,
     #[serde(default)]
     pub last_applied_rev: u64,
     #[serde(default)]
@@ -118,7 +124,6 @@ pub struct SyncRuntime {
     pub(super) state_path: PathBuf,
     pub(super) inner: Mutex<SyncPersist>,
     pub(super) sync_lock: AsyncMutex<()>,
-    pub(super) cover_sync_lock: AsyncMutex<()>,
     pub(super) notify: Notify,
 }
 
@@ -137,7 +142,6 @@ impl SyncRuntime {
             state_path,
             inner: Mutex::new(persist),
             sync_lock: AsyncMutex::new(()),
-            cover_sync_lock: AsyncMutex::new(()),
             notify: Notify::new(),
         }
     }
@@ -182,6 +186,19 @@ impl SyncRuntime {
         self.notify.notify_one();
     }
 
+    /// 关闭云同步（真门禁）：清 dirty / 防抖 / 重试 / 错误态，保留 last_sync_at、last_etag 以便再开启时增量。
+    pub fn disable(&self) {
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        g.dirty = false;
+        g.dirty_since_ms = 0;
+        g.debounce_until_ms = 0;
+        g.next_retry_at = 0;
+        g.fail_count = 0;
+        g.last_error.clear();
+        g.auth_invalid = false;
+        self.save_locked(&g);
+    }
+
     pub(super) fn mark_synced(&self, target_id: &str, etag: &str, hash: &str, rev: u64) {
         let now = now_ms();
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -198,6 +215,7 @@ impl SyncRuntime {
         g.next_retry_at = 0;
         g.last_error.clear();
         g.auth_invalid = false;
+        g.last_tg_message_id = parse_tg_mid(Some(etag)).unwrap_or(0);
         if rev > g.last_applied_rev {
             g.last_applied_rev = rev;
         }
@@ -274,11 +292,31 @@ impl SyncRuntime {
         }
     }
 
-    pub(super) fn update_cover_pack(&self, hash: &str, file_id: &str) {
+    /// 追加待清理项（去重），落盘下次同步开头重试。
+    pub(super) fn push_pending_cleanup(&self, items: Vec<String>) {
+        if items.is_empty() {
+            return;
+        }
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        g.cover_pack_hash = hash.to_string();
-        g.cover_pack_file_id = file_id.to_string();
-        self.save_locked(&g);
+        let mut changed = false;
+        for it in items {
+            if !it.is_empty() && !g.pending_cleanup.contains(&it) {
+                g.pending_cleanup.push(it);
+                changed = true;
+            }
+        }
+        if changed {
+            self.save_locked(&g);
+        }
+    }
+
+    /// 用重试后仍失败的剩余项覆盖待清理列表。
+    pub(super) fn set_pending_cleanup(&self, items: Vec<String>) {
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if g.pending_cleanup != items {
+            g.pending_cleanup = items;
+            self.save_locked(&g);
+        }
     }
 }
 
@@ -408,7 +446,7 @@ pub(super) fn list_targets(cfg: &Map<String, Value>) -> Vec<Value> {
 
 pub(super) enum RemoteBackend {
     S3 { client: Arc<S3Client>, secret: String },
-    Tg { drv: TgDriver, secret: String },
+    Tg { drv: TgDriver, secret: String, data_dir: PathBuf },
     WebDav { mount: webdav::Mount, proxy: String, secret: String },
 }
 
@@ -436,7 +474,7 @@ pub(super) async fn connect_backend(state: &AppState, cfg: &Map<String, Value>, 
             let tr = state.cloud.transport(cfg, 30).await;
             let drv = TgDriver::from_row(cfg, row, tr)?;
             let secret = format!("tg:{}|{}", drv.channel(), s(row.get("botToken")));
-            Ok(RemoteBackend::Tg { drv, secret })
+            Ok(RemoteBackend::Tg { drv, secret, data_dir: state.data_dir.clone() })
         }
         SyncTarget::WebDav(mount) => {
             let proxy = s(cfg.get("httpProxy"));
@@ -464,41 +502,41 @@ impl RemoteBackend {
         }
     }
 
-    pub(super) async fn fetch_snapshot(&self) -> Result<Option<(Vec<u8>, String)>, String> {
+    /// 读云端快照。第三项 `from_legacy` 为真表示读到的是旧版键/旧版 JSON 文档（需迁移）。
+    pub(super) async fn fetch_snapshot(&self) -> Result<Option<(Vec<u8>, String, bool)>, String> {
         match self {
-            Self::S3 { client, .. } => client.get_with_etag(SYNC_OBJ_KEY).await,
-            Self::WebDav { mount, proxy, .. } => {
-                Ok(webdav::get_text_with_etag(mount, SYNC_OBJ_KEY, proxy).await?.map(|(t, e)| (t.into_bytes(), e)))
+            Self::S3 { client, .. } => {
+                if let Some((b, e)) = client.get_with_etag(SYNC_OBJ_KEY).await? {
+                    return Ok(Some((b, e, false)));
+                }
+                if let Some((b, e)) = client.get_with_etag(SYNC_OBJ_KEY_LEGACY).await? {
+                    return Ok(Some((b, e, true)));
+                }
+                Ok(None)
             }
-            Self::Tg { drv, .. } => {
+            Self::WebDav { mount, proxy, .. } => {
+                if let Some((t, e)) = webdav::get_text_with_etag(mount, SYNC_OBJ_KEY, proxy).await? {
+                    return Ok(Some((t.into_bytes(), e, false)));
+                }
+                if let Some((t, e)) = webdav::get_text_with_etag(mount, SYNC_OBJ_KEY_LEGACY, proxy).await? {
+                    return Ok(Some((t.into_bytes(), e, true)));
+                }
+                Ok(None)
+            }
+            Self::Tg { drv, data_dir, .. } => {
                 let chat = drv.client().get_chat(drv.channel()).await?;
                 let Some((fid, _, tag)) = tg_pinned_doc(&chat) else {
                     return Ok(None);
                 };
                 let bytes = drv.client().fetch(&fid).await?;
-                Ok(Some((bytes, tag)))
-            }
-        }
-    }
-
-    pub(super) async fn save_history(&self, prev_bytes: &[u8], rev: u64) {
-        if prev_bytes.is_empty() {
-            return;
-        }
-        let hist_key = format!("{SYNC_HISTORY_PREFIX}snapshot-{rev}.json");
-        match self {
-            Self::S3 { client, .. } => {
-                let _ = client.put(&hist_key, prev_bytes.to_vec(), "application/json; charset=utf-8").await;
-                if let Ok(objs) = client.list_prefix(SYNC_HISTORY_PREFIX, 100).await {
-                    prune_s3_history(client, objs).await;
+                // 新格式是单 zip（含 snapshot.json + covers/）；旧格式是裸 JSON 文档。
+                if let Some(snap) = unpack_tg_bundle(data_dir, &bytes) {
+                    return Ok(Some((snap, tag, false)));
                 }
-            }
-            Self::WebDav { mount, proxy, .. } => {
-                let txt = String::from_utf8_lossy(prev_bytes);
-                let _ = webdav::put_text(mount, &hist_key, &txt, proxy).await;
-            }
-            Self::Tg { .. } => {
-                // Telegram 频道消息天然保留历史文档，无需额外复制。
+                if serde_json::from_slice::<Value>(&bytes).is_ok() {
+                    return Ok(Some((bytes, tag, true)));
+                }
+                Ok(Some((bytes, tag, false)))
             }
         }
     }
@@ -512,7 +550,7 @@ impl RemoteBackend {
                 let txt = String::from_utf8_lossy(&payload);
                 webdav::put_text_conditional(mount, SYNC_OBJ_KEY, &txt, if_match, proxy).await
             }
-            Self::Tg { drv, .. } => {
+            Self::Tg { drv, data_dir, .. } => {
                 if let Some(expected) = if_match.map(str::trim).filter(|x| !x.is_empty()) {
                     if let Ok(chat) = drv.client().get_chat(drv.channel()).await {
                         if let Some((_, _, cur_tag)) = tg_pinned_doc(&chat) {
@@ -522,11 +560,15 @@ impl RemoteBackend {
                         }
                     }
                 }
-                let short = &hash[..hash.len().min(12)];
-                let cap = format!("{TG_CAPTION_TAG} rev={rev} sha={short}");
+                let data_dir = data_dir.clone();
+                let payload_for_zip = payload.clone();
+                let zip_bytes = tokio::task::spawn_blocking(move || pack_tg_bundle(&data_dir, &payload_for_zip))
+                    .await
+                    .map_err(|e| PutError::Other(format!("封包线程失败：{e}")))?;
+                let cap = tg_caption(rev, hash);
                 let sent = drv
                     .client()
-                    .send_document(drv.channel(), TG_DOC_NAME, payload, &cap)
+                    .send_document(drv.channel(), TG_DOC_NAME, zip_bytes, &cap)
                     .await
                     .map_err(PutError::Other)?;
                 if let Some(mid) = sent.message_id {
@@ -537,20 +579,116 @@ impl RemoteBackend {
             }
         }
     }
+
+    /// 新档写入成功后删除旧档/旧消息；失败项返回（落 pending_cleanup，下次重试）。只告警不阻塞。
+    pub(super) async fn cleanup_after_put(&self, prev_tg_tag: Option<&str>) -> Vec<String> {
+        let mut pending = Vec::new();
+        match self {
+            Self::S3 { client, .. } => {
+                if let Err(e) = client.delete(SYNC_OBJ_KEY_LEGACY).await {
+                    tracing::warn!(error = %e, "删除旧 S3 快照键失败，转待清理");
+                    pending.push(format!("s3:{SYNC_OBJ_KEY_LEGACY}"));
+                }
+                match client.list_prefix(SYNC_HISTORY_PREFIX, 1000).await {
+                    Ok(objs) => {
+                        for (k, _) in objs {
+                            if let Err(e) = client.delete(&k).await {
+                                tracing::warn!(error = %e, key = %k, "删除旧 S3 历史失败，转待清理");
+                                pending.push(format!("s3:{k}"));
+                            }
+                        }
+                    }
+                    Err(e) => tracing::warn!(error = %e, "列旧 S3 历史失败，跳过本次清理"),
+                }
+            }
+            Self::WebDav { mount, proxy, .. } => {
+                if let Err(e) = webdav::delete(mount, SYNC_OBJ_KEY_LEGACY, proxy).await {
+                    tracing::warn!(error = %e, "删除旧 WebDAV 快照失败，转待清理");
+                    pending.push(format!("webdav:{SYNC_OBJ_KEY_LEGACY}"));
+                }
+                if let Ok(entries) = webdav::propfind(mount, SYNC_HISTORY_PREFIX).await {
+                    for ent in entries {
+                        if ent.is_dir || ent.rel.is_empty() {
+                            continue;
+                        }
+                        if let Err(e) = webdav::delete(mount, &ent.rel, proxy).await {
+                            tracing::warn!(error = %e, path = %ent.rel, "删除旧 WebDAV 历史失败，转待清理");
+                            pending.push(format!("webdav:{}", ent.rel));
+                        }
+                    }
+                }
+            }
+            Self::Tg { drv, .. } => {
+                if let Some(mid) = parse_tg_mid(prev_tg_tag) {
+                    let r = drv.client().delete_messages_progress(drv.channel(), &[mid], 200, None).await;
+                    if r.failed_ids.contains(&mid) {
+                        tracing::warn!(mid, "删除旧 Telegram 云同步文档失败，转待清理");
+                        pending.push(format!("tg:{mid}"));
+                    }
+                }
+            }
+        }
+        pending
+    }
+
+    /// 同步开头先重试待清理项；返回仍失败/非本通道的剩余项。
+    pub(super) async fn retry_pending_cleanup(&self, items: &[String]) -> Vec<String> {
+        let mut remain = Vec::new();
+        for it in items {
+            match self.try_cleanup_item(it).await {
+                Ok(true) => {}
+                _ => remain.push(it.clone()),
+            }
+        }
+        remain
+    }
+
+    async fn try_cleanup_item(&self, item: &str) -> Result<bool, String> {
+        if let Some(key) = item.strip_prefix("s3:") {
+            if let Self::S3 { client, .. } = self {
+                client.delete(key).await?;
+                return Ok(true);
+            }
+            return Ok(false);
+        }
+        if let Some(path) = item.strip_prefix("webdav:") {
+            if let Self::WebDav { mount, proxy, .. } = self {
+                webdav::delete(mount, path, proxy).await?;
+                return Ok(true);
+            }
+            return Ok(false);
+        }
+        if let Some(mid_s) = item.strip_prefix("tg:") {
+            if let Self::Tg { drv, .. } = self {
+                if let Ok(mid) = mid_s.parse::<u64>() {
+                    let r = drv.client().delete_messages_progress(drv.channel(), &[mid], 0, None).await;
+                    if r.failed_ids.contains(&mid) {
+                        return Err("Telegram 待清理消息仍删不掉".to_string());
+                    }
+                    return Ok(true);
+                }
+            }
+            return Ok(false);
+        }
+        Ok(false)
+    }
 }
 
-pub(super) async fn prune_s3_history(client: &S3Client, mut objs: Vec<(String, u64)>) {
-    objs.sort_by(|a, b| b.0.cmp(&a.0));
-    let mut kept_bytes: u64 = 0;
-    for (idx, (key, sz)) in objs.into_iter().enumerate() {
-        let over_count = idx >= SYNC_HISTORY_KEEP;
-        let over_budget = kept_bytes.saturating_add(sz) > S3_SYNC_BUDGET_BYTES;
-        if over_count || over_budget {
-            let _ = client.delete(&key).await;
-        } else {
-            kept_bytes = kept_bytes.saturating_add(sz);
-        }
+/// 从 Telegram 版本标签 `tg:{message_id}:{uniq}` 解析出旧消息 id。
+pub(super) fn parse_tg_mid(tag: Option<&str>) -> Option<u64> {
+    let rest = tag?.trim().strip_prefix("tg:")?;
+    let mid: u64 = rest.split(':').next()?.parse().ok()?;
+    if mid == 0 {
+        None
+    } else {
+        Some(mid)
     }
+}
+
+/// Telegram 单条置顶文档的 caption：可读用途 + rev/sha + 机器识别 tag。
+pub(super) fn tg_caption(rev: u64, hash: &str) -> String {
+    let short = &hash[..hash.len().min(12)];
+    format!("MangaNest 云同步备份（阅读进度·追番·收藏·设置） rev={rev} sha={short} {TG_CAPTION_TAG}")
 }
 
 pub(super) fn tg_pinned_doc(chat: &Value) -> Option<(String, u64, String)> {
@@ -563,7 +701,7 @@ pub(super) fn tg_pinned_doc(chat: &Value) -> Option<(String, u64, String)> {
     }
     let fname = doc.get("file_name").and_then(Value::as_str).unwrap_or("");
     let cap = pin.get("caption").and_then(Value::as_str).unwrap_or("");
-    if !cap.contains(TG_CAPTION_TAG) && fname != TG_DOC_NAME {
+    if !cap.contains(TG_CAPTION_TAG) && fname != TG_DOC_NAME && fname != TG_DOC_NAME_LEGACY {
         return None;
     }
     let uniq = doc.get("file_unique_id").and_then(Value::as_str).unwrap_or(&fid);
@@ -578,42 +716,51 @@ pub(super) fn cover_dirs(data_dir: &Path) -> Vec<(&'static str, PathBuf)> {
     ]
 }
 
-pub(super) fn pack_tg_covers(data_dir: &Path) -> Option<(Vec<u8>, String)> {
-    let mut files: Vec<(String, PathBuf)> = Vec::new();
-    for (prefix, dir) in cover_dirs(data_dir) {
-        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
-        for ent in rd.flatten() {
-            let p = ent.path();
-            if p.is_file() {
-                if let Some(name) = p.file_name().and_then(|x| x.to_str()) {
-                    files.push((format!("{prefix}/{name}"), p));
+/// 把快照 JSON 与封面目录合成单个 zip（`snapshot.json` + `covers/...`），总大小 ≤ TG_BUNDLE_MAX_BYTES。
+/// 快照必须保留；封面超限则丢弃多余封面（不因封面过大导致整包失败）。
+pub(super) fn pack_tg_bundle(data_dir: &Path, snapshot: &[u8]) -> Vec<u8> {
+    let mut cursor = std::io::Cursor::new(Vec::new());
+    let opts = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Stored);
+    let mut total = snapshot.len();
+    let mut failed = false;
+    {
+        let mut zw = zip::ZipWriter::new(&mut cursor);
+        if zw.start_file("snapshot.json", opts).is_err() || zw.write_all(snapshot).is_err() {
+            failed = true;
+        } else {
+            let mut files: Vec<(String, PathBuf)> = Vec::new();
+            for (prefix, dir) in cover_dirs(data_dir) {
+                let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+                for ent in rd.flatten() {
+                    let p = ent.path();
+                    if p.is_file() {
+                        if let Some(name) = p.file_name().and_then(|x| x.to_str()) {
+                            files.push((format!("covers/{prefix}/{name}"), p));
+                        }
+                    }
+                }
+            }
+            files.sort_by(|a, b| a.0.cmp(&b.0));
+            for (rel, path) in files {
+                let Ok(raw) = std::fs::read(&path) else { continue };
+                if raw.is_empty() {
+                    continue;
+                }
+                if total.saturating_add(raw.len()) > TG_BUNDLE_MAX_BYTES {
+                    tracing::warn!(rel = %rel, "封面使云同步包超过 18MB，已丢弃该封面");
+                    continue;
+                }
+                if zw.start_file(&rel, opts).is_ok() && zw.write_all(&raw).is_ok() {
+                    total += raw.len();
                 }
             }
         }
+        let _ = zw.finish();
     }
-    files.sort_by(|a, b| a.0.cmp(&b.0));
-    if files.is_empty() {
-        return None;
+    if failed {
+        // 极端降级：至少能发出裸快照（正常不会走到）。读取端会按旧 JSON 识别兼容。
+        return snapshot.to_vec();
     }
-    let mut cursor = std::io::Cursor::new(Vec::new());
-    let mut zw = zip::ZipWriter::new(&mut cursor);
-    let opts = zip::write::SimpleFileOptions::default()
-        .compression_method(zip::CompressionMethod::Stored);
-    let mut total = 0usize;
-    for (rel, path) in files {
-        let Ok(raw) = std::fs::read(&path) else { continue };
-        if raw.is_empty() || total.saturating_add(raw.len()) > TG_COVER_MAX_BYTES {
-            continue;
-        }
-        if zw.start_file(&rel, opts).is_ok() && zw.write_all(&raw).is_ok() {
-            total += raw.len();
-        }
-    }
-    if total == 0 || zw.finish().is_err() {
-        return None;
-    }
-    let buf = cursor.into_inner();
-    let hash = sha256_hex(&buf);
-    Some((buf, hash))
+    cursor.into_inner()
 }
-

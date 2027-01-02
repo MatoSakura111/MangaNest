@@ -127,24 +127,181 @@
     window.MH_PAINT_WEBDAV = paintWebDav;
   }
 
+  var cloudSyncToggle = document.getElementById('cloudSyncToggle');
   var cloudSyncBtn = document.getElementById('dtCloudSyncBtn');
   var cloudSyncNote = document.getElementById('dtCloudSyncNote');
+  var cloudSyncEnabled = false;
+  var cloudSyncBusy = false;
+  var CLOUD_SYNC_TITLE_OFF = '先在设置中开启云端同步备份';
+  var CLOUD_SYNC_CONFIRM = '**开启云端同步备份？**\n\n'
+    + '开启后，MangaNest 会把「阅读进度·追番·收藏·设置」打包成**云端唯一一个文件**'
+    + '（S3/R2/WebDAV 为「MangaNest-云同步备份.json」，Telegram 为「MangaNest-云同步备份.zip」），'
+    + '每次更新自动覆盖并**删除上一份**，不保留历史。\n\n'
+    + '文件会传到你已配置的云端仓库（WebDAV、S3/R2 或 Telegram）。你随时可以关闭，关闭后不再上传。';
+
+  function cloudTimeText(ts) {
+    var n = Number(ts) || 0;
+    if (!n) return '尚未同步';
+    var d = new Date(n);
+    if (isNaN(d.getTime())) return '尚未同步';
+    function p(v) { return (v < 10 ? '0' : '') + v; }
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate())
+      + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+  }
+
+  function cloudTargetLabel(st) {
+    var targets = (st && Array.isArray(st.targets)) ? st.targets : [];
+    var active = st && st.activeTarget ? String(st.activeTarget) : '';
+    var hit = null;
+    if (active) {
+      for (var i = 0; i < targets.length; i++) {
+        if (targets[i] && (targets[i].id === active || targets[i].label === active)) { hit = targets[i]; break; }
+      }
+    }
+    if (!hit && targets.length) hit = targets[0];
+    if (hit) return String(hit.label || hit.id || '');
+    return active;
+  }
+
+  function paintCloudSyncState() {
+    if (cloudSyncToggle) cloudSyncToggle.checked = !!cloudSyncEnabled;
+    if (cloudSyncBtn) {
+      cloudSyncBtn.disabled = !cloudSyncEnabled;
+      cloudSyncBtn.title = cloudSyncEnabled ? '' : CLOUD_SYNC_TITLE_OFF;
+    }
+    if (window.MHSYNC && typeof window.MHSYNC.setEnabled === 'function') {
+      window.MHSYNC.setEnabled(!!cloudSyncEnabled);
+    }
+  }
+
+  function refreshCloudSyncStatus() {
+    if (!cloudSyncNote) return;
+    if (!cloudSyncEnabled) {
+      cloudSyncNote.textContent = '未开启云端同步备份：不会自动上传或检查云端（复用已挂载的 WebDAV / S3/R2 / Telegram 仓库）';
+      return;
+    }
+    if (typeof api !== 'function') return;
+    api('/api/sync/status').then(function (st) {
+      if (!cloudSyncEnabled) return;
+      if (!st || st.ok === false) {
+        cloudSyncNote.textContent = '云端同步已开启（复用已挂载的 WebDAV / S3/R2 / Telegram 仓库）';
+        return;
+      }
+      var parts = ['云端同步已开启'];
+      var label = cloudTargetLabel(st);
+      if (label) parts.push('目标：' + label);
+      parts.push('上次同步：' + cloudTimeText(st.lastSyncAt));
+      if (st.status === 'auth_invalid') parts.push('状态：云端凭据失效，请重新配置');
+      else if (st.lastError) parts.push('状态：上次失败（' + st.lastError + '）');
+      else parts.push('状态：正常');
+      cloudSyncNote.textContent = parts.join(' · ');
+    }).catch(function () {
+      if (!cloudSyncEnabled) return;
+      cloudSyncNote.textContent = '云端同步已开启（复用已挂载的 WebDAV / S3/R2 / Telegram 仓库）';
+    });
+  }
+
+  function applyCloudConfig(c) {
+    cloudSyncEnabled = !!(c && c.cloudSyncEnabled === true);
+    paintCloudSyncState();
+    refreshCloudSyncStatus();
+  }
+
+  window.MHCLOUDOPTIN = {
+    applyConfig: applyCloudConfig,
+    refreshStatus: refreshCloudSyncStatus,
+  };
+
+  function readCloudConfig() {
+    var p = (window.MHCFG && typeof window.MHCFG.get === 'function')
+      ? window.MHCFG.get()
+      : (typeof api === 'function' ? api('/api/config') : Promise.resolve({}));
+    return Promise.resolve(p).then(function (r) {
+      applyCloudConfig((r && r.config) || {});
+    }).catch(function () { });
+  }
+
+  function saveCloudEnabled(next) {
+    if (cloudSyncBusy) return Promise.resolve(false);
+    var prev = cloudSyncEnabled;
+    cloudSyncBusy = true;
+    if (cloudSyncToggle) cloudSyncToggle.disabled = true;
+    return Promise.resolve().then(function () {
+      return post('/api/config', { cloudSyncEnabled: !!next });
+    }).then(function (r) {
+      if (r && r.ok === false) throw new Error(r.error || '保存失败');
+      cloudSyncEnabled = !!next;
+      paintCloudSyncState();
+      refreshCloudSyncStatus();
+      toast(next ? '已开启云端同步备份' : '已关闭云端同步备份', 2600);
+      return true;
+    }).catch(function (e) {
+      cloudSyncEnabled = prev;
+      paintCloudSyncState();
+      toast('保存云端同步开关失败：' + ((e && e.message) || e), 4500, true);
+      return false;
+    }).finally(function () {
+      cloudSyncBusy = false;
+      if (cloudSyncToggle) cloudSyncToggle.disabled = false;
+    });
+  }
+
+  if (cloudSyncToggle) {
+    cloudSyncToggle.onchange = function () {
+      if (cloudSyncBusy) { cloudSyncToggle.checked = !!cloudSyncEnabled; return; }
+      var want = !!cloudSyncToggle.checked;
+      if (!want) { saveCloudEnabled(false); return; }
+      cloudSyncToggle.checked = false;
+      cloudSyncBusy = true;
+      cloudSyncToggle.disabled = true;
+      var ask = (typeof window.appConfirm === 'function')
+        ? window.appConfirm(CLOUD_SYNC_CONFIRM)
+        : Promise.resolve(false);
+      Promise.resolve(ask).then(function (yes) {
+        cloudSyncBusy = false;
+        cloudSyncToggle.disabled = false;
+        if (!yes) {
+          cloudSyncToggle.checked = false;
+          paintCloudSyncState();
+          return;
+        }
+        cloudSyncToggle.checked = true;
+        return saveCloudEnabled(true);
+      }).catch(function () {
+        cloudSyncBusy = false;
+        cloudSyncToggle.disabled = false;
+        cloudSyncToggle.checked = false;
+        paintCloudSyncState();
+      });
+    };
+  }
+
   if (cloudSyncBtn) {
     cloudSyncBtn.onclick = function () {
+      if (!cloudSyncEnabled) {
+        if (cloudSyncNote) cloudSyncNote.textContent = '请先在设置中开启云端同步备份';
+        return;
+      }
       var restore = window.DedupD4.busyBtn(cloudSyncBtn, '同步中…');
-      var syncCall = (window.MHSYNC && typeof MHSYNC.connectSync === 'function')
-        ? MHSYNC.connectSync({ mode: 'auto', force: true, quiet: true })
+      var syncCall = (window.MHSYNC && typeof window.MHSYNC.connectSync === 'function')
+        ? window.MHSYNC.connectSync({ mode: 'auto', force: true, quiet: true })
         : post('/api/sync/cloud', {});
       syncCall.then(function (r) {
+        if (r && r.disabled) {
+          if (cloudSyncNote) cloudSyncNote.textContent = '请先在设置中开启云端同步备份';
+          return;
+        }
         if (!r || r.ok === false) throw new Error((r && r.error) || '同步失败');
         var msg = '已与 ' + (r.backend || '云端') + ' 双向同步（漫画 '
           + (r.mangaCount || 0) + ' 本，番剧 ' + (r.animeCount || 0) + ' 条）';
         if (cloudSyncNote) cloudSyncNote.textContent = msg;
-        if (window.MHRESUME && typeof MHRESUME.reload === 'function') MHRESUME.reload();
+        if (window.MHRESUME && typeof window.MHRESUME.reload === 'function') window.MHRESUME.reload();
         if (window.MHANIME && typeof window.MHANIME.reload === 'function') window.MHANIME.reload();
       }).catch(function (e) {
         toast('同步失败：' + ((e && e.message) || e), 5000, true);
       }).finally(restore);
     };
   }
+
+  readCloudConfig();
 })();

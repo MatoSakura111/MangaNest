@@ -1,19 +1,27 @@
 use super::*;
 
-pub(super) fn unpack_tg_covers(data_dir: &Path, zip_bytes: &[u8]) {
-    if zip_bytes.is_empty() || zip_bytes.len() > TG_COVER_MAX_BYTES + 1024 * 1024 {
-        return;
+/// 解开云同步 zip：取出 `snapshot.json` 字节返回；同时把 `covers/` 下封面解包到本地（缺封面不覆盖已有）。
+pub(super) fn unpack_tg_bundle(data_dir: &Path, zip_bytes: &[u8]) -> Option<Vec<u8>> {
+    if zip_bytes.is_empty() || zip_bytes.len() > TG_BUNDLE_MAX_BYTES + 2 * 1024 * 1024 {
+        return None;
     }
-    let Ok(mut zr) = zip::ZipArchive::new(std::io::Cursor::new(zip_bytes)) else {
-        return;
-    };
+    let mut zr = zip::ZipArchive::new(std::io::Cursor::new(zip_bytes)).ok()?;
+    let mut snapshot: Option<Vec<u8>> = None;
     for i in 0..zr.len() {
         let Ok(mut f) = zr.by_index(i) else { continue };
         let name = f.name().replace('\\', "/");
-        if name.contains("..") || (!name.starts_with("anime_covers/") && !name.starts_with("favcover/")) {
+        if name.contains("..") {
             continue;
         }
-        let Some((dir_tag, file_name)) = name.split_once('/') else { continue };
+        if name == "snapshot.json" {
+            let mut raw = Vec::new();
+            if f.read_to_end(&mut raw).is_ok() && !raw.is_empty() {
+                snapshot = Some(raw);
+            }
+            continue;
+        }
+        let Some(rest) = name.strip_prefix("covers/") else { continue };
+        let Some((dir_tag, file_name)) = rest.split_once('/') else { continue };
         if file_name.is_empty() || file_name.contains('/') {
             continue;
         }
@@ -32,79 +40,7 @@ pub(super) fn unpack_tg_covers(data_dir: &Path, zip_bytes: &[u8]) {
             let _ = mh_core::atomic::atomic_bytes(&dest, &raw);
         }
     }
-}
-
-/// 远端封面包需要下载解包的条件：有 fileId 且 hash 与当前记录不同；返回 `(fileId, sha256)`。
-pub(super) fn tg_cover_remote_to_apply(
-    remote_pack: Option<&Value>,
-    cur_hash: &str,
-) -> Option<(String, String)> {
-    let pack = remote_pack?;
-    let fid = s(pack.get("fileId"));
-    let r_hash = s(pack.get("sha256"));
-    if fid.is_empty() || r_hash == cur_hash {
-        return None;
-    }
-    Some((fid, r_hash))
-}
-
-/// 本地打包 hash 与已同步记录不同才需要上传，避免并发任务重复上传同一 zip。
-pub(super) fn tg_cover_needs_upload(hash: &str, cur_hash: &str) -> bool {
-    hash != cur_hash
-}
-
-pub(super) fn schedule_tg_cover_sync(state: Arc<AppState>, row: Map<String, Value>, remote_pack: Option<Value>) {
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_secs(3)).await;
-        let _guard = state.sync.cover_sync_lock.lock().await;
-        let cfg = state.config();
-        let tr = state.cloud.transport(&cfg, 45).await;
-        let Ok(drv) = TgDriver::from_row(&cfg, &row, tr) else { return };
-        // 拿到串行锁后重新读取最新状态，后到任务能看到前一个任务已更新的 hash 并跳过。
-        let cur = state.sync.snapshot_state();
-
-        if let Some((fid, r_hash)) = tg_cover_remote_to_apply(remote_pack.as_ref(), &cur.cover_pack_hash) {
-            if let Ok(bytes) = drv.client().fetch(&fid).await {
-                let data_dir = state.data_dir.clone();
-                let _ = tokio::task::spawn_blocking(move || unpack_tg_covers(&data_dir, &bytes)).await;
-                state.sync.update_cover_pack(&r_hash, &fid);
-                return;
-            }
-        }
-
-        let data_dir = state.data_dir.clone();
-        let packed = tokio::task::spawn_blocking(move || pack_tg_covers(&data_dir))
-            .await
-            .ok()
-            .flatten();
-        if let Some((zip_bytes, hash)) = packed {
-            let latest = state.sync.snapshot_state();
-            if tg_cover_needs_upload(&hash, &latest.cover_pack_hash) {
-                let cap = format!("[manganest-sync-covers] sha={}", &hash[..hash.len().min(12)]);
-                if let Ok(sent) = drv.client().send_document(drv.channel(), TG_COVER_PACK_NAME, zip_bytes, &cap).await {
-                    state.sync.update_cover_pack(&hash, &sent.file_id);
-                }
-            }
-        }
-    });
-}
-
-pub(super) fn attach_tg_cover_meta(state: &SyncRuntime, doc: &mut Value, is_tg: bool) {
-    if !is_tg {
-        return;
-    }
-    let st = state.snapshot_state();
-    if !st.cover_pack_file_id.is_empty() && !st.cover_pack_hash.is_empty() {
-        if let Some(o) = doc.as_object_mut() {
-            o.insert(
-                "tgCoverPack".into(),
-                json!({
-                    "fileId": st.cover_pack_file_id,
-                    "sha256": st.cover_pack_hash,
-                }),
-            );
-        }
-    }
+    snapshot
 }
 
 pub(super) fn count_summary(snap: &Value) -> (usize, usize) {
@@ -134,21 +70,20 @@ pub(super) async fn upload_with_merge(
     backend: &RemoteBackend,
     target_id: &str,
     mut expected_etag: Option<String>,
-    mut prev_remote_bytes: Vec<u8>,
     mut remote_val: Option<Value>,
+    from_legacy: bool,
 ) -> Result<(Value, String, bool), String> {
-    let is_tg = matches!(backend, RemoteBackend::Tg { .. });
     for attempt in 0..3 {
         let local = build_snapshot(state, Some(backend.secret()));
-        let mut merged = match &remote_val {
+        let merged = match &remote_val {
             Some(r) => merge_snapshots(&local, r),
             None => local,
         };
-        attach_tg_cover_meta(&state.sync, &mut merged, is_tg);
         let merged_hash = semantic_hash(&merged);
         let remote_hash = remote_val.as_ref().map(semantic_hash).unwrap_or_default();
         let need_upload = remote_val.is_none()
             || merged_hash != remote_hash
+            || from_legacy
             || (attempt == 0 && state.sync.is_dirty());
 
         if !need_upload {
@@ -161,17 +96,18 @@ pub(super) async fn upload_with_merge(
         let payload = serde_json::to_vec(&merged)
             .map_err(|e| format!("序列化同步快照失败：{e}"))?;
         let rev = merged.get("rev").and_then(Value::as_u64).unwrap_or(1);
-        if !prev_remote_bytes.is_empty() {
-            backend.save_history(&prev_remote_bytes, rev.saturating_sub(1)).await;
-        }
+        let prev_tag = expected_etag.clone();
         match backend.put_snapshot(payload, expected_etag.as_deref(), rev, &merged_hash).await {
             Ok(new_tag) => {
                 state.sync.mark_synced(target_id, &new_tag, &merged_hash, rev);
+                // 新档写入成功 → 删旧档/旧消息，失败转待清理（只告警不阻塞）。
+                let pending = backend.cleanup_after_put(prev_tag.as_deref()).await;
+                state.sync.push_pending_cleanup(pending);
                 return Ok((merged, new_tag, true));
             }
             Err(PutError::Conflict) => {
                 // 乐观锁冲突：拉取远端最新版合并后重试
-                if let Some((bytes, tag)) = backend.fetch_snapshot().await? {
+                if let Some((bytes, tag, _legacy)) = backend.fetch_snapshot().await? {
                     let parsed = serde_json::from_slice::<Value>(&bytes).unwrap_or_else(|_| json!({}));
                     let norm = normalize_incoming_snapshot(&parsed);
                     let candidate = merge_snapshots(&build_snapshot(state, Some(backend.secret())), &norm);
@@ -180,7 +116,6 @@ pub(super) async fn upload_with_merge(
                         state.sync.mark_applied(candidate.get("rev").and_then(Value::as_u64).unwrap_or(0));
                     }
                     expected_etag = Some(tag);
-                    prev_remote_bytes = bytes;
                     remote_val = Some(norm);
                     continue;
                 }
@@ -206,9 +141,13 @@ fn sync_error_json(state: &Arc<AppState>, backend: &str, err: String) -> Value {
 }
 
 /// 唯一云端探测与同步执行入口（向导完成 / 设置页保存测试 / 启动与焦点校验 / 自动防抖上传共用）。
+/// 未开启 `cloudSyncEnabled` 时对所有 mode 一律早退（不触网、不改 persist）。
 pub async fn sync_cloud_core(state: &Arc<AppState>, want_target: &str, mode: SyncMode) -> Value {
     let _guard = state.sync.sync_lock.lock().await;
     let cfg = state.config();
+    if cfg.get("cloudSyncEnabled").and_then(Value::as_bool) != Some(true) {
+        return json!({"ok": false, "disabled": true, "error": "云同步未开启"});
+    }
     let manual = !want_target.trim().is_empty();
     if manual { state.sync.clear_auth_invalid(); }
     let persist = state.sync.snapshot_state();
@@ -225,6 +164,12 @@ pub async fn sync_cloud_core(state: &Arc<AppState>, want_target: &str, mode: Syn
         Ok(b) => b,
         Err(e) => { state.sync.mark_failed(&e); return sync_error_json(state, &target_label, e); }
     };
+    // 先重试上次失败遗留的待清理项（只告警不阻塞）。
+    let pending = state.sync.snapshot_state().pending_cleanup;
+    if !pending.is_empty() {
+        let remain = backend.retry_pending_cleanup(&pending).await;
+        state.sync.set_pending_cleanup(remain);
+    }
     if mode == SyncMode::Check && !persist.dirty && persist.target_id == target_id && !persist.last_etag.is_empty() {
         match backend.head_etag().await {
             Ok(Some(tag)) if tag == persist.last_etag => {
@@ -239,14 +184,11 @@ pub async fn sync_cloud_core(state: &Arc<AppState>, want_target: &str, mode: Syn
         Ok(v) => v,
         Err(e) => { state.sync.mark_failed(&e); return sync_error_json(state, &target_label, e); }
     };
-    let (created, changed, changed_domains_json, merged_doc, remote_pack, etag_out, uploaded) =
+    let (created, changed, changed_domains_json, merged_doc, etag_out, uploaded) =
         match sync_fetched_remote(state, &backend, &target_id, &persist, fetched).await {
             Ok(v) => v,
             Err(e) => { state.sync.mark_failed(&e); return sync_error_json(state, &target_label, e); }
         };
-    if let SyncTarget::Telegram(row) = &target {
-        schedule_tg_cover_sync(Arc::clone(state), row.clone(), remote_pack);
-    }
     let mut patch = Map::new();
     patch.insert("lastCloudSyncAt".into(), json!(now_ms()));
     state.store.save_config(&patch);
@@ -264,19 +206,18 @@ async fn sync_fetched_remote(
     backend: &RemoteBackend,
     target_id: &str,
     persist: &SyncPersist,
-    fetched: Option<(Vec<u8>, String)>,
-) -> Result<(bool, bool, Value, Value, Option<Value>, String, bool), String> {
+    fetched: Option<(Vec<u8>, String, bool)>,
+) -> Result<(bool, bool, Value, Value, String, bool), String> {
     match fetched {
-        None => match upload_with_merge(state, backend, target_id, None, Vec::new(), None).await {
-            Ok((doc, tag, up)) => Ok((true, false, json!([]), doc, None, tag, up)),
+        None => match upload_with_merge(state, backend, target_id, None, None, false).await {
+            Ok((doc, tag, up)) => Ok((true, false, json!([]), doc, tag, up)),
             Err(e) => Err(e),
         },
-        Some((bytes, r_etag)) => {
+        Some((bytes, r_etag, from_legacy)) => {
             let parsed = serde_json::from_slice::<Value>(&bytes).unwrap_or_else(|_| json!({}));
             let remote_norm = normalize_incoming_snapshot(&parsed);
             let merged = merge_snapshots(&build_snapshot(state, Some(backend.secret())), &remote_norm);
             let applied = apply_snapshot_guarded(state, &merged, Some(backend.secret()), persist.last_applied_rev);
-            let r_pack = remote_norm.get("tgCoverPack").cloned();
             let changed_domains = match applied {
                 Some(rep) => {
                     state.sync.mark_applied(merged.get("rev").and_then(Value::as_u64).unwrap_or(0));
@@ -284,10 +225,10 @@ async fn sync_fetched_remote(
                 }
                 None => Vec::new(),
             };
-            match upload_with_merge(state, backend, target_id, Some(r_etag), bytes, Some(remote_norm)).await {
+            match upload_with_merge(state, backend, target_id, Some(r_etag), Some(remote_norm), from_legacy).await {
                 Ok((doc, tag, up)) => {
                     let changed = !changed_domains.is_empty();
-                    Ok((false, changed, json!(changed_domains), doc, r_pack, tag, up))
+                    Ok((false, changed, json!(changed_domains), doc, tag, up))
                 }
                 Err(e) => Err(e),
             }
@@ -295,10 +236,15 @@ async fn sync_fetched_remote(
     }
 }
 
-/// 启动后台自动落库与指数退避重试循环。
+/// 启动后台自动落库与指数退避重试循环。未开启云同步时直接挂起等待配置变更。
 pub fn spawn_sync_loop(state: Arc<AppState>) {
     tokio::spawn(async move {
         loop {
+            let cfg = state.config();
+            if cfg.get("cloudSyncEnabled").and_then(Value::as_bool) != Some(true) {
+                state.sync.notify.notified().await;
+                continue;
+            }
             let p = state.sync.snapshot_state();
             if auto_retry_blocked(&p) {
                 state.sync.notify.notified().await;
@@ -328,8 +274,12 @@ pub fn spawn_sync_loop(state: Arc<AppState>) {
     });
 }
 
-/// 正常退出软件时的有界刷盘同步（最多阻塞 1.2s，且在窗口隐藏后执行）。
+/// 正常退出软件时的有界刷盘同步（最多阻塞 1.2s，且在窗口隐藏后执行）。未开启云同步直接返回。
 pub fn flush_on_exit_blocking(state: &Arc<AppState>) {
+    let cfg = state.config();
+    if cfg.get("cloudSyncEnabled").and_then(Value::as_bool) != Some(true) {
+        return;
+    }
     if !state.sync.is_dirty() {
         return;
     }
@@ -358,6 +308,7 @@ pub async fn get_status(State(state): State<Arc<AppState>>) -> Response {
     axum::Json(json!({
         "ok": true,
         "ready": !targets.is_empty(),
+        "enabled": cfg.get("cloudSyncEnabled").and_then(Value::as_bool) == Some(true),
         "targets": targets,
         "activeTarget": persist.target_id,
         "lastSyncAt": persist.last_sync_at.max(cfg.get("lastCloudSyncAt").and_then(Value::as_u64).unwrap_or(0)),
@@ -485,8 +436,8 @@ mod tests {
         }
     }
 
-    fn s3_state(dir: &Path, mem: Arc<MemS3>, manga_root: &str) -> Arc<AppState> {
-        let cfg = json!({
+    fn s3_state_with(dir: &Path, mem: Arc<MemS3>, manga_root: &str, enabled: Option<bool>) -> Arc<AppState> {
+        let mut cfg = json!({
             "mangaRoot": manga_root,
             "stores": [{
                 "key": "r2", "label": "R2", "provider": "s3",
@@ -496,8 +447,31 @@ mod tests {
             }],
             "defaultStore": "r2"
         });
+        if let Some(e) = enabled {
+            cfg["cloudSyncEnabled"] = json!(e);
+        }
         std::fs::write(dir.join("config.json"), serde_json::to_vec(&cfg).unwrap()).unwrap();
         AppState::with_cloud(PathBuf::from("web"), dir.to_path_buf(), Arc::new(NullHost), Hub::with_transport(mem))
+    }
+
+    fn s3_state(dir: &Path, mem: Arc<MemS3>, manga_root: &str) -> Arc<AppState> {
+        s3_state_with(dir, mem, manga_root, Some(true))
+    }
+
+    #[tokio::test]
+    async fn disabled_optin_short_circuits_without_network() {
+        let mem = MemS3::new();
+        let d = std::env::temp_dir().join(format!("mh-sync-off-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let pc = s3_state_with(&d, mem.clone(), "D:/PC/Manga", None);
+        let r = sync_cloud_core(&pc, "s3:r2", SyncMode::Auto).await;
+        assert_eq!(r["ok"], false, "{r}");
+        assert_eq!(r["disabled"], true, "{r}");
+        assert_eq!(*mem.puts.lock().unwrap(), 0, "未开启绝不触网");
+        assert_eq!(*mem.gets.lock().unwrap(), 0, "未开启绝不触网");
+        assert!(!pc.sync.is_dirty());
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[tokio::test]
@@ -556,6 +530,23 @@ mod tests {
     }
 
     #[test]
+    fn disable_clears_dirty_but_keeps_etag_and_sync_time() {
+        let (rt, dir) = fresh_sync_runtime("disable");
+        rt.mark_synced("s3:r2", "etag-1", "hash-1", 5);
+        rt.mark_dirty(true);
+        assert!(rt.is_dirty());
+        rt.disable();
+        let p = rt.snapshot_state();
+        assert!(!p.dirty, "关闭后应清 dirty");
+        assert_eq!(p.dirty_since_ms, 0);
+        assert_eq!(p.debounce_until_ms, 0);
+        assert_eq!(p.next_retry_at, 0);
+        assert_eq!(p.last_etag, "etag-1", "保留 last_etag 便于再开启增量");
+        assert!(p.last_sync_at > 0, "保留 last_sync_at");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn check_mode_head_error_sets_backoff() {
         let (rt, dir) = fresh_sync_runtime("head");
         let b1 = rt.mark_failed("HEAD https://example/r2 500 Internal Server Error");
@@ -597,52 +588,75 @@ mod tests {
     }
 
     #[test]
-    fn cover_sync_dedupe_decisions() {
-        let pack = json!({"fileId": "f1", "sha256": "h1"});
-        assert_eq!(
-            tg_cover_remote_to_apply(Some(&pack), "h0"),
-            Some(("f1".to_string(), "h1".to_string())),
-            "远端包 hash 不同且 fileId 非空应下载"
-        );
-        assert_eq!(tg_cover_remote_to_apply(Some(&pack), "h1"), None, "同 hash 不重复下载");
-        assert_eq!(tg_cover_remote_to_apply(None, "h0"), None);
-        let no_fid = json!({"fileId": "", "sha256": "h1"});
-        assert_eq!(tg_cover_remote_to_apply(Some(&no_fid), "h0"), None);
+    fn parse_tg_mid_reads_message_id() {
+        assert_eq!(parse_tg_mid(Some("tg:42:fileU")), Some(42));
+        assert_eq!(parse_tg_mid(Some("tg:0:fileU")), None, "0 表示没有 message_id");
+        assert_eq!(parse_tg_mid(None), None);
+        assert_eq!(parse_tg_mid(Some("garbage")), None);
+    }
 
-        assert!(tg_cover_needs_upload("h2", "h1"));
-        assert!(!tg_cover_needs_upload("h1", "h1"), "同 hash 不重复上传");
+    #[test]
+    fn tg_caption_has_use_tag_rev_and_sha() {
+        let cap = tg_caption(7, "abcdef1234567890");
+        assert!(cap.contains("MangaNest 云同步备份"), "{cap}");
+        assert!(cap.contains(TG_CAPTION_TAG), "{cap}");
+        assert!(cap.contains("rev=7"), "{cap}");
+        assert!(cap.contains("sha=abcdef123456"), "{cap}");
+        assert!(TG_DOC_NAME.ends_with(".zip"), "单文档应为 zip");
+        assert!(SYNC_OBJ_KEY.ends_with(".json"));
+    }
+
+    #[test]
+    fn s3_chinese_key_uri_encoded() {
+        let enc = mh_core::sigv4::uri_encode(SYNC_OBJ_KEY, true);
+        assert!(enc.starts_with("MangaNest-"), "{enc}");
+        assert!(enc.ends_with(".json"), "{enc}");
+        assert!(enc.contains("%E4%BA%91"), "云 应百分号编码：{enc}");
+        assert!(!enc.contains('云'), "中文键必须被 uri_encode：{enc}");
+    }
+
+    #[test]
+    fn tg_bundle_pack_unpack_roundtrip() {
+        let src = std::env::temp_dir().join(format!("mh-bundle-src-{}", std::process::id()));
+        let dst = std::env::temp_dir().join(format!("mh-bundle-dst-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&src);
+        let _ = std::fs::remove_dir_all(&dst);
+        std::fs::create_dir_all(src.join("anime_covers")).unwrap();
+        std::fs::create_dir_all(&dst).unwrap();
+        std::fs::write(src.join("anime_covers").join("a.jpg"), b"COVERBYTES").unwrap();
+        let snapshot = br#"{"rev":3,"progress":{}}"#.to_vec();
+
+        let zip_bytes = pack_tg_bundle(&src, &snapshot);
+        // 确认是有效 zip 且含 snapshot.json 与封面
+        {
+            let mut zr = zip::ZipArchive::new(std::io::Cursor::new(&zip_bytes)).expect("应生成 zip");
+            let names: Vec<String> = (0..zr.len()).map(|i| zr.by_index(i).unwrap().name().to_string()).collect();
+            assert!(names.contains(&"snapshot.json".to_string()), "{names:?}");
+            assert!(names.contains(&"covers/anime_covers/a.jpg".to_string()), "{names:?}");
+        }
+        let got = unpack_tg_bundle(&dst, &zip_bytes).expect("应能解开");
+        assert_eq!(got, snapshot, "快照字节应原样取回");
+        assert_eq!(std::fs::read(dst.join("anime_covers").join("a.jpg")).unwrap(), b"COVERBYTES", "封面应解包到本地");
+        let _ = std::fs::remove_dir_all(&src);
+        let _ = std::fs::remove_dir_all(&dst);
     }
 
     #[tokio::test]
-    async fn cover_sync_lock_serializes_same_hash_to_one_upload() {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        let (rt, dir) = fresh_sync_runtime("cover-serial");
-        let rt = Arc::new(rt);
-        let uploads = Arc::new(AtomicUsize::new(0));
-        let barrier = Arc::new(tokio::sync::Barrier::new(2));
-        let hash = "cover-hash-1";
-        let mut handles = Vec::new();
-        for _ in 0..2 {
-            let rt = Arc::clone(&rt);
-            let uploads = Arc::clone(&uploads);
-            let barrier = Arc::clone(&barrier);
-            handles.push(tokio::spawn(async move {
-                barrier.wait().await;
-                let _guard = rt.cover_sync_lock.lock().await;
-                tokio::task::yield_now().await;
-                let cur = rt.snapshot_state();
-                if tg_cover_needs_upload(hash, &cur.cover_pack_hash) {
-                    uploads.fetch_add(1, Ordering::SeqCst);
-                    rt.update_cover_pack(hash, "file-1");
-                }
-            }));
-        }
-        for h in handles {
-            h.await.unwrap();
-        }
-        assert_eq!(uploads.load(Ordering::SeqCst), 1, "并发触发同一 hash 只上传一次");
-        assert_eq!(rt.snapshot_state().cover_pack_hash, hash);
-        let _ = std::fs::remove_dir_all(&dir);
+    async fn pending_cleanup_keeps_other_backend_descriptors() {
+        let be = RemoteBackend::WebDav {
+            mount: webdav::Mount {
+                id: "x".into(),
+                name: "x".into(),
+                url: "http://127.0.0.1:9".into(),
+                username: String::new(),
+                password: String::new(),
+                kind: "manga".into(),
+            },
+            proxy: String::new(),
+            secret: String::new(),
+        };
+        let items = vec!["s3:foo".to_string(), "tg:5".to_string()];
+        let remain = be.retry_pending_cleanup(&items).await;
+        assert_eq!(remain, items, "非本通道的待清理项应原样保留");
     }
 }
-

@@ -160,6 +160,27 @@ window.MHSYNC = (function () {
   var lastCheckAt = 0;
   var handledCloud = false;
   var inflight = null;
+  var enabled = false;
+  var startupPending = false;
+
+  function disabledResult() {
+    return { ok: true, skipped: true, disabled: true };
+  }
+
+  function isEnabled() { return enabled === true; }
+
+  function setEnabled(v) {
+    var next = v === true;
+    var was = enabled;
+    enabled = next;
+    if (!next) {
+      lastCheckAt = 0;
+    } else if (!was && startupPending) {
+      startupPending = false;
+      scheduleStartupCheck();
+    }
+    return enabled;
+  }
 
   function applyChangedDomains(domains) {
     var list = Array.isArray(domains) ? domains : [];
@@ -183,6 +204,7 @@ window.MHSYNC = (function () {
 
   async function connectSync(opts) {
     opts = opts || {};
+    if (!enabled) return disabledResult();
     if (inflight && !opts.force) return inflight;
     var p = (async function () {
       try {
@@ -190,6 +212,7 @@ window.MHSYNC = (function () {
           target: opts.target || '',
           mode: opts.mode || 'auto',
         });
+        if (r && r.disabled) return r;
         if (r && r.ok) {
           handledCloud = true;
           lastCheckAt = Date.now();
@@ -212,15 +235,25 @@ window.MHSYNC = (function () {
     return p;
   }
 
-  function onStartup() {
-    if (window.MHWEB) return;
+  function scheduleStartupCheck() {
+    if (!enabled) return;
     lastCheckAt = Date.now();
     setTimeout(function () {
+      if (!enabled) return;
       connectSync({ mode: 'check', quiet: true });
     }, 600);
   }
 
+  function onStartup() {
+    if (window.MHWEB) return;
+    startupPending = true;
+    if (!enabled) return disabledResult();
+    startupPending = false;
+    scheduleStartupCheck();
+  }
+
   function onFocus() {
+    if (!enabled) return disabledResult();
     if (window.MHWEB) return;
     if (document.visibilityState === 'hidden') return;
     var now = Date.now();
@@ -230,6 +263,7 @@ window.MHSYNC = (function () {
   }
 
   function flushSync(keepalive) {
+    if (!enabled) return Promise.resolve(disabledResult());
     /* 网页端只响应用户手动同步，不在后台/卸载时自动打云端；sendBeacon 不走虚拟路由拦截。 */
     if (window.MHWEB) return Promise.resolve({ ok: true, skipped: true });
     if (keepalive) {
@@ -249,6 +283,8 @@ window.MHSYNC = (function () {
     onStartup: onStartup,
     onFocus: onFocus,
     flushSync: flushSync,
+    isEnabled: isEnabled,
+    setEnabled: setEnabled,
     markHandled: function () { handledCloud = true; },
     shouldSuppressOffer: function () { return handledCloud; },
   };

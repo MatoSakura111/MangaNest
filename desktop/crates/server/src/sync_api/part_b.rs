@@ -34,24 +34,41 @@ pub(super) fn unpack_tg_covers(data_dir: &Path, zip_bytes: &[u8]) {
     }
 }
 
+/// 远端封面包需要下载解包的条件：有 fileId 且 hash 与当前记录不同；返回 `(fileId, sha256)`。
+pub(super) fn tg_cover_remote_to_apply(
+    remote_pack: Option<&Value>,
+    cur_hash: &str,
+) -> Option<(String, String)> {
+    let pack = remote_pack?;
+    let fid = s(pack.get("fileId"));
+    let r_hash = s(pack.get("sha256"));
+    if fid.is_empty() || r_hash == cur_hash {
+        return None;
+    }
+    Some((fid, r_hash))
+}
+
+/// 本地打包 hash 与已同步记录不同才需要上传，避免并发任务重复上传同一 zip。
+pub(super) fn tg_cover_needs_upload(hash: &str, cur_hash: &str) -> bool {
+    hash != cur_hash
+}
+
 pub(super) fn schedule_tg_cover_sync(state: Arc<AppState>, row: Map<String, Value>, remote_pack: Option<Value>) {
     tokio::spawn(async move {
         tokio::time::sleep(Duration::from_secs(3)).await;
+        let _guard = state.sync.cover_sync_lock.lock().await;
         let cfg = state.config();
         let tr = state.cloud.transport(&cfg, 45).await;
         let Ok(drv) = TgDriver::from_row(&cfg, &row, tr) else { return };
+        // 拿到串行锁后重新读取最新状态，后到任务能看到前一个任务已更新的 hash 并跳过。
         let cur = state.sync.snapshot_state();
 
-        if let Some(pack) = remote_pack {
-            let fid = s(pack.get("fileId"));
-            let r_hash = s(pack.get("sha256"));
-            if !fid.is_empty() && r_hash != cur.cover_pack_hash {
-                if let Ok(bytes) = drv.client().fetch(&fid).await {
-                    let data_dir = state.data_dir.clone();
-                    let _ = tokio::task::spawn_blocking(move || unpack_tg_covers(&data_dir, &bytes)).await;
-                    state.sync.update_cover_pack(&r_hash, &fid);
-                    return;
-                }
+        if let Some((fid, r_hash)) = tg_cover_remote_to_apply(remote_pack.as_ref(), &cur.cover_pack_hash) {
+            if let Ok(bytes) = drv.client().fetch(&fid).await {
+                let data_dir = state.data_dir.clone();
+                let _ = tokio::task::spawn_blocking(move || unpack_tg_covers(&data_dir, &bytes)).await;
+                state.sync.update_cover_pack(&r_hash, &fid);
+                return;
             }
         }
 
@@ -61,7 +78,8 @@ pub(super) fn schedule_tg_cover_sync(state: Arc<AppState>, row: Map<String, Valu
             .ok()
             .flatten();
         if let Some((zip_bytes, hash)) = packed {
-            if hash != cur.cover_pack_hash {
+            let latest = state.sync.snapshot_state();
+            if tg_cover_needs_upload(&hash, &latest.cover_pack_hash) {
                 let cap = format!("[manganest-sync-covers] sha={}", &hash[..hash.len().min(12)]);
                 if let Ok(sent) = drv.client().send_document(drv.channel(), TG_COVER_PACK_NAME, zip_bytes, &cap).await {
                     state.sync.update_cover_pack(&hash, &sent.file_id);
@@ -575,6 +593,55 @@ mod tests {
         assert!(b >= 120_000, "应遵守 Retry-After 而不是固定 30s backoff={b}");
         assert!(p.next_retry_at >= now_ms().saturating_add(120_000));
         assert!(!p.auth_invalid);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cover_sync_dedupe_decisions() {
+        let pack = json!({"fileId": "f1", "sha256": "h1"});
+        assert_eq!(
+            tg_cover_remote_to_apply(Some(&pack), "h0"),
+            Some(("f1".to_string(), "h1".to_string())),
+            "远端包 hash 不同且 fileId 非空应下载"
+        );
+        assert_eq!(tg_cover_remote_to_apply(Some(&pack), "h1"), None, "同 hash 不重复下载");
+        assert_eq!(tg_cover_remote_to_apply(None, "h0"), None);
+        let no_fid = json!({"fileId": "", "sha256": "h1"});
+        assert_eq!(tg_cover_remote_to_apply(Some(&no_fid), "h0"), None);
+
+        assert!(tg_cover_needs_upload("h2", "h1"));
+        assert!(!tg_cover_needs_upload("h1", "h1"), "同 hash 不重复上传");
+    }
+
+    #[tokio::test]
+    async fn cover_sync_lock_serializes_same_hash_to_one_upload() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let (rt, dir) = fresh_sync_runtime("cover-serial");
+        let rt = Arc::new(rt);
+        let uploads = Arc::new(AtomicUsize::new(0));
+        let barrier = Arc::new(tokio::sync::Barrier::new(2));
+        let hash = "cover-hash-1";
+        let mut handles = Vec::new();
+        for _ in 0..2 {
+            let rt = Arc::clone(&rt);
+            let uploads = Arc::clone(&uploads);
+            let barrier = Arc::clone(&barrier);
+            handles.push(tokio::spawn(async move {
+                barrier.wait().await;
+                let _guard = rt.cover_sync_lock.lock().await;
+                tokio::task::yield_now().await;
+                let cur = rt.snapshot_state();
+                if tg_cover_needs_upload(hash, &cur.cover_pack_hash) {
+                    uploads.fetch_add(1, Ordering::SeqCst);
+                    rt.update_cover_pack(hash, "file-1");
+                }
+            }));
+        }
+        for h in handles {
+            h.await.unwrap();
+        }
+        assert_eq!(uploads.load(Ordering::SeqCst), 1, "并发触发同一 hash 只上传一次");
+        assert_eq!(rt.snapshot_state().cover_pack_hash, hash);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

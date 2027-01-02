@@ -118,6 +118,7 @@ pub struct SyncRuntime {
     pub(super) state_path: PathBuf,
     pub(super) inner: Mutex<SyncPersist>,
     pub(super) sync_lock: AsyncMutex<()>,
+    pub(super) cover_sync_lock: AsyncMutex<()>,
     pub(super) notify: Notify,
 }
 
@@ -136,6 +137,7 @@ impl SyncRuntime {
             state_path,
             inner: Mutex::new(persist),
             sync_lock: AsyncMutex::new(()),
+            cover_sync_lock: AsyncMutex::new(()),
             notify: Notify::new(),
         }
     }

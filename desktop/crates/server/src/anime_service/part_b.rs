@@ -1614,12 +1614,15 @@ fn refresh_resume_card(card: &mut Value) {
         o.insert("primaryTarget".into(), primary.clone());
         o.insert("alternates".into(), Value::Array(alternates));
         for f in [
+            "sourceKind", "bgmSid", "onlineEp",
             "dir", "path", "name", "cover", "sid", "source", "subject", "year", "kind",
             "status", "desc", "ep", "s", "label", "count", "pos", "duration", "done",
             "nextUp", "fromLabel", "at",
         ] {
             if let Some(v) = primary.get(f) {
                 o.insert(f.to_string(), v.clone());
+            } else if f == "onlineEp" {
+                o.remove(f);
             }
         }
         // 总集数取桶内各源最大值（同作品同季合并卡，避免本地磁盘只下 1 集时把总集数盖成「共1集」）；

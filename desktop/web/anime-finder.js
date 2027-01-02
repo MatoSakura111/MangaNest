@@ -276,7 +276,7 @@ window.MHANIME_FINDER = function (ctx) {
 
       /** Esc / 顶栏返回 / 清空输入 都走这条：先退搜索（若来自模块页则回原模块），再退模块，最后才关弹层。 */
       function goBack() {
-        /* 在线看这一层由 onsrcEmbed 自己的 escPush 或 stepBack() 接走，不在此覆盖。 */
+        /* 在线看这一层由 stepBack() 优先走 host._onsrcQuit 接走，不在此覆盖。 */
         if (S.TOPIC === 'result' || input.value.trim() || S.rows.length) {
           input.value = '';
           S.rows = [];

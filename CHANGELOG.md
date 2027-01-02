@@ -15,6 +15,7 @@
 - 单集/剧场版/OVA 集名不再显示分辨率（显示正片/OVA/第 1 集）；在线源详情简介下方双横线修复；动画详情底栏站外链接归左；回收站有内容时顶栏排版修复。
 - 修复「继续观看」本地番直开独立播放器时，在播放器内切集/上下集/自动连播串到上一部番：关闭播放器清空选集队列并递增会话 token 守卫，本地直开按当前番真实剧集重建队列（数据不足清空旧队列），旧队列闭包不再执行。
 - 修复「继续观看」本地内容不显示左侧详情页：本地续播统一走 `openDetail`（`autoLocal` + `resumeStart`）建立左页与停靠播放器，保留详情页剧集队列；修复 stacked 详情（如标签页叠开）按返回时跳过播放器、一次关闭左页并多退回下层页的问题，停靠态关闭只收左页，`restoreDetail` 正确复位 `cardClosed`/`pd-split`。
+- 从根源统一在线详情/在线续播的返回层级与数据来源：嵌入在线面板不再自建全局 Esc 层，由详情/搜索页宿主统一持有返回层（停靠播放器按返回先只退播放器、保留左页）；在线续播复用库内真实在线系列浅拷贝（保留 `eps`/`score`/`seenLabel`/`bgm*` 等全部字段）并按 key/bgmSid/sid+source/onlineKeyOf 身份匹配，后端 `/api/anime/resume` 在线项补齐 canonical `key` 并在合并卡镜像 `sourceKind`/`bgmSid`/`onlineEp`；播放器新会话重置 `cardClosed`/`escAt`，停靠详情按返回只消费播放器一层。
 - 修复非 16:9 视频画面比例在 16:9 与真实比例间跳变导致抽搐：`libmpv/status.rs` 每拍读取并持久化 `videoAspect`/`aspect`（新片加载中清空旧值），`player/stage.js` 按 `mediaGen` 缓存最近有效比例，不再因轮询缺值退回 16:9。
 - 修复在线番未加载完即返回后后台仍继续播放/加载：前端在线起播加 AbortController + 会话 token（`close()`/退出面板中止并作废旧回调），服务端与 Rust 侧新增打开/关闭代次（`EpochGate`/`closeEpoch`）守卫，关闭后晚到的 `/open` 不再创建/重建 mpv handle 或 `loadfile`，续播不再中途重载。
 - 内存管理：Rust 侧新增播放器关闭后事件驱动的进程树工作集回收（宿主 + WebView2 子进程 `EmptyWorkingSet`，延迟 400ms、限频 1800ms、播放中跳过、保留过场/阅读器闸；失焦降 WebView2 Low 时联动）；详情页停靠关左页早退分支统一幂等 teardown 不再依赖 `mh-player-gone`；`PREWARM_AT`/`PREWARM_COVER_SEEN`/tagpick 预取集合加 256 上限淘汰。

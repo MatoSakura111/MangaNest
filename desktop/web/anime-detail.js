@@ -974,10 +974,7 @@
                   eps: Number(s.count || 0), on: true
                 }).catch(function () { });
               }
-            },
-            /* 在线看是卡里的默认页：按 Esc 直接关整张卡，不再先退回「剧集」
-               （「esc 居然先转到剧集再按一次才退出」）。 */
-            onEsc: close })
+            } })
           .then(function (found) {
             if (isStale()) return;   /* 已经切到别的番 / 关掉了：丢弃旧响应，不写 DOM */
             b.disabled = false;

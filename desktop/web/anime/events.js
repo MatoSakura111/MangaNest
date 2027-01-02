@@ -485,41 +485,82 @@ window.MHANIME_EVENTS = function (AC) {
     return false;
   }
 
-  /* 按 DTO target 构造在线打开参数：sid/source/onlineEp 与 target 信息原样保留，
-     不借用本地目录/本地集号，也不按标题去撞本地系列。 */
-  function buildOnlineResumeSeries(item, tgt) {
-    var src = tgt || item || {};
+  function normOnlineTitle(n) {
+    if (AC && typeof AC.onlineKeyOf === 'function') return AC.onlineKeyOf(n);
+    return String(n || '').trim().toLowerCase().replace(/\s+/g, '');
+  }
+
+  /* 只认动画库里的真实在线系列，避免同 bgmSid/同名的本地系列被当成在线系列。 */
+  function isCanonicalOnlineSeries(x) {
+    if (!x || typeof x !== 'object') return false;
+    if (x.sourceKind === 'local' || x.online === false) return false;
+    return x.online === true || x.sourceKind === 'online';
+  }
+
+  /* 按既有身份口径（key / bgmSid / sid+source / onlineKeyOf(name)）解析 canonical 在线系列。 */
+  function findCanonicalOnlineSeries(item, tgt) {
+    var list = (AC.data() && AC.data().series) || [];
+    var it = item || {};
+    var src = tgt || it;
+    var key = String(it.key || src.key || '').trim();
+    var bgm = Number(it.bgmSid || src.bgmSid) || 0;
+    var km = /^bgm:(\d+)$/.exec(key);
+    if (!bgm && km) bgm = Number(km[1]) || 0;
+    var sid = String(src.sid || it.sid || '').trim();
+    var source = String(src.source || it.source || '').trim();
+    var name = it.name || it.displayTitle || src.name || '';
+    var nk = name ? normOnlineTitle(name) : '';
+    var online = list.filter(isCanonicalOnlineSeries);
+    var hit;
+    if (key && (hit = findIn(online, function (x) { return x.key && String(x.key) === key; }))) return hit;
+    if (bgm && (hit = findIn(online, function (x) { return Number(x.bgmSid) === bgm; }))) return hit;
+    if (sid && source && (hit = findIn(online, function (x) {
+      return String(x.sid || '') === sid && String(x.source || '') === source;
+    }))) return hit;
+    if (nk && (hit = findIn(online, function (x) {
+      return x.name && normOnlineTitle(x.name) === nk;
+    }))) return hit;
+    return null;
+  }
+
+  /* 在线续播唯一解析入口：命中库内真实在线系列时返回其浅拷贝（保留全部字段，不改原对象），
+     再用本次 target 的 onlineEp/ep/target/sid/source/key 覆盖；库里没有对应在线系列时
+     以 DTO 浅拷贝兜底，不手写最小字段表、不伪造 score/seenLabel 等详情元数据。 */
+  function resolveOnlineResumeSeries(item, tgt) {
+    var it = item || {};
+    var src = tgt || it;
+    var canonical = findCanonicalOnlineSeries(it, tgt);
+    var ser = {};
+    if (canonical) {
+      Object.keys(canonical).forEach(function (k) { ser[k] = canonical[k]; });
+    } else {
+      Object.keys(it).forEach(function (k) { ser[k] = it[k]; });
+      if (tgt && tgt !== it) {
+        Object.keys(tgt).forEach(function (k) {
+          var v = tgt[k];
+          if (v != null && v !== '') ser[k] = v;
+        });
+      }
+    }
     var onlineEp = Number(src.onlineEp != null ? src.onlineEp
-      : (src.ep != null ? src.ep : item.onlineEp)) || 0;
-    var nm = item.name || item.displayTitle || src.name || '';
-    var ser = {
-      dir: (src.dir != null ? src.dir : (item.dir || '')),
-      path: '',
-      folder: nm,
-      name: nm,
-      tag: '',
-      count: Number(item.count != null ? item.count : src.count) || 0,
-      bytes: 0,
-      latest: 0,
-      eps: [],
-      online: true,
-      sourceKind: 'online',
-      sites: [],
-      score: 0,
-      key: item.key || src.key || '',
-      bgmSid: Number(item.bgmSid || src.bgmSid) || 0,
-      onlineEp: onlineEp,
-      ep: onlineEp,
-      target: src
-    };
-    ['sid', 'source', 'cover', 'year', 'kind', 'status', 'desc', 'subject', 'displayTitle'].forEach(function (k) {
-      var v = (src[k] != null && src[k] !== '') ? src[k] : item[k];
-      if (v != null && v !== '') ser[k] = v;
-    });
-    if (item.targets) ser.targets = item.targets;
-    if (item.primaryTarget) ser.primaryTarget = src;
-    if (item.alternates) ser.alternates = item.alternates;
+      : (src.ep != null ? src.ep : it.onlineEp)) || 0;
+    if (!Array.isArray(ser.eps)) ser.eps = [];
+    ser.online = true;
+    ser.sourceKind = 'online';
+    ser.onlineEp = onlineEp;
+    ser.ep = onlineEp;
+    ser.target = src;
+    if (it.key || src.key) ser.key = it.key || src.key;
+    if (src.sid != null && src.sid !== '') ser.sid = src.sid;
+    else if (it.sid != null && it.sid !== '') ser.sid = it.sid;
+    if (src.source != null && src.source !== '') ser.source = src.source;
+    else if (it.source != null && it.source !== '') ser.source = it.source;
     return ser;
+  }
+
+  /* 兼容内部/测试入口：统一走 canonical 解析，不再手写最小对象字段列表。 */
+  function buildOnlineResumeSeries(item, tgt) {
+    return resolveOnlineResumeSeries(item, tgt);
   }
 
   function findIn(list, pred) {
@@ -559,7 +600,7 @@ window.MHANIME_EVENTS = function (AC) {
   function findSeriesForResume(item) {
     if (!item) return null;
     var tgt = resumeTargetOf(item);
-    if (resumeIsOnline(item, tgt)) return buildOnlineResumeSeries(item, tgt);
+    if (resumeIsOnline(item, tgt)) return resolveOnlineResumeSeries(item, tgt);
     return findLocalSeriesForResume(item, tgt);
   }
 
@@ -628,7 +669,7 @@ window.MHANIME_EVENTS = function (AC) {
       AC.openDetail(localSer, fbOpts);
       return;
     }
-    var ser = buildOnlineResumeSeries(item, tgt);
+    var ser = resolveOnlineResumeSeries(item, tgt);
     var onlineEpVal = (tgt && tgt.onlineEp != null) ? tgt.onlineEp
       : (tgt && tgt.ep != null ? tgt.ep : (item.onlineEp != null ? item.onlineEp : item.ep));
     var ep = Number(opts.ep) || Number(onlineEpVal) || 1;
@@ -680,6 +721,7 @@ window.MHANIME_EVENTS = function (AC) {
   return {
     wireAniMarquee: wireAniMarquee, syncSwitches: syncSwitches, dailyCheck: dailyCheck,
     openAnimeMore: openAnimeMore, findSeriesForResume: findSeriesForResume,
+    resolveOnlineResumeSeries: resolveOnlineResumeSeries,
     resumeOnline: resumeOnline, openSeries: openSeries, checkAndFill: checkAndFill,
     openBangumi: openBangumi
   };

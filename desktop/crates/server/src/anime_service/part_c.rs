@@ -76,6 +76,7 @@ pub(super) fn append_online_resume(
                 (ep, label.clone(), pos, dur, done, false)
             };
             let item = json!({
+                "key": &key,
                 "online": true, "sourceKind": "online", "bgmSid": bgm_sid,
                 "dir": dir_v,
                 "name": disp,

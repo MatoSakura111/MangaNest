@@ -551,6 +551,9 @@ window.MHPLAYER = (function () {
         S.advancePending = false;
         S.currentEpIdentity = '';
         S.switchReason = '';
+        /* 新会话不得继承上一轮的左页收起态/Esc 闸门（防残留误派 mh-player-gone 或吞首击 Esc）。 */
+        S.cardClosed = false;
+        S.escAt = 0;
         S.open = true;
         /* 新会话：进度去重/队列复位（首拍必发 POST）。 */
         if (resetProgress) resetProgress();
@@ -827,6 +830,8 @@ host.appendChild(root);
          （页面早没了，留一个空的透明弹层在屏幕上没有任何意义）。
          ★ 2026-11-26：finder 也走这条（「左边页点击关闭按钮直接连同播放器
          关掉了，播放器此时应该扩展到整个空间」）。 */
+      /* 只有「左页已收起 + 停靠宿主」真正关闭播放器时才派一次 mh-player-gone，
+         让宿主壳收尾；普通停靠详情关播放器只拆自己，不误派事件也不关左页。 */
       if (cardClosed && docked) {
         document.dispatchEvent(new CustomEvent('mh-player-gone'));
       }
@@ -914,8 +919,11 @@ host.appendChild(root);
   }
 
 
+  /* 返回/Esc 只消费播放器自己的一层：右键菜单 → 抽屉 → 连播卡 → 全屏 → 关闭播放器。
+     关闭停靠播放器只拆播放器自身，不改停靠宿主/左页状态；mh-player-gone 只在左页
+     已收起（cardClosed）的停靠宿主真正关闭完成时派发一次。 */
   function esc() {
-    if (!S.open) return;
+    if (!S.open || S.closing) return;
     var now = Date.now();
     if (now - (S.escAt || 0) < 320) return;
     S.escAt = now;
@@ -996,8 +1004,13 @@ host.appendChild(root);
     /** 播放器自己还压着一层（抽屉 / 右键菜单 / 全屏）：Esc 先收它，
      *  不能被上面的页面层抢先退页（Esc 先收播放器自己的层，再关播放器）。 */
     hasLayer: function () { return !!(ctxOpen() || S.menu || S.full || S.nextCard === 'showing'); },
-    /** 详情卡被「只关卡片」收起时调一次：唤醒位置跟随 rAF 覆盖 260ms 过渡。 */
-    cardClosed: function () { S.cardClosed = true; watchStart(); },
+    /** 详情卡被「只关卡片」收起时调一次：唤醒位置跟随 rAF 覆盖 260ms 过渡。
+     *  播放器未开/正在关闭时不置位，避免残留到下一次会话。 */
+    cardClosed: function () {
+      if (!S.open || S.closing) return;
+      S.cardClosed = true;
+      watchStart();
+    },
     /** 左页撤回：同宿主恢复 cardClosed/pd-split 并刷新视频洞；换宿主委托 redock。 */
     reopenCard: reopenCard,
     /** 详情卡在 pd-peek（左边缘收起）与展开之间切换时同步视频窗矩形。 */

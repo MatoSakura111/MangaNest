@@ -559,6 +559,12 @@ mod tests {
             Some(501963),
             "在线源 bgmSid=0 时由 cached_bgm_sid 补成 501963"
         );
+        assert_eq!(t_online["key"].as_str(), Some("bgm:501963"), "在线 target 必须带 canonical key");
+        assert_eq!(t_online["online"].as_bool(), Some(true));
+        assert_eq!(t_online["sourceKind"].as_str(), Some("online"));
+        assert_eq!(t_online["onlineEp"].as_u64(), Some(3));
+        assert_eq!(t_online["name"].as_str(), Some("无职转生Ⅲ 到了异世界就拿出真本事"));
+        assert_eq!(t_online["count"].as_u64(), Some(14));
         // 本地 at 更晚 → 主卡为本地；顶层 cover 为空，前端回落到本地封面接口，不被远程图顶掉。
         assert_eq!(card["primaryTarget"]["sourceKind"].as_str(), Some("local"));
         assert!(
@@ -568,6 +574,76 @@ mod tests {
                 .unwrap_or(true),
             "本地主卡顶层 cover 必须为空，不被远程封面覆盖"
         );
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn online_resume_dto_carries_identity_fields() {
+        let data = tmp("online-resume-identity");
+        let name = "水星领航员 第一季";
+        let nk = anime::name_key(name);
+        std::fs::write(
+            data.join("anime_online.json"),
+            serde_json::to_vec(&json!({
+                "items": {
+                    (nk): {
+                        "name": name, "eps": 13, "sid": "1001", "source": "girigiri",
+                        "cover": "https://example.com/aria.jpg", "year": "2005",
+                        "kind": "TV", "status": "完结", "desc": "水星领航员简介"
+                    }
+                }
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let mut body = Map::new();
+        body.insert("name".into(), json!(name));
+        body.insert("ep".into(), json!(5));
+        body.insert("label".into(), json!("第 5 集"));
+        body.insert("pos".into(), json!(325.0));
+        body.insert("duration".into(), json!(1420.0));
+        body.insert("done".into(), json!(false));
+        body.insert("count".into(), json!(13));
+        body.insert("sid".into(), json!("1001"));
+        body.insert("source".into(), json!("girigiri"));
+        body.insert("subject".into(), json!("水星领航员"));
+        assert_eq!(save_watch_progress(&data, &body)["ok"], true);
+
+        let svc = AnimeService::new();
+        let got = svc.resume_items(&Map::new(), &data, 10);
+        let items = got["items"].as_array().unwrap();
+        assert_eq!(items.len(), 1, "{got}");
+        let card = &items[0];
+        let key = card["key"].as_str().unwrap_or("");
+        assert!(!key.is_empty(), "卡片必须有 canonical key：{card}");
+        let target = card["targets"].as_array().unwrap()[0].clone();
+        assert_eq!(target["key"].as_str(), Some(key), "在线 target 必须带 canonical key");
+        assert_eq!(target["online"].as_bool(), Some(true));
+        assert_eq!(target["sourceKind"].as_str(), Some("online"));
+        assert_eq!(target["bgmSid"].as_u64(), Some(0));
+        assert_eq!(target["sid"].as_str(), Some("1001"));
+        assert_eq!(target["source"].as_str(), Some("girigiri"));
+        assert_eq!(target["onlineEp"].as_u64(), Some(5));
+        assert_eq!(target["name"].as_str(), Some(name));
+        assert_eq!(target["count"].as_u64(), Some(13));
+        assert_eq!(target["cover"].as_str(), Some("https://example.com/aria.jpg"));
+        assert_eq!(target["subject"].as_str(), Some("水星领航员"));
+        assert_eq!(target["year"].as_str(), Some("2005"));
+        assert_eq!(target["kind"].as_str(), Some("TV"));
+        assert_eq!(target["status"].as_str(), Some("完结"));
+        assert_eq!(target["desc"].as_str(), Some("水星领航员简介"));
+        // 顶层镜像与 primaryTarget 同步携带 canonical 身份与展示字段。
+        assert_eq!(card["online"].as_bool(), Some(true));
+        assert_eq!(card["sourceKind"].as_str(), Some("online"));
+        assert_eq!(card["bgmSid"].as_u64(), Some(0));
+        assert_eq!(card["onlineEp"].as_u64(), Some(5));
+        assert_eq!(card["sid"].as_str(), Some("1001"));
+        assert_eq!(card["source"].as_str(), Some("girigiri"));
+        assert_eq!(card["name"].as_str(), Some(name));
+        assert_eq!(card["count"].as_u64(), Some(13));
+        assert_eq!(card["cover"].as_str(), Some("https://example.com/aria.jpg"));
+        assert_eq!(card["primaryTarget"]["key"].as_str(), Some(key));
+        assert_eq!(card["primaryTarget"]["onlineEp"].as_u64(), Some(5));
         let _ = std::fs::remove_dir_all(&data);
     }
 

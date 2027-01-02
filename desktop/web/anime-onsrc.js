@@ -72,31 +72,15 @@ window.MHANIME_ONSRC = function (ctx) {
       host.appendChild(ui.wrap);
       /* 详情页：把番名 / 事实表 / 简介搬进页签行（搜索页没有槽位，空转） */
       onsrcHoist(ui);
-      var escPop = null;
+      /* 嵌入面板不拥有全局 Esc 层：返回层级由宿主页统一持有（详情 onPageBack /
+         搜索 onBack→stepBack），这里只把唯一退出入口挂给 host。 */
       var quit = onsrcRun(ui, o, function () {
-        if (escPop) { escPop(); escPop = null; }
         host.innerHTML = '';
         host._onsrcQuit = null;
         if (back) back();
       });
- /* ★ 在线看自己占一层 Esc —— 按 Esc 只退回上一层（资源下载结果 /
-         本地剧集），不再让搜索弹层的 goBack 把整层关掉或跳回主题首页。 */
- /* ★ 搜索页按 Esc 要跟「返回」一个动作（先收面板再退一层），
-         不是把页面切成资源下载。onEsc 由调用方给；详情页没给就还是退回剧集。 */
-      escPop = escPush(function () {
-        if (o.onEsc) {
-          /* 调用方要整层退出（详情卡按 Esc 直接关卡）：先把这一层弹掉，
-             否则栈里会留一个指向已销毁面板的监听。 */
-          if (escPop) { escPop(); escPop = null; }
-          o.onEsc();
-          return;
-        }
-        quit();
-      });
- /*：搜索页没有「‹ 返回」了，外层那组 .seg 要能主动把这一页收掉，
-         顺便让后台体检停下来（st.halted），所以把退出函数挂给 host。 */
       host._onsrcQuit = quit;
- /*：切页瞬间不滚 —— 那时线路 / 集数还没渲染，滚早了会被后来的
+  /*：切页瞬间不滚 —— 那时线路 / 集数还没渲染，滚早了会被后来的
          内容撑开顶回去。等 load() 画完再固定回顶部（不把番剧信息卷走，见图 4）。 */
       return quit;
     }
@@ -106,7 +90,6 @@ window.MHANIME_ONSRC = function (ctx) {
       return {
         sid: hit.sid, title: hit.title,
         compact: !!ex.compact,
-        onEsc: ex.onEsc || null,
         src: hit.source || '', srcLabel: srcLabelOf(hit.source),
         /* 作品身份跟着面板走：线路全死时要用同一个 subject / 原名去发 exclude，
            否则会退回「番名|年份」另一个缓存键，下一次打开还是旧源。 */

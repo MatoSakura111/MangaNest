@@ -374,8 +374,8 @@ window.MHFINDER_SEARCH = function (C) {
         }
         S.BACKFROM = back;
         OSBACK = back;
- /* ★ Esc 与「返回」按钮同一个动作 —— 先收面板，再退回上一层。
-           以前在线看自己压了一层 Esc，按一下只是切成「资源下载」，得按两次才回去。 */
+ /* 嵌入面板不压自己的 Esc 层：搜索页的 onBack→stepBack 会优先走
+            host._onsrcQuit 收面板（Esc 与「返回」同一动作，一次只退一层）。 */
         onsrcByName(q, host, back, { keepable: true,
           /* 从封面/联想点进来时带年份；手打搜索没有，仍然按标题匹配。 */
           year: (want && want.year) || '',
@@ -383,16 +383,7 @@ window.MHFINDER_SEARCH = function (C) {
           subject: (want && want.subject) || '',
           jp: (want && want.jp) || '',
           cover: (want && want.cover) || '',
-          score: Number(want && want.score) || 0,
- /* ★ Esc 只退**一层**。走面板自己的 quit（它会先把 Esc 层弹掉再
-             调 back），别只叫 back —— 只叫 back 的话这一层 Esc 会永远留在栈里，
-             之后再按 Esc 就跑到一个已经不存在的面板上（"又跳回资源下载"的来源之一）。
-             落点由 back() 按 OSRET 决定：从发现页来的回发现页。 */
-          onEsc: function () {
-            if (host._onsrcQuit) { host._onsrcQuit(); return; }
-            S.OS_GEN++;
-            if (S.BACKFROM) S.BACKFROM();
-          } })
+          score: Number(want && want.score) || 0 })
           .then(function (found) {
             clearTimeout(warmT);
             /* 这一页已经收掉了（返回 / Esc / 又搜了别的）就别再动它；

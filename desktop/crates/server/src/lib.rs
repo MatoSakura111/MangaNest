@@ -327,6 +327,7 @@ fn anime_core_routes(r: Router<Arc<AppState>>) -> Router<Arc<AppState>> {
         .route("/api/anime/frame", get(anime_api::get_frame))
         .route("/api/sync/status", get(sync_api::get_status))
         .route("/api/sync/cloud", post(sync_api::post_cloud_sync))
+        .route("/api/sync/clear", post(sync_api::post_cloud_clear))
         .route("/api/anime/season", get(anime_discover::get_season))
         .route("/api/anime/tag", post(anime_discover::post_tag))
         .route("/api/anime/subject", post(anime_discover::post_subject))

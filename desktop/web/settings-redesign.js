@@ -226,22 +226,16 @@
       if (!det || !det.matches || !(det.matches('details.ws-fold') || det.matches('details.exp'))) return;
       var ctrl = ev.target && ev.target.closest ? ev.target.closest('button,input,label,select,textarea,a') : null;
       if (ctrl && sum.contains(ctrl)) {
-        /* summary 内交互控件：浏览器不会自动 toggle details（这里 preventDefault 只为挡住
-           原生 toggle 免双重触发，不影响控件自身的 click 监听）。控件本就是给下方内容服务的，
-           所以未展开时先复用同一套折叠展开逻辑把它展开，再让控件自身行为正常执行。 */
+        /* 复选框/全选标签：原生 input/label 自己会切换并派发 change；这里只负责展开折叠体，
+           不 preventDefault、不手动改 checked（否则会与原生激活互相抵消，点开关本身无反应）。 */
+        if (controlCheckbox(ctrl)) {
+          if (!det.hasAttribute('open') || det.classList.contains('ws-fold-closing')) revealFold(det);
+          return;
+        }
+        /* summary 内其它交互控件：浏览器不会自动 toggle details（preventDefault 挡住原生 toggle），
+           控件本就是给下方内容服务的，未展开时先复用同一套折叠展开逻辑再让控件自身行为正常执行。 */
         ev.preventDefault();
         if (!det.hasAttribute('open') || det.classList.contains('ws-fold-closing')) revealFold(det);
-        /* 复选框/全选标签：原生 label→input 已被 preventDefault 取消，这里补一次切换，
-           点标签与直接点框都只切换一次（不重复触发），并派发 change 走既有同步逻辑。 */
-        var cb = controlCheckbox(ctrl);
-        if (cb && !cb.disabled) {
-          cb.checked = !cb.checked;
-          if (typeof root.Event === 'function' && cb.dispatchEvent) {
-            cb.dispatchEvent(new root.Event('change', { bubbles: true }));
-          } else if (typeof cb.onchange === 'function') {
-            cb.onchange();
-          }
-        }
         return;
       }
       ev.preventDefault();

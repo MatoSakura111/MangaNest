@@ -146,16 +146,28 @@ test('摘要里的按钮/全选控件：点击先自动展开折叠体，再执�
   assert.equal(h.det.open, true, '点摘要内的按钮应自动展开面板（控件本就是为下方内容服务）');
 
   const h2 = harness();
-  const input = { checked: false, disabled: false, onchange() { this.changed = true; } };
+  const input = {
+    tagName: 'INPUT',
+    checked: false, disabled: false,
+    onchange() { this.changed = true; },
+    closest: (sel) => (sel.indexOf(',') >= 0 || sel === 'input' ? input : null),
+  };
   const label = {
     querySelector: () => input,
     closest: (sel) => (sel.indexOf(',') >= 0 || sel === 'label.cacheall' ? label : null),
   };
   const evAll = summaryClick(h2.det, label);
   h2.click(evAll);
-  assert.equal(input.checked, true, '点全选标签应切换原始 checkbox');
-  assert.equal(input.changed, true, '并触发既有 onchange 同步子项');
+  assert.notEqual(evAll.prevented, true, '点全选标签不得 preventDefault（否则原生 label→input 切换被取消）');
+  assert.equal(input.checked, false, '不手动改 checked（交给原生激活，避免与 preventDefault 互相抵消）');
   assert.equal(h2.det.open, true, '点全选控件也应自动展开面板');
+
+  const h3 = harness();
+  const evInput = summaryClick(h3.det, input);
+  h3.click(evInput);
+  assert.notEqual(evInput.prevented, true, '直接点全选开关本身不得 preventDefault（否则开关点不动）');
+  assert.equal(input.checked, false, '不手动翻转 checked，原生行为负责切换');
+  assert.equal(h3.det.open, true, '直接点开关也应自动展开面板');
 });
 
 test('折叠头控件点击：未展开时展开一次，已展开时保持展开不反向折叠', () => {

@@ -17,6 +17,10 @@ pub(super) const TG_DOC_NAME_LEGACY: &str = "manganest-sync-snapshot.json";
 
 pub(super) const TG_CAPTION_TAG: &str = "[manganest-sync]";
 
+/// Telegram 旧版遗留的未置顶封面包消息无法通过 Bot API 枚举历史，清除时如实提示用户手动删一次。
+pub(super) const TG_LEGACY_COVERS_WARNING: &str =
+    "Telegram 旧版遗留的未置顶封面包消息无法通过 Bot API 自动删除，请在频道中手动删一次";
+
 /// 合并 zip（snapshot + 封面）总大小上限：Bot API getFile 下载上限 20MB，留余量到 18MB。
 pub(super) const TG_BUNDLE_MAX_BYTES: usize = 18 * 1024 * 1024;
 
@@ -196,6 +200,28 @@ impl SyncRuntime {
         g.fail_count = 0;
         g.last_error.clear();
         g.auth_invalid = false;
+        self.save_locked(&g);
+    }
+
+    /// 一键清除云端数据后重置本地同步状态：清空同步进度标记并清 dirty/防抖/重试，避免清完立刻又自动重传。
+    /// 只动 `sync_state.json`；`cloudSyncEnabled` 存在 config.json，不在此清理，用户选择天然保留。
+    pub fn reset_after_clear(&self) {
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        g.dirty = false;
+        g.dirty_since_ms = 0;
+        g.debounce_until_ms = 0;
+        g.last_sync_at = 0;
+        g.last_check_at = 0;
+        g.last_etag.clear();
+        g.last_hash.clear();
+        g.last_rev = 0;
+        g.fail_count = 0;
+        g.next_retry_at = 0;
+        g.last_error.clear();
+        g.auth_invalid = false;
+        g.last_tg_message_id = 0;
+        g.pending_cleanup.clear();
+        g.last_applied_rev = 0;
         self.save_locked(&g);
     }
 
@@ -631,6 +657,71 @@ impl RemoteBackend {
         pending
     }
 
+    /// 一键清除云端备份：按目标删除单对象、旧版固定键与旧历史，尽力而为。
+    /// 每步失败只记入 `warnings` 不整体失败；返回 `(removed, warnings)`。
+    pub(super) async fn clear_remote(&self, persist: &SyncPersist) -> (Vec<String>, Vec<String>) {
+        let mut removed = Vec::new();
+        let mut warnings = Vec::new();
+        match self {
+            Self::S3 { client, .. } => {
+                let history = match client.list_prefix(SYNC_HISTORY_PREFIX, 1000).await {
+                    Ok(objs) => objs.into_iter().map(|(k, _)| k).collect::<Vec<_>>(),
+                    Err(e) => {
+                        warnings.push(format!("列出旧历史文件失败：{e}"));
+                        Vec::new()
+                    }
+                };
+                for key in ordered_clear_keys(history) {
+                    match client.delete(&key).await {
+                        Ok(_) => removed.push(format!("s3:{key}")),
+                        Err(e) => warnings.push(format!("删除 s3:{key} 失败：{e}")),
+                    }
+                }
+            }
+            Self::WebDav { mount, proxy, .. } => {
+                let history = match webdav::propfind(mount, SYNC_HISTORY_PREFIX).await {
+                    Ok(entries) => entries
+                        .into_iter()
+                        .filter(|e| !e.is_dir && !e.rel.is_empty())
+                        .map(|e| e.rel)
+                        .collect::<Vec<_>>(),
+                    Err(e) => {
+                        warnings.push(format!("列出旧历史文件失败：{e}"));
+                        Vec::new()
+                    }
+                };
+                for rel in ordered_clear_keys(history) {
+                    match webdav::delete(mount, &rel, proxy).await {
+                        Ok(_) => removed.push(format!("webdav:{rel}")),
+                        Err(e) => warnings.push(format!("删除 webdav:{rel} 失败：{e}")),
+                    }
+                }
+            }
+            Self::Tg { drv, .. } => {
+                let pinned_mid = match drv.client().get_chat(drv.channel()).await {
+                    Ok(chat) => tg_pinned_doc(&chat).map(|(_, mid, _)| mid),
+                    Err(_) => None,
+                };
+                let ids = tg_clear_ids(&persist.last_etag, persist.last_tg_message_id, pinned_mid);
+                if !ids.is_empty() {
+                    let r = drv
+                        .client()
+                        .delete_messages_progress(drv.channel(), &ids, 200, None)
+                        .await;
+                    for id in &ids {
+                        if r.failed_ids.contains(id) {
+                            warnings.push(format!("Telegram 消息 {id} 删除失败"));
+                        } else {
+                            removed.push(format!("tg:{id}"));
+                        }
+                    }
+                }
+                warnings.push(TG_LEGACY_COVERS_WARNING.to_string());
+            }
+        }
+        (removed, warnings)
+    }
+
     /// 同步开头先重试待清理项；返回仍失败/非本通道的剩余项。
     pub(super) async fn retry_pending_cleanup(&self, items: &[String]) -> Vec<String> {
         let mut remain = Vec::new();
@@ -672,6 +763,36 @@ impl RemoteBackend {
         }
         Ok(false)
     }
+}
+
+/// 一键清除时删除键的固定顺序：新单对象 → 旧版固定键 → 旧历史前缀下逐个。
+pub(super) fn ordered_clear_keys(history: Vec<String>) -> Vec<String> {
+    let mut keys = vec![SYNC_OBJ_KEY.to_string(), SYNC_OBJ_KEY_LEGACY.to_string()];
+    for k in history {
+        if !k.is_empty() && !keys.contains(&k) {
+            keys.push(k);
+        }
+    }
+    keys
+}
+
+/// 汇总一键清除需要删除的 Telegram 消息 id：本地记录的 `last_etag` / `last_tg_message_id`，
+/// 加上 `getChat` 当前置顶消息 id；去重、剔除 0（无消息 id 视作没有）。
+pub(super) fn tg_clear_ids(last_etag: &str, last_tg_message_id: u64, pinned_mid: Option<u64>) -> Vec<u64> {
+    let mut ids: Vec<u64> = Vec::new();
+    let mut push = |id: u64| {
+        if id != 0 && !ids.contains(&id) {
+            ids.push(id);
+        }
+    };
+    if let Some(mid) = parse_tg_mid(Some(last_etag)) {
+        push(mid);
+    }
+    push(last_tg_message_id);
+    if let Some(mid) = pinned_mid {
+        push(mid);
+    }
+    ids
 }
 
 /// 从 Telegram 版本标签 `tg:{message_id}:{uniq}` 解析出旧消息 id。

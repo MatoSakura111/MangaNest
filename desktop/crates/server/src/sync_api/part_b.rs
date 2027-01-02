@@ -336,6 +336,43 @@ pub async fn post_cloud_sync(
     axum::Json(res).into_response()
 }
 
+/// 一键清除云端同步数据：按目标删除云端备份、旧版遗留文件/消息，并重置本地同步状态。
+/// 不要求 `cloudSyncEnabled` 为 true（关闭后也能清云端）；删除尽力而为，失败项进 `warnings` 接口仍 ok。
+pub async fn clear_cloud_core(state: &Arc<AppState>, want_target: &str) -> Value {
+    let _guard = state.sync.sync_lock.lock().await;
+    let cfg = state.config();
+    let persist = state.sync.snapshot_state();
+    let Some(target) = pick_target(&cfg, want_target, &persist.target_id) else {
+        return json!({"ok": false, "error": "尚未配置云端同步仓库"});
+    };
+    let target_id = target.id();
+    let target_label = target.label();
+    let backend = match connect_backend(state, &cfg, &target).await {
+        Ok(b) => b,
+        Err(e) => {
+            return json!({"ok": false, "error": e, "backend": target_label, "target": target_id});
+        }
+    };
+    let (removed, warnings) = backend.clear_remote(&persist).await;
+    state.sync.reset_after_clear();
+    json!({
+        "ok": true,
+        "backend": target_label,
+        "target": target_id,
+        "removed": removed,
+        "warnings": warnings,
+    })
+}
+
+/// `POST /api/sync/clear` —— 一键清除云端同步数据（可选 `{target}` 指定仓库）。
+pub async fn post_cloud_clear(
+    State(state): State<Arc<AppState>>,
+    axum::Json(body): axum::Json<Map<String, Value>>,
+) -> Response {
+    let want = s(body.get("target"));
+    axum::Json(clear_cloud_core(&state, &want).await).into_response()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -350,6 +387,7 @@ mod tests {
         gets: Mutex<usize>,
         heads: Mutex<usize>,
         force_conflict_once: Mutex<bool>,
+        fail_delete: Mutex<bool>,
     }
 
     impl MemS3 {
@@ -361,6 +399,7 @@ mod tests {
                 gets: Mutex::new(0),
                 heads: Mutex::new(0),
                 force_conflict_once: Mutex::new(false),
+                fail_delete: Mutex::new(false),
             })
         }
     }
@@ -429,6 +468,11 @@ mod tests {
                 });
             }
             if req.method == "DELETE" {
+                if *self.fail_delete.lock().unwrap() {
+                    return Box::pin(async {
+                        Ok(HttpResponseWithHeaders { status: 500, headers: Vec::new(), body: Vec::new() })
+                    });
+                }
                 objs.remove(&key);
                 return Box::pin(async { Ok(HttpResponseWithHeaders { status: 204, headers: Vec::new(), body: Vec::new() }) });
             }
@@ -658,5 +702,127 @@ mod tests {
         let items = vec!["s3:foo".to_string(), "tg:5".to_string()];
         let remain = be.retry_pending_cleanup(&items).await;
         assert_eq!(remain, items, "非本通道的待清理项应原样保留");
+    }
+
+    #[test]
+    fn ordered_clear_keys_new_then_legacy_then_history() {
+        let keys = ordered_clear_keys(vec![
+            "manganest-sync/history/a.json".to_string(),
+            SYNC_OBJ_KEY.to_string(),
+            "manganest-sync/history/b.json".to_string(),
+        ]);
+        assert_eq!(keys[0], SYNC_OBJ_KEY, "先删新单对象");
+        assert_eq!(keys[1], SYNC_OBJ_KEY_LEGACY, "再删旧固定键");
+        assert_eq!(keys[2], "manganest-sync/history/a.json");
+        assert_eq!(keys[3], "manganest-sync/history/b.json");
+        assert_eq!(keys.len(), 4, "新键重复项应去重：{keys:?}");
+    }
+
+    #[test]
+    fn tg_clear_ids_dedups_and_handles_no_record() {
+        let ids = tg_clear_ids("tg:42:fileU", 42, Some(99));
+        assert_eq!(ids, vec![42, 99], "etag/记录/置顶去重合并：{ids:?}");
+        assert!(tg_clear_ids("", 0, None).is_empty(), "无记录时无消息可删");
+        assert!(tg_clear_ids("garbage", 0, None).is_empty());
+        assert!(
+            TG_LEGACY_COVERS_WARNING.contains("手动删一次"),
+            "{TG_LEGACY_COVERS_WARNING}"
+        );
+    }
+
+    fn fresh_clear_dir(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("mh-sync-clear-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[tokio::test]
+    async fn clear_resets_persist_keeps_enabled_and_removes_objects() {
+        let mem = MemS3::new();
+        let d = fresh_clear_dir("reset");
+        let pc = s3_state(&d, mem.clone(), "D:/PC/Manga");
+        // 预置一条旧历史对象，验证会被列出并删除
+        mem.objects.lock().unwrap().insert(
+            format!("{SYNC_HISTORY_PREFIX}old.json"),
+            (b"{}".to_vec(), "\"h\"".to_string()),
+        );
+        // 制造脏状态与已同步标记
+        pc.sync.mark_synced("s3:r2", "tg:7:fileU", "hash-1", 5);
+        pc.sync.mark_dirty(true);
+        assert!(pc.sync.is_dirty());
+
+        let r = clear_cloud_core(&pc, "s3:r2").await;
+        assert_eq!(r["ok"], true, "{r}");
+        let removed: Vec<String> = r["removed"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap().to_string())
+            .collect();
+        assert!(removed.contains(&format!("s3:{SYNC_OBJ_KEY}")), "删新键：{removed:?}");
+        assert!(removed.contains(&format!("s3:{SYNC_OBJ_KEY_LEGACY}")), "删旧键：{removed:?}");
+        assert!(
+            removed.contains(&format!("s3:{SYNC_HISTORY_PREFIX}old.json")),
+            "删旧历史：{removed:?}"
+        );
+
+        let p = pc.sync.snapshot_state();
+        assert!(!p.dirty, "清完 dirty=false");
+        assert_eq!(p.dirty_since_ms, 0);
+        assert_eq!(p.debounce_until_ms, 0);
+        assert_eq!(p.next_retry_at, 0);
+        assert_eq!(p.last_sync_at, 0);
+        assert_eq!(p.last_check_at, 0);
+        assert_eq!(p.last_etag, "");
+        assert_eq!(p.last_hash, "");
+        assert_eq!(p.last_rev, 0);
+        assert_eq!(p.last_applied_rev, 0);
+        assert_eq!(p.last_tg_message_id, 0);
+        assert!(p.pending_cleanup.is_empty());
+        assert_eq!(
+            pc.store.config().get("cloudSyncEnabled").and_then(Value::as_bool),
+            Some(true),
+            "保留用户 opt-in 选择"
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[tokio::test]
+    async fn clear_delete_failure_goes_to_warnings_but_ok() {
+        let mem = MemS3::new();
+        *mem.fail_delete.lock().unwrap() = true;
+        let d = fresh_clear_dir("fail");
+        let pc = s3_state(&d, mem.clone(), "D:/PC/Manga");
+        let r = clear_cloud_core(&pc, "s3:r2").await;
+        assert_eq!(r["ok"], true, "删除失败接口仍 ok：{r}");
+        assert!(
+            !r["warnings"].as_array().unwrap().is_empty(),
+            "删除失败应进 warnings：{r}"
+        );
+        assert_eq!(
+            r["removed"].as_array().unwrap().len(),
+            0,
+            "全部删除失败时 removed 为空：{r}"
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[tokio::test]
+    async fn clear_unconfigured_returns_error() {
+        let mem = MemS3::new();
+        let d = fresh_clear_dir("unconf");
+        let cfg = json!({"mangaRoot": "D:/PC/Manga"});
+        std::fs::write(d.join("config.json"), serde_json::to_vec(&cfg).unwrap()).unwrap();
+        let pc = AppState::with_cloud(
+            PathBuf::from("web"),
+            d.to_path_buf(),
+            Arc::new(NullHost),
+            Hub::with_transport(mem),
+        );
+        let r = clear_cloud_core(&pc, "").await;
+        assert_eq!(r["ok"], false, "{r}");
+        assert_eq!(r["error"], "尚未配置云端同步仓库", "{r}");
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

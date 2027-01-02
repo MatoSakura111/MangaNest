@@ -1200,6 +1200,15 @@
                 <div class="ws-row ws-row-block ws-listrow">
                   <div id="dtWdList" class="cacherows" aria-live="polite"></div>
                 </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- ==================== Tab 3: 云端与上传 ==================== -->
+          <div class="ws-pane" role="tabpanel" data-ws-pane="cloud" hidden>
+            <div class="ws-sec">
+              <div class="ws-ghead"><span class="ws-gtitle">跨设备同步</span></div>
+              <div class="ws-group">
                 <div class="ws-row">
                   <div class="ws-row-info">
                     <div class="ws-row-t">云端同步备份</div>
@@ -1218,12 +1227,17 @@
                     <button class="ghost small" id="dtCloudSyncBtn" type="button" disabled title="先在设置中开启云端同步备份">立即同步进度</button>
                   </div>
                 </div>
+                <div class="ws-row">
+                  <div class="ws-row-info">
+                    <div class="ws-row-t">清除云端同步数据</div>
+                    <div class="ws-row-d">删除云端同步备份文件 / 当前 Telegram 备份消息并重置本地同步状态；下次有改动并开启同步时会重新生成一份</div>
+                  </div>
+                  <div class="ws-row-ctl">
+                    <button class="danger small" id="dtCloudSyncClearBtn" type="button">清除云端同步数据</button>
+                  </div>
+                </div>
               </div>
             </div>
-          </div>
-
-          <!-- ==================== Tab 3: 云端与上传 ==================== -->
-          <div class="ws-pane" role="tabpanel" data-ws-pane="cloud" hidden>
             <div class="ws-sec">
               <div class="ws-ghead"><span class="ws-gtitle">Telegram · 代理 · Telegraph</span></div>
               <div class="ws-group">

@@ -130,9 +130,17 @@
   var cloudSyncToggle = document.getElementById('cloudSyncToggle');
   var cloudSyncBtn = document.getElementById('dtCloudSyncBtn');
   var cloudSyncNote = document.getElementById('dtCloudSyncNote');
+  var cloudSyncClearBtn = document.getElementById('dtCloudSyncClearBtn');
   var cloudSyncEnabled = false;
   var cloudSyncBusy = false;
+  var cloudSyncClearBusy = false;
   var CLOUD_SYNC_TITLE_OFF = '先在设置中开启云端同步备份';
+  var CLOUD_SYNC_CLEAR_CONFIRM = '**清除云端同步数据？**\n\n'
+    + '将删除云端的同步备份：\n'
+    + '· S3/R2/WebDAV：MangaNest-云同步备份.json，以及旧版 manganest-sync/snapshot.json、history/*；\n'
+    + '· Telegram：当前置顶备份消息（MangaNest-云同步备份.zip）及可定位的旧置顶消息。\n\n'
+    + '注意：Telegram 频道里旧版遗留的未置顶封面包消息无法自动删除，需在频道中手动删一次。\n\n'
+    + '本地「云端同步备份」开关配置会保留；清空后下次有改动并开启同步时会重新生成一份。';
   var CLOUD_SYNC_CONFIRM = '**开启云端同步备份？**\n\n'
     + '开启后，MangaNest 会把「阅读进度·追番·收藏·设置」打包成**云端唯一一个文件**'
     + '（S3/R2/WebDAV 为「MangaNest-云同步备份.json」，Telegram 为「MangaNest-云同步备份.zip」），'
@@ -174,17 +182,18 @@
     }
   }
 
-  function refreshCloudSyncStatus() {
+  function refreshCloudSyncStatus(extraNote) {
     if (!cloudSyncNote) return;
+    var suffix = extraNote ? ' · ' + extraNote : '';
     if (!cloudSyncEnabled) {
-      cloudSyncNote.textContent = '未开启云端同步备份：不会自动上传或检查云端（复用已挂载的 WebDAV / S3/R2 / Telegram 仓库）';
+      cloudSyncNote.textContent = '未开启云端同步备份：不会自动上传或检查云端（复用已挂载的 WebDAV / S3/R2 / Telegram 仓库）' + suffix;
       return;
     }
     if (typeof api !== 'function') return;
     api('/api/sync/status').then(function (st) {
       if (!cloudSyncEnabled) return;
       if (!st || st.ok === false) {
-        cloudSyncNote.textContent = '云端同步已开启（复用已挂载的 WebDAV / S3/R2 / Telegram 仓库）';
+        cloudSyncNote.textContent = '云端同步已开启（复用已挂载的 WebDAV / S3/R2 / Telegram 仓库）' + suffix;
         return;
       }
       var parts = ['云端同步已开启'];
@@ -194,10 +203,10 @@
       if (st.status === 'auth_invalid') parts.push('状态：云端凭据失效，请重新配置');
       else if (st.lastError) parts.push('状态：上次失败（' + st.lastError + '）');
       else parts.push('状态：正常');
-      cloudSyncNote.textContent = parts.join(' · ');
+      cloudSyncNote.textContent = parts.join(' · ') + suffix;
     }).catch(function () {
       if (!cloudSyncEnabled) return;
-      cloudSyncNote.textContent = '云端同步已开启（复用已挂载的 WebDAV / S3/R2 / Telegram 仓库）';
+      cloudSyncNote.textContent = '云端同步已开启（复用已挂载的 WebDAV / S3/R2 / Telegram 仓库）' + suffix;
     });
   }
 
@@ -300,6 +309,45 @@
       }).catch(function (e) {
         toast('同步失败：' + ((e && e.message) || e), 5000, true);
       }).finally(restore);
+    };
+  }
+
+  if (cloudSyncClearBtn) {
+    cloudSyncClearBtn.onclick = function () {
+      if (cloudSyncClearBusy) return;
+      cloudSyncClearBusy = true;
+      var ask = (typeof window.appConfirm === 'function')
+        ? window.appConfirm(CLOUD_SYNC_CLEAR_CONFIRM, { danger: true })
+        : Promise.resolve(false);
+      Promise.resolve(ask).catch(function () { return false; }).then(function (yes) {
+        if (!yes) {
+          cloudSyncClearBusy = false;
+          return;
+        }
+        var oldText = cloudSyncClearBtn.textContent || '清除云端同步数据';
+        cloudSyncClearBtn.disabled = true;
+        cloudSyncClearBtn.textContent = '正在清除…';
+        return Promise.resolve().then(function () {
+          return post('/api/sync/clear', {});
+        }).then(function (r) {
+          if (!r || r.ok === false) throw new Error((r && r.error) || '清除失败');
+          var warnings = (Array.isArray(r.warnings) ? r.warnings : []).filter(Boolean).map(String);
+          var warnText = warnings.join('；');
+          if (warnText) {
+            toast('已清除云端同步数据（' + warnText + '）', 8000);
+          } else {
+            toast('已清除云端同步数据', 3200);
+          }
+          refreshCloudSyncStatus(warnText);
+        }).catch(function (e) {
+          toast('清除失败：' + ((e && e.message) || e), 5000, true);
+          refreshCloudSyncStatus();
+        }).finally(function () {
+          cloudSyncClearBusy = false;
+          cloudSyncClearBtn.disabled = false;
+          cloudSyncClearBtn.textContent = oldText;
+        });
+      });
     };
   }
 

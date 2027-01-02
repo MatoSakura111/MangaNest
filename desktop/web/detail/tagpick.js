@@ -356,16 +356,21 @@ window.MHANIME_DETAIL_TAGPICK = function (D) {
   window.MH_TAG_OPEN = openTagPick;
 
   /* 标签 chip 悬停 / 触摸 / 聚焦即预取第一页（只预热服务端 TAG_CACHE，不写浏览器缓存），
-     每个标签只触发一次；打开标签页时服务端可直接命中。 */
+     每个标签只触发一次，最多记 256 个标签，超限淘汰最旧；打开标签页时服务端可直接命中。 */
   if (!window.__MH_TAG_PREFETCH_BOUND) {
     window.__MH_TAG_PREFETCH_BOUND = true;
-    var prefetched = {};
+    var PREFETCH_MAX = 256;
+    var prefetched = new Set();
     var warm = function (ev) {
       var b = ev.target && ev.target.closest && ev.target.closest('[data-ostag]');
       if (!b) return;
       var t = String(b.getAttribute('data-ostag') || '').trim();
-      if (!t || prefetched[t]) return;
-      prefetched[t] = 1;
+      if (!t || prefetched.has(t)) return;
+      if (prefetched.size >= PREFETCH_MAX) {
+        var oldest = prefetched.values().next().value;
+        if (oldest !== undefined) prefetched.delete(oldest);
+      }
+      prefetched.add(t);
       try { post('/api/anime/tag', { tag: t, offset: 0 }).catch(function () { }); } catch (e) { }
     };
     document.addEventListener('pointerover', warm, { passive: true });

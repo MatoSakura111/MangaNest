@@ -3,8 +3,10 @@
 //! 口径（03 §B2/§C1）：
 //! - 自动定时 `EmptyWorkingSet` 已撤除：它只压宿主工作集 WS，不动
 //!   Private/Commit（`PagefileUsage`），周期性触发只会制造"掉数→缺页回涨"的假降锯齿。
-//! - `trim()` 只保留为**显式手动**诊断调用；过场（`hold`）与阅读器（`reader`）
-//!   两道闸依然永远拦截，任何调用方都无权越过。
+//! - 不再有周期性后台 `EmptyWorkingSet`；只保留显式手动 `trim()` 与
+//!   事件驱动的 `reclaim_tree()`（播放器关闭后 / 失焦降档时，回收当前进程
+//!   + WebView2 子进程树工作集）。过场（`hold`）与阅读器（`reader`）两道闸
+//!   依然永远拦截，任何调用方都无权越过。
 //! - 所有时间量走单调时钟 `Instant`，避免系统校时跳变影响租约/间隔计算。
 //! - `snapshot()` 同时给出 WS 与 Private：只有 Private 才是真实占用，
 //!   WS 下降不得当作"真回收"上报。
@@ -94,6 +96,72 @@ fn next_last_trim(prev_ms: u64, now_ms: u64, trimmed: bool) -> u64 {
         prev_ms.max(now_ms)
     } else {
         prev_ms
+    }
+}
+
+/// 播放器关闭后延迟多久再回收：等 mpv 线程完全退出并释放堆后再压工作集。
+pub const RECLAIM_DELAY_MS: u64 = 400;
+/// 两次事件驱动回收之间最小间隔：快速切番/反复进出时合并，避免抖动。
+pub const RECLAIM_MIN_GAP_MS: u64 = 1800;
+
+/// 一次主动回收请求的纯决策结果。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReclaimDecision {
+    /// 允许调度一次回收（调用方须随后 `finish` 或 `abort`）。
+    Run,
+    /// 播放器仍在播放：不得回收。
+    SkipPlaying,
+    /// 上一次回收仍在执行：合并进当前这次。
+    SkipInFlight,
+    /// 距离上次回收不足 `RECLAIM_MIN_GAP_MS`：合并到已完成的回收。
+    Coalesced,
+}
+
+/// 主动回收的限频/合并纯状态机（时钟注入，可单测，不依赖真实时间）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ReclaimPolicy {
+    last_ms: Option<u64>,
+    in_flight: bool,
+}
+
+impl ReclaimPolicy {
+    pub const fn new() -> Self {
+        Self {
+            last_ms: None,
+            in_flight: false,
+        }
+    }
+
+    /// 播放器关闭等显式事件请求回收；播放中或限频窗口内一律不执行。
+    pub fn request(&mut self, now_ms: u64, playing: bool) -> ReclaimDecision {
+        if playing {
+            return ReclaimDecision::SkipPlaying;
+        }
+        if self.in_flight {
+            return ReclaimDecision::SkipInFlight;
+        }
+        if let Some(last) = self.last_ms {
+            if now_ms.saturating_sub(last) < RECLAIM_MIN_GAP_MS {
+                return ReclaimDecision::Coalesced;
+            }
+        }
+        self.in_flight = true;
+        ReclaimDecision::Run
+    }
+
+    /// 回收结束（无论成功或部分失败都记账，避免失败路径反复重试抖动）。
+    pub fn finish(&mut self, now_ms: u64) {
+        self.in_flight = false;
+        self.last_ms = Some(self.last_ms.map_or(now_ms, |prev| prev.max(now_ms)));
+    }
+
+    /// 调度失败或执行前发现已重新起播：只释放 in_flight，不占限频窗口，下次可重试。
+    pub fn abort(&mut self) {
+        self.in_flight = false;
+    }
+
+    pub fn in_flight(&self) -> bool {
+        self.in_flight
     }
 }
 
@@ -214,25 +282,44 @@ pub fn tree_private_sum(root_pid: u32, rows: &[(u32, u32, u64)]) -> u64 {
     total
 }
 
-/// 当前进程树（宿主 + 所有后代，含 WebView2 浏览器/GPU/渲染子进程）Private 合计（MB）。
-/// 拿不到快照时退回宿主单进程 `private_mb()`，调用方按阈值判定即可。
+/// 纯函数：从 `(pid, ppid)` 进程表选出 `root_pid` 及其全部后代 PID（含 root 自身）。
+/// 不要求父子顺序（循环到不动点），跳过 PID 0（System Idle），结果去重保序。
+pub fn tree_pids(root_pid: u32, rows: &[(u32, u32)]) -> Vec<u32> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    if root_pid != 0 {
+        seen.insert(root_pid);
+        out.push(root_pid);
+    }
+    loop {
+        let mut grew = false;
+        for &(pid, ppid) in rows {
+            if pid != 0 && !seen.contains(&pid) && seen.contains(&ppid) {
+                seen.insert(pid);
+                out.push(pid);
+                grew = true;
+            }
+        }
+        if !grew {
+            break;
+        }
+    }
+    out
+}
+
+/// 当前进程树（宿主 + 所有后代，含 WebView2 浏览器/GPU/渲染子进程）的 `(pid, ppid)` 表。
 #[cfg(windows)]
-pub fn tree_private_mb() -> f64 {
+fn process_rows() -> Vec<(u32, u32)> {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
         TH32CS_SNAPPROCESS,
     };
-    use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
-    use windows::Win32::System::Threading::{
-        GetCurrentProcessId, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
-    };
-    let me = unsafe { GetCurrentProcessId() };
-    let mut rows: Vec<(u32, u32, u64)> = Vec::new();
+    let mut rows = Vec::new();
     unsafe {
         let snap = match CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) {
             Ok(h) => h,
-            Err(_) => return private_mb(),
+            Err(_) => return rows,
         };
         let mut entry = PROCESSENTRY32W {
             dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
@@ -240,22 +327,7 @@ pub fn tree_private_mb() -> f64 {
         };
         if Process32FirstW(snap, &mut entry).is_ok() {
             loop {
-                let pid = entry.th32ProcessID;
-                let ppid = entry.th32ParentProcessID;
-                let mut bytes = 0u64;
-                if pid != 0 {
-                    if let Ok(handle) =
-                        OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
-                    {
-                        let mut counters = PROCESS_MEMORY_COUNTERS::default();
-                        counters.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
-                        if GetProcessMemoryInfo(handle, &mut counters, counters.cb).is_ok() {
-                            bytes = counters.PagefileUsage as u64;
-                        }
-                        let _ = CloseHandle(handle);
-                    }
-                }
-                rows.push((pid, ppid, bytes));
+                rows.push((entry.th32ProcessID, entry.th32ParentProcessID));
                 if Process32NextW(snap, &mut entry).is_err() {
                     break;
                 }
@@ -263,7 +335,41 @@ pub fn tree_private_mb() -> f64 {
         }
         let _ = CloseHandle(snap);
     }
-    tree_private_sum(me, &rows) as f64 / 1048576.0
+    rows
+}
+
+/// 当前进程树（宿主 + 所有后代，含 WebView2 浏览器/GPU/渲染子进程）Private 合计（MB）。
+/// 拿不到快照时退回宿主单进程 `private_mb()`，调用方按阈值判定即可。
+#[cfg(windows)]
+pub fn tree_private_mb() -> f64 {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
+    use windows::Win32::System::Threading::{
+        GetCurrentProcessId, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    let me = unsafe { GetCurrentProcessId() };
+    let pids = tree_pids(me, &process_rows());
+    let mut total = 0u64;
+    for pid in pids {
+        if pid == 0 {
+            continue;
+        }
+        unsafe {
+            if let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
+                let mut counters = PROCESS_MEMORY_COUNTERS::default();
+                counters.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+                if GetProcessMemoryInfo(handle, &mut counters, counters.cb).is_ok() {
+                    total = total.saturating_add(counters.PagefileUsage as u64);
+                }
+                let _ = CloseHandle(handle);
+            }
+        }
+    }
+    if total == 0 {
+        private_mb()
+    } else {
+        total as f64 / 1048576.0
+    }
 }
 
 #[cfg(not(windows))]
@@ -341,33 +447,129 @@ struct TrimReport {
     private_after: f64,
 }
 
+#[cfg(windows)]
+fn empty_working_set_current() -> bool {
+    use windows::Win32::System::ProcessStatus::EmptyWorkingSet;
+    use windows::Win32::System::Threading::GetCurrentProcess;
+    unsafe { EmptyWorkingSet(GetCurrentProcess()).is_ok() }
+}
+
+#[cfg(not(windows))]
+fn empty_working_set_current() -> bool {
+    false
+}
+
+fn record_trim(ws_before: f64, ws_after: f64, private_before: f64, private_after: f64) {
+    let mut s = STATS.lock().unwrap_or_else(|e| e.into_inner());
+    s.n += 1;
+    s.at = now_secs();
+    s.before = ws_before;
+    s.after = ws_after;
+    s.private_before = private_before;
+    s.private_after = private_after;
+}
+
 /// 真回收（不判闸）。`trim()` 判完闸才走这里；单测直接调它验证落下去的效果。
 fn trim_raw() -> TrimReport {
     let (private_before, ws_before) = counters_mb();
-    #[cfg(windows)]
-    unsafe {
-        use windows::Win32::System::ProcessStatus::EmptyWorkingSet;
-        use windows::Win32::System::Threading::GetCurrentProcess;
-        let _ = EmptyWorkingSet(GetCurrentProcess());
-    }
+    let _ = empty_working_set_current();
     // EmptyWorkingSet 之后立刻读，数字会小得离谱（页还没走完）—— 等 150ms 再读
     std::thread::sleep(Duration::from_millis(150));
     let (private_after, ws_after) = counters_mb();
-    {
-        let mut s = STATS.lock().unwrap_or_else(|e| e.into_inner());
-        s.n += 1;
-        s.at = now_secs();
-        s.before = ws_before;
-        s.after = ws_after;
-        s.private_before = private_before;
-        s.private_after = private_after;
-    }
+    record_trim(ws_before, ws_after, private_before, private_after);
     TrimReport {
         ws_before,
         ws_after,
         private_before,
         private_after,
     }
+}
+
+/// 进程树工作集回收的统计结果（失败安全，不用于判真实占用）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TreeTrimReport {
+    /// 尝试处理的进程数（含宿主自身）。
+    pub attempted: usize,
+    /// `EmptyWorkingSet` 成功的进程数。
+    pub trimmed: usize,
+    /// 权限不足 / 进程已退出 / 调用失败而跳过的进程数。
+    pub failed: usize,
+}
+
+#[cfg(windows)]
+fn trim_tree_platform() -> TreeTrimReport {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::ProcessStatus::EmptyWorkingSet;
+    use windows::Win32::System::Threading::{
+        GetCurrentProcessId, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA,
+    };
+    let me = unsafe { GetCurrentProcessId() };
+    let pids = tree_pids(me, &process_rows());
+    let mut rep = TreeTrimReport::default();
+    for pid in pids {
+        rep.attempted += 1;
+        if pid == me {
+            if empty_working_set_current() {
+                rep.trimmed += 1;
+            } else {
+                rep.failed += 1;
+            }
+            continue;
+        }
+        let access = PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_QUOTA;
+        match unsafe { OpenProcess(access, false, pid) } {
+            Ok(handle) => {
+                let ok = unsafe { EmptyWorkingSet(handle).is_ok() };
+                if ok {
+                    rep.trimmed += 1;
+                } else {
+                    rep.failed += 1;
+                }
+                let _ = unsafe { CloseHandle(handle) };
+            }
+            Err(_) => rep.failed += 1,
+        }
+    }
+    rep
+}
+
+#[cfg(not(windows))]
+fn trim_tree_platform() -> TreeTrimReport {
+    TreeTrimReport::default()
+}
+
+/// 事件驱动的进程树回收：对当前进程 + 全部子进程（含 WebView2 浏览器/GPU/渲染）
+/// 调用 `EmptyWorkingSet`。过场/阅读器两道闸仍强制拦截；失败/权限/退出竞态只记数不 panic。
+pub fn reclaim_tree() -> TreeTrimReport {
+    if held_for() > 0.0 || reader_open() {
+        let mut s = STATS.lock().unwrap_or_else(|e| e.into_inner());
+        if held_for() > 0.0 {
+            s.held += 1;
+        } else {
+            s.skip += 1;
+        }
+        return TreeTrimReport::default();
+    }
+    let (private_before, ws_before) = counters_mb();
+    let rep = trim_tree_platform();
+    // 与 trim_raw 相同：等页表回写后再采样，避免立刻读数失真。
+    std::thread::sleep(Duration::from_millis(150));
+    let (private_after, ws_after) = counters_mb();
+    record_trim(ws_before, ws_after, private_before, private_after);
+    let now = now_ms();
+    let prev = LAST_TRIM_MS.load(Ordering::SeqCst);
+    LAST_TRIM_MS.store(next_last_trim(prev, now, rep.trimmed > 0), Ordering::SeqCst);
+    if ws_before - ws_after >= 8.0 || rep.failed > 0 {
+        tracing::info!(
+            attempted = rep.attempted,
+            trimmed = rep.trimmed,
+            failed = rep.failed,
+            ws_before = %format!("{:.0}", ws_before),
+            ws_after = %format!("{:.0}", ws_after),
+            "进程树主动回收工作集"
+        );
+    }
+    rep
 }
 
 /// 显式手动回收一次工作集。过场/阅读器两道闸**在这里再判一遍**：
@@ -575,6 +777,75 @@ mod tests {
         assert!(reader_open());
         set_reader(false);
         assert!(!reader_open());
+    }
+
+    /// FIX-MEM-RS：首次触发、执行中合并、限频窗口内合并、窗口外再次触发。
+    #[test]
+    fn reclaim_policy_first_run_then_coalesce_within_gap() {
+        let mut p = ReclaimPolicy::new();
+        assert_eq!(p.request(1_000, false), ReclaimDecision::Run, "首次应触发");
+        assert!(p.in_flight());
+        assert_eq!(p.request(1_100, false), ReclaimDecision::SkipInFlight, "执行中合并");
+        p.finish(1_500);
+        assert!(!p.in_flight());
+        assert_eq!(
+            p.request(1_500 + RECLAIM_MIN_GAP_MS - 1, false),
+            ReclaimDecision::Coalesced,
+            "限频窗口内合并"
+        );
+        assert_eq!(
+            p.request(1_500 + RECLAIM_MIN_GAP_MS, false),
+            ReclaimDecision::Run,
+            "窗口外允许再次触发"
+        );
+    }
+
+    /// FIX-MEM-RS：播放中绝不触发，也不占用 in_flight / 限频窗口。
+    #[test]
+    fn reclaim_policy_never_triggers_while_playing() {
+        let mut p = ReclaimPolicy::new();
+        assert_eq!(p.request(1_000, true), ReclaimDecision::SkipPlaying);
+        assert!(!p.in_flight());
+        assert_eq!(p.request(1_000, false), ReclaimDecision::Run, "停播后首次仍可触发");
+    }
+
+    /// FIX-MEM-RS：调度失败/执行前发现重新起播 → abort 后下次可重试，不推进限频窗口。
+    #[test]
+    fn reclaim_policy_abort_allows_retry_without_throttle() {
+        let mut p = ReclaimPolicy::new();
+        assert_eq!(p.request(1_000, false), ReclaimDecision::Run);
+        p.abort();
+        assert!(!p.in_flight());
+        assert_eq!(p.request(1_000, false), ReclaimDecision::Run, "abort 后不占窗口");
+    }
+
+    /// FIX-MEM-RS：回收失败（部分/全部进程失败）也正常收尾并节流，不卡死在 in_flight。
+    #[test]
+    fn reclaim_policy_finish_after_failure_clears_in_flight_and_throttles() {
+        let mut p = ReclaimPolicy::new();
+        assert_eq!(p.request(2_000, false), ReclaimDecision::Run);
+        p.finish(2_400); // 平台调用失败/部分失败走同一收尾路径
+        assert!(!p.in_flight(), "失败不得卡住 in_flight");
+        assert_eq!(p.request(2_500, false), ReclaimDecision::Coalesced);
+        assert_eq!(p.request(2_400 + RECLAIM_MIN_GAP_MS, false), ReclaimDecision::Run);
+    }
+
+    /// FIX-MEM-RS：进程树 PID 选取含宿主+全部后代，与顺序无关，排除 PID 0，不重复。
+    #[test]
+    fn tree_pids_walks_descendants_and_excludes_pid_zero() {
+        let rows = [
+            (30u32, 20u32),
+            (0u32, 0u32),
+            (10u32, 0u32),
+            (20u32, 10u32),
+            (40u32, 30u32),
+            (99u32, 0u32),
+            (20u32, 10u32),
+        ];
+        let pids = tree_pids(10, &rows);
+        assert_eq!(pids, vec![10, 20, 30, 40]);
+        assert_eq!(tree_pids(999, &rows), vec![999], "根不在表里也只返回根本身");
+        assert!(tree_pids(0, &rows).is_empty());
     }
 
     #[test]

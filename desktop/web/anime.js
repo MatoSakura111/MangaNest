@@ -535,6 +535,52 @@
     });
   }
 
+  /* 本地直开（无详情页队列时）按当前番剧真实剧集重建队列；数据不足清空旧队列，
+     避免独立播放器选集/上下集/自动连播沿用上一部番的闭包。 */
+  function directEpNo(ep, idx) {
+    var n = Number(ep && (ep.ep || ep.no || ep.e));
+    return (isFinite(n) && n > 0) ? n : (idx + 1);
+  }
+
+  function syncDirectLocalQueue(dock, path) {
+    if (!dock || typeof dock.setQueue !== 'function') return;
+    if (typeof dock.queueCoversPath === 'function' && dock.queueCoversPath(path)) return;
+    var ser = null;
+    try {
+      if (AC && typeof AC.findSeriesForResume === 'function') {
+        ser = AC.findSeriesForResume({ sourceKind: 'local', online: false, path: path });
+      }
+    } catch (e) { }
+    var eps = (ser && Array.isArray(ser.eps)) ? ser.eps : [];
+    var all = eps.filter(function (ep) { return ep && ep.path; });
+    var meta = {
+      series: (ser && (ser.key || ser.dir || ser.name)) || path,
+      title: (ser && ser.name) || '',
+      dir: (ser && ser.dir) || ''
+    };
+    if (all.length < 2) {
+      dock.setQueue([], 0, null, meta);
+      return;
+    }
+    var seenMap = (DATA && DATA.seen && typeof DATA.seen === 'object') ? DATA.seen : {};
+    var idx = 0;
+    var items = all.map(function (ep, i) {
+      if (ep.path === path) idx = i;
+      var n = directEpNo(ep, i);
+      return {
+        label: '第 ' + n + ' 集',
+        full: String(ep.name || ''),
+        path: ep.path,
+        seen: !!seenMap[ep.path]
+      };
+    });
+    dock.setQueue(items, idx, function (i) {
+      var it = items[i];
+      if (!it || !it.path) return;
+      play(it.path, null, 0);
+    }, meta);
+  }
+
   /* 播放：先让播放器面板就位，再把地址与续播起点交给后端；连点换集用 playSeq 丢弃旧响应。 */
   var PLAY_SEQ = 0;
   function play(path, row, start) {
@@ -548,6 +594,9 @@
     var mySeq = ++PLAY_SEQ;
     if (row) row.classList.add('busy');
     var dock = window.MHPLAYER;
+    if (dock && typeof dock.setQueue === 'function') {
+      try { syncDirectLocalQueue(dock, path); } catch (e) { }
+    }
     if (dock && dock.setOnsrc) dock.setOnsrc(null);
     if (dock && dock.clearFail) dock.clearFail();
     (dock ? dock.ensure() : Promise.resolve()).then(function () {

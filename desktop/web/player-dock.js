@@ -164,6 +164,9 @@ window.MHPLAYER = (function () {
     mediaGen: 0,
     /* 会话代次：close 时递增 */
     sessionSeq: 0,
+    /* 选集队列：close 清空并递增 queueToken 作废旧会话回调 */
+    queue: null,
+    queueToken: 0,
     /* 播放器会话代次：close 起手递增，旧 finish 不得清新会话 */
     gen: 0,
     closing: false,
@@ -233,6 +236,104 @@ window.MHPLAYER = (function () {
   });
   C.SRC = SRC;
   C.resetAutoSkip = autoSkipReset;
+
+  /* ------------------------------------------------------- 选集队列会话守卫
+     setQueue 为队列登记 token/series；close() 清空并作废旧 token；goQueue/
+     stepQueue/requestAdvance 与 S.queue.play 包装执行前校验当前会话，防跨番串台。 */
+  var qBaseSet = typeof C.setQueue === 'function' ? C.setQueue : null;
+  var qBaseGo = typeof C.goQueue === 'function' ? C.goQueue : null;
+
+  function qSeriesKey(meta) {
+    if (typeof meta === 'string') return meta;
+    if (!meta || typeof meta !== 'object') return '';
+    return String(meta.series || meta.key || meta.dir || meta.title || meta.name || '');
+  }
+
+  function qIsValid() {
+    var q = S.queue;
+    return !!(q && q.token && q.token === S.queueToken
+      && Array.isArray(q.items) && q.items.length > 0
+      && typeof q.play === 'function');
+  }
+
+  function qCoversPath(path) {
+    var p = String(path || '');
+    if (!p || !qIsValid()) return false;
+    var items = S.queue.items || [];
+    for (var i = 0; i < items.length; i++) {
+      if (items[i] && String(items[i].path || '') === p) return true;
+    }
+    return false;
+  }
+
+  function qSet(items, index, playFn, meta) {
+    var token = (S.queueToken = (S.queueToken || 0) + 1);
+    var wrapped = typeof playFn === 'function' ? function (i) {
+      if (S.queueToken !== token) return;
+      var cur = S.queue;
+      if (!cur || cur.token !== token || cur.play !== wrapped) return;
+      return playFn(i);
+    } : null;
+    if (qBaseSet) qBaseSet(items, index, wrapped);
+    else {
+      S.queue = {
+        items: Array.isArray(items) ? items.slice() : [],
+        index: Math.max(0, Number(index) || 0),
+        play: wrapped
+      };
+      if (typeof C.paintQueueBtn === 'function') C.paintQueueBtn();
+      if (S.menu === 'queue') { S.menuSig = ''; if (typeof C.renderMenu === 'function') C.renderMenu(); }
+    }
+    var q = S.queue;
+    if (q) {
+      q.token = token;
+      q.series = qSeriesKey(meta);
+      q.play = wrapped;
+    }
+    return q;
+  }
+
+  function qClear() {
+    S.queue = null;
+    S.queueToken = (S.queueToken || 0) + 1;
+    if (typeof C.paintQueueBtn === 'function') C.paintQueueBtn();
+    if (S.menu === 'queue') { S.menuSig = ''; if (typeof C.renderMenu === 'function') C.renderMenu(); }
+  }
+
+  function qGo(i, reason) {
+    if (!qIsValid()) return false;
+    var idx = Number(i);
+    if (!(idx >= 0 && idx < S.queue.items.length)) return false;
+    if (!qBaseGo) return false;
+    var token = S.queueToken;
+    var q = S.queue;
+    var ret = qBaseGo(idx, reason);
+    if (ret && (S.queueToken !== token || S.queue !== q)) return false;
+    return ret;
+  }
+
+  function qStep(dir) {
+    if (!qIsValid()) return;
+    var i = S.queue.index + dir;
+    if (i < 0 || i >= S.queue.items.length) return;
+    return qGo(i, 'step');
+  }
+
+  function qAdvance(reason) {
+    if (!qIsValid()) return false;
+    if (S.advancePending && S.switchReason) return false;
+    var i = S.queue.index + 1;
+    if (i >= S.queue.items.length) return false;
+    return qGo(i, reason || 'advance');
+  }
+
+  C.setQueue = qSet;
+  C.clearQueue = qClear;
+  C.queueCoversPath = qCoversPath;
+  C.goQueue = qGo;
+  C.stepQueue = qStep;
+  C.requestAdvance = qAdvance;
+  C.queueHas = function () { return !!(qIsValid() && S.queue.items.length > 1); };
 
   /* 自动跳过片头/片尾：复用每拍 paint 的章节绘制钩子（300ms 可见 tick / 宿主推送），
      不新增轮询；开关按番记忆在 MHPlayerExtras，默认关闭。 */
@@ -432,7 +533,18 @@ window.MHPLAYER = (function () {
       return Promise.resolve(miniCfgLoad()).then(function () {
         /* PL-01：旧会话必须等 close() 退场完成再 mount，禁止同拍重建。 */
         var pre = Promise.resolve();
-        if (S.open || S.closing || S.root) pre = Promise.resolve(close(true));
+        var keepQ = S.queue;
+        var keepTok = S.queueToken;
+        if (S.open || S.closing || S.root) {
+          pre = Promise.resolve(close(true)).then(function () {
+            /* close 已清旧会话队列；调用方在 ensure 前为本番新设的队列接管到新会话。 */
+            if (keepQ && keepTok === keepQ.token && !S.queue) {
+              S.queue = keepQ;
+              S.queueToken = keepTok;
+              if (typeof C.paintQueueBtn === 'function') C.paintQueueBtn();
+            }
+          });
+        }
         return pre.then(function () {
         S.gen = (S.gen || 0) + 1;
         S.mediaGen = (S.mediaGen || 0) + 1;
@@ -556,10 +668,15 @@ host.appendChild(root);
 
   function close(silent) {
     if (S.closing) return S.closingP || Promise.resolve();
-    if (!S.open) return Promise.resolve();
+    if (!S.open) {
+      if (silent !== true) qClear();
+      return Promise.resolve();
+    }
     /* PL-01：会话代次。旧 finish 只清自己那一代，绝不碰新会话。 */
     var gen = (S.gen = (S.gen || 0) + 1);
     S.mediaGen = (S.mediaGen || 0) + 1;
+    /* 关闭即清队并作废旧会话回调：旧选集/自动连播不得在关闭后触发打开或宿主调用。 */
+    qClear();
     S.advancePending = false;
     S.currentEpIdentity = '';
     S.switchReason = '';
@@ -837,6 +954,7 @@ host.appendChild(root);
     say: say,
     showErr: showErr,
     setQueue: setQueue,
+    queueCoversPath: qCoversPath,
     isOpen: function () { return S.open; },
     /* 播放器是不是停在这一层弹层里：搜索页/详情卡关自己时只收自己的播放器 */
     isDockedIn: function (el) { return !!(S.open && S.wrap === el); },

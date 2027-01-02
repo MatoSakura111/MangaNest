@@ -12,8 +12,10 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
-use std::sync::LazyLock as Lazy;
+use std::sync::{LazyLock as Lazy, Mutex};
 use std::time::{Duration, Instant};
+
+use mh_core::memtrim::{ReclaimDecision, ReclaimPolicy, RECLAIM_DELAY_MS};
 
 use tauri::WebviewWindow;
 use webview2_com::Microsoft::Web::WebView2::Win32::{
@@ -38,9 +40,47 @@ static BLUR_SINCE_MS: AtomicU64 = AtomicU64::new(0);
 /// 焦点事件代次：回焦/再次失焦会自增，旧防抖线程醒来发现自己过期就直接退出。
 static BLUR_GEN: AtomicU64 = AtomicU64::new(0);
 static EPOCH: Lazy<Instant> = Lazy::new(Instant::now);
+static RECLAIM_POLICY: Lazy<Mutex<ReclaimPolicy>> = Lazy::new(|| Mutex::new(ReclaimPolicy::new()));
 
 fn now_ms() -> u64 {
     EPOCH.elapsed().as_millis() as u64
+}
+
+fn player_alive() -> bool {
+    crate::player::state()
+        .get("alive")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false)
+}
+
+/// 播放器关闭后的主动内存回收入口（在 `mh_player_detach` / `close` 之后调用）：
+/// 不阻塞 UI；延迟 `RECLAIM_DELAY_MS` 等 mpv 线程退出后回收宿主 + WebView2 进程树
+/// 工作集；限频窗口内合并；执行前若已重新起播则放弃且不占限频窗口。
+pub fn on_player_closed() {
+    let decision = {
+        let mut p = RECLAIM_POLICY.lock().unwrap_or_else(|e| e.into_inner());
+        p.request(now_ms(), player_alive())
+    };
+    if decision != ReclaimDecision::Run {
+        return;
+    }
+    let spawned = std::thread::Builder::new()
+        .name("mh-mem-reclaim".into())
+        .spawn(|| {
+            std::thread::sleep(Duration::from_millis(RECLAIM_DELAY_MS));
+            if player_alive() {
+                let mut p = RECLAIM_POLICY.lock().unwrap_or_else(|e| e.into_inner());
+                p.abort();
+                return;
+            }
+            let _ = mh_core::memtrim::reclaim_tree();
+            let mut p = RECLAIM_POLICY.lock().unwrap_or_else(|e| e.into_inner());
+            p.finish(now_ms());
+        });
+    if spawned.is_err() {
+        let mut p = RECLAIM_POLICY.lock().unwrap_or_else(|e| e.into_inner());
+        p.abort();
+    }
 }
 
 /// 焦点/档位纯状态机（时钟注入，可表驱动单测，不依赖真实时间）。
@@ -138,6 +178,7 @@ pub fn on_focus(win: &WebviewWindow, focused: bool) {
             }
             if apply_level(&win, true) {
                 LOW.store(true, Ordering::Relaxed);
+                let _ = mh_core::memtrim::reclaim_tree();
             }
         });
 }

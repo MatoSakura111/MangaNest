@@ -269,8 +269,10 @@
   var DET_SEQ = 0;
   var PREWARM_AT = new Map();
   var PREWARM_TTL = 5 * 60 * 1000;
+  var PREWARM_MAX = 256;
   var PREWARM_QUEUE = { q: [], active: 0, lastAt: 0, timer: 0 };
-  var PREWARM_COVER_SEEN = {};
+  var PREWARM_COVER_SEEN = new Set();
+  var PREWARM_COVER_MAX = 256;
 
   /* 把 loadSubject 结果原位补进左栏（标签 / 简介 / 评分 / 年份），只补空缺不造重复块；
      合并不了就不硬塞，至少把 s 字段补上，供切 tab / 再开命中。 */
@@ -321,8 +323,12 @@
   }
   function prewarmCover(url) {
     if (!url || typeof Image === 'undefined') return;
-    if (PREWARM_COVER_SEEN[url]) return;
-    PREWARM_COVER_SEEN[url] = 1;
+    if (PREWARM_COVER_SEEN.has(url)) return;
+    if (PREWARM_COVER_SEEN.size >= PREWARM_COVER_MAX) {
+      var oldestCover = PREWARM_COVER_SEEN.values().next().value;
+      if (oldestCover !== undefined) PREWARM_COVER_SEEN.delete(oldestCover);
+    }
+    PREWARM_COVER_SEEN.add(url);
     try {
       var img = new Image();
       img.onload = img.onerror = function () { try { img.onload = img.onerror = null; } catch (e) { } };
@@ -371,8 +377,13 @@
       var id = metaIdentity(s);
       /* 同 key 5min 去重按场景分开：同一部番的 idle/hover/open 各自生效，互不吞掉。 */
       var warmKey = mode + '|' + id;
-      if (Date.now() - (PREWARM_AT.get(warmKey) || 0) < PREWARM_TTL) return;
-      PREWARM_AT.set(warmKey, Date.now());
+      var now = Date.now();
+      if (now - (PREWARM_AT.get(warmKey) || 0) < PREWARM_TTL) return;
+      if (PREWARM_AT.size >= PREWARM_MAX && !PREWARM_AT.has(warmKey)) {
+        var oldestWarm = PREWARM_AT.keys().next().value;
+        if (oldestWarm !== undefined) PREWARM_AT.delete(oldestWarm);
+      }
+      PREWARM_AT.set(warmKey, now);
       var cov = coverUrlOf(s);
       if (cov) prewarmRun(function () { prewarmCover(cov); });
       /* 三个场景都预热 aired —— loadAired 内部走 META_CACHE + 单飞，
@@ -458,6 +469,18 @@
   var FILL = window.MHANIME_DETAIL_FILL(D);
   var openTagPick = TAGPICK.openTagPick;
 
+  /** 停靠态只关左页后播放器根节点仍挂在宿主壳 wrap 里；播放器真正关闭时只把宿主壳摘掉。
+   *  独立成工厂级轻闭包（仅捕获 wrap），不把详情卡的重闭包挂在 document 上。 */
+  function armHostGone(wrap) {
+    function onGone() {
+      if (window.MHPLAYER && MHPLAYER.isOpen()) return;
+      document.removeEventListener('mh-player-gone', onGone);
+      if (wrap && wrap.parentNode) wrap.parentNode.removeChild(wrap);
+    }
+    document.addEventListener('mh-player-gone', onGone);
+    return function () { document.removeEventListener('mh-player-gone', onGone); };
+  }
+
   /** 换页/回港只给左页卡片原位淡入，零纵向位移，播放器与底层卡片像素不动。 */
   function pageIn(el) {
     if (!el) return;
@@ -521,8 +544,11 @@
       var done = false;
       var closed = false;
       var leftClosed = false;
+      var tornDown = false;
       var liveT = 0;
       var osScrollT = 0;   /* detOpen 里 16ms 滚动校正的 setTimeout 句柄，关闭时清掉 */
+      var unbindPeek = null;
+      var unbindHostGone = null;
       var cardBox = wrap.querySelector('.modalbox');
       /* Esc / 顶栏返回：停靠播放器时先退播放器回到完整详情页，再按一次才关详情页。 */
       function onPageBack() {
@@ -539,27 +565,43 @@
         if (window.MHPLAYER && MHPLAYER.isOpen()) return;   // 还有别的播放器实例：不管
         close();
       }
-      document.addEventListener('mh-player-gone', onPlayerGone);
       function onWatchProg() {
         if (closed || !wrap.isConnected) return;
         syncWatchUI();
       }
-      window.addEventListener('mh:anime-progress', onWatchProg);
-      window.addEventListener('mh:anime-finished', onWatchProg);
+      function bindDetailWatchers() {
+        document.addEventListener('mh-player-gone', onPlayerGone);
+        window.addEventListener('mh:anime-progress', onWatchProg);
+        window.addEventListener('mh:anime-finished', onWatchProg);
+      }
+      bindDetailWatchers();
       function pushDetailUndo() {
         if (!window.MHUNDO) return;
         var msg = '已关闭「' + (s.name || '详情') + '」';
         window.MHUNDO.push({ msg: msg, label: msg, undo: restoreDetail, duration: 6000, ttl: 6000 });
       }
       function restoreDetail() {
-        if (leftClosed && wrap.isConnected && cardBox) {
+        if (leftClosed && wrap.isConnected && wrap.parentNode && cardBox) {
           leftClosed = false;
           wrap.insertBefore(cardBox, wrap.firstChild);
           S.dir = s.dir || '';
           S.close = close;
           openSeq = ++DET_SEQ;   /* 重新挂回：刷新代数，让 liveTick 等回调继续生效 */
+          if (tornDown) {
+            tornDown = false;
+            if (unbindHostGone) { unbindHostGone(); unbindHostGone = null; }
+            epList = wrap.querySelector('.eplist');
+            fill = makeFill();
+            fill.bindFill();
+            fill.paintAirBadge();
+            fill.fetchAired();
+            select.paintLocalEps(false);
+            bindDetailWatchers();
+            unbindPeek = window.MHPEEK ? MHPEEK.attach(wrap) : null;
+            startLiveTick();
+          }
           escPop = escPush(onPageBack, { page: true, el: wrap, dismiss: close });
-          if (window.MHPEEK && window.MHPEEK.syncTog) window.MHPEEK.syncTog(wrap);
+          if (window.MHPEEK && window.MHPEEK.syncTog) MHPEEK.syncTog(wrap);
           if (window.MHPLAYER && MHPLAYER.watchLayout) MHPLAYER.watchLayout();
           return;
         }
@@ -567,17 +609,51 @@
           openDetail(s, { keepPrev: true, below: opts.below });
         } else openDetail(s);
       }
+      /* 统一幂等收尾：所有关闭/早退路径都走这里，解绑 document/window 监听、清定时器、
+         解绑 peek、销毁 select/fill、清掉 fill/epList 引用并退掉 Esc 层。 */
+      function teardown() {
+        if (unbindHostGone) { unbindHostGone(); unbindHostGone = null; }
+        if (tornDown) return;
+        tornDown = true;
+        DET_SEQ++;   /* 作废本卡所有在途回调 */
+        document.removeEventListener('mh-player-gone', onPlayerGone);
+        window.removeEventListener('mh:anime-progress', onWatchProg);
+        window.removeEventListener('mh:anime-finished', onWatchProg);
+        if (unbindPeek) { try { unbindPeek(); } catch (e) { } unbindPeek = null; }
+        if (liveT) { clearInterval(liveT); liveT = 0; }
+        if (osScrollT) { clearTimeout(osScrollT); osScrollT = 0; }
+        if (select) {
+          try { select.destroyList(); } catch (e) { }
+          try { select.releaseEsc(); } catch (e) { }
+        }
+        if (fill && fill.dispose) { try { fill.dispose(); } catch (e) { } }
+        fill = null;
+        epList = null;
+        if (window.MHEPLIST) { try { MHEPLIST.closePop(); } catch (e) { } }
+        if (escPop) { escPop(); escPop = null; }
+      }
+      function startLiveTick() {
+        if (liveT) return;
+        if (fill) fill.liveTick();
+        liveT = setInterval(function () {
+          if (document.hidden) return;
+          if (isStale()) { if (liveT) { clearInterval(liveT); liveT = 0; } return; }
+          if (fill) fill.liveTick();
+        }, 1800);
+      }
       function close(fromBtn) {
         if (done) return;
         /* 停靠播放器时，关闭键只关左页：摘下左卡片，播放器留在全宽继续播；
-           宿主壳等播放器关闭（mh-player-gone）后再收尾。 */
+           所有监听/定时器/peek/fill 当场收尾，不再依赖 mh-player-gone；只留一个轻闭包
+           等播放器真正关闭时摘掉宿主壳。 */
         if (!stacked && !leftClosed && window.MHPLAYER && MHPLAYER.isDockedIn
             && MHPLAYER.isDockedIn(wrap)) {
           leftClosed = true;
           if (CARD.closeDrawer) CARD.closeDrawer(wrap);
-          if (escPop) { escPop(); escPop = null; }
           if (S.close === close) S.close = null;
           if (cardBox && cardBox.parentNode) cardBox.parentNode.removeChild(cardBox);
+          teardown();
+          unbindHostGone = armHostGone(wrap);
           if (MHPLAYER.cardClosed) MHPLAYER.cardClosed();
           if (MHPLAYER.watchLayout) MHPLAYER.watchLayout();
           if (fromBtn) pushDetailUndo();
@@ -586,13 +662,7 @@
         done = true;
         closed = true;
         if (CARD.closeDrawer) CARD.closeDrawer(wrap);
-        DET_SEQ++;   /* 作废本卡所有在途回调 */
-        document.removeEventListener('mh-player-gone', onPlayerGone);
-        window.removeEventListener('mh:anime-progress', onWatchProg);
-        window.removeEventListener('mh:anime-finished', onWatchProg);
-        if (unbindPeek) { unbindPeek(); unbindPeek = null; }
-        select.destroyList();
-        if (window.MHEPLIST) MHEPLIST.closePop();
+        teardown();
         /* 顺序：先停播放器（quit → join → 销毁视频子窗），再拆卡片。
            反了的话子窗还挂在已销毁的父窗上，关应用时会崩。 */
         /* 只收“停在这张详情卡里”的播放器；它可能已经被搜索页接管了。
@@ -603,17 +673,10 @@
           } else MHPLAYER.close();
         }
         if (stacked && opts.below && opts.below.isConnected) pageIn(opts.below);
-        if (liveT) { clearInterval(liveT); liveT = 0; }
-        if (osScrollT) { clearTimeout(osScrollT); osScrollT = 0; }
-        /* fill.js 收口：置 closed 后清掉它持有的 s / wrap / haveEps / missing 等闭包引用与
-           下载中行/补集文案状态（liveTick 等回调已有 K.isClosed()/stale() 守卫，置 null 安全）。 */
-        if (fill && fill.dispose) { try { fill.dispose(); } catch (e) { /* 收口失败不阻断关闭 */ } }
         if (S.close === close) {
           if (stacked && prevClose) { S.close = prevClose; S.dir = prevDir; }
           else S.close = null;
         }
-        select.releaseEsc();
-        if (escPop) { escPop(); escPop = null; }
         if (fromBtn && !leftClosed) pushDetailUndo();
         
         if (stacked) {
@@ -628,7 +691,7 @@
         }
       }
       S.close = close;
-      var unbindPeek = window.MHPEEK ? MHPEEK.attach(wrap) : null;
+      unbindPeek = window.MHPEEK ? MHPEEK.attach(wrap) : null;
       if (window.MHPEEK && MHPEEK.syncTog) MHPEEK.syncTog(wrap);
       (function wireFactsTog() {
         var factsTog = wrap.querySelector('[data-pd-facts-tog]');
@@ -666,15 +729,18 @@
         detScrollBox: detScrollBox,
         paintAirBadge: function () { fill.paintAirBadge(); }
       });
-      var fill = FILL.create({
-        s: s, wrap: wrap, haveEps: haveEps, missing: missing,
-        bindResearch: function (scope) { return bindResearch(scope); },
-        bindCancelDl: function (scope) { return bindCancelDl(scope); },
-        isClosed: function () { return closed; },
-        isInLib: function () { return inLib; },
-        isStale: isStale,
-        setBgm: function (url, sid) { bgmUrl = url; bgmSid = sid; }
-      });
+      function makeFill() {
+        return FILL.create({
+          s: s, wrap: wrap, haveEps: haveEps, missing: missing,
+          bindResearch: function (scope) { return bindResearch(scope); },
+          bindCancelDl: function (scope) { return bindCancelDl(scope); },
+          isClosed: function () { return closed; },
+          isInLib: function () { return inLib; },
+          isStale: isStale,
+          setBgm: function (url, sid) { bgmUrl = url; bgmSid = sid; }
+        });
+      }
+      var fill = makeFill();
       var keepK = {
         s: s, wrap: wrap,
         close: close,
@@ -1012,12 +1078,7 @@
       }
       bindCancelDl();
 
-      fill.liveTick();
-      liveT = setInterval(function () {
-        if (document.hidden) return;
-        if (isStale()) { if (liveT) { clearInterval(liveT); liveT = 0; } return; }
-        fill.liveTick();
-      }, 1800);
+      startLiveTick();
       /* 从标签页叠上来的详情：先挂 pd-split 再入 DOM，避免整窗弹层背板闪一帧。 */
       var dockP = !!(stacked && window.MHPLAYER && MHPLAYER.isOpen());
       if (dockP) wrap.classList.add('pd-split');

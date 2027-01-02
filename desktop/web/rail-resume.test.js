@@ -1465,3 +1465,50 @@ test('折叠：启动 MHCFG.get() 晚于首次点击返回时不覆盖本地切�
   assert.equal(gets.length, 1, '保存回包含完整配置，不额外回读');
 });
 
+test('FIX-MIX: 本地直连续播按当前番真实剧集建队，数据不足清空旧队列', async () => {
+  const env = createEnv();
+  await paintAnime(env, simpleCard('k:B', '番B', {
+    dir: 'D:\\lib\\番B', path: 'D:\\lib\\番B\\e2.mkv', ep: 2, count: 3,
+  }));
+  const seriesB = {
+    key: 'k:B', name: '番B', dir: 'D:\\lib\\番B',
+    eps: [
+      { path: 'D:\\lib\\番B\\e1.mkv', ep: 1, name: 'e1.mkv' },
+      { path: 'D:\\lib\\番B\\e2.mkv', ep: 2, name: 'e2.mkv' },
+      { path: 'D:\\lib\\番B\\e3.mkv', ep: 3, name: 'e3.mkv' },
+    ],
+  };
+  env.sandbox.MHANIME.findSeries = () => seriesB;
+  const queueCalls = [];
+  env.sandbox.MHPLAYER = {
+    ensure() { return Promise.resolve(); },
+    isOpen() { return true; },
+    kickTick() {},
+    setQueue(items, idx, playFn, meta) { queueCalls.push({ items, idx, playFn, meta }); },
+  };
+  env.state.postImpl = (url) => Promise.resolve(url === '/api/anime/open' ? { ok: true } : { ok: true });
+
+  clickCard(env, 'k:B');
+  await flush(20);
+  assert.equal(queueCalls.length, 1, '本地直开必须建立本番队列');
+  const q = queueCalls[0];
+  assert.deepEqual(q.items.map((x) => x.path), seriesB.eps.map((e) => e.path));
+  assert.equal(q.idx, 1, '队列下标定位到续播集');
+  assert.equal(q.meta.series, 'k:B', '队列记录番剧标识');
+  assert.equal(q.items[2].label, '第 3 集');
+  assert.equal(typeof q.playFn, 'function');
+  q.playFn(2);
+  await flush(20);
+  const opens = env.postCalls.filter((c) => c.url === '/api/anime/open');
+  assert.equal(opens[opens.length - 1].body.path, 'D:\\lib\\番B\\e3.mkv', '队列回调播当前番目标集');
+
+  env.sandbox.MHANIME.findSeries = () => ({ key: 'k:B', name: '番B', dir: 'D:\\lib\\番B', eps: [] });
+  queueCalls.length = 0;
+  clickCard(env, 'k:B');
+  await flush(20);
+  assert.equal(queueCalls.length, 1);
+  assert.equal(queueCalls[0].items.length, 0, '数据不足必须清空旧队列');
+  assert.equal(queueCalls[0].playFn, null, '清空后队列无旧闭包');
+});
+
+

@@ -131,6 +131,7 @@ impl TauriHost {
             "mh_player_detach" => {
                 crate::video_surface::stop();
                 crate::player::close();
+                crate::memory_policy::on_player_closed();
                 Ok(json!({"ok": true}))
             }
 
@@ -148,6 +149,7 @@ impl TauriHost {
                     crate::player::save_volume(&self.store);
                     crate::video_surface::stop();
                     crate::player::close();
+                    crate::memory_policy::on_player_closed();
                     return Ok(json!({"ok": true}));
                 }
                 Ok(crate::player::command(action, &arg)?)

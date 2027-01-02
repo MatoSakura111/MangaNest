@@ -305,7 +305,7 @@ mod tests {
             eprintln!("跳过：本机没有 DPAPI");
             return;
         }
-        let plain = "8601977021:AAGRHYTc6KjoD6e5h5ze2wqd7nY2LedL1R8";
+        let plain = "TEST_ONLY_FAKE_DPAPI_PLAINTEXT";
         let sealed = seal(plain);
         assert!(is_sealed(&sealed), "应当带 enc:v1: 前缀：{sealed}");
         assert_ne!(sealed, plain, "不能是明文");

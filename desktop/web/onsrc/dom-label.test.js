@@ -122,3 +122,74 @@ test('epNameFromLabel 循环剥离各集号前缀，不误伤真实标题', () =
     assert.equal(dom.epNameFromLabel(input), expected, 'input=' + JSON.stringify(input));
   }
 });
+
+test('epNameFromLabel 把纯分辨率/画质/来源 token 当空集名', () => {
+  const dom = loadDom();
+  const bads = ['1080P', '1080p', '720P', '2160P', '1440P', '480P', '360P', '4K', '8K',
+    'FHD', 'UHD', '1920x1080', '1080P 中字', 'WEB-DL 1080P', 'BDRip', '蓝光', '超清', '高清'];
+  for (const b of bads) {
+    assert.equal(dom.isResolutionLabel(b), true, 'isResolutionLabel 应命中: ' + b);
+    assert.equal(dom.epNameFromLabel(b), '', '不应作为集名: ' + b);
+  }
+});
+
+test('isResolutionLabel 不误杀真实集名', () => {
+  const dom = loadDom();
+  const goods = ['1080度的夏天', '86-不存在的战区', '始与终的序章', '第4集', 'SP1'];
+  for (const g of goods) {
+    assert.equal(dom.isResolutionLabel(g), false, '不应误判: ' + g);
+  }
+  assert.equal(dom.epNameFromLabel('1080度的夏天'), '1080度的夏天');
+});
+
+test('单集分辨率不显示成集名（留空，标签第 1 集）', () => {
+  const dom = loadDom();
+  for (const ep of [{ no: 1080, label: '1080P' }, { no: 1, label: '1080P' }]) {
+    const st = {
+      title: '某番', movie: false, cur: 1, last: 0, probe: {}, epCtrl: null,
+      eps: [ep], have: { [ep.no]: [1] }, lines: oneLine([ep]),
+    };
+    const html = paint(dom, st);
+    assert.ok(html.indexOf('1080P') < 0, '集行不能出现 1080P: ' + html);
+    assert.ok(html.indexOf('第 1 集') >= 0, '标签应为第 1 集: ' + html);
+    assert.equal(dom.epNameFromLabel(ep.label), '');
+  }
+});
+
+test('剧场版单集标签「正片」，不显示分辨率', () => {
+  const dom = loadDom();
+  const ep = { no: 1080, label: '1080P' };
+  const st = {
+    title: '你的名字。', kind: '电影', cur: 1, last: 0, probe: {}, epCtrl: null,
+    eps: [ep], have: { 1080: [1] }, lines: oneLine([ep]),
+  };
+  const html = paint(dom, st);
+  assert.ok(html.indexOf('1080P') < 0, '集行不能出现分辨率: ' + html);
+  assert.ok(html.indexOf('正片') >= 0, '标签应为正片: ' + html);
+  assert.equal(dom.epLabelText(st, ep), '正片');
+});
+
+test('OVA 单集标签「OVA」，不显示分辨率', () => {
+  const dom = loadDom();
+  const ep = { no: 1, label: '720P' };
+  const st = {
+    title: '某作品', kind: 'OVA', cur: 1, last: 0, probe: {}, epCtrl: null,
+    eps: [ep], have: { 1: [1] }, lines: oneLine([ep]),
+  };
+  const html = paint(dom, st);
+  assert.ok(html.indexOf('720P') < 0, '集行不能出现分辨率: ' + html);
+  assert.ok(html.indexOf('OVA') >= 0, '标签应为 OVA: ' + html);
+  assert.equal(dom.epLabelText(st, ep), 'OVA');
+});
+
+test('单集有真实副标题照常显示，不被当分辨率', () => {
+  const dom = loadDom();
+  const ep = { no: 1, label: '第1集 始与终的序章' };
+  const st = {
+    title: '某番', movie: false, cur: 1, last: 0, probe: {}, epCtrl: null,
+    eps: [ep], have: { 1: [1] }, lines: oneLine([ep]),
+  };
+  const html = paint(dom, st);
+  assert.ok(html.indexOf('始与终的序章') >= 0, '真实副标题应显示: ' + html);
+  assert.equal(dom.epLabelText(st, ep), '第 1 集');
+});

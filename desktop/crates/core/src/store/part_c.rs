@@ -233,7 +233,7 @@ mod tests {
     #[test]
     fn mask_restore_roundtrip_never_destroys_or_leaks_secrets() {
         let current = json!({
-            "tgBotToken": "1234567890:AAEhBOweik6ad9r_QXMENQjcrGbqCr4K-4c",
+            "tgBotToken": "TEST_ONLY_FAKE_TG_BOT_TOKEN",
             "telegraphToken": "",
             "stores": [
                 {"key": "main", "provider": "s3", "accessKey": "AKIAABCDEFGHIJKLMNOP", "secretKey": "wJalrXUtnFEMIK7MDENGbPxRfiCYEXAMPLEKEY"},

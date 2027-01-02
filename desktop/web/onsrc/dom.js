@@ -349,6 +349,7 @@ window.MH_ONSRC_DOM = function (OS) {
       all.sort(function (a, b) { return a.no - b.no; });
       st.have = have;
       st.movie = isMovie(o);
+      st.ova = isOva(o);
       if (st.movie && all.length > 1) all = [all[0]];
       st.allEps = all;
       st.eps = all;
@@ -358,6 +359,29 @@ window.MH_ONSRC_DOM = function (OS) {
         标题用 Bangumi 真实集名；data-ep=集号、data-oline 留空。在线 detail 回来后由
         onsrcPaintLines 正常分支原位替换，界面不闪白、不清空成骨架。
         行结构与真实集行一致（.eprow > .eplab + .epname + .epplay），点击走同一委托。 */
+    /** 纯分辨率 / 画质 / 来源 token 判定（不当集名）：整段标签都由这些词与分隔符组成才算命中。
+        保守：避免误杀「1080度的夏天」「86-不存在的战区」这类真实集名。 */
+    var RES_TOKEN_RE = /^(?:\d{3,4}[pi]|[48]k|fhd|uhd|hd|sd|hdr|avc|\d{3,4}[x×]\d{3,4}|中字|简中|繁中|中文字幕|简体|繁体|双语|国语|日语|字幕|高清|超清|蓝光|原盘|杜比|加长|修复)$/i;
+    function isResolutionLabel(s) {
+      var t = String(s || '').trim();
+      if (!t) return false;
+      /* 先把常见「来源+画质」组合词抹平（连字符/空格），避免被分隔符切碎后留下碎片 */
+      var rest = t
+        .replace(/web[-\s]?dl/ig, ' ')
+        .replace(/web[-\s]?rip/ig, ' ')
+        .replace(/blu[-\s]?ray/ig, ' ')
+        .replace(/bd[-\s]?rip/ig, ' ')
+        .replace(/h\.?26[45]/ig, ' ')
+        .replace(/x\.?26[45]/ig, ' ')
+        .replace(/hevc/ig, ' ');
+      var parts = rest.split(/[\s·:：\-—_、/|,，+]+/).filter(Boolean);
+      if (!parts.length) return true;  /* 整串都是来源词（如 BDRip / WEB-DL） */
+      for (var i = 0; i < parts.length; i++) {
+        if (!RES_TOKEN_RE.test(parts[i])) return false;
+      }
+      return true;
+    }
+
     /** 从集标签提取真实集名：去掉「第 N 集 / EP N」前缀，纯集号/空标签返回 ''；
         绝不回退番名（避免每行重复番名占位）。 */
     function epNameFromLabel(lab) {
@@ -377,6 +401,7 @@ window.MH_ONSRC_DOM = function (OS) {
         break;
       }
       if (!s) return '';
+      if (isResolutionLabel(s)) return '';
       if (/^(?:第?\s*0*\d+(?:\.\d+)?\s*[集话話回期]?|EP?\s*\d+(?:\.\d+)?|正片)$/i.test(s)) return '';
       return s;
     }
@@ -404,7 +429,9 @@ window.MH_ONSRC_DOM = function (OS) {
     function renderBgmPlaceholder(ui, st, autoScroll) {
       function row(ep) {
         /* 占位阶段：有 Bangumi 真实集名就显示，没有则显示中性加载占位，绝不拿番名充数 */
-        var nm = epNameFromLabel(ep.label) || '…';
+        var nm = epNameFromLabel(ep.label)
+          || epNameFromLabel((st.bgmNames && st.bgmNames[ep.no]) || '')
+          || '…';
         return '<button class="eprow" type="button" data-ep="' + escAttr(ep.no) + '">'
           + '<span class="eplab">' + epLabelText(st, ep) + '</span>'
           + '<span class="epname">' + esc(nm) + '</span>'
@@ -527,6 +554,14 @@ window.MH_ONSRC_DOM = function (OS) {
       return MOVIE_RE.test(s);
     }
 
+    /** OVA / OAD（只在单集时套用「OVA」标签；多集 OVA 不能被并成单集）。 */
+    var OVA_RE = /\bOVA\b|\bOAD\b/i;
+    function isOva(x) {
+      var s = String((x && x.platform) || '') + ' ' + String((x && x.kind) || '')
+        + ' ' + String((x && x.type) || '') + ' ' + String((x && x.title) || '');
+      return OVA_RE.test(s);
+    }
+
     /** 像分辨率数字的集号（源站把「1080P」误当集号时会写进 no）。
         注意**不含 4 / 8**：正常番剧第 4、8 集不能被误判。 */
     function isResolutionNo(n) {
@@ -539,9 +574,15 @@ window.MH_ONSRC_DOM = function (OS) {
         正常多集仍是「第 N 集」。绝不显示「第 1080 集」。 */
     function epLabelText(st, ep) {
       var no = Number(ep && ep.no) || 0;
-      if (st && st.movie) return '正片';
+      var movie = (st && st.movie != null) ? !!st.movie : isMovie(st);
+      if (movie) return '正片';
       var single = !!(st && st.eps && st.eps.length === 1);
-      if (single || isResolutionNo(no)) return '第 1 集';
+      if (single) {
+        var ova = (st && st.ova != null) ? !!st.ova : isOva(st);
+        if (ova) return 'OVA';
+        return '第 1 集';
+      }
+      if (isResolutionNo(no)) return '第 1 集';
       return '第 ' + no + ' 集';
     }
 
@@ -559,7 +600,9 @@ window.MH_ONSRC_DOM = function (OS) {
     osEpN: osEpN,
     onsrcDom: onsrcDom,
     isMovie: isMovie,
+    isOva: isOva,
     isResolutionNo: isResolutionNo,
+    isResolutionLabel: isResolutionLabel,
     epLabelText: epLabelText,
     epNameFromLabel: epNameFromLabel,
     rebuildEps: rebuildEps,

@@ -211,7 +211,9 @@
 .anir{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:nowrap;margin-left:auto;flex:none;}
 .toolrow .anihead .seg button{height:24px;line-height:24px;padding:0 9px;font-size:12px;white-space:nowrap;}
 
-/* 筛选 + 排序 + 方向一体化胶囊：外层共享轨道，内层两个 ui-select 触发器与图标按钮同高同表面。 */
+/* 筛选 + 排序 + 方向一体化胶囊：外层共享 --seg-track 灰轨；内层三个控件各自是 --surface-3 浅色分段面
+   （与全站 .seg-thumb 同源底色 + --seg-thumb-shadow 轻阴影），同高 24px、同圆角、同 12px 字。
+   控件间用 2–3px 间隙 + 各自阴影分隔，不再用生硬的绝对定位竖线。 */
 .anisortgroup{
   --seg-pad:4px;
   --seg-r:12px;
@@ -222,34 +224,34 @@
 }
 .toolrow .anisortgroup .seg{
   background:transparent;padding:0;border:0;box-shadow:none;--seg-pad:0px;
-  gap:0;height:24px;overflow:visible;
+  gap:3px;height:24px;overflow:visible;
 }
-.toolrow .anisortgroup .csel{flex:0 0 auto;min-width:96px;}
+.toolrow .anisortgroup .csel{flex:0 0 auto;min-width:64px;}
 .toolrow .anisortgroup .csel>.csel-face{
-  min-height:24px;height:24px;padding:0 7px;gap:5px;
+  min-height:24px;height:24px;padding:0 8px;gap:4px;
   border-radius:max(0px,calc(var(--seg-r) - var(--seg-pad)));corner-shape:squircle;
-  background:transparent;color:var(--ink-2);font-size:12px;line-height:24px;
-  transition:background var(--t-fast) var(--ease-out),color var(--t-fast) var(--ease-out);
+  background:var(--surface-3);color:var(--ink-2);font-size:12px;line-height:24px;
+  box-shadow:var(--seg-thumb-shadow);
+  transition:background var(--t-fast) var(--ease-out),color var(--t-fast) var(--ease-out),box-shadow var(--t-fast) var(--ease-out);
 }
-.toolrow .anisortgroup .csel>.csel-face:hover{background:var(--row-hover);color:var(--ink);}
+.toolrow .anisortgroup .csel>.csel-face:hover{color:var(--ink);}
 .toolrow .anisortgroup .csel>.csel-face:active{background:var(--press-bg);transition-duration:0s;}
-.toolrow .anisortgroup .csel>.csel-face .cv{width:9px;height:5.5px;}
+.toolrow .anisortgroup .csel>.csel-face:focus-visible{outline:none;box-shadow:var(--focus-ring);}
+.toolrow .anisortgroup .csel>.csel-face .cv{width:8px;height:5px;}
+/* 排序触发器始终有真实当前值 → 常态即 --ink 600；筛选默认「全部」是占位（--ink-2），非默认才弱强调为 accent。 */
+.toolrow .anisortgroup .csel-of-aniSortSel>.csel-face{color:var(--ink);font-weight:600;}
 .toolrow .anisortgroup .csel:has(> select.is-active)>.csel-face .lab{color:var(--accent);font-weight:600;}
-.toolrow .anisortgroup .csel+.csel::before,
-.toolrow .anisortgroup .anisortdir::before{
-  content:"";position:absolute;left:0;top:50%;width:1px;height:14px;
-  background:var(--hair);transform:translateY(-50%);pointer-events:none;
-}
 .toolrow .anisortgroup .anisortdir{
-  position:relative;display:inline-flex;align-items:center;justify-content:center;
+  display:inline-flex;align-items:center;justify-content:center;
   flex:0 0 auto;width:28px;height:24px;padding:0;
   border:0;border-radius:max(0px,calc(var(--seg-r) - var(--seg-pad)));corner-shape:squircle;
-  background:transparent;color:var(--ink-2);box-shadow:none;cursor:pointer;
-  transition:background var(--t-fast) var(--ease-out),color var(--t-fast) var(--ease-out);
+  background:var(--surface-3);color:var(--ink-2);box-shadow:var(--seg-thumb-shadow);cursor:pointer;
+  transition:background var(--t-fast) var(--ease-out),color var(--t-fast) var(--ease-out),box-shadow var(--t-fast) var(--ease-out);
 }
-.toolrow .anisortgroup .anisortdir:hover{background:var(--row-hover);color:var(--ink);}
+.toolrow .anisortgroup .anisortdir:hover{color:var(--ink);}
 .toolrow .anisortgroup .anisortdir:active{background:var(--press-bg);transition-duration:0s;}
 .toolrow .anisortgroup .anisortdir:focus-visible{outline:none;box-shadow:var(--focus-ring);}
+.toolrow .anisortgroup .anisortdir[data-dir="asc"]{color:var(--accent);}
 .toolrow .anisortgroup .anisortdir svg{
   display:block;width:14px;height:14px;fill:none;stroke:currentColor;
   stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;

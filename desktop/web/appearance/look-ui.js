@@ -593,26 +593,58 @@ function bindLookNav() {
   if (typeof window !== 'undefined') window.bindLookNav = bindLookNav;
 }
 
-/** 切到指定外观 pane（theme/wall/media）：按钮与 pane 状态单源切换，再重排 seg。 */
+let _lookPaneCur = '';
+
+/** 切到指定外观 pane（theme/wall/media）：按钮与 pane 状态单源切换，再重排 seg；
+ *  切到不同 pane 时新 pane 纯 translateX 滑入（不写 opacity，避免透出白光），
+ *  时长/曲线对齐 --t-mid / --ease-out，reduced-motion 直接落位，首次/同 pane 不播。 */
 function switchLookPane(key) {
   const nav = document.getElementById('lookNav');
   const section = document.getElementById('tab-look');
+  const lkTabs = nav ? Array.prototype.slice.call(nav.querySelectorAll('[data-lk-tab]')) : [];
+  let prevKey = _lookPaneCur;
+  if (!prevKey) {
+    for (let i = 0; i < lkTabs.length; i++) {
+      if (lkTabs[i].classList && lkTabs[i].classList.contains('on')) {
+        prevKey = lkTabs[i].getAttribute('data-lk-tab');
+        break;
+      }
+    }
+  }
+  _lookPaneCur = key;
   if (nav) {
-    Array.prototype.forEach.call(nav.querySelectorAll('[data-lk-tab]'), function (b) {
+    Array.prototype.forEach.call(lkTabs, function (b) {
       const on = b.getAttribute('data-lk-tab') === key;
       b.classList.toggle('on', on);
       b.setAttribute('aria-selected', on ? 'true' : 'false');
     });
   }
+  let shownPane = null;
   if (section) {
     Array.prototype.forEach.call(section.querySelectorAll('.lk-pane'), function (p) {
       const on = p.getAttribute('data-lk-pane') === key;
       p.classList.toggle('on', on);
       p.hidden = !on;
+      if (on) shownPane = p;
     });
   }
   try { if (window.SEG && typeof SEG.sync === 'function') SEG.sync(nav); } catch (e) { }
   try { if (window.SEG && typeof SEG.all === 'function') SEG.all(); } catch (e) { }
+  if (shownPane && prevKey && prevKey !== key && typeof shownPane.animate === 'function') {
+    let reduce = false;
+    try { reduce = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e) { }
+    if (!reduce) {
+      const keys = lkTabs.map(function (b) { return b.getAttribute('data-lk-tab'); });
+      const dir = keys.indexOf(key) >= keys.indexOf(prevKey) ? 1 : -1;
+      try {
+        if (shownPane.__lookSlideAnim && shownPane.__lookSlideAnim.cancel) shownPane.__lookSlideAnim.cancel();
+        shownPane.__lookSlideAnim = shownPane.animate([
+          { transform: 'translateX(' + (dir < 0 ? -24 : 24) + 'px)' },
+          { transform: 'translateX(0px)' }
+        ], { duration: 240, easing: 'cubic-bezier(.16,1,.3,1)', fill: 'none' });
+      } catch (e) { }
+    }
+  }
 }
 
 if (typeof window !== 'undefined') {

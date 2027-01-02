@@ -329,7 +329,7 @@ body.dark .statusbar .sbpathbox { background: var(--surface-2); border-color: va
 .cacherow:hover, .dbrow:hover { background: var(--row-hover); }
 .cacherow:active { background: var(--press-bg); transition-duration: 0s; }
 .ws-group .cacherows > * + * { border-top: 1px solid var(--hair); }
-.cacherow { grid-template-columns: 24px minmax(0, 1fr) 110px 80px 80px; }
+.cacherow { grid-template-columns: 40px minmax(0, 1fr) 110px 80px 80px; }
 .cacherow .cname b, .dbrow .dbname b { font-size: 13px; font-weight: 600; color: var(--ink); }
 .cacherow .cname i, .dbrow .dbname i { font-style: normal; font-size: 11.5px; color: var(--ink-2); margin-top: 2px; }
 .csize, .dbsize { text-align: right; color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
@@ -677,12 +677,13 @@ body:not(.dark) .ws-shell .ws-group{background:rgba(15,23,42,.045);box-shadow:in
 .ws-fold-body.ws-fold-list{padding:0;gap:0}
 .ws-fold-acts{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap;flex:0 1 auto;min-width:0;flex-shrink:0}
 .ws-fold-acts label.check{margin:0;display:inline-flex;align-items:center;height:32px;min-height:32px}
-/* 全选=行内 .check：原生 checkbox 与 .cacherow/.check 同一套 16px squircle 方框，可点可聚焦；
+/* 全选=折叠头内的全局滑动开关（#cacheAll 走 05c 全局 input[type=checkbox]），可点可聚焦；
    点它时由 settings-redesign.js 委托先展开折叠头（原生 label→input 不再被禁用指针事件挡住）。 */
 .ws-fold-acts label.cacheall{cursor:pointer}
-.ws-fold-acts label.cacheall input{width:16px;height:16px;border-radius:5px;corner-shape:squircle;
-  border:1.5px solid var(--line-strong);background:var(--input);box-shadow:none;pointer-events:auto}
-.ws-fold-acts label.cacheall input:focus-visible{outline:none;box-shadow:var(--focus-ring)}
+/* 缓存清理页脚行：左状态提示、右清理按钮；#cacheMsg:empty 不占位时按钮仍靠右。 */
+.cachefoot{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:8px 18px 12px}
+.cachefoot>#cacheMsg{flex:1 1 auto;min-width:0;margin:0;padding:0}
+.cachefoot>#cachePurge{flex:none;margin-left:auto}
 .ws-fold-list>.hint,.ws-fold-list .cacherows>.hint{margin:0;padding:8px 18px 12px}
 /* 空状态提示不占行：内容为空时彻底收起，避免折叠体底部残留多余空白。 */
 #cacheMsg:empty,#dataMsg:empty{display:none;padding:0;margin:0}

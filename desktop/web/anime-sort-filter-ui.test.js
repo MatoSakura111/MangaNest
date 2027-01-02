@@ -436,12 +436,16 @@ test('3) 三控件结构与成组样式：同容器/同高/同圆角/分隔线/�
   const group = css.slice(css.indexOf('.anisortgroup{'), css.indexOf('.csel-opt .csel-hint{'));
   assert.ok(/\.anisortgroup\{[^}]*height:32px[^}]*border-radius:var\(--seg-r\)[^}]*background:var\(--seg-track\)/.test(css),
     '组合胶囊：同高/共享圆角/共享玻璃轨道');
-  assert.ok(/\.toolrow \.anisortgroup \.csel\{[^}]*min-width:96px/.test(css), '触发器固定 min-width 防头部抖动');
+  assert.ok(/\.toolrow \.anisortgroup \.csel\{[^}]*min-width:64px/.test(css), '触发器内容自适应最小宽度防头部抖动');
   assert.ok(/\.toolrow \.anisortgroup \.csel>\.csel-face\{[^}]*height:24px/.test(css), '两个下拉触发器同高 24px');
+  assert.ok(/\.toolrow \.anisortgroup \.csel>\.csel-face\{[^}]*background:var\(--surface-3\)/.test(css),
+    '两个下拉触发器用 .seg-thumb 同源浅色面（明确可点击面）');
   assert.ok(/\.toolrow \.anisortgroup \.anisortdir\{[^}]*height:24px[^}]*border-radius:max\(0px,calc\(var\(--seg-r\) - var\(--seg-pad\)\)\)/.test(css),
     '方向按钮与触发器同高同圆角');
-  assert.ok(/\.csel\+\.csel::before,\s*\.toolrow \.anisortgroup \.anisortdir::before\{[^}]*height:14px/.test(css),
-    '控件之间用 hairline 分隔');
+  assert.ok(/\.toolrow \.anisortgroup \.anisortdir\{[^}]*background:var\(--surface-3\)/.test(css),
+    '方向按钮与触发器同浅色面');
+  assert.equal(/\.csel\+\.csel::before|\.toolrow \.anisortgroup \.anisortdir::before/.test(css), false,
+    '不再用生硬的绝对定位竖线分隔');
   assert.ok(/\.csel:has\(> select\.is-active\)>\.csel-face \.lab\{[^}]*color:var\(--accent\)/.test(css),
     '非默认筛选弱强调（accent 文字）');
   assert.ok(/\.anisortdir:focus-visible\{[^}]*box-shadow:var\(--focus-ring\)/.test(css), '方向按钮有焦点环');

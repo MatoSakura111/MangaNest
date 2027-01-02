@@ -371,6 +371,21 @@
     var dataHealthRefresh = byId('dataHealthRefresh');
     var lastWsTab = '';
     var wsOrder = tabBtns.map(function (b) { return b.getAttribute('data-ws-tab'); });
+    /* 页内标签切换：纯 translateX 滑入（不写 opacity，避免透明底透出白光/残影）；
+       时长与曲线对齐 --t-mid / --ease-out (cubic-bezier(.16,1,.3,1))，reduced-motion 直接落位。 */
+    function slidePaneX(el, dir) {
+      if (!el || typeof el.animate !== 'function') return;
+      var reduce = false;
+      try { reduce = !!(root.matchMedia && root.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e) { }
+      if (reduce) return;
+      try {
+        if (el.__wsSlideAnim && el.__wsSlideAnim.cancel) el.__wsSlideAnim.cancel();
+        el.__wsSlideAnim = el.animate([
+          { transform: 'translateX(' + (dir < 0 ? -24 : 24) + 'px)' },
+          { transform: 'translateX(0px)' }
+        ], { duration: 240, easing: 'cubic-bezier(.16,1,.3,1)', fill: 'none' });
+      } catch (e) { }
+    }
     function loadOnce(key, fn) {
       if (loadedWs[key]) return;
       loadedWs[key] = true;
@@ -393,9 +408,9 @@
       });
       try { if (nav && root.SEG && root.SEG.sync) root.SEG.sync(nav); } catch (e) { }
       /* 面板与滑块同向：向右切页签内容从右侧轻入，向左反之；首次激活不播。 */
-      if (shownPane && prevTab && prevTab !== key && root.ANIM && root.ANIM.paneIn) {
+      if (shownPane && prevTab && prevTab !== key) {
         var a = wsOrder.indexOf(prevTab), b2 = wsOrder.indexOf(key);
-        root.ANIM.paneIn(shownPane, { axis: 'x', dir: b2 >= a ? 1 : -1 });
+        slidePaneX(shownPane, b2 >= a ? 1 : -1);
       }
       if (key === 'anime') loadOnce('anime', function () { if (root.MHANIME_SETTINGS && root.MHANIME_SETTINGS.load) root.MHANIME_SETTINGS.load(); });
       if (key === 'remote') loadOnce('remote', function () { if (typeof root.MH_PAINT_WEBDAV === 'function') root.MH_PAINT_WEBDAV(); });

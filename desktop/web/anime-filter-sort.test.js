@@ -205,7 +205,7 @@ test('3) 结构契约：无 aniMore/aniFilterPop；筛选/排序/方向三控件
   assert.equal(ctrl.indexOf('.anifpop'), -1, '05c 选择器列表不应再含 .anifpop');
   const animeCss = read('css/07c-anime-panels.css');
   assert.equal(animeCss.indexOf('.anisep'), -1, '07c 旧 .anisep 特例样式应已删除');
-  assert.ok(/\.toolrow \.anisortgroup \.csel\{[^}]*min-width:96px/.test(animeCss), '下拉触发器固定最小宽度防抖');
+  assert.ok(/\.toolrow \.anisortgroup \.csel\{[^}]*min-width:64px/.test(animeCss), '下拉触发器内容自适应最小宽度防抖');
   assert.ok(/\.toolrow \.anisortgroup \.anisortdir:focus-visible\{[^}]*box-shadow:var\(--focus-ring\)/.test(animeCss),
     '方向按钮有焦点环');
 });

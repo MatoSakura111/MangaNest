@@ -298,12 +298,11 @@ input[type=checkbox]:disabled{opacity:.48;cursor:not-allowed;}
   transform:translateX(15px);
 }
 
-/* 漫画/动画/扫描书卡、回收站列表与缓存清理多选框。 */
+/* 漫画/动画/扫描书卡、回收站列表与队列多选框（缓存清理行不再例外，走全局滑动开关）。 */
 .cellchk input[type=checkbox],
 .rowchk input[type=checkbox],
 .book .chk input[type=checkbox],
-#queueBox .qPick,
-.cacherow input[type=checkbox],#cacheAll{
+#queueBox .qPick{
   width:16px;height:16px;border-radius:5px;
   border:1.5px solid var(--line-strong);background:var(--input);
   box-shadow:none;
@@ -311,8 +310,7 @@ input[type=checkbox]:disabled{opacity:.48;cursor:not-allowed;}
 .cellchk input[type=checkbox]::after,
 .rowchk input[type=checkbox]::after,
 .book .chk input[type=checkbox]::after,
-#queueBox .qPick::after,
-.cacherow input[type=checkbox]::after,#cacheAll::after{
+#queueBox .qPick::after{
   content:"";position:absolute;left:4.5px;top:1px;width:4px;height:8px;
   border-radius:0;background:transparent;box-shadow:none;
   border:solid #fff;border-width:0 2px 2px 0;
@@ -322,8 +320,7 @@ input[type=checkbox]:disabled{opacity:.48;cursor:not-allowed;}
 .cellchk input[type=checkbox]:checked::after,
 .rowchk input[type=checkbox]:checked::after,
 .book .chk input[type=checkbox]:checked::after,
-#queueBox .qPick:checked::after,
-.cacherow input[type=checkbox]:checked::after,#cacheAll:checked::after{
+#queueBox .qPick:checked::after{
   opacity:1;transform:rotate(45deg) scale(1);
 }
 @media (prefers-reduced-motion:reduce){

@@ -135,6 +135,95 @@ test('non-wallpaper tab switch: pure directional slide, zero opacity flash, zero
   assert.equal(s2.style.transform, '', 'inline transform cleaned at end');
 });
 
+test('wallpaper tab switch: old page yields same frame with no overlay layer, new page pure directional slide, zero opacity', () => {
+  const rafQ = [];
+  const s1 = makeSection('tab-anime', true);
+  const s2 = makeSection('tab-set', false);
+  const all = [s1, s2];
+  const mainCls = new Set();
+  const main = {
+    style: {},
+    scrollTop: 0,
+    classList: {
+      add: (c) => mainCls.add(c),
+      remove: (c) => mainCls.delete(c),
+      contains: (c) => mainCls.has(c),
+      toggle: () => {},
+    },
+    querySelectorAll: (sel) => (sel === 'section' ? all : []),
+    getBoundingClientRect: () => ({ left: 200, top: 40, width: 960, height: 700 }),
+  };
+  s1.parentNode = main; s2.parentNode = main;
+
+  const win = { matchMedia: () => ({ matches: false }), dispatchEvent: () => true };
+  const ctx = {
+    window: win,
+    Event: function (n) { this.type = n; },
+    document: {
+      readyState: 'complete',
+      body: { classList: { contains: (c) => c === 'has-bg' } },
+      querySelector: (sel) => (sel === 'main' ? main : null),
+      getElementById: () => null,
+      createElement: () => ({ style: {}, appendChild() {} }),
+      querySelectorAll: () => [],
+      addEventListener: () => {},
+    },
+    requestAnimationFrame: (fn) => { rafQ.push(fn); return rafQ.length; },
+    cancelAnimationFrame: () => {},
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    Math,
+  };
+  vm.createContext(ctx);
+  vm.runInContext(animJs, ctx, { filename: 'anim.js' });
+  vm.runInContext(tabfadeJs, ctx, { filename: 'tabfade.js' });
+
+  assert.equal(ctx.window.ANIM.switchTab(s2, { scrollTop: 0, dir: 1 }), true);
+  assert.equal(mainCls.has('anim-host'), false, '壁纸切页不得添加 anim-host 覆盖宿主');
+  assert.equal(s1.classList.contains('active'), false, '旧页同帧失去 active');
+  assert.equal(s1.classList.contains('anim-out'), false, '旧页不得挂 anim-out 覆盖层');
+  assert.equal(s1.style.position || '', '', '旧页不得写 absolute position 覆盖层');
+  assert.equal(s1.style.zIndex || '', '', '旧页不得写 zIndex 覆盖层');
+  assert.equal(s1.style.transform || '', '', '旧页不得保留位移内联样式');
+  assert.equal(s2.classList.contains('active'), true, '新页进流 active');
+  assert.equal(s2.style.opacity, '', '壁纸新页起始不得写 opacity');
+  const startM = /translateX\((-?[\d.]+)px\)/.exec(s2.style.transform || '');
+  assert.ok(startM && Number(startM[1]) > 35 && Number(startM[1]) <= 40.01,
+    `dir=1 新页应从 +40px 方向滑入，实际 ${s2.style.transform}`);
+
+  let clock = 0;
+  const xs = [];
+  let overlapFrames = 0;
+  let ghostLayerFrames = 0;
+  while (clock < 320 && rafQ.length) {
+    clock += 16;
+    rafQ.splice(0).forEach((cb) => cb(clock));
+    const v1 = s1.classList.contains('active') ? parseFloat(s1.style.opacity === '' ? '1' : s1.style.opacity) : 0;
+    const v2 = s2.classList.contains('active') ? parseFloat(s2.style.opacity === '' ? '1' : s2.style.opacity) : 0;
+    if (v1 > 0.01 && v2 > 0.01) overlapFrames++;
+    if (s1.classList.contains('anim-out') || s1.style.position || s1.style.zIndex) ghostLayerFrames++;
+    assert.equal(s2.style.opacity, '', '壁纸新页任何一帧不得写 opacity');
+    assert.equal(s1.style.opacity, '', '壁纸旧页任何一帧不得写 opacity');
+    assert.equal(mainCls.has('anim-host'), false, '壁纸切页全程不得进入 anim-host 覆盖宿主态');
+    const m = /translateX\((-?[\d.]+)px\)/.exec(s2.style.transform || '');
+    if (m) xs.push(Number(m[1]));
+  }
+  assert.equal(overlapFrames, 0, `有壁纸切页全程不得两页同时可见，实际重叠 ${overlapFrames} 帧`);
+  assert.equal(ghostLayerFrames, 0, `有壁纸旧页不得作为覆盖层残留，实际 ${ghostLayerFrames} 帧`);
+  assert.ok(xs.length > 3, '新页方向滑入帧数不足');
+  for (let i = 0; i < xs.length; i++) {
+    assert.ok(xs[i] >= -0.001 && xs[i] <= 40.01, `新页位移须有界不超调，第 ${i} 帧 ${xs[i]}`);
+    if (i > 0) assert.ok(xs[i] <= xs[i - 1] + 0.01, `新页位移应单调收拢，第 ${i} 帧 ${xs[i]}`);
+  }
+  assert.equal(s2.opWrites.length, 0, '壁纸切页新页 opacity 零写入');
+  assert.equal(s1.opWrites.length, 0, '壁纸切页旧页 opacity 零写入');
+  assert.equal(s1.classList.contains('active'), false, '旧页收尾保持非 active');
+  assert.equal(s2.classList.contains('active'), true, '新页收尾保持 active');
+  assert.equal(s2.style.opacity, '');
+  assert.equal(s2.style.transform, '');
+  assert.equal(s2.style.willChange, '');
+});
+
 test('viewSwap valley >= 0.8 (no bare white flash, clean swap point) and paneIn floor >= 0.78', () => {
   const { ANIM, pump } = buildAnimSandbox();
 

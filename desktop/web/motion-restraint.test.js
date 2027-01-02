@@ -5,7 +5,7 @@
    2) floatIn 默认有浮起，显式 lift:0 仍严格零纵向位移；
    3) listIn 前排轻错峰、起始透明度 ≥0.6、封顶 30 项不碰后续项、重入清旧批无内联残留；
    4) viewSwap 保持 ≥0.82 高谷值单次换内容并带收放，结束清空内联样式；
-   5) switchTab 壁纸模式新页 opacity 全程不碰（玻璃亮度保护）但有位移滑入，旧页只位移退出不写 opacity 淡出，连点不空白不串台；无壁纸纯方向位移零叠页且 opacity 零写入；
+   5) switchTab 有/无壁纸统一零重叠：旧页同帧让位（摘 active、清内联样式，不写 absolute/zIndex 覆盖层，不挂 anim-out/anim-host），新页只写 transform 零 opacity 写入且方向位移单调收敛，连点不空白不串台；
    6) 顶栏 .railtabs-ind 指示条首帧无过渡落位、切页滑动、无选中文字页签时隐藏；
    7) 共享 cubic-bezier(.16,1,.3,1) 求解器同输入同输出、单调无过冲，tween 与兼容别名共用同一条曲线。 */
 
@@ -313,50 +313,61 @@ function buildTabMain(ctx, hasBg) {
   return { main, sections, mainCls };
 }
 
-test('switchTab 壁纸模式：新页 opacity 零写入、方向滑入有界、连点不空白不串台、不建壁纸替身', () => {
+test('switchTab 壁纸模式：旧页同帧让位零覆盖层、新页 opacity 零写入只做方向滑入、连点不空白不串台、不建壁纸替身', () => {
   const { ANIM, pump, events, ctx } = buildAnimSandbox({ hasBg: true });
   const { main, sections, mainCls } = buildTabMain(ctx, true);
   const [sLib, sAni, sSet] = sections;
 
   assert.equal(ANIM.switchTab(sAni, { dir: 1, scrollTop: 0 }), true);
-  assert.ok(mainCls.contains('anim-host'), '壁纸过场期间 main 应带 anim-host');
-  assert.ok(sAni.classList.contains('active') && sLib.classList.contains('active'), '壁纸交接期旧页覆盖退出、新页进流');
+  assert.equal(mainCls.contains('anim-host'), false, '壁纸切页不得再挂 anim-host 覆盖宿主态');
+  assert.equal(sAni.classList.contains('active'), true, '壁纸新页应进流 active');
+  assert.equal(sLib.classList.contains('active'), false, '旧页必须同帧摘 active 让位（不得叠在新页上方）');
+  assert.equal(sLib.classList.contains('anim-out'), false, '旧页不得挂 anim-out 覆盖层');
+  assert.equal(sLib.style.position, '', '旧页不得冻结为 absolute 覆盖层');
+  assert.equal(sLib.style.zIndex, '', '旧页不得写 zIndex 覆盖层');
+  assert.equal(sLib.style.transform, '', '旧页让位后不得保留位移内联样式');
+  assert.equal(sAni.style.transform, 'translateX(40px)', 'dir=1 新页从 +40px 方向起点滑入');
+  assert.equal(sAni.style.opacity, '', '壁纸模式新页起始不得写 opacity');
 
   const xs = [];
-  const oldXs = [];
-  for (let f = 0; f < 40 && rafAlive(); f++) {
+  for (let f = 0; f < 40 && sAni.style.transform !== ''; f++) {
     pump(1);
     assert.equal(sAni.style.opacity, '', `壁纸模式新页任何一帧都不得写 opacity（玻璃亮度保护），第 ${f} 帧写了 ${sAni.style.opacity}`);
-    assert.equal(sLib.style.opacity, '', `壁纸模式旧页退场不得写 opacity 淡出（消除双影/残影），第 ${f} 帧写了 ${sLib.style.opacity}`);
+    assert.equal(sLib.style.opacity, '', `旧页让位不得写 opacity，第 ${f} 帧写了 ${sLib.style.opacity}`);
+    assert.equal(sLib.classList.contains('active'), false, `旧页全程不得重新 active，第 ${f} 帧`);
+    assert.equal(sLib.classList.contains('anim-out'), false, `旧页全程不得成为 anim-out 覆盖层，第 ${f} 帧`);
+    assert.equal(sLib.style.position, '', `旧页全程不得写 position 覆盖层，第 ${f} 帧`);
+    assert.equal(sLib.style.zIndex, '', `旧页全程不得写 zIndex 覆盖层，第 ${f} 帧`);
     const x = txOf(sAni.style.transform);
     if (x !== null) xs.push(x);
-    const ox = txOf(sLib.style.transform);
-    if (ox !== null) oldXs.push(ox);
   }
-  function rafAlive() { return sAni.style.transform !== ''; }
   assert.ok(xs.length >= 8, `新页应有足够多帧滑入，实际 ${xs.length}`);
-  assert.ok(oldXs.some((x) => x <= -10), `旧页应反向位移退出（dir=1 向负向漂移），实际 ${oldXs.join(',')}`);
-  for (let i = 1; i < oldXs.length; i++) {
-    assert.ok(oldXs[i] <= oldXs[i - 1] + 0.01, `旧页退场位移应单调外移，第 ${i} 帧 ${oldXs[i]} > ${oldXs[i - 1]}`);
-  }
+  assert.equal(sAni.opWrites.length, 0, '壁纸切页新页 opacity 零写入');
+  assert.equal(sLib.opWrites.length, 0, '壁纸切页旧页 opacity 零写入');
+  assert.equal(sLib.tfWrites.length, 0, '壁纸切页旧页不得做覆盖层位移动画');
   assert.ok(xs[0] >= 35 && xs[0] <= 40.01, `dir=1 新页应从右侧 +40px 附近滑入，实际 ${xs[0]}`);
   for (let i = 0; i < xs.length; i++) {
     assert.ok(xs[i] >= -0.001, `新页位移不得越过终点超调，第 ${i} 帧 ${xs[i]}`);
     if (i > 0) assert.ok(xs[i] <= xs[i - 1] + 0.01, '新页位移应单调收拢');
   }
-  assert.equal(sLib.classList.contains('active'), false, '收尾后旧页必须摘掉 active');
+  assert.equal(sLib.classList.contains('active'), false, '收尾后旧页必须保持非 active');
   assert.equal(sAni.classList.contains('active'), true, '收尾后新页保持 active');
   assert.equal(mainCls.contains('anim-host'), false);
   for (const s of sections) {
     assert.equal(s.style.opacity, '', '收尾后所有 section opacity 必须清空');
     assert.equal(s.style.transform, '', '收尾后所有 section transform 必须清空');
     assert.equal(s.style.willChange, '', '收尾后所有 section willChange 必须清空');
+    assert.equal(s.style.position, '', '收尾后所有 section position 必须清空');
+    assert.equal(s.style.zIndex, '', '收尾后所有 section zIndex 必须清空');
+    assert.equal(s.classList.contains('anim-out'), false, '收尾后所有 section 不得残留 anim-out');
   }
   assert.equal(events.filter((t) => t === 'anim:tab').length, 1, '完成一次切页只派发一次 anim:tab');
 
-  // 反向切换：dir=-1 新页从左侧负向滑入
+  // 反向切换：dir=-1 新页从左侧负向滑入，旧页同样同帧让位
   ANIM.switchTab(sLib, { dir: -1, scrollTop: 0 });
   assert.ok(txOf(sLib.style.transform) < -30, `dir=-1 应从左侧负向滑入，实际 ${sLib.style.transform}`);
+  assert.equal(sAni.classList.contains('active'), false, '反向切换旧页同样同帧让位');
+  assert.equal(sAni.style.position, '', '反向切换旧页不得保留覆盖层定位');
   pump(40);
   assert.equal(sLib.classList.contains('active'), true);
 
@@ -373,6 +384,9 @@ test('switchTab 壁纸模式：新页 opacity 零写入、方向滑入有界、�
     assert.equal(s.style.transform, '');
     assert.equal(s.style.transition, '');
     assert.equal(s.style.willChange, '');
+    assert.equal(s.style.position, '');
+    assert.equal(s.style.zIndex, '');
+    assert.equal(s.classList.contains('anim-out'), false);
   }
 });
 
@@ -423,6 +437,23 @@ test('prefers-reduced-motion 下 switchTab 瞬时落位不残留内联样式', (
   for (const s of sections) {
     assert.equal(s.style.opacity, '');
     assert.equal(s.style.transform, '');
+    assert.equal(s.style.position, '');
+    assert.equal(s.style.zIndex, '');
+    assert.equal(s.classList.contains('anim-out'), false);
+  }
+
+  // instant 选项与 reduced 同路：有壁纸也立即落位，不建覆盖层、不写位移/透明度
+  const inst = buildAnimSandbox({ hasBg: true });
+  const im = buildTabMain(inst.ctx, true);
+  assert.equal(inst.ANIM.switchTab(im.sections[1], { dir: 1, instant: true, scrollTop: 0 }), true);
+  assert.equal(im.sections[0].classList.contains('active'), false, 'instant 旧页立即让位');
+  assert.equal(im.sections[1].classList.contains('active'), true, 'instant 新页立即 active');
+  assert.equal(im.mainCls.contains('anim-host'), false, 'instant 不得挂 anim-host');
+  for (const s of im.sections) {
+    assert.equal(s.style.opacity, '');
+    assert.equal(s.style.transform, '');
+    assert.equal(s.style.position, '');
+    assert.equal(s.classList.contains('anim-out'), false);
   }
 });
 
@@ -902,13 +933,15 @@ test('tabPageIn：壁纸模式只动 transform 零 opacity 写入，无壁纸纯
   assert.equal(pbox.style.opacity, '');
   assert.equal(pbox.style.transform, '');
 
-  // 3) switchTab skipOut：来源页为子页时壁纸模式不挂旧根页 anim-out，仅新页滑入且不写 opacity
+  // 3) switchTab skipOut：旧页同帧让位、无 anim-out/anim-host，仅新页滑入且不写 opacity
   const { main, sections, mainCls } = buildTabMain(bg.ctx, true);
   const [s1, s2] = sections;
   main.scrollTop = 0;
   assert.equal(bg.ANIM.switchTab(s2, { dir: 1, skipOut: true, scrollTop: 0 }), true);
   assert.equal(mainCls.contains('anim-host'), false, 'skipOut 不应进入旧页覆盖宿主态');
   assert.equal(s1.classList.contains('active'), false, 'skipOut 旧根页应同帧让位');
+  assert.equal(s1.classList.contains('anim-out'), false, 'skipOut 旧根页不得挂 anim-out');
+  assert.equal(s1.style.position, '');
   assert.equal(s2.style.opacity, '', 'skipOut 壁纸模式新页仍不得写 opacity');
   assert.equal(txOf(s2.style.transform), 40);
   bg.pump(40);

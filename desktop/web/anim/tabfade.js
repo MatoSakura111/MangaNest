@@ -2,10 +2,9 @@
 
 /* anim/tabfade.js — 主标签切换唯一入口 ANIM.switchTab。
    契约：方向性空间交接（opts.dir 1 前进 / -1 后退，由 gotoTab 按页签次序给出）；
-   有壁纸时新页**绝不写 opacity**（opacity<1 会让玻璃 backdrop-filter 掉亮度台阶，transform 实测不掉），
-   只让新页做 translateX 滑入、旧页绝对定位反向位移退出（不再用 opacity 淡出覆盖层，消除双影/残影），
-   全程不盖壁纸替身、不叠双重曝光；
-   无壁纸时旧页同帧让位（零重叠），新页同样只做 34px 方向位移滑入、不写 opacity（不闪浅底画布）；
+   有/无壁纸统一：旧页同帧让位（摘 active + 清内联样式，绝不冻结为 absolute 覆盖层，杜绝残影/叠页），
+   新页进流后只做纯 translateX 方向滑入（有壁纸 40px/280ms、无壁纸 34px/240ms），全程**绝不写 opacity**
+   （opacity<1 会让玻璃 backdrop-filter 掉亮度台阶；不盖壁纸替身、不叠双重曝光、不闪浅底画布）；
    世代号 tabTok 防连点串台，reduced-motion / instant 立即落位；曲线复用 anim.js 共享 cubic-bezier(.16,1,.3,1) 求解器。 */
 (function () {
   "use strict";
@@ -13,9 +12,8 @@
   if (ANIM.__r6veil) return;
   ANIM.__r6veil = 1;
 
-  var TAB_CUR_DRIFT = 24;     /* 壁纸模式旧页反向位移退出幅度 */
-  var TAB_NEXT_X = 40;        /* 壁纸模式新页滑入起点位移 */
-  var TAB_MS = 280;           /* 壁纸模式总时长（新页滑入完成即收尾） */
+  var TAB_NEXT_X = 40;        /* 有壁纸模式新页滑入起点位移 */
+  var TAB_MS = 280;           /* 有壁纸模式新页滑入时长 */
   var PLAIN_IN_MS = 240;      /* 无壁纸新页方向位移滑入时长 */
   var PLAIN_X = 34;           /* 无壁纸新页滑入起点位移 */
 
@@ -93,7 +91,6 @@
     var all = main.querySelectorAll("section"), cur = null, i;
     var targetScroll = (opts && typeof opts.scrollTop === "number" && opts.scrollTop > 0) ? opts.scrollTop : 0;
     var dir = (opts && opts.dir < 0) ? -1 : 1;
-    var skipOut = !!(opts && opts.skipOut);
 
     for (i = 0; i < all.length; i++) strip(all[i]);
 
@@ -117,78 +114,19 @@
 
     var hasBg = !!(document.body && document.body.classList.contains("has-bg"));
 
-    /* 无壁纸或来源页是子页（根页本就被遮罩隐藏）：旧页同帧让位，新页方向滑入（不叠双重曝光、不闪旧根页）。 */
-    if (!hasBg || skipOut) {
-      for (i = 0; i < all.length; i++) all[i].classList.remove("active");
-      main.classList.remove("anim-host");
-      next.classList.add("active");
-      strip(next);
-      main.scrollTop = targetScroll;
-      tabCur = next;
-
-      var cleanupPlain = function () {
-        strip(next);
-        try { window.dispatchEvent(new Event("anim:tab")); } catch (e) { }
-      };
-      slideIn(next, { dir: dir, hasBg: hasBg, tok: tok, pointerNone: true, onDone: cleanupPlain });
-      return true;
-    }
-
-    /* 有壁纸：量取旧页当前视口矩形后冻结为覆盖层退出；新页进流、保持 opacity=1 只做滑入。 */
-    var mr = main.getBoundingClientRect();
-    var cr = cur.getBoundingClientRect();
-    var left = cr.left - mr.left;
-    var top = cr.top - mr.top + targetScroll;
-    var wid = cr.width;
-
-    for (i = 0; i < all.length; i++) {
-      if (all[i] !== cur) all[i].classList.remove("active");
-    }
-
-    cur.classList.add("anim-out");
-    cur.style.position = "absolute";
-    cur.style.left = left + "px";
-    cur.style.top = top + "px";
-    cur.style.width = wid + "px";
-    cur.style.right = "auto";
-    cur.style.bottom = "auto";
-    cur.style.transition = "none";
-    cur.style.willChange = "transform";
-    cur.style.transform = "translateX(0px)";
-
-    next.classList.add("active", "anim-in");
-    next.style.transition = "none";
-    next.style.willChange = "transform";
-    next.style.transform = "translateX(" + (dir * TAB_NEXT_X) + "px)";
-
-    main.classList.add("anim-host");
+    /* 有/无壁纸统一：旧页同帧让位（移除 active、清内联样式，不冻结覆盖层），新页进流纯位移滑入、不写 opacity。 */
+    for (i = 0; i < all.length; i++) all[i].classList.remove("active");
+    main.classList.remove("anim-host");
+    next.classList.add("active");
+    strip(next);
     main.scrollTop = targetScroll;
     tabCur = next;
 
-    var t0 = 0, done = false;
-    function finish() {
-      if (tok !== tabTok || done) return;
-      done = true;
+    var cleanup = function () {
       strip(next);
-      strip(cur);
-      cur.classList.remove("active");
-      main.classList.remove("anim-host");
-      main.style.minHeight = "";
-      tabCur = next;
       try { window.dispatchEvent(new Event("anim:tab")); } catch (e) { }
-    }
-    function tick(ts) {
-      if (tok !== tabTok || done) return;
-      if (!t0) t0 = ts;
-      var t = ts - t0;
-      var p = Math.min(1, t / TAB_MS);
-      var e = easeOut(p);
-      cur.style.transform = "translateX(" + (-dir * TAB_CUR_DRIFT * e).toFixed(2) + "px)";
-      next.style.transform = "translateX(" + (dir * TAB_NEXT_X * (1 - e)).toFixed(2) + "px)";
-      if (t < TAB_MS) requestAnimationFrame(tick); else finish();
-    }
-    requestAnimationFrame(tick);
-    setTimeout(finish, TAB_MS + 600);
+    };
+    slideIn(next, { dir: dir, hasBg: hasBg, tok: tok, pointerNone: true, onDone: cleanup });
     return true;
   };
 })();

@@ -244,7 +244,7 @@ code{font-family:ui-monospace,Consolas,monospace;background:var(--hover);
 #reloadLib.spin svg{animation:mhSpin .75s cubic-bezier(.4,0,.2,1)}
 @keyframes mhSpin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
 
-#libContent.libflash,#aniBody.libflash{animation:mhFlash .34s ease both}
+#libContent.libflash,#aniBody.libflash{animation:mhFlash var(--t-slow) var(--ease-out) both}
 @keyframes mhFlash{from{opacity:.3}to{opacity:1}}
 
 @media (prefers-reduced-motion:reduce){

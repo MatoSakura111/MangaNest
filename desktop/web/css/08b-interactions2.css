@@ -182,7 +182,7 @@ body.rc-dock-on #tab-recycle{padding-bottom:110px;}
   box-shadow:0 1px 3px rgba(0,0,0,.18);
   border:0;
   opacity:0;z-index:0;pointer-events:none;
-  transition:transform var(--t-mid) var(--ease-out),width var(--t-mid) var(--ease-out);
+  transition:transform var(--t-fast) var(--ease-out),width var(--t-fast) var(--ease-out);
 }
 @media (prefers-reduced-motion:reduce){.seg .seg-thumb{transition:none}}
 
@@ -258,11 +258,11 @@ body.rc-dock-on #tab-recycle{padding-bottom:110px;}
   border:0;box-shadow:none;outline:none;background:none;
 }
 
-.mh-flash { position: relative; animation: mhFlashBox 1.1s ease-in-out 3; }
+.mh-flash { position: relative; animation: mhFlashBox var(--t-slow) var(--ease-out) 3; }
 .mh-flash::after {
   content: ""; position: absolute; inset: -4px; border-radius: var(--radius-sm);
   border: 2px solid var(--accent); pointer-events: none;
-  animation: mhFlashRing 1.1s ease-out 3;
+  animation: mhFlashRing var(--t-slow) var(--ease-out) 3;
 }
 @keyframes mhFlashBox {
   0%, 100% { box-shadow: 0 0 0 0 transparent; }

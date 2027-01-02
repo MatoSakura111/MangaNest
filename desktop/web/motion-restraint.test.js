@@ -1,12 +1,13 @@
 'use strict';
 
 /* 动效行为契约（用户最新口径：「按压克制不动、转场灵动有界」）——全部跑真函数/事件逐帧采样，不查源码字符串：
-   1) paneIn 有真实方向位移且单调无超调，外部夸张 dist/ms 被限幅，axis:'none' 不写 transform；
+   1) paneIn 有真实方向位移且单调无超调，外部夸张 dist/ms/from 被限幅（floor ≥0.78），axis:'none' 不写 transform；
    2) floatIn 默认有浮起，显式 lift:0 仍严格零纵向位移；
-   3) listIn 前排轻错峰、封顶 30 项不碰后续项、重入清旧批无内联残留；
-   4) viewSwap 保持 0.45 谷值单次换内容并带收放，结束清空内联样式；
-   5) switchTab 壁纸模式新页 opacity 全程不碰（玻璃亮度保护）但有位移滑入，连点不空白不串台；无壁纸方向正确零叠页；
-   6) 顶栏 .railtabs-ind 指示条首帧无过渡落位、切页滑动、无选中文字页签时隐藏。 */
+   3) listIn 前排轻错峰、起始透明度 ≥0.6、封顶 30 项不碰后续项、重入清旧批无内联残留；
+   4) viewSwap 保持 ≥0.82 高谷值单次换内容并带收放，结束清空内联样式；
+   5) switchTab 壁纸模式新页 opacity 全程不碰（玻璃亮度保护）但有位移滑入，旧页只位移退出不写 opacity 淡出，连点不空白不串台；无壁纸纯方向位移零叠页且 opacity 零写入；
+   6) 顶栏 .railtabs-ind 指示条首帧无过渡落位、切页滑动、无选中文字页签时隐藏；
+   7) 共享 cubic-bezier(.16,1,.3,1) 求解器同输入同输出、单调无过冲，tween 与兼容别名共用同一条曲线。 */
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -116,7 +117,7 @@ test('paneIn：方向滑入可感知、单调无超调，外部夸张参数被�
   ANIM.paneIn(el, { axis: 'x', dir: 1 });
   assert.equal(txOf(el.style.transform), 24, 'paneIn x 默认起点为 +24px（dir=1 从右侧滑入）');
   const op0 = Number(el.style.opacity);
-  assert.ok(op0 >= 0.55 && op0 < 1, `paneIn 起始透明度应在 [0.55,1) 内，实际 ${op0}`);
+  assert.ok(op0 >= 0.78 && op0 < 1, `paneIn 起始透明度应在 [0.78,1) 内，实际 ${op0}`);
 
   const xs = [];
   const ops = [];
@@ -140,7 +141,7 @@ test('paneIn：方向滑入可感知、单调无超调，外部夸张参数被�
   ANIM.paneIn(rev, { axis: 'y', dir: -1, dist: 120, ms: 1500, from: 0.05 });
   const y0 = tyOf(rev.style.transform);
   assert.ok(y0 < 0 && Math.abs(y0) <= 32.01, `dir=-1 应从上方滑入且 dist 被限幅 ≤32px，实际 ${y0}`);
-  assert.ok(Number(rev.style.opacity) >= 0.55, `from 下限保护应 ≥0.55，实际 ${rev.style.opacity}`);
+  assert.ok(Number(rev.style.opacity) >= 0.78, `from 下限保护应 ≥0.78，实际 ${rev.style.opacity}`);
   for (let i = 0; i < 20; i++) pump(1); // 320ms 内必须已收尾（1500ms 未被采纳）
   assert.equal(rev.style.opacity, '', '夸张 ms:1500 不得把动画拉长到 320ms 仍未结束');
   assert.equal(rev.style.transform, '');
@@ -153,10 +154,43 @@ test('paneIn：方向滑入可感知、单调无超调，外部夸张参数被�
   assert.equal(pure.style.opacity, '');
 });
 
+test('共享 cubic-bezier(.16,1,.3,1) 求解器：同输入同输出、单调无过冲，tween 与兼容别名共用同一条曲线', () => {
+  const { ANIM, pump } = buildAnimSandbox();
+  const f = ANIM.easeOutBezier;
+  assert.equal(typeof f, 'function', '应导出共享 cubic-bezier 求解器 ANIM.easeOutBezier');
+  assert.equal(f(0), 0);
+  assert.equal(f(1), 1);
+  let prev = -1;
+  for (let i = 0; i <= 100; i++) {
+    const p = i / 100;
+    const y = f(p);
+    assert.ok(Number.isFinite(y), `曲线输出必须有限，f(${p})=${y}`);
+    assert.ok(y >= -1e-9 && y <= 1 + 1e-9, `不得过冲/回弹，f(${p})=${y}`);
+    assert.ok(y >= prev - 1e-9, `曲线必须单调递增，f(${p})=${y} < 前值 ${prev}`);
+    prev = y;
+  }
+  for (const p of [0, 0.1, 0.25, 0.5, 0.75, 0.9, 1]) {
+    assert.equal(f(p), f(p), `同输入同输出，p=${p}`);
+    assert.equal(ANIM.easeOutCubic(p), f(p), 'easeOutCubic 兼容别名必须指向同一求解器');
+    assert.equal(ANIM.easeOutQuint(p), f(p), 'easeOutQuint 兼容别名必须指向同一求解器');
+  }
+  assert.ok(f(0.25) > 0.25, 'ease-out 应领先线性进度');
+  assert.ok(f(0.5) > 0.9 && f(0.5) < 1, `ease-out 前半程应快速进入收尾段，f(0.5)=${f(0.5)}`);
+
+  const vals = [];
+  ANIM.tween(100, (e) => vals.push(e));
+  pump(1);
+  pump(1);
+  assert.ok(vals.length >= 2, 'tween 应逐帧回调');
+  assert.equal(vals[1], f(0.16), `tween 默认曲线应等于共享求解器，got ${vals[1]} want ${f(0.16)}`);
+});
+
 test('floatIn：默认带浮起，显式 lift:0 全程零位移，reduced-motion 瞬时清空', () => {
   const { ANIM, pump } = buildAnimSandbox();
   const el = makeStyleEl();
   ANIM.floatIn(el);
+  const op0 = Number(el.style.opacity);
+  assert.ok(op0 >= 0.78 && op0 < 1, `floatIn 起始透明度应 ≥0.78 防透底，实际 ${op0}`);
   const ys = [];
   for (let i = 0; i < 40 && (el.style.opacity !== '' || el.style.transform !== ''); i++) {
     pump(1);
@@ -169,6 +203,7 @@ test('floatIn：默认带浮起，显式 lift:0 全程零位移，reduced-motion
 
   const zero = makeStyleEl();
   ANIM.floatIn(zero, { lift: 0, ms: 200 });
+  assert.ok(Number(zero.style.opacity) >= 0.78, `floatIn lift:0 起始透明度仍应 ≥0.78，实际 ${zero.style.opacity}`);
   for (let i = 0; i < 30 && (zero.style.opacity !== '' || zero.style.transform !== ''); i++) {
     pump(1);
     if (zero.style.transform !== '') assert.equal(tyOf(zero.style.transform), 0, '显式 lift:0 必须零纵向位移');
@@ -198,6 +233,8 @@ test('listIn：前排轻错峰、30 项封顶不碰后排、重入清旧批无�
   ANIM.listIn(box, '.librow');
   for (let i = 0; i < 30; i++) {
     assert.equal(items[i].style.transform, 'translateY(12px)', `前 30 项第 ${i} 项初始浮起 12px`);
+    const op = Number(items[i].style.opacity);
+    assert.ok(op >= 0.6 && op < 1, `listIn 起始透明度应 ≥0.6 防透底，第 ${i} 项 ${op}`);
   }
   for (let i = 30; i < 40; i++) {
     assert.equal(items[i].style.opacity, '', `第 ${i} 项超出封顶不得写 opacity`);
@@ -211,6 +248,10 @@ test('listIn：前排轻错峰、30 项封顶不碰后排、重入清旧批无�
   const nextItems = Array.from({ length: 12 }, () => makeStyleEl());
   ANIM.armList();
   ANIM.listIn({ querySelectorAll: () => nextItems }, '.librow');
+  for (const it of nextItems) {
+    const op = Number(it.style.opacity);
+    assert.ok(op >= 0.6 && op < 1, `listIn 重入批次起始透明度应 ≥0.6，实际 ${op}`);
+  }
   for (const it of items) {
     assert.equal(it.style.opacity, '', '重入后旧批 opacity 不得残留');
     assert.equal(it.style.transform, '', '重入后旧批 transform 不得残留');
@@ -218,6 +259,9 @@ test('listIn：前排轻错峰、30 项封顶不碰后排、重入清旧批无�
   for (let f = 0; f < 40; f++) {
     pump(1);
     for (const it of nextItems) {
+      if (it.style.opacity !== '') {
+        assert.ok(Number(it.style.opacity) >= 0.6, `listIn 补间中透明度不得低于 0.6，实际 ${it.style.opacity}`);
+      }
       if (it.style.transform) {
         const y = tyOf(it.style.transform);
         assert.ok(y !== null && y >= -0.001 && y <= 12.01, `listIn 位移应在 [0,12] 内，实际 ${y}`);
@@ -231,7 +275,7 @@ test('listIn：前排轻错峰、30 项封顶不碰后排、重入清旧批无�
   }
 });
 
-test('viewSwap：0.45 谷值单次换内容 + 收放轨迹 + 结束清空内联样式', () => {
+test('viewSwap：≥0.82 高谷值单次换内容 + 收放轨迹 + 结束清空内联样式', () => {
   const { ANIM, pump } = buildAnimSandbox();
   const box = makeStyleEl();
   let calls = 0;
@@ -239,9 +283,10 @@ test('viewSwap：0.45 谷值单次换内容 + 收放轨迹 + 结束清空内联�
   ANIM.viewSwap(box, () => { calls++; opAtSwap = box.style.opacity; });
   pump(50);
   assert.equal(calls, 1, 'viewSwap 应恰好调用一次 swap');
-  assert.equal(Number(opAtSwap), 0.45, 'swap 必须发生在 0.45 透明度谷值帧');
+  assert.ok(Number(opAtSwap) >= 0.82 && Number(opAtSwap) <= 0.86,
+    `swap 必须发生在 ~0.84 高谷值帧（不露近白画布），实际 ${opAtSwap}`);
   const minOp = Math.min(...box.opWrites);
-  assert.ok(minOp >= 0.44 && minOp <= 0.46, `谷值不得低于 0.44 防闪白，实际 ${minOp}`);
+  assert.ok(minOp >= 0.82 && minOp <= 0.86, `谷值不得低于 0.82 防闪白，实际 ${minOp}`);
   assert.ok(box.tfWrites.some((t) => /scale\(0\.98[6-9]/.test(t)), 'viewSwap 应有可感知的收放过程');
   assert.equal(box.style.opacity, '');
   assert.equal(box.style.transform, '');
@@ -278,14 +323,22 @@ test('switchTab 壁纸模式：新页 opacity 零写入、方向滑入有界、�
   assert.ok(sAni.classList.contains('active') && sLib.classList.contains('active'), '壁纸交接期旧页覆盖退出、新页进流');
 
   const xs = [];
+  const oldXs = [];
   for (let f = 0; f < 40 && rafAlive(); f++) {
     pump(1);
     assert.equal(sAni.style.opacity, '', `壁纸模式新页任何一帧都不得写 opacity（玻璃亮度保护），第 ${f} 帧写了 ${sAni.style.opacity}`);
+    assert.equal(sLib.style.opacity, '', `壁纸模式旧页退场不得写 opacity 淡出（消除双影/残影），第 ${f} 帧写了 ${sLib.style.opacity}`);
     const x = txOf(sAni.style.transform);
     if (x !== null) xs.push(x);
+    const ox = txOf(sLib.style.transform);
+    if (ox !== null) oldXs.push(ox);
   }
   function rafAlive() { return sAni.style.transform !== ''; }
   assert.ok(xs.length >= 8, `新页应有足够多帧滑入，实际 ${xs.length}`);
+  assert.ok(oldXs.some((x) => x <= -10), `旧页应反向位移退出（dir=1 向负向漂移），实际 ${oldXs.join(',')}`);
+  for (let i = 1; i < oldXs.length; i++) {
+    assert.ok(oldXs[i] <= oldXs[i - 1] + 0.01, `旧页退场位移应单调外移，第 ${i} 帧 ${oldXs[i]} > ${oldXs[i - 1]}`);
+  }
   assert.ok(xs[0] >= 35 && xs[0] <= 40.01, `dir=1 新页应从右侧 +40px 附近滑入，实际 ${xs[0]}`);
   for (let i = 0; i < xs.length; i++) {
     assert.ok(xs[i] >= -0.001, `新页位移不得越过终点超调，第 ${i} 帧 ${xs[i]}`);
@@ -323,7 +376,7 @@ test('switchTab 壁纸模式：新页 opacity 零写入、方向滑入有界、�
   }
 });
 
-test('switchTab 无壁纸模式：方向性位移且新旧页零重叠可见', () => {
+test('switchTab 无壁纸模式：纯方向位移、零 opacity 写入且新旧页零重叠可见', () => {
   for (const dir of [1, -1]) {
     const { ANIM, pump, ctx } = buildAnimSandbox({ hasBg: false });
     const { main, sections } = buildTabMain(ctx, false);
@@ -332,14 +385,25 @@ test('switchTab 无壁纸模式：方向性位移且新旧页零重叠可见', (
     assert.equal(ANIM.switchTab(s2, { dir, scrollTop: 0 }), true);
     const startX = txOf(s2.style.transform);
     assert.ok(startX !== null && (dir === 1 ? startX > 20 : startX < -20), `dir=${dir} 起点位移方向不符：${s2.style.transform}`);
+    assert.equal(s2.style.opacity, '', '无壁纸新页起始不得写 opacity');
+    const xs = [];
     let overlap = 0;
     for (let f = 0; f < 30; f++) {
       pump(1);
       const o1 = s1.classList.contains('active') ? Number(s1.style.opacity || 1) : 0;
       const o2 = s2.classList.contains('active') ? Number(s2.style.opacity || 1) : 0;
       if (o1 > 0.01 && o2 > 0.01) overlap++;
+      assert.equal(s2.style.opacity, '', `无壁纸新页任何一帧不得写 opacity，第 ${f} 帧`);
+      const x = txOf(s2.style.transform);
+      if (x !== null) xs.push(x);
     }
     assert.equal(overlap, 0, '无壁纸切页全程不得两页同时可见重叠');
+    assert.ok(xs.length >= 4, `无壁纸滑入应跑多帧，实际 ${xs.length}`);
+    for (let i = 0; i < xs.length; i++) {
+      if (dir === 1) assert.ok(xs[i] >= -0.001 && (i === 0 || xs[i] <= xs[i - 1] + 0.01), `dir=1 位移应单调收拢不超调，第 ${i} 帧 ${xs[i]}`);
+      else assert.ok(xs[i] <= 0.001 && (i === 0 || xs[i] >= xs[i - 1] - 0.01), `dir=-1 位移应单调收拢不超调，第 ${i} 帧 ${xs[i]}`);
+    }
+    assert.equal(s2.opWrites.length, 0, '无壁纸切页全程 opacity 零写入');
     assert.equal(s1.classList.contains('active'), false);
     assert.equal(s2.classList.contains('active'), true);
     assert.equal(s2.style.opacity, '');
@@ -798,7 +862,7 @@ test('copyFeedback：成功原位亮勾 1400ms 自恢复且不改文案结构；
   assert.equal(btn.classList.contains('mh-cp-on'), false);
 });
 
-test('tabPageIn：壁纸模式只动 transform 零 opacity 写入，无壁纸带方向淡入，skipOut 不叠旧页，reduced 瞬时清空', () => {
+test('tabPageIn：壁纸模式只动 transform 零 opacity 写入，无壁纸纯方向位移零 opacity 写入，skipOut 不叠旧页，reduced 瞬时清空', () => {
   // 1) 壁纸模式：opacity 零写入 + 方向位移单调收拢 + 结束清空内联样式
   const bg = buildAnimSandbox({ hasBg: true });
   const box = makeStyleEl();
@@ -817,13 +881,24 @@ test('tabPageIn：壁纸模式只动 transform 零 opacity 写入，无壁纸带
   bg.pump(40);
   assert.equal(box.style.transform, '');
 
-  // 2) 无壁纸模式：0.86 → 1 淡入 + 34px 方向位移
+  // 2) 无壁纸模式：同样只做 34px 方向位移滑入、opacity 零写入（消除透底白光）
   const plain = buildAnimSandbox({ hasBg: false });
   const pbox = makeStyleEl();
   assert.equal(plain.ANIM.tabPageIn(pbox, { dir: 1 }), true);
   assert.equal(txOf(pbox.style.transform), 34, '无壁纸模式 dir=1 起点应为 +34px');
-  assert.equal(Number(pbox.style.opacity), 0.86);
-  plain.pump(40);
+  assert.equal(pbox.style.opacity, '', '无壁纸模式起始不得写 opacity');
+  const plainXs = [];
+  for (let f = 0; f < 40 && pbox.style.transform !== ''; f++) {
+    plain.pump(1);
+    assert.equal(pbox.style.opacity, '', `无壁纸 tabPageIn 不得 opacity 淡入，第 ${f} 帧`);
+    const x = txOf(pbox.style.transform);
+    if (x !== null) plainXs.push(x);
+  }
+  assert.ok(plainXs.length >= 4, `无壁纸模式仍保留多帧方向滑入，实际 ${plainXs.length}`);
+  for (let i = 1; i < plainXs.length; i++) {
+    assert.ok(plainXs[i] <= plainXs[i - 1] + 0.01, `无壁纸位移应单调收拢，第 ${i} 帧 ${plainXs[i]}`);
+  }
+  assert.equal(pbox.opWrites.length, 0, '无壁纸 tabPageIn 全程 opacity 零写入');
   assert.equal(pbox.style.opacity, '');
   assert.equal(pbox.style.transform, '');
 

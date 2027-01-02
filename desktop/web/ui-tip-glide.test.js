@@ -209,8 +209,8 @@ function setup(opts) {
         overflowX: el._overflowX || el._overflow || 'visible',
         overflowY: el._overflowY || el._overflow || 'visible',
         getPropertyValue(k) {
-          if (k === '--t-mid') return '180ms';
-          if (k === '--ease-out') return 'cubic-bezier(.22,1,.36,1)';
+          if (k === '--t-mid') return '240ms';
+          if (k === '--ease-out') return 'cubic-bezier(.16,1,.3,1)';
           return '';
         },
       };
@@ -405,8 +405,8 @@ test('相邻切换：前 110ms 维持旧文案与位置；停稳后换文案并�
   const lastA = s.animations[s.animations.length - 1];
   assert.match(lastA.keyframes[0].transform, /^translate\(/, '滑行只动 transform');
   assert.equal(lastA.keyframes[1].transform, 'translate(0px,0px)');
-  assert.equal(lastA.opts.duration, 180, '时长取 --t-mid 令牌值');
-  assert.equal(lastA.opts.easing, 'cubic-bezier(.22,1,.36,1)', '曲线取 --ease-out');
+  assert.equal(lastA.opts.duration, 240, '时长取 --t-mid 令牌值');
+  assert.equal(lastA.opts.easing, 'cubic-bezier(.16,1,.3,1)', '曲线取 --ease-out');
   assert.ok(!tip._removed.slice(removedBefore).includes('on'), '整个切换绝不 remove("on")');
 
   // 滑行中观察位置随 transform 连续靠近新锚点

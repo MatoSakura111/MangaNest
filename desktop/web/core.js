@@ -98,6 +98,13 @@ var SEG = (function () {
     el.__segWatch = 1;
     segRO.observe(el);
   }
+  /* 任意 .seg 按钮点击后当帧补齐滑块：调用方切完 .on 即可，不等后续重绘/过场。 */
+  document.addEventListener('click', function (ev) {
+    var t = ev.target && ev.target.closest ? ev.target.closest('.seg button') : null;
+    if (!t) return;
+    var seg = t.closest ? t.closest('.seg') : null;
+    if (seg) sync(seg);
+  });
   syncAll();          /* 首帧就挂上观察者：之后尺寸怎么变都有人管 */
   return { sync: sync, syncIn: syncIn, all: syncAll };
 })();

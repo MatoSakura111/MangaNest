@@ -1,5 +1,5 @@
 /* anim.js — 全站交互动效入口
-   契约：只动 transform/opacity；缓动统一 easeOut 系无超调曲线（easeOutQuint 对应 --ease-out）；
+   契约：只动 transform/opacity；缓动统一共享 cubic-bezier(.16,1,.3,1) 求解器（与 --ease-out token 同源、无过冲）；
    菜单与模态显隐走 CSS keyframes + 状态类幂等切换；reduced-motion 全部瞬时完成；
    任何入口在元素缺失时立即执行回调，绝不让动效阻断业务或残留内联样式。 */
 (function () {
@@ -9,10 +9,10 @@
   var LIST_MS = 160;                  /* 列表整体淡入时长 */
   var CLOSE_MS = 160;                 /* 阅读器关闭淡出时长 */
 
-  function ease(p) { return p * p * (3 - 2 * p); }
-
-  /* easeOutCubic：起手有速度、收尾减速，无过冲。 */
-  function easeOutCubic(p) { return 1 - Math.pow(1 - p, 3); }
+  /* 共享 cubic-bezier(.16,1,.3,1) 求解器（与 CSS --ease-out token 同源）：
+     x 轴二分求参数 t 再取 y(t)=t(3-3t+t²)，全程单调、值域 [0,1]、无过冲。
+     easeOutCubic / easeOutQuint 保留旧函数名兼容，全部指向同一条曲线。 */
+  function easeOutCubic(p) { if (!(p > 0)) return 0; if (p >= 1) return 1; var lo = 0, hi = 1, t = p, i, x; for (i = 0; i < 20; i++) { t = (lo + hi) / 2; x = 3 * (1 - t) * (1 - t) * t * 0.16 + 3 * (1 - t) * t * t * 0.3 + t * t * t; if (x < p) lo = t; else hi = t; } t = (lo + hi) / 2; return t * (3 - 3 * t + t * t); }
 
   function reduced() {
     try { return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches); }
@@ -45,14 +45,15 @@
     try { setTimeout(finish, ms + 600); } catch (e) { }
   }
   ANIM.tween = tween;
+  ANIM.easeOutBezier = easeOutCubic;
   ANIM.easeOutCubic = easeOutCubic;
-  /* easeOutQuint：与 Easings easeOutQuint / cubic-bezier(.22,1,.36,1) 同源，起步利落、长尾丝滑、无超调。 */
-  function easeOutQuint(p) { return 1 - Math.pow(1 - p, 5); }
+  function easeOutQuint(p) { return easeOutCubic(p); }
   ANIM.easeOutQuint = easeOutQuint;
 
-  /* 列表错峰入场：仅 armList 后播一次，前 30 项 16ms 轻错峰 + 12px 浮起，单 rAF 驱动；重入先清上一批防残留。 */
+  /* 列表错峰入场：仅 armList 后播一次，前 30 项 16ms 轻错峰 + 12px 浮起、起始透明度 0.7，单 rAF 驱动；重入先清上一批防残留。 */
   var LIST_MAX_ITEMS = 30;
   var LIST_LIFT = 12;
+  var LIST_FROM_OP = 0.7;
   var LIST_ITEM_MS = 250;
   var LIST_STEP_MS = 16;
   var LIST_MAX_DELAY = 160;
@@ -89,7 +90,7 @@
     var delays = [];
     for (i = 0; i < els.length; i++) {
       delays.push(Math.min(i * LIST_STEP_MS, LIST_MAX_DELAY));
-      els[i].style.opacity = '0';
+      els[i].style.opacity = String(LIST_FROM_OP);
       els[i].style.transform = 'translateY(' + LIST_LIFT + 'px)';
       els[i].style.willChange = 'opacity, transform';
     }
@@ -100,7 +101,7 @@
       for (var j = 0; j < els.length; j++) {
         var lp = Math.max(0, Math.min(1, (t - delays[j]) / LIST_ITEM_MS));
         var e = easeOutCubic(lp);
-        els[j].style.opacity = e.toFixed(4);
+        els[j].style.opacity = (LIST_FROM_OP + (1 - LIST_FROM_OP) * e).toFixed(4);
         els[j].style.transform = 'translateY(' + (LIST_LIFT * (1 - e)).toFixed(2) + 'px)';
       }
     }, function () {
@@ -110,7 +111,8 @@
     }, function (p) { return p; });
   };
 
-  /* 形态/筛选切换：opacity 谷值 0.45 换内容（防叠影闪底），配极轻 scale(.986) 收放，令牌防连点。 */
+  /* 形态/筛选切换：opacity 高谷值 0.84 换内容（不露近白画布），配极轻 scale(.986) 收放，令牌防连点。 */
+  var SWAP_FLOOR = 0.84;
   ANIM.viewSwap = function (box, swap) {
     if (!box || !box.style) { if (typeof swap === 'function') { try { swap(); } catch (e) { } } return; }
     var prevWC = box.style.willChange || '';
@@ -127,16 +129,16 @@
     box.style.willChange = 'opacity, transform';
     tween(110, function (e) {
       if (tok !== box.__swapTok) return;
-      box.style.opacity = (1 - 0.55 * e).toFixed(4);
+      box.style.opacity = (1 - (1 - SWAP_FLOOR) * e).toFixed(4);
       box.style.transform = 'scale(' + (1 - 0.014 * e).toFixed(4) + ')';
     }, function () {
       if (tok !== box.__swapTok) return;
-      box.style.opacity = '0.45';
+      box.style.opacity = String(SWAP_FLOOR);
       box.style.transform = 'scale(0.986)';
       try { swap(); } catch (e) { }
       tween(190, function (e2) {
         if (tok !== box.__swapTok) return;
-        box.style.opacity = (0.45 + 0.55 * e2).toFixed(4);
+        box.style.opacity = (SWAP_FLOOR + (1 - SWAP_FLOOR) * e2).toFixed(4);
         box.style.transform = 'scale(' + (0.986 + 0.014 * e2).toFixed(4) + ')';
       }, function () {
         if (tok !== box.__swapTok) return;
@@ -149,8 +151,8 @@
 
   /* ---------------------------------------------- 2c. 内容/子视图切换（paneIn 单相入场）
      方向性微滑入：axis='x' 默认 24px、axis='y' 默认 14px（外部 dist 限幅 0~32px），
-     时长默认 x 240ms / y 210ms / none 170ms（外部 ms 限幅 150~280ms），起始透明度默认 0.62（限幅 0.56~0.9）；
-     axis='none' 纯淡化不写 transform；曲线 easeOutQuint 无超调，令牌防连点串台。 */
+     时长默认 x 240ms / y 210ms / none 170ms（外部 ms 限幅 150~280ms），起始透明度默认 0.8（限幅 0.78~0.9）；
+     axis='none' 纯淡化不写 transform；曲线走共享 cubic-bezier(.16,1,.3,1) 无过冲，令牌防连点串台。 */
   ANIM.paneIn = function (el, opts) {
     if (!el || !el.style) return;
     var o = opts || {};
@@ -161,7 +163,7 @@
     var ms = typeof o.ms === 'number' && isFinite(o.ms)
       ? Math.max(150, Math.min(280, o.ms))
       : (axis === 'x' ? 240 : (axis === 'y' ? 210 : 170));
-    var from = typeof o.from === 'number' && isFinite(o.from) ? Math.max(0.56, Math.min(0.9, o.from)) : 0.62;
+    var from = typeof o.from === 'number' && isFinite(o.from) ? Math.max(0.78, Math.min(0.9, o.from)) : 0.8;
     var tok = (el.__floatTok = (el.__floatTok || 0) + 1);
     if (reduced()) {
       el.style.opacity = '';
@@ -189,7 +191,7 @@
   };
 
   /* ------------------------------------------------------------ 3. 阅读器关闭
-     只淡出不碰缩放/位移，easeOutCubic 起步即走，避免黑幕尾段突亮。 */
+     只淡出不碰缩放/位移，共享曲线起步即走，避免黑幕尾段突亮。 */
   ANIM.flipClose = function (layer, body, done) {
     if (!layer || !layer.parentNode) { if (done) done(); return; }
     tween(CLOSE_MS, function (e) {
@@ -233,14 +235,14 @@
 
   /* 原位淡化入场（返回/关层露出底层统一口径）：位移固定 0，时长固定 160ms，结束清空内联样式。
      opts 仅为兼容旧调用签名保留，传入 lift/ms 不再改变收敛档位。 */
-  /* 浮入入场（露出底层/面板/.page 子页）：默认 14px 浮起 + 0.3→1 淡化、240ms easeOutQuint；
+  /* 浮入入场（露出底层/面板/.page 子页）：默认 14px 浮起 + 0.8→1 淡化、240ms 共享曲线；
      显式 opts.lift（含 0）与 opts.ms 在 ±24px / 140~320ms 内生效，结束清空内联样式。 */
   ANIM.floatIn = function (el, opts) {
     if (!el || !el.style) return;
     var o = opts || {};
     var lift = typeof o.lift === 'number' && isFinite(o.lift) ? Math.max(-24, Math.min(24, o.lift)) : 14;
     var ms = typeof o.ms === 'number' && isFinite(o.ms) ? Math.max(140, Math.min(320, o.ms)) : 240;
-    var from = 0.3;
+    var from = 0.8;
     var tok = (el.__floatTok = (el.__floatTok || 0) + 1);
     if (reduced()) {
       el.style.transition = '';
@@ -495,7 +497,7 @@
   /* ------------------------------------------------------------ 4. FLIP 飞行归位
      学 Transitions Free `table-sort-reorder`：先记旧位，DOM 更新后测新位，对存活项补间「旧-新」差值归零。
      剥掉位移以外的一切皮肤与过冲：只写纯 transform: translate(x,y)（不 scale 文字/封面、不碰 opacity 保玻璃亮度），
-     统一走 tween + easeOutQuint；每项 __flipTok 防连点串台，结束/重入清干净内联样式。 */
+     统一走 tween + 共享 cubic-bezier 曲线；每项 __flipTok 防连点串台，结束/重入清干净内联样式。 */
   ANIM.flipMove = function (moves, opts) {
     if (!moves || !moves.length) return;
     var o = opts || {};

@@ -228,17 +228,21 @@ window.MHANIME_EVENTS = function (AC) {
 
   /** 「删除」：先从界面拿掉（人要的是即时反馈），再落盘。
       失败就重新拉一次让它回来 —— 不能让它安静地消失又下次冒出来。 */
-  /** 视图分段控件：点击写偏好并走与书库一致的过场。 */
+  /** 视图分段控件：点击当帧更新选中态与滑块，再走统一 paneIn 过场。 */
   function bindSegPref(sw, attr, key, setter, getter) {
     if (!sw) return;
     sw.addEventListener('click', function (ev) {
       var b = ev.target.closest && ev.target.closest('button[' + attr + ']');
       if (!b) return;
-      setter(b.getAttribute(attr));
+      var v = b.getAttribute(attr);
+      setter(v);
       try { localStorage.setItem(key, getter()); } catch (e) { /* 存不上不影响 */ }
-      /* 和书库 `#viewSw` 走同一个过场（淡出 → 换内容 → 淡回）。 */
-      if (window.ANIM && ANIM.viewSwap) ANIM.viewSwap(body, AC.render);
-      else AC.render();
+      Array.prototype.forEach.call(sw.querySelectorAll('button[' + attr + ']'), function (x) {
+        x.classList.toggle('on', x.getAttribute(attr) === getter());
+      });
+      try { if (window.SEG && window.SEG.sync) window.SEG.sync(sw); } catch (e) { /* 单页调试 */ }
+      AC.render();
+      if (window.ANIM && ANIM.paneIn) ANIM.paneIn(body, { axis: 'y', dir: 1 });
     });
   }
   bindSegPref(document.getElementById('aniViewSw'), 'data-aview', 'aniView',

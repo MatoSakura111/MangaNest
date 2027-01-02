@@ -85,8 +85,8 @@ var MHTIP = (function () {
 
   function motionTokens() {
     if (tMidCache) return;
-    tMidCache = 180;
-    easeCache = 'cubic-bezier(.22,1,.36,1)';
+    tMidCache = 240;
+    easeCache = 'cubic-bezier(.16,1,.3,1)';
     try {
       if (window.getComputedStyle && document.documentElement) {
         var cs = window.getComputedStyle(document.documentElement);

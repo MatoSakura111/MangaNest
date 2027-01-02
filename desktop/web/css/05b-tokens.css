@@ -321,7 +321,7 @@ body [hidden]{display:none;}#presetGrid[hidden]{display:none;}
 }
 .rtgt .rtgtc{flex:0 0 auto;font-size:10.5px;color:var(--ink-2);font-variant-numeric:tabular-nums;}
 .rtgtnew{border-style:dashed;}
-.rtnewbox{display:flex;gap:6px;margin:8px 0 0;animation:mhHintIn .12s ease-out both;}
+.rtnewbox{display:flex;gap:6px;margin:8px 0 0;animation:mhHintIn var(--t-fast) var(--ease-out) both;}
 .rtnewbox[hidden]{display:none;}
 .rtnewbox input{
   flex:1;min-width:0;height:34px;padding:0 9px;border-radius:var(--radius-xs);
@@ -396,7 +396,7 @@ body:not(.has-bg) .modal:not(.page) .modalbox{
 .rtchip.over .rtn{color:var(--ink);}
 @keyframes mhHintIn{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}
 .rtdraghint{
-  animation:mhHintIn .12s ease-out both;
+  animation:mhHintIn var(--t-fast) var(--ease-out) both;
   position:absolute;left:2px;right:2px;bottom:0;z-index:6;pointer-events:none;
   padding:7px 9px;border-radius:var(--radius-xs);background:var(--accent-soft);color:var(--accent);
   font-size:10.5px;line-height:1.6;box-shadow:0 6px 18px rgba(15,17,21,.16);

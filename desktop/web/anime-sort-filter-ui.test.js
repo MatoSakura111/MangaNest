@@ -46,7 +46,7 @@ function makeClassList() {
 test('1) 真实筛选/排序状态函数：计数、弱强调、持久化、方向按钮与切换字段重置默认', () => {
   const src = read('anime.js');
   const names = ['naturalSortDir', 'normSort', 'normSortDir', 'filterCounts', 'setOptionHint',
-    'setFilter', 'syncFilterUI', 'syncSortUI', 'setSort', 'setSortDir', 'toggleSortDir'];
+    'animateBody', 'setFilter', 'syncFilterUI', 'syncSortUI', 'setSort', 'setSortDir', 'toggleSortDir'];
   const fns = names.map((n) => extractFunction(src, n)).join('\n');
 
   const filterOpts = ['', 'todo', 'done'].map((v) => ({
@@ -156,6 +156,98 @@ test('1) 真实筛选/排序状态函数：计数、弱强调、持久化、方�
   assert.equal(api.state().SORTDIR, 'desc');
 });
 
+test('1b) 筛选/排序/方向统一同一 paneIn 过场，不调用 viewSwap，且 UI 先更新再重绘', () => {
+  const src = read('anime.js');
+  const names = ['naturalSortDir', 'normSort', 'normSortDir', 'filterCounts', 'setOptionHint',
+    'animateBody', 'setFilter', 'syncFilterUI', 'syncSortUI', 'setSort', 'setSortDir', 'toggleSortDir'];
+  const fns = names.map((n) => extractFunction(src, n)).join('\n');
+
+  const filterOpts = ['', 'todo', 'done'].map((v) => ({
+    value: v, attrs: {},
+    setAttribute(k, val) { this.attrs[k] = String(val); },
+    getAttribute(k) { return this.attrs[k] === undefined ? null : this.attrs[k]; },
+  }));
+  const filterSel = { options: filterOpts, value: '', classList: makeClassList() };
+  const sortSel = { options: [], value: 'recent', attrs: {}, setAttribute(k, v) { this.attrs[k] = String(v); } };
+  const dirBtn = {
+    attrs: { 'data-dir': 'desc' },
+    set title(v) { this.attrs.title = String(v); },
+    get title() { return this.attrs.title; },
+    setAttribute(k, val) { this.attrs[k] = String(val); },
+    getAttribute(k) { return this.attrs[k] === undefined ? null : this.attrs[k]; },
+  };
+  const bodyBox = { id: 'aniBody' };
+  const events = [];
+  const paneCalls = [];
+  let viewSwapCalls = 0;
+  const seenAtRender = [];
+  const ANIM = {
+    paneIn(el, opts) {
+      events.push('pane');
+      paneCalls.push({ el, opts });
+    },
+    viewSwap() { viewSwapCalls += 1; },
+  };
+  const sandbox = {
+    ANIM,
+    AC: {
+      data() { return { series: [{ done: true }, { done: false }] }; },
+    },
+    document: {
+      getElementById(id) {
+        if (id === 'aniBody') return bodyBox;
+        if (id === 'aniFilterSel') return filterSel;
+        if (id === 'aniSortSel') return sortSel;
+        if (id === 'aniSortDir') return dirBtn;
+        return null;
+      },
+    },
+    localStorage: { getItem() { return null; }, setItem() {} },
+    render() {
+      events.push('render');
+      seenAtRender.push({
+        filter: filterSel.value,
+        sort: sortSel.value,
+        dir: dirBtn.getAttribute('data-dir'),
+      });
+    },
+    window: {
+      CSELECT: { sync(id) { events.push('sync:' + id); } },
+      ANIM,
+    },
+  };
+  vm.runInNewContext(
+    'var VIEW = "thumb", SORT = "recent", SORTDIR = "desc", FILTER = "";\n'
+    + fns + '\n'
+    + 'globalThis.api = { setFilter: setFilter, setSort: setSort, toggleSortDir: toggleSortDir };',
+    sandbox
+  );
+  const api = sandbox.api;
+
+  api.setFilter('todo');
+  api.setSort('score');
+  api.toggleSortDir();
+
+  assert.equal(paneCalls.length, 3, '筛选/排序/方向三条路径都触发过场');
+  for (const c of paneCalls) {
+    assert.equal(c.el, bodyBox, '过场作用于 #aniBody');
+    assert.equal(c.opts.axis, 'y', '三条路径统一 axis:y');
+    assert.equal(c.opts.dir, 1, '三条路径统一 dir:1');
+    assert.deepEqual(Object.keys(c.opts).sort(), ['axis', 'dir'], '过场参数集合一致');
+  }
+  assert.equal(viewSwapCalls, 0, '动画页筛选/排序/方向不再调用 viewSwap');
+  assert.equal(seenAtRender.length, 3);
+  assert.deepEqual(seenAtRender[0], { filter: 'todo', sort: 'recent', dir: 'desc' }, '筛选先更新 UI 再重绘');
+  assert.deepEqual(seenAtRender[1], { filter: 'todo', sort: 'score', dir: 'desc' }, '排序字段先更新 UI 再重绘');
+  assert.deepEqual(seenAtRender[2], { filter: 'todo', sort: 'score', dir: 'asc' }, '方向先更新 aria/图标再重绘');
+  const r1 = events.indexOf('render');
+  const r2 = events.indexOf('render', r1 + 1);
+  assert.ok(events.indexOf('sync:aniFilterSel') >= 0 && events.indexOf('sync:aniFilterSel') < r1,
+    '筛选下拉同步先于重绘');
+  assert.ok(events.indexOf('sync:aniSortSel') > r1 && events.indexOf('sync:aniSortSel') < r2,
+    '排序下拉同步先于重绘');
+});
+
 test('2) events.js 接线：下拉 change 调 setFilter/setSort，方向按钮 click 切方向，syncSwitches 分发同步', () => {
   const listeners = {};
   const makeSel = (id) => ({
@@ -225,6 +317,92 @@ test('2) events.js 接线：下拉 change 调 setFilter/setSort，方向按钮 c
   EV.syncSwitches();
   assert.ok(calls.sf >= 2 && calls.ss >= 1, 'syncSwitches 同时同步筛选/排序控件');
   assert.ok(calls.sf >= 1 && calls.ss >= 1);
+});
+
+test('2b) bindSegPref 点击当帧切 .on + SEG.sync，再走统一 paneIn，不调用 viewSwap', () => {
+  const mkBtn = (v) => {
+    const cls = makeClassList();
+    return {
+      attrs: { 'data-aview': v },
+      classList: cls,
+      getAttribute(k) { return this.attrs[k] === undefined ? null : this.attrs[k]; },
+    };
+  };
+  const bThumb = mkBtn('thumb');
+  const bCard = mkBtn('card');
+  bThumb.classList.add('on');
+  const sw = {
+    listeners: {},
+    addEventListener(t, fn) { (this.listeners['click:' + t] = this.listeners['click:' + t] || []).push(fn); },
+    querySelectorAll() { return [bThumb, bCard]; },
+  };
+  const listeners = {};
+  const makeSel = (id) => ({
+    id, value: '',
+    addEventListener(t, fn) { (listeners[id + ':' + t] = listeners[id + ':' + t] || []).push(fn); },
+  });
+  const filterSel = makeSel('aniFilterSel');
+  const sortSel = makeSel('aniSortSel');
+  const dirBtn = makeSel('aniSortDir');
+  const map = { aniFilterSel: filterSel, aniSortSel: sortSel, aniSortDir: dirBtn, aniViewSw: sw };
+  let view = 'thumb';
+  const order = [];
+  const paneCalls = [];
+  let viewSwapCalls = 0;
+  const body = { id: 'aniBody', addEventListener() {} };
+  const AC = {
+    body,
+    prewarm: null,
+    SELSET: {},
+    view() { return view; },
+    sort() { return 'recent'; },
+    data() { return null; },
+    setView(v) { view = v === 'card' ? 'card' : 'thumb'; order.push('setView'); },
+    setFilter() {}, setSort() {}, toggleSortDir() {},
+    syncFilterUI() {}, syncSortUI() {},
+    render() { order.push('render'); },
+  };
+  const sandbox = {
+    document: {
+      readyState: 'complete',
+      hidden: true,
+      body: { dataset: { tab: 'lib' }, getAttribute() { return 'lib'; } },
+      getElementById(id) { return map[id] || null; },
+      addEventListener() {},
+    },
+    window: null,
+    localStorage: { getItem() { return null; }, setItem() {} },
+    setTimeout() { return 0; },
+    clearTimeout() {},
+    console,
+    esc: (s) => String(s == null ? '' : s),
+    api: () => Promise.resolve({ ok: true }),
+    post: () => Promise.resolve({ ok: true }),
+    toast() {},
+  };
+  sandbox.window = sandbox;
+  sandbox.addEventListener = function () {};
+  sandbox.MARQUEE = null;
+  sandbox.SEG = { sync(el) { order.push('seg'); assert.equal(el, sw); } };
+  sandbox.ANIM = {
+    paneIn(el, opts) { order.push('pane'); paneCalls.push({ el, opts }); },
+    viewSwap() { viewSwapCalls += 1; },
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(read(path.join('anime', 'events.js')), sandbox, { filename: 'anime/events.js' });
+  sandbox.MHANIME_EVENTS(AC);
+
+  sw.listeners['click:click'].forEach((fn) => fn({
+    target: { closest(sel) { return sel === 'button[data-aview]' ? bCard : null; } },
+  }));
+  assert.equal(bCard.classList.contains('on'), true, '点击当帧选中态切到新按钮');
+  assert.equal(bThumb.classList.contains('on'), false, '旧按钮选中态当帧移除');
+  assert.ok(order.indexOf('seg') >= 0 && order.indexOf('seg') < order.indexOf('render'), 'SEG.sync 先于重绘立即执行');
+  assert.equal(paneCalls.length, 1, '视图切换触发 paneIn 过场');
+  assert.equal(paneCalls[0].el, body);
+  assert.equal(paneCalls[0].opts.axis, 'y', '与筛选/排序同一 axis');
+  assert.equal(paneCalls[0].opts.dir, 1, '与筛选/排序同一 dir');
+  assert.equal(viewSwapCalls, 0, '不再调用 viewSwap');
 });
 
 test('3) 三控件结构与成组样式：同容器/同高/同圆角/分隔线/弱强调/焦点环', () => {

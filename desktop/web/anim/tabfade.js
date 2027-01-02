@@ -3,25 +3,27 @@
 /* anim/tabfade.js — 主标签切换唯一入口 ANIM.switchTab。
    契约：方向性空间交接（opts.dir 1 前进 / -1 后退，由 gotoTab 按页签次序给出）；
    有壁纸时新页**绝不写 opacity**（opacity<1 会让玻璃 backdrop-filter 掉亮度台阶，transform 实测不掉），
-   只让新页做 translateX 滑入、旧页绝对定位反向轻漂快淡出，全程不盖壁纸替身、不叠双重曝光；
-   无壁纸时旧页同帧让位（零重叠），新页 0.86→1 淡化 + 34px 方向滑入；世代号 tabTok 防连点串台，
-   reduced-motion / instant 立即落位。 */
+   只让新页做 translateX 滑入、旧页绝对定位反向位移退出（不再用 opacity 淡出覆盖层，消除双影/残影），
+   全程不盖壁纸替身、不叠双重曝光；
+   无壁纸时旧页同帧让位（零重叠），新页同样只做 34px 方向位移滑入、不写 opacity（不闪浅底画布）；
+   世代号 tabTok 防连点串台，reduced-motion / instant 立即落位；曲线复用 anim.js 共享 cubic-bezier(.16,1,.3,1) 求解器。 */
 (function () {
   "use strict";
   var ANIM = window.ANIM = window.ANIM || {};
   if (ANIM.__r6veil) return;
   ANIM.__r6veil = 1;
 
-  var TAB_OUT = 150;          /* 壁纸模式旧页淡出时长 */
-  var TAB_CUR_DRIFT = 24;     /* 壁纸模式旧页反向漂移幅度 */
+  var TAB_CUR_DRIFT = 24;     /* 壁纸模式旧页反向位移退出幅度 */
   var TAB_NEXT_X = 40;        /* 壁纸模式新页滑入起点位移 */
   var TAB_MS = 280;           /* 壁纸模式总时长（新页滑入完成即收尾） */
-  var PLAIN_IN_MS = 240;      /* 无壁纸新页滑入+淡化时长 */
+  var PLAIN_IN_MS = 240;      /* 无壁纸新页方向位移滑入时长 */
   var PLAIN_X = 34;           /* 无壁纸新页滑入起点位移 */
-  var PLAIN_FROM_OP = 0.86;   /* 无壁纸起始透明度（防闪浅底画布） */
 
-  function easeOutQuint(p) { return 1 - Math.pow(1 - p, 5); }
-  function easeOutCubic(p) { return 1 - Math.pow(1 - p, 3); }
+  /* 共享曲线：复用 anim.js 导出的 cubic-bezier(.16,1,.3,1) 求解器（与 --ease-out token 同源）。 */
+  function easeOut(p) {
+    var f = ANIM.easeOutBezier || ANIM.easeOutCubic || ANIM.easeOutQuint;
+    return typeof f === "function" ? f(p) : p;
+  }
   function reduced() {
     try { return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches); }
     catch (e) { return false; }
@@ -53,25 +55,19 @@
     };
     el.style.transition = "none";
     el.style.transform = "translateX(" + (dir * dist) + "px)";
-    if (hasBg) {
-      el.style.opacity = "";
-      el.style.willChange = "transform";
-    } else {
-      el.style.opacity = String(PLAIN_FROM_OP);
-      el.style.willChange = "opacity, transform";
-    }
+    el.style.opacity = "";
+    el.style.willChange = "transform";
     if (opts.pointerNone) el.style.pointerEvents = "none";
     if (!ANIM.tween) { (opts.onDone || cleanPage)(); return; }
     ANIM.tween(ms, function (e) {
       if (opts.tok !== undefined && opts.tok !== tabTok) return;
       if (ftok !== el.__floatTok) return;
-      if (!hasBg) el.style.opacity = (PLAIN_FROM_OP + (1 - PLAIN_FROM_OP) * e).toFixed(4);
       el.style.transform = "translateX(" + (dir * dist * (1 - e)).toFixed(2) + "px)";
     }, function () {
       if (opts.tok !== undefined && opts.tok !== tabTok) return;
       if (ftok !== el.__floatTok) return;
       (opts.onDone || cleanPage)();
-    }, easeOutQuint);
+    }, easeOut);
   }
 
   ANIM.tabPageIn = function (el, opts) {
@@ -157,8 +153,7 @@
     cur.style.right = "auto";
     cur.style.bottom = "auto";
     cur.style.transition = "none";
-    cur.style.willChange = "opacity, transform";
-    cur.style.opacity = "1";
+    cur.style.willChange = "transform";
     cur.style.transform = "translateX(0px)";
 
     next.classList.add("active", "anim-in");
@@ -186,12 +181,10 @@
       if (tok !== tabTok || done) return;
       if (!t0) t0 = ts;
       var t = ts - t0;
-      var pOut = Math.min(1, t / TAB_OUT);
-      var pDrift = Math.min(1, t / 180);
-      cur.style.opacity = (1 - easeOutCubic(pOut)).toFixed(4);
-      cur.style.transform = "translateX(" + (-dir * TAB_CUR_DRIFT * easeOutQuint(pDrift)).toFixed(2) + "px)";
-      var eNext = easeOutQuint(Math.min(1, t / TAB_MS));
-      next.style.transform = "translateX(" + (dir * TAB_NEXT_X * (1 - eNext)).toFixed(2) + "px)";
+      var p = Math.min(1, t / TAB_MS);
+      var e = easeOut(p);
+      cur.style.transform = "translateX(" + (-dir * TAB_CUR_DRIFT * e).toFixed(2) + "px)";
+      next.style.transform = "translateX(" + (dir * TAB_NEXT_X * (1 - e)).toFixed(2) + "px)";
       if (t < TAB_MS) requestAnimationFrame(tick); else finish();
     }
     requestAnimationFrame(tick);

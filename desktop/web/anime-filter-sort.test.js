@@ -47,7 +47,7 @@ function sliceBlock(src, start) {
 test('1) 真实 setFilter/syncFilterUI：下拉写 localStorage、非默认弱强调、菜单显示实时计数', () => {
   const animeSrc = read('anime.js');
   const fnNames = ['naturalSortDir', 'normSort', 'normSortDir', 'initPrefs',
-    'filterCounts', 'setOptionHint', 'setFilter', 'syncFilterUI'];
+    'filterCounts', 'setOptionHint', 'animateBody', 'setFilter', 'syncFilterUI'];
   const fns = fnNames.map((n) => extractFunction(animeSrc, n)).join('\n');
 
   const opts = ['', 'todo', 'done'].map((v) => {
@@ -208,4 +208,64 @@ test('3) 结构契约：无 aniMore/aniFilterPop；筛选/排序/方向三控件
   assert.ok(/\.toolrow \.anisortgroup \.csel\{[^}]*min-width:96px/.test(animeCss), '下拉触发器固定最小宽度防抖');
   assert.ok(/\.toolrow \.anisortgroup \.anisortdir:focus-visible\{[^}]*box-shadow:var\(--focus-ring\)/.test(animeCss),
     '方向按钮有焦点环');
+});
+
+/* ---------------- 4) SEG 点击当帧同步 + 08b 动效 token ---------------- */
+test('4) SEG 点击后当帧同步 thumb；080b 滑块/闪烁动效走 token', () => {
+  const core = read('core.js');
+  const start = core.indexOf('var SEG = (function () {');
+  const retMark = 'return { sync: sync, syncIn: syncIn, all: syncAll };';
+  const ret = core.indexOf(retMark, start);
+  const end = ret >= 0 ? core.indexOf('})();', ret) : -1;
+  assert.ok(start >= 0 && end > start, 'core.js 应保留 SEG IIFE');
+  const segSrc = core.slice(start, end + 5);
+
+  let clickHandler = null;
+  const doc = {
+    querySelectorAll() { return []; },
+    addEventListener(type, fn) { if (type === 'click') clickHandler = fn; },
+  };
+  const sandbox = {
+    window: null, document: doc, Array, Object,
+  };
+  sandbox.window = sandbox;
+  sandbox.addEventListener = function () {};
+  sandbox.matchMedia = function () { return { matches: false }; };
+  vm.runInNewContext(segSrc + '\nthis.__SEG = SEG;', sandbox, { filename: 'core.js#SEG' });
+
+  const thumb = { style: { transition: '' }, offsetLeft: 0, offsetWidth: 30 };
+  let currentOn = { offsetLeft: 0, offsetWidth: 40 };
+  const root = {
+    querySelector(sel) {
+      if (sel === '.seg-thumb') return thumb;
+      if (sel === 'button.on') return currentOn;
+      return null;
+    },
+  };
+  sandbox.__SEG.sync(root);
+  assert.equal(thumb.__segReady, 1, '首帧同步后标记已就绪');
+  assert.equal(thumb.style.width, '40px');
+  assert.equal(thumb.style.transform, 'translateX(0px)');
+  assert.equal(thumb.style.transition, '', '首帧落位后恢复过渡');
+
+  /* 模拟点击：站内 click 处理器先切 .on，core.js 委托监听随后同帧同步滑块。 */
+  const btnB = { offsetLeft: 6, offsetWidth: 46, closest(sel) { return sel === '.seg' ? root : null; } };
+  currentOn = btnB;
+  assert.equal(typeof clickHandler, 'function', 'SEG 应注册点击委托监听');
+  clickHandler({ target: { closest(sel) { return sel === '.seg button' ? btnB : null; } } });
+  assert.equal(thumb.style.width, '46px', '点击当帧宽度即更新');
+  assert.equal(thumb.style.transform, 'translateX(6px)', '点击当帧位移即更新');
+  assert.equal(thumb.style.opacity, '1');
+
+  const css = read('css/08b-interactions2.css');
+  assert.ok(/\.seg \.seg-thumb\{[^}]*transition:transform var\(--t-fast\) var\(--ease-out\),width var\(--t-fast\) var\(--ease-out\)/.test(css),
+    '.seg-thumb 过渡走统一快档 token 与曲线');
+  assert.ok(/@media \(prefers-reduced-motion:reduce\)\{\.seg \.seg-thumb\{transition:none\}\}/.test(css),
+    'reduced-motion 关闭滑块过渡保留');
+  assert.ok(/\.mh-flash\s*\{[^}]*animation:\s*mhFlashBox var\(--t-slow\) var\(--ease-out\) 3;/.test(css),
+    '.mh-flash 动画走 token');
+  assert.ok(/animation:\s*mhFlashRing var\(--t-slow\) var\(--ease-out\) 3;/.test(css),
+    '.mh-flash::after 动画走 token');
+  assert.equal(css.indexOf('1.1s'), -1, '08b 不应残留裸 1.1s 动效时长');
+  assert.equal(css.indexOf('ease-in-out'), -1, '08b 不应残留裸 ease-in-out');
 });

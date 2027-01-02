@@ -276,7 +276,7 @@ body.marquee-drag .book:hover,body.marquee-drag .thumbcell:hover{transform:none}
 #hoverPeek .pkstack{position:relative;width:150px;aspect-ratio:3/4;border-radius:var(--radius-xs);
   overflow:hidden;background:var(--hover)}
 #hoverPeek .pkstack img.pkimg{position:absolute;inset:0;width:150px;height:100%;
-  aspect-ratio:auto;object-fit:cover;opacity:0;transition:opacity var(--t-page) var(--ease-out)}
+  aspect-ratio:auto;object-fit:cover;opacity:0;transition:opacity var(--t-slow) var(--ease-out)}
 #hoverPeek .pkstack img.pkimg.on{opacity:1}
 
 .sdwrap{display:flex;flex-direction:column;min-height:100%;}

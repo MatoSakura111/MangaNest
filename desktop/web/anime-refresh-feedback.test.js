@@ -178,6 +178,6 @@ test('4) 动画成功但取不到 series 时回退文案；CSS 选择器组已�
   assert.equal(h.toasts[0].bad, false);
 
   const css = read('css/02-library.css');
-  assert.ok(css.includes('#libContent.libflash,#aniBody.libflash{animation:mhFlash .34s ease both}'),
+  assert.ok(css.includes('#libContent.libflash,#aniBody.libflash{animation:mhFlash var(--t-slow) var(--ease-out) both}'),
     'libflash 规则应原地扩选择器组纳入 #aniBody');
 });

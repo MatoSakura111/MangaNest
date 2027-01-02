@@ -152,14 +152,19 @@
     }
   }
 
+  /** 筛选/排序/方向共用同一 body 过场：固定参数，避免不同路径观感分裂。 */
+  function animateBody() {
+    var ab = document.getElementById('aniBody');
+    if (ab && window.ANIM && ANIM.paneIn) ANIM.paneIn(ab, { axis: 'y', dir: 1 });
+  }
+
   /** 切换筛选并就地重画（不重新请求）。'' = 全部。 */
   function setFilter(f) {
     FILTER = (f === 'todo' || f === 'done') ? f : '';
     try { localStorage.setItem('aniFilter', FILTER); } catch (e) { }
     syncFilterUI();
     render();
-    var ab = document.getElementById('aniBody');
-    if (ab && window.ANIM && ANIM.paneIn) ANIM.paneIn(ab, { axis: 'y', dir: 1 });
+    animateBody();
   }
 
   /** 筛选下拉触发态、菜单计数与非默认弱强调。 */
@@ -211,12 +216,14 @@
     } catch (e) { }
     syncSortUI();
     render();
+    animateBody();
   }
   function setSortDir(d) {
     SORTDIR = (d === 'asc' || d === 'desc') ? d : (SORTDIR === 'asc' ? 'desc' : 'asc');
     try { localStorage.setItem('aniSortDir', SORTDIR); } catch (e) { }
     syncSortUI();
     render();
+    animateBody();
   }
   function toggleSortDir() { setSortDir(SORTDIR === 'asc' ? 'desc' : 'asc'); }
   /* 搜索页当前搜的词：下载时当「番名」交给后端，自动建同名番目录。 */
